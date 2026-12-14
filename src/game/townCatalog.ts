@@ -1,4 +1,4 @@
-import { INGREDIENT_NAMES, TOWN_A, TOWN_B, TOWN_C, TOWN_NAMES } from './alchemy';
+import { INGREDIENT_NAMES, isComplexPotion, TOWN_A, TOWN_B, TOWN_C, TOWN_NAMES } from './alchemy';
 import {
   getHouseLabel,
   getHouseShortLabel,
@@ -847,36 +847,47 @@ export function computeDeliveryReward(
   bonusNote: string;
 } {
   const en = lang === 'en';
-  let coins = 55;
-  let score = 300;
+  const complex = isComplexPotion(order.potionId);
+  // Progressão de pagamento: pedidos simples rendem valores modestos (~28-38),
+  // pedidos complexos (3 ingredientes) ou duplos pagam mais, sempre com teto máximo de 100 moedas.
+  let coins = complex ? 52 : 24;
+  let score = complex ? 420 : 280;
   let consumedSeal = false;
   const notes: string[] = [];
 
+  if (complex) {
+    notes.push(en ? 'complex brew' : 'receita complexa');
+  }
+
   if (order.tag === 'entrega urgente') {
-    coins += 20;
+    const urgBonus = complex ? 12 : 10;
+    coins += urgBonus;
     score += 75;
-    notes.push(en ? '+20 coins (urgent)' : '+20 moedas (urgência)');
+    notes.push(en ? `+${urgBonus} coins (urgent)` : `+${urgBonus} moedas (urgência)`);
   } else if (order.tag === 'frasco frágil') {
     if (upgrades.fragileSeals > 0) {
-      coins += 25;
+      const sealBonus = complex ? 16 : 14;
+      coins += sealBonus;
       score += 100;
       consumedSeal = true;
-      notes.push(en ? '+25 coins (Sturdy Seal)' : '+25 moedas (Lacre Resistente)');
+      notes.push(en ? `+${sealBonus} coins (Sturdy Seal)` : `+${sealBonus} moedas (Lacre Resistente)`);
     } else if (upgrades.bagLevel > 0) {
-      coins += 18;
+      const bagBonus = complex ? 11 : 9;
+      coins += bagBonus;
       score += 60;
-      notes.push(en ? '+18 coins (Padded Bag)' : '+18 moedas (Mochila Acolchoada)');
+      notes.push(en ? `+${bagBonus} coins (Padded Bag)` : `+${bagBonus} moedas (Mochila Acolchoada)`);
     } else {
-      coins += 8;
-      notes.push(en ? '+8 coins (fragile glass)' : '+8 moedas (frasco frágil)');
+      const fragBonus = 5;
+      coins += fragBonus;
+      notes.push(en ? `+${fragBonus} coins (fragile glass)` : `+${fragBonus} moedas (frasco frágil)`);
     }
   } else {
-    coins += 12;
+    coins += complex ? 8 : 6;
   }
 
   const reqCount = Math.max(1, Math.min(2, order.requiredCount ?? 1));
   if (reqCount >= 2) {
-    const extraCoins = 32 * (reqCount - 1);
+    const extraCoins = (complex ? 28 : 22) * (reqCount - 1);
     const extraScore = 150 * (reqCount - 1);
     coins += extraCoins;
     score += extraScore;
@@ -886,6 +897,9 @@ export function computeDeliveryReward(
         : `+${extraCoins} moedas (caixa dupla ${reqCount}x)`
     );
   }
+
+  // Teto máximo rígido de 100 moedas por pedido
+  coins = Math.min(100, Math.max(1, coins));
 
   return { coins, score, consumedSeal, bonusNote: notes.join(' · ') };
 }

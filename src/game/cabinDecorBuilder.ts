@@ -9,7 +9,10 @@ import {
   type ScenicPolaroidPhoto,
 } from './bestiary';
 import type { Ps1MaterialSet } from './ps1Materials';
-import { computeCabinWindowAppearance } from './timeCycle';
+import {
+  computeCabinLightDayNightBalance,
+  computeCabinWindowAppearance,
+} from './timeCycle';
 import type { InteractableInfo } from './types';
 import type { GameLanguage } from './i18n';
 
@@ -151,6 +154,11 @@ export interface CabinWindowController {
   leftCurtain: THREE.Mesh;
   rightCurtain: THREE.Mesh;
   bounceLight: THREE.PointLight;
+  beamMesh: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
+  poolMesh: THREE.Mesh;
+  poolMat: THREE.MeshBasicMaterial;
+  sillGlowMat: THREE.MeshBasicMaterial;
 }
 
 export const PLUSH_SQUISH_DURATION = 0.48;
@@ -273,6 +281,9 @@ interface BuildCabinDecorInput {
   lampCoreMat: THREE.MeshBasicMaterial;
   cabinLight: THREE.PointLight;
   bedGroup: THREE.Group;
+  cauldronBrewMat?: THREE.MeshLambertMaterial;
+  oilGlassMat?: THREE.MeshLambertMaterial;
+  porchLanternPos?: THREE.Vector3;
 }
 
 function hash2d(x: number, y: number, seed = 41): number {
@@ -312,6 +323,28 @@ function tagObj(obj: THREE.Object3D, id: string) {
   });
 }
 
+function makeSoftGlowTex(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  textures: THREE.Texture[]
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  draw(ctx, w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  textures.push(tex);
+  return tex;
+}
+
 export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs {
   const {
     cabinGroup,
@@ -327,7 +360,90 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     lampCoreMat,
     cabinLight,
     bedGroup,
+    cauldronBrewMat,
+    oilGlassMat,
+    porchLanternPos,
   } = input;
+
+  // Texturas leves de halo e feixe de luz para iluminação atmosférica retrô sem custo de shadow-maps extras
+  const radialHaloTex = makeSoftGlowTex(
+    32,
+    32,
+    (ctx, w, h) => {
+      const grad = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+      grad.addColorStop(0.0, 'rgba(255, 255, 240, 1.0)');
+      grad.addColorStop(0.28, 'rgba(255, 224, 150, 0.72)');
+      grad.addColorStop(0.65, 'rgba(255, 170, 82, 0.24)');
+      grad.addColorStop(1.0, 'rgba(255, 140, 40, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    },
+    textures
+  );
+
+  const floorWashTex = makeSoftGlowTex(
+    32,
+    32,
+    (ctx, w, h) => {
+      const grad = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+      grad.addColorStop(0.0, 'rgba(255, 245, 214, 0.92)');
+      grad.addColorStop(0.45, 'rgba(255, 210, 145, 0.48)');
+      grad.addColorStop(0.8, 'rgba(255, 170, 95, 0.14)');
+      grad.addColorStop(1.0, 'rgba(255, 140, 60, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    },
+    textures
+  );
+
+  // Feixe suave entrando pela janela com leve decaimento nas bordas
+  const windowBeamTex = makeSoftGlowTex(
+    32,
+    32,
+    (ctx, w, h) => {
+      const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+      vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
+      vGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.45)');
+      vGrad.addColorStop(0.82, 'rgba(255, 255, 255, 0.12)');
+      vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Atenuação lateral em máscara multiplicativa para bordas macias
+      ctx.globalCompositeOperation = 'destination-in';
+      const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+      hGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+      hGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.95)');
+      hGrad.addColorStop(0.78, 'rgba(255, 255, 255, 0.95)');
+      hGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = hGrad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    },
+    textures
+  );
+
+  // Projeção suave de 4 quadrantes da janela sobre piso/cama/escrivaninha
+  const windowPoolTex = makeSoftGlowTex(
+    32,
+    32,
+    (ctx, w, h) => {
+      const grad = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+      grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+      grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.46)');
+      grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sombra sutil da cruz dos caixilhos da janela
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(w / 2 - 1, 2, 2, h - 4);
+      ctx.fillRect(2, h / 2 - 1, w - 4, 2);
+      ctx.globalCompositeOperation = 'source-over';
+    },
+    textures
+  );
 
   // =========================================================================
   // 1. WOVEN PIXEL-ART RUGS & FRINGES (Zero collision height)
@@ -593,16 +709,27 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
 
   // =========================================================================
   // 3. THREE RUSTIC WINDOWS + INTERACTIVE CLOTH CURTAINS + WEATHER SKY LIGHT
+  // Melhoria de Iluminação — Janelas (feixes direcionais, reflexo no vidro e poças de luz no interior)
   // =========================================================================
   const windowGlassTex = makePixelTex(
-    16,
-    16,
+    32,
+    32,
     (ctx, w, h) => {
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const glint = (x === 3 && y >= 2 && y <= 5) || (x === 4 && y === 2) || (x === 11 && y >= 9 && y <= 11);
-          const frost = (x + y) % 5 === 0;
-          ctx.fillStyle = glint ? '#ffffff' : frost ? '#e8e4d8' : '#d2d4d9';
+          const glint =
+            (x >= 5 && x <= 7 && y >= 4 && y <= 10) ||
+            (x === 8 && y >= 4 && y <= 6) ||
+            (x >= 21 && x <= 23 && y >= 18 && y <= 23);
+          const frost = (x + y) % 7 === 0 || x <= 1 || x >= w - 2 || y <= 1 || y >= h - 2;
+          const topSky = y < 12;
+          ctx.fillStyle = glint
+            ? '#ffffff'
+            : frost
+              ? '#ede7d8'
+              : topSky
+                ? '#e3e6ed'
+                : '#cfd3dc';
           ctx.fillRect(x, y, 1, 1);
         }
       }
@@ -643,6 +770,9 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const finialGeo = trackGeo(new THREE.SphereGeometry(0.04, 5, 5));
   const curtainPanelGeo = trackGeo(new THREE.BoxGeometry(0.51, 1.04, 0.055));
   const curtainHitGeo = trackGeo(new THREE.BoxGeometry(1.36, 1.24, 0.56));
+  const winBeamGeo = trackGeo(new THREE.PlaneGeometry(0.98, 1.48));
+  const winPoolGeo = trackGeo(new THREE.PlaneGeometry(1.24, 1.22));
+  const winSillGlowGeo = trackGeo(new THREE.PlaneGeometry(0.98, 0.86));
 
   const windowSpecs: Array<{
     id: string;
@@ -652,6 +782,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     z: number;
     rotY: number;
     bounceOffset: [number, number, number];
+    poolLocalPos: [number, number, number];
+    poolScale: [number, number];
   }> = [
     {
       id: 'window_curtain_front_left',
@@ -660,7 +792,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       y: 1.85,
       z: 3.46,
       rotY: 0,
-      bounceOffset: [-2.35, 1.85, 2.9],
+      bounceOffset: [-2.35, 1.82, 2.78],
+      // Projeta suavemente sobre a manta da cama sem invadir a cabeceira ou paredes
+      poolLocalPos: [-0.04, -1.09, -1.25],
+      poolScale: [0.92, 0.95],
     },
     {
       id: 'window_curtain_front_right',
@@ -669,7 +804,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       y: 1.85,
       z: 3.46,
       rotY: 0,
-      bounceOffset: [2.35, 1.85, 2.9],
+      bounceOffset: [2.35, 1.82, 2.78],
+      // Projeta luz natural no piso de madeira perto do cabideiro e bancada
+      poolLocalPos: [0, -1.641, -0.96],
+      poolScale: [1.0, 0.92],
     },
     {
       id: 'window_curtain_east',
@@ -678,7 +816,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       y: 1.85,
       z: -0.65,
       rotY: Math.PI / 2,
-      bounceOffset: [2.9, 1.85, -0.65],
+      bounceOffset: [2.78, 1.82, -0.65],
+      // Ilumina diretamente o tampo da escrivaninha de estudos (Polaroid e Bestiário)
+      poolLocalPos: [0, -0.855, -0.71],
+      poolScale: [0.88, 0.62],
     },
   ];
 
@@ -694,7 +835,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       color: 0xffdca1,
       map: windowGlassTex,
       emissive: 0xe8a45c,
-      emissiveIntensity: 0.82,
+      emissiveIntensity: 0.88,
     });
 
     const pane = new THREE.Mesh(winPaneGeo, paneMat);
@@ -708,6 +849,59 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     stileL.position.x = -0.54;
     const stileR = new THREE.Mesh(frameVGeo, mats.barkMat);
     stileR.position.x = 0.54;
+
+    // Halo interno discreto na vidraça para sensação de luz atravessando o vidro
+    const sillGlowMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffe4ad,
+        map: floorWashTex,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      })
+    );
+    const sillGlowMesh = new THREE.Mesh(winSillGlowGeo, sillGlowMat);
+    sillGlowMesh.position.set(0, 0, -0.225);
+
+    // Feixe de luz inclinado para dentro da cabana (-Z local, contido dentro das paredes)
+    const beamMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffe4ad,
+        map: windowBeamTex,
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      })
+    );
+    const beamMesh = new THREE.Mesh(winBeamGeo, beamMat);
+    beamMesh.position.set(0, -0.34, -0.78);
+    beamMesh.rotation.x = 0.88;
+
+    // Poça de luz projetada no piso/móvel abaixo da janela (com sombra da cruz do caixilho)
+    const poolMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffe4ad,
+        map: windowPoolTex,
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        fog: false,
+      })
+    );
+    const poolMesh = new THREE.Mesh(winPoolGeo, poolMat);
+    poolMesh.rotation.x = -Math.PI / 2;
+    poolMesh.position.set(spec.poolLocalPos[0], spec.poolLocalPos[1], spec.poolLocalPos[2]);
+    poolMesh.scale.set(spec.poolScale[0], spec.poolScale[1], 1);
 
     // Curtain rod & brass finials on the interior side (-Z in local window coords)
     const rod = new THREE.Mesh(curtainRodGeo, mats.barkMat);
@@ -737,6 +931,9 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       lintel,
       stileL,
       stileR,
+      sillGlowMesh,
+      beamMesh,
+      poolMesh,
       rod,
       finialL,
       finialR,
@@ -749,7 +946,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     cabinGroup.add(winGroup);
     interactableTargets.push(winGroup);
 
-    const bounceLight = new THREE.PointLight(0xffcf88, 0.55, 3.6, 1.5);
+    const bounceLight = new THREE.PointLight(0xffd594, 0.85, 3.8, 1.45);
     bounceLight.position.set(spec.bounceOffset[0], spec.bounceOffset[1], spec.bounceOffset[2]);
     cabinGroup.add(bounceLight);
     windowBounceLights.push(bounceLight);
@@ -763,6 +960,11 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       leftCurtain,
       rightCurtain,
       bounceLight,
+      beamMesh,
+      beamMat,
+      poolMesh,
+      poolMat,
+      sillGlowMat,
     });
 
     interactables.push({
@@ -919,9 +1121,23 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
 
   const researchVial = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.042, 0.058, 0.14, 6)),
-    mats.makeMat({ color: 0x67d8b5, emissive: 0x1a6852, emissiveIntensity: 0.45 })
+    mats.makeMat({ color: 0x67d8b5, emissive: 0x26856a, emissiveIntensity: 0.72 })
   );
   researchVial.position.set(-0.45, 0.84, 0.15);
+  const researchVialHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0x67e8c4,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const researchVialHalo = new THREE.Sprite(researchVialHaloMat);
+  researchVialHalo.position.set(-0.45, 0.85, 0.15);
+  researchVialHalo.scale.set(0.28, 0.28, 1);
   const brassStand = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.03, 6)),
     mats.brassMat
@@ -946,6 +1162,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     inkwell,
     quill,
     researchVial,
+    researchVialHalo,
     brassStand
   );
 
@@ -1209,20 +1426,49 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   buildCornerCrate(-1.26, 0.2, -2.95, 0.42, 0.34, 0.38, -0.1);
 
   // =========================================================================
-  // 5. WARM HEARTH BRAZIER & CANDLES (Secondary Cozy PS1 Light Sources)
+  // 5. WARM HEARTH BRAZIER, STOVE GRATE, CANDLES & LUMINOUS ACCENTS
   // =========================================================================
+  // Melhoria de Iluminação — Fogão / Lareira da Cabana (brasas, grade de ferro, chamas vivas e calor no piso)
+  const emberCoalTex = makePixelTex(
+    24,
+    16,
+    (ctx, w, h) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const n = hash2d(x, y, 87);
+          const core = y > 5 && x > 3 && x < w - 4;
+          if (core && n > 0.62) ctx.fillStyle = '#ffe066';
+          else if (core && n > 0.32) ctx.fillStyle = '#ff6b1a';
+          else if (n > 0.48) ctx.fillStyle = '#c42e0c';
+          else ctx.fillStyle = '#291714';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures
+  );
+
   // Hearth glowing log stove alcove at front face of cauldron bench (-2.62, 0.48, -1.80)
   const hearthGroup = new THREE.Group();
   hearthGroup.position.set(-2.62, 0.2, -1.82);
-  const hearthFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.56, 0.16)), mats.stoneMat);
-  hearthFrame.position.y = 0.28;
+  const hearthFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.72, 0.58, 0.16)), mats.stoneMat);
+  hearthFrame.position.y = 0.29;
+  const hearthBacking = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.52, 0.34, 0.08)),
+    mats.makeMat({ color: 0x1c1210 })
+  );
+  hearthBacking.position.set(0, 0.25, 0.05);
+
   const emberGlowMat = mats.makeMat({
-    color: 0xff6e24,
-    emissive: 0xff4512,
-    emissiveIntensity: 1.55,
+    color: 0xff7b29,
+    map: emberCoalTex,
+    emissive: 0xff4b12,
+    emissiveMap: emberCoalTex,
+    emissiveIntensity: 1.45,
   });
-  const emberBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.22, 0.19)), emberGlowMat);
-  emberBed.position.y = 0.2;
+  const emberBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.22, 0.19)), emberGlowMat);
+  emberBed.position.set(0, 0.2, 0.02);
+
   const logGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.05, 0.38, 5));
   const logA = new THREE.Mesh(logGeo, mats.barkMat);
   logA.rotation.z = Math.PI / 2;
@@ -1232,64 +1478,300 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   logB.rotation.z = Math.PI / 2;
   logB.rotation.y = -0.25;
   logB.position.set(0, 0.28, 0.08);
-  hearthGroup.add(hearthFrame, emberBed, logA, logB);
-  cabinGroup.add(hearthGroup);
 
-  const hearthLight = new THREE.PointLight(0xff7828, 1.5, 4.9, 1.45);
-  hearthLight.position.set(-2.54, 0.85, -1.58);
-  cabinGroup.add(hearthLight);
+  // Grade frontal em ferro batido deixando as brasas brilharem pelas frestas
+  const hearthIronMat = mats.makeMat({ color: 0x22242b });
+  const grateRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.032, 0.03)), hearthIronMat);
+  grateRail.position.set(0, 0.37, 0.125);
+  hearthGroup.add(hearthFrame, hearthBacking, emberBed, logA, logB, grateRail);
+  for (const gx of [-0.18, -0.09, 0, 0.09, 0.18]) {
+    const bar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.26, 0.024)), hearthIronMat);
+    bar.position.set(gx, 0.24, 0.125);
+    hearthGroup.add(bar);
+  }
 
-  // Candles with brass holders & flickering warm pixel flames
-  const waxCandleMat = mats.makeMat({ color: 0xf2e3c2 });
-  const candleFlameMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xffd166,
+  // Chamas internas dançantes acima das brasas
+  const hearthFlameOuterMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0xff6e1a, fog: false })
+  );
+  const hearthFlameCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0xffdf78, fog: false })
+  );
+  const hearthFlames: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; phase: number }> = [];
+  for (const [fx, fz, phase, isCore] of [
+    [-0.1, 0.09, 0.3, false],
+    [0.02, 0.085, 1.8, true],
+    [0.11, 0.095, 3.4, false],
+  ] as const) {
+    const fm = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(isCore ? 0.048 : 0.06, 0)),
+      isCore ? hearthFlameCoreMat : hearthFlameOuterMat
+    );
+    fm.position.set(fx, 0.31, fz);
+    fm.scale.set(0.9, 1.45, 0.65);
+    hearthGroup.add(fm);
+    hearthFlames.push({ mesh: fm, baseX: fx, baseY: 0.31, phase });
+  }
+
+  // Halo aditivo quente na boca do fogão + poça de brasa no chão da cozinha
+  const hearthHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0xff6d24,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
       fog: false,
     })
   );
-  const candleFlames: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
+  const hearthHaloSprite = new THREE.Sprite(hearthHaloMat);
+  hearthHaloSprite.position.set(0, 0.29, 0.22);
+  hearthHaloSprite.scale.set(0.98, 0.72, 1);
+  hearthGroup.add(hearthHaloSprite);
 
-  const addCozyCandle = (cx: number, cy: number, cz: number, phase: number) => {
+  const hearthFloorPoolMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: floorWashTex,
+      color: 0xff6a21,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      fog: false,
+    })
+  );
+  const hearthFloorPool = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.75, 1.45)), hearthFloorPoolMat);
+  hearthFloorPool.rotation.x = -Math.PI / 2;
+  hearthFloorPool.position.set(-2.54, 0.207, -1.26);
+  cabinGroup.add(hearthFloorPool);
+  cabinGroup.add(hearthGroup);
+
+  const hearthLight = new THREE.PointLight(0xff7224, 1.62, 4.35, 1.45);
+  hearthLight.position.set(-2.54, 0.82, -1.52);
+  cabinGroup.add(hearthLight);
+
+  // Melhoria de Iluminação — Luz Central da Cabana (halo, brilho interno da cúpula e poça suave no tapete)
+  const lampHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0xffc775,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const lampHaloSprite = new THREE.Sprite(lampHaloMat);
+  lampHaloSprite.position.set(0, -2.18, 0);
+  lampHaloSprite.scale.set(1.18, 1.18, 1);
+  centerLampGroup.add(lampHaloSprite);
+
+  const lampShadeGlowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffbe66,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    })
+  );
+  const lampShadeGlow = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.13, 0.36, 0.14, 6, 1, true)),
+    lampShadeGlowMat
+  );
+  lampShadeGlow.position.set(0, -2.01, 0);
+  centerLampGroup.add(lampShadeGlow);
+
+  const centerFloorPoolMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: floorWashTex,
+      color: 0xffbe6b,
+      transparent: true,
+      opacity: 0.15,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      fog: false,
+    })
+  );
+  const centerFloorPool = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.8, 3.8)), centerFloorPoolMat);
+  centerFloorPool.rotation.x = -Math.PI / 2;
+  centerFloorPool.position.set(0, 0.21, 0.08);
+  cabinGroup.add(centerFloorPool);
+
+  // Melhoria de Iluminação — Velas da Cabana (pavios, cera translúcida, chama dupla e halo quente)
+  const waxCandleMat = mats.makeMat({ color: 0xf4e4c4, emissive: 0x3b210b, emissiveIntensity: 0.18 });
+  const waxTopGlowMat = mats.makeMat({ color: 0xffd79e, emissive: 0xff9a38, emissiveIntensity: 0.52 });
+  const wickMat = mats.makeMat({ color: 0x261a12 });
+  const candleFlameOuterMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff9f38,
+      fog: false,
+    })
+  );
+  const candleFlameCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff3c4,
+      fog: false,
+    })
+  );
+
+  interface CozyCandleVisual {
+    outerMesh: THREE.Mesh;
+    coreMesh: THREE.Mesh;
+    haloSprite: THREE.Sprite;
+    haloMat: THREE.SpriteMaterial;
+    baseY: number;
+    phase: number;
+    light: THREE.PointLight;
+    baseIntensity: number;
+  }
+  const candleFlames: CozyCandleVisual[] = [];
+
+  const addCozyCandle = (
+    cx: number,
+    cy: number,
+    cz: number,
+    phase: number,
+    light: THREE.PointLight,
+    baseIntensity: number
+  ) => {
     const cg = new THREE.Group();
     cg.position.set(cx, cy, cz);
     const saucer = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.095, 0.024, 6)), mats.brassMat);
     saucer.position.y = 0.012;
-    const wax = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.14, 6)), waxCandleMat);
-    wax.position.y = 0.09;
-    const flame = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.032, 0)), candleFlameMat);
-    flame.position.y = 0.19;
-    flame.scale.set(0.85, 1.35, 0.85);
-    cg.add(saucer, wax, flame);
+    const wax = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.033, 0.037, 0.125, 6)), waxCandleMat);
+    wax.position.y = 0.082;
+    const waxTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.033, 0.026, 6)), waxTopGlowMat);
+    waxTop.position.y = 0.146;
+    const wick = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.004, 0.005, 0.02, 4)), wickMat);
+    wick.position.y = 0.165;
+    const outerFlame = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.033, 0)), candleFlameOuterMat);
+    outerFlame.position.y = 0.192;
+    outerFlame.scale.set(0.84, 1.38, 0.84);
+    const coreFlame = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.019, 0)), candleFlameCoreMat);
+    coreFlame.position.y = 0.188;
+    coreFlame.scale.set(0.7, 1.25, 0.7);
+    const haloMat = trackMat(
+      new THREE.SpriteMaterial({
+        map: radialHaloTex,
+        color: 0xffb34d,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    const haloSprite = new THREE.Sprite(haloMat);
+    haloSprite.position.y = 0.195;
+    haloSprite.scale.set(0.36, 0.36, 1);
+
+    cg.add(saucer, wax, waxTop, wick, outerFlame, coreFlame, haloSprite);
     cabinGroup.add(cg);
-    candleFlames.push({ mesh: flame, baseY: 0.19, phase });
+    candleFlames.push({
+      outerMesh: outerFlame,
+      coreMesh: coreFlame,
+      haloSprite,
+      haloMat,
+      baseY: 0.192,
+      phase,
+      light,
+      baseIntensity,
+    });
   };
 
-  // Packing bench candle
-  addCozyCandle(2.86, 1.05, 0.66, 0.4);
-  const packCandleLight = new THREE.PointLight(0xffad4d, 1.08, 4.3, 1.45);
-  packCandleLight.position.set(2.8, 1.34, 0.68);
+  // Packing bench candle (alcance focalizado para iluminar a caixa e mesa sem lavar toda a sala)
+  const packCandleLight = new THREE.PointLight(0xffa947, 1.02, 3.3, 1.48);
+  packCandleLight.position.set(2.78, 1.34, 0.68);
   cabinGroup.add(packCandleLight);
+  addCozyCandle(2.86, 1.05, 0.66, 0.4, packCandleLight, 1.02);
 
-  // Small wall sconce shelf & bedside candle above bedhead
+  // Small wall sconce shelf, brass reflector & bedside candle above bedhead
   const sconceShelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.05, 0.24)), mats.barkMat);
   sconceShelf.position.set(-3.14, 1.24, 3.0);
-  cabinGroup.add(sconceShelf);
-  addCozyCandle(-3.12, 1.265, 3.0, 2.1);
-  const bedCandleLight = new THREE.PointLight(0xffb55c, 1.0, 4.2, 1.45);
-  bedCandleLight.position.set(-2.82, 1.56, 2.96);
+  const sconceBackPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.32, 0.22)), mats.brassMat);
+  sconceBackPlate.position.set(-3.26, 1.4, 3.0);
+  cabinGroup.add(sconceShelf, sconceBackPlate);
+  const bedCandleLight = new THREE.PointLight(0xffb459, 0.96, 3.35, 1.48);
+  bedCandleLight.position.set(-2.82, 1.56, 2.94);
   cabinGroup.add(bedCandleLight);
+  addCozyCandle(-3.12, 1.265, 3.0, 2.1, bedCandleLight, 0.96);
 
-  // Relocated Bookcase top candle + warm desk lamp candle
-  addCozyCandle(-3.0, 1.17, 0.98, 3.8);
-  const bookcaseCandleLight = new THREE.PointLight(0xffaa48, 0.92, 3.9, 1.45);
+  // Relocated Bookcase top candle
+  const bookcaseCandleLight = new THREE.PointLight(0xffa642, 0.9, 3.15, 1.48);
   bookcaseCandleLight.position.set(-2.82, 1.46, 0.96);
   cabinGroup.add(bookcaseCandleLight);
+  addCozyCandle(-3.0, 1.17, 0.98, 3.8, bookcaseCandleLight, 0.9);
 
-  // Study desk candle illumination
-  addCozyCandle(2.94, 0.97, -1.06, 5.1);
-  const studyCandleLight = new THREE.PointLight(0xffba63, 1.05, 4.1, 1.45);
+  // Study desk candle illumination (agora incluída diretamente nos 10 slots ativos do shader PS1!)
+  const studyCandleLight = new THREE.PointLight(0xffb85e, 1.02, 3.25, 1.48);
   studyCandleLight.position.set(2.74, 1.32, -0.96);
   cabinGroup.add(studyCandleLight);
+  addCozyCandle(2.94, 0.97, -1.06, 5.1, studyCandleLight, 1.02);
+
+  // Melhoria de Iluminação — Caldeirão, Visor Solar & Lampião da Varanda (itens luminosos complementares)
+  const cauldronLight = new THREE.PointLight(0x7df5b0, 0, 3.2, 1.5);
+  cauldronLight.position.set(-2.55, 1.72, -2.3);
+  cabinGroup.add(cauldronLight);
+
+  const cauldronGlowMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0x7df5b0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const cauldronGlowSprite = new THREE.Sprite(cauldronGlowMat);
+  cauldronGlowSprite.position.set(-2.62, 1.68, -2.35);
+  cauldronGlowSprite.scale.set(0.75, 0.56, 1);
+  cabinGroup.add(cauldronGlowSprite);
+
+  const oilGaugeHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0xffa133,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const oilGaugeHalo = new THREE.Sprite(oilGaugeHaloMat);
+  oilGaugeHalo.position.set(1.82, 1.08, -1.96);
+  oilGaugeHalo.scale.set(0.46, 0.68, 1);
+  cabinGroup.add(oilGaugeHalo);
+
+  const porchLanternHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: radialHaloTex,
+      color: 0xffae4a,
+      transparent: true,
+      opacity: 0.35,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const porchLanternHalo = new THREE.Sprite(porchLanternHaloMat);
+  const pPos = porchLanternPos ?? new THREE.Vector3(1.55, 2.55, 5.15);
+  porchLanternHalo.position.set(pPos.x, pPos.y, pPos.z);
+  porchLanternHalo.scale.set(0.9, 0.9, 1);
+  cabinGroup.add(porchLanternHalo);
 
   // =========================================================================
   // 6. INTERACTIVE CENTRAL LAMP PULL CORD + PENDULUM PHYSICS
@@ -2264,14 +2746,21 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   });
 
   const tmpColor = new THREE.Color();
-  const lampOffColor = new THREE.Color(0x473828);
-  const lampOnColor = new THREE.Color(0xffdf9a);
+  const lampOffColor = new THREE.Color(0x3a2d20);
+  const lampOnColor = new THREE.Color(0xffe19e);
+  const lampDayColor = new THREE.Color(0xffc97a);
+  const lampNightColor = new THREE.Color(0xffac4d);
+  const candleWarmLow = new THREE.Color(0xff9836);
+  const candleWarmHigh = new THREE.Color(0xffc26b);
+  // Todos os 10 pontos de luz da cabana cabem exatamente em PS1_WORLD_LIGHT_COUNT = 10
   const cabinLights: THREE.PointLight[] = [
     cabinLight,
     hearthLight,
     packCandleLight,
     bedCandleLight,
     bookcaseCandleLight,
+    studyCandleLight,
+    cauldronLight,
     ...windowBounceLights,
   ];
 
@@ -2328,15 +2817,35 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       cauldronActive,
     } = params;
 
-    // 1. Central Lamp & Pull Cord Sway + Core Glow
+    const dayNightBalance = computeCabinLightDayNightBalance(hourFloat, rainIntensity);
+
+    // 1. Luz Central: balanço físico, núcleo luminoso, halo e poça suave no tapete
     stepCabinLampPullPhysics(lampPhysics, dt, elapsed);
     centerLampGroup.rotation.set(lampPhysics.lampAngleX, 0, lampPhysics.lampAngleZ);
     lampCordPivot.rotation.set(lampPhysics.cordAngleX, 0, lampPhysics.cordAngleZ);
     cordSlideGroup.position.y = lampPhysics.cordPullOffset;
 
     const lb = Math.max(0, Math.min(1, lampBrightness));
+    const lampBreath = 0.97 + Math.sin(elapsed * 4.2) * 0.03;
     tmpColor.copy(lampOffColor).lerp(lampOnColor, lb);
     lampCoreMat.color.copy(tmpColor);
+    cabinLight.color.copy(lampDayColor).lerp(lampNightColor, dayNightBalance.nightFactor);
+
+    lampHaloSprite.visible = lb > 0.015;
+    lampHaloMat.opacity = lb * (0.42 + dayNightBalance.nightFactor * 0.22) * lampBreath;
+    const haloScale = 0.82 + lb * 0.44 * lampBreath;
+    lampHaloSprite.scale.set(haloScale, haloScale, 1);
+
+    lampShadeGlow.visible = lb > 0.015;
+    lampShadeGlowMat.opacity = lb * 0.36 * lampBreath;
+
+    centerFloorPool.visible = lb > 0.015;
+    centerFloorPoolMat.opacity = lb * (0.09 + dayNightBalance.nightFactor * 0.09) * lampBreath;
+    centerFloorPool.position.set(
+      lampPhysics.lampAngleZ * -1.4,
+      0.21,
+      0.08 + lampPhysics.lampAngleX * 1.4
+    );
 
     // 1b. Cabin Door Hinge Swing & Keychain Pendulum Inertia
     stepCabinDoorAndKeychainPhysics(doorPhys, dt, elapsed);
@@ -2376,24 +2885,91 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       h.pivot.rotation.x = Math.cos(elapsed * 1.05 + h.phase * 1.3) * 0.025;
     }
 
-    // 3. Hearth & candle gentle warm flicker
-    const hearthPulse = 0.88 + Math.sin(elapsed * 9.2) * 0.07 + Math.sin(elapsed * 14.7) * 0.05;
-    hearthLight.intensity = (cauldronActive ? 1.72 : 1.38) * hearthPulse;
-    emberGlowMat.emissiveIntensity = 1.25 + hearthPulse * 0.55;
+    // 3. Fogão / Lareira + 4 Velas com oscilação quente ajustada ao ciclo dia/noite
+    const hearthPulse = 0.86 + Math.sin(elapsed * 8.6) * 0.08 + Math.sin(elapsed * 14.3) * 0.06;
+    const hearthStrength =
+      (cauldronActive ? 1.85 : 1.48) * dayNightBalance.artificialWarmBoost * hearthPulse;
+    hearthLight.intensity = hearthStrength;
+    emberGlowMat.emissiveIntensity = (1.15 + hearthPulse * 0.62) * (cauldronActive ? 1.15 : 1.0);
+    hearthHaloMat.opacity =
+      (0.38 + dayNightBalance.nightFactor * 0.22 + (cauldronActive ? 0.14 : 0)) * hearthPulse;
+    const hHaloS = 0.92 + (cauldronActive ? 0.18 : 0) + (hearthPulse - 0.86) * 0.55;
+    hearthHaloSprite.scale.set(hHaloS, hHaloS * 0.74, 1);
+    hearthFloorPoolMat.opacity =
+      (0.14 + dayNightBalance.nightFactor * 0.14 + (cauldronActive ? 0.06 : 0)) * hearthPulse;
 
-    const candleLights = [packCandleLight, bedCandleLight, bookcaseCandleLight, studyCandleLight];
-    const baseCandleIntensities = [1.05, 0.96, 0.9, 1.02];
-    for (let i = 0; i < candleFlames.length; i++) {
-      const f = candleFlames[i];
-      const wave = Math.sin(elapsed * 8.4 + f.phase * 2.1) * 0.1 + Math.cos(elapsed * 13.5 + f.phase) * 0.05;
-      f.mesh.scale.set(0.84 - wave * 0.3, 1.32 + wave * 0.9, 0.84 - wave * 0.3);
-      f.mesh.position.y = f.baseY + wave * 0.03;
-      if (i < candleLights.length) {
-        candleLights[i].intensity = baseCandleIntensities[i] * (0.92 + wave * 0.45);
-      }
+    for (let i = 0; i < hearthFlames.length; i++) {
+      const hf = hearthFlames[i];
+      const fWave = Math.sin(elapsed * 10.5 + hf.phase * 2.3) * 0.14 + Math.cos(elapsed * 16.2 + hf.phase) * 0.08;
+      const activeBoost = cauldronActive ? 1.24 : 1.0;
+      hf.mesh.scale.set(0.88 - fWave * 0.25, (1.35 + fWave * 1.1) * activeBoost, 0.65);
+      hf.mesh.position.set(
+        hf.baseX + Math.sin(elapsed * 6.5 + hf.phase) * 0.012,
+        hf.baseY + fWave * 0.04,
+        hf.mesh.position.z
+      );
     }
 
-    // 4. Windows reflect outdoor time, weather, lightning & curtains open/closed
+    // Oscilação orgânica das 4 velas (chama externa, núcleo, halo aditivo e PointLight)
+    for (let i = 0; i < candleFlames.length; i++) {
+      const f = candleFlames[i];
+      const wave =
+        Math.sin(elapsed * 7.8 + f.phase * 2.1) * 0.09 +
+        Math.cos(elapsed * 13.1 + f.phase) * 0.05 +
+        Math.sin(elapsed * 21.4 + f.phase * 0.7) * 0.02;
+      const swayX = Math.sin(elapsed * 5.2 + f.phase * 1.7) * 0.004;
+      const swayZ = Math.cos(elapsed * 4.6 + f.phase * 1.3) * 0.004;
+
+      f.outerMesh.scale.set(0.84 - wave * 0.28, 1.36 + wave * 0.95, 0.84 - wave * 0.28);
+      f.outerMesh.position.set(swayX, f.baseY + wave * 0.028, swayZ);
+      f.coreMesh.scale.set(0.68 - wave * 0.2, 1.22 + wave * 0.85, 0.68 - wave * 0.2);
+      f.coreMesh.position.set(swayX * 0.6, f.baseY - 0.004 + wave * 0.02, swayZ * 0.6);
+
+      const haloPulse = 0.94 + wave * 0.45;
+      f.haloMat.opacity = (0.42 + dayNightBalance.nightFactor * 0.24) * haloPulse;
+      const hs = (0.34 + dayNightBalance.nightFactor * 0.08) * haloPulse;
+      f.haloSprite.scale.set(hs, hs, 1);
+
+      f.light.intensity =
+        f.baseIntensity * dayNightBalance.artificialWarmBoost * (0.92 + wave * 0.48);
+      f.light.color.copy(candleWarmLow).lerp(candleWarmHigh, Math.max(0, Math.min(1, 0.5 + wave * 2.2)));
+    }
+
+    // 3b. Caldeirão, visor solar e lampião da varanda harmonizados com dia/noite
+    if (cauldronBrewMat) {
+      const brewGlow = Math.max(0, cauldronBrewMat.emissiveIntensity - 0.35);
+      cauldronLight.color.copy(cauldronBrewMat.emissive);
+      cauldronLight.intensity =
+        brewGlow > 0.05
+          ? Math.min(1.25, brewGlow * 0.65) *
+            (0.92 + Math.sin(elapsed * 4.4) * 0.08) *
+            (0.85 + dayNightBalance.nightFactor * 0.35)
+          : 0;
+      cauldronGlowSprite.visible = brewGlow > 0.05;
+      cauldronGlowMat.color.copy(cauldronBrewMat.emissive);
+      cauldronGlowMat.opacity = Math.min(0.45, brewGlow * 0.24) * (0.9 + Math.sin(elapsed * 3.8) * 0.1);
+    }
+
+    if (oilGlassMat) {
+      const oilPulse = 0.92 + Math.sin(elapsed * 2.6) * 0.08;
+      oilGlassMat.emissiveIntensity = (0.95 + dayNightBalance.nightFactor * 0.35) * oilPulse;
+      oilGaugeHaloMat.opacity = (0.28 + dayNightBalance.nightFactor * 0.24) * oilPulse;
+    }
+
+    researchVialHaloMat.opacity = 0.22 + dayNightBalance.nightFactor * 0.24;
+    porchLanternHaloMat.opacity = (0.16 + dayNightBalance.nightFactor * 0.44) * (0.96 + Math.sin(elapsed * 5.1) * 0.04);
+
+    // 4. Janelas + vitrais da porta refletem dia/noite, chuva, relâmpagos e cortinas
+    const doorGlassApp = computeCabinWindowAppearance(
+      hourFloat,
+      rainIntensity,
+      true,
+      lightningFlash
+    );
+    sidelightGlassMat.color.setHex(doorGlassApp.glassColorHex);
+    sidelightGlassMat.emissive.setHex(doorGlassApp.glassEmissiveHex);
+    sidelightGlassMat.emissiveIntensity = doorGlassApp.glassEmissiveIntensity * 0.65;
+
     windowControllers.forEach((ctrl) => {
       const targetProgress = ctrl.isOpen ? 0 : 1;
       ctrl.curtainProgress +=
@@ -2413,11 +2989,23 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
         p < 0.5,
         lightningFlash
       );
+      const openFactor = 1 - p * 0.92;
       ctrl.paneMat.color.setHex(app.glassColorHex);
       ctrl.paneMat.emissive.setHex(app.glassEmissiveHex);
       ctrl.paneMat.emissiveIntensity = app.glassEmissiveIntensity;
       ctrl.bounceLight.color.setHex(app.bounceColorHex);
       ctrl.bounceLight.intensity = app.bounceIntensity;
+
+      ctrl.beamMat.color.setHex(app.beamColorHex);
+      ctrl.beamMat.opacity = app.beamOpacity * openFactor;
+      ctrl.beamMesh.visible = ctrl.beamMat.opacity > 0.008;
+
+      ctrl.poolMat.color.setHex(app.beamColorHex);
+      ctrl.poolMat.opacity = app.beamOpacity * 0.82 * openFactor;
+      ctrl.poolMesh.visible = ctrl.poolMat.opacity > 0.008;
+
+      ctrl.sillGlowMat.color.setHex(app.bounceColorHex);
+      ctrl.sillGlowMat.opacity = (0.08 + app.beamOpacity * 0.72) * openFactor;
     });
 
     // 5. Interior dust motes, hearth embers & kettle steam (animated when inside/near cabin)

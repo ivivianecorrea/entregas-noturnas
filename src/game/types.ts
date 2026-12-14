@@ -12,7 +12,7 @@ export type LeftHandItem =
   | 'watering_can'
   | 'bestiary';
 
-export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'gallery';
+export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'gallery' | 'recipe_book';
 
 export type LanternMode = 'strong' | 'low' | 'off';
 
@@ -72,6 +72,10 @@ export type GameOutcome = 'none' | 'day_complete' | 'oil_depleted' | 'forest_los
 
 export type PlantIngredientId = 'flor_orvalho' | 'cogumelo_vidro' | 'folha_cinza';
 
+// Flores selvagens de biomas (Campo, Floresta e Água) e frutas de árvores/arbustos
+export type FlowerIngredientId = 'flor_campo' | 'flor_floresta' | 'flor_agua';
+export type FruitIngredientId = 'fruta_silvestre' | 'frutinha_arbusto';
+
 export type RareIngredientId =
   | 'esporo_dourado'
   | 'lagrima_espelho'
@@ -79,14 +83,22 @@ export type RareIngredientId =
 
 export type IngredientId =
   | PlantIngredientId
+  | FlowerIngredientId
+  | FruitIngredientId
   | 'oleo_luminoso'
   | 'resina'
+  | 'pena_coruja'
   | RareIngredientId;
 
+// Poções básicas (2 ingredientes) e complexas (3 ingredientes, desbloqueadas a partir da Noite 3)
 export type PotionId =
   | 'elixir_orvalho'
   | 'tonico_nevoa'
-  | 'essencia_cinzas';
+  | 'essencia_cinzas'
+  | 'nectar_campestre'
+  | 'infusao_silvestre'
+  | 'filtro_lacustre'
+  | 'elixir_crepusculo';
 
 export type RecipeId =
   | PotionId
@@ -97,7 +109,10 @@ export type RecipeId =
   | 'cura_campestre'
   | 'frasco_suspiro'
   | 'tonico_agilidade'
-  | 'elixir_termico';
+  | 'elixir_termico'
+  | 'tonico_floral'
+  | 'unguento_lacustre'
+  | 'oleo_plumagem';
 
 export type OrderTag = 'frasco frágil' | 'entrega urgente' | 'receita pura' | 'selo noturno';
 
@@ -394,6 +409,8 @@ export interface HudSnapshot {
   cauldronIngredients: IngredientId[];
   cauldronState: 'empty' | 'brewing' | 'ready' | 'spoiled';
   cauldronReadyPotionId: PotionId | null;
+  discoveredIngredients: IngredientId[];
+  discoveredRecipes: RecipeId[];
   packingBenchPotionId: PotionId | null;
   packingBenchPotions?: PotionId[];
   cabinOilCharges: number;

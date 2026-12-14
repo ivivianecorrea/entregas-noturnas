@@ -217,18 +217,30 @@ const POTION_NAMES_EN: Record<PotionId, string> = {
   elixir_orvalho: 'Dew Elixir',
   tonico_nevoa: 'Mist Tonic',
   essencia_cinzas: 'Ash Essence',
+  nectar_campestre: 'Meadow Nectar',
+  infusao_silvestre: 'Woodland Infusion',
+  filtro_lacustre: 'Lake Filter',
+  elixir_crepusculo: 'Twilight Elixir',
 };
 
 const POTION_SHORT_BOX_EN: Record<PotionId, string> = {
   elixir_orvalho: 'DEW ELIXIR',
   tonico_nevoa: 'MIST TONIC',
   essencia_cinzas: 'ASH ESSENCE',
+  nectar_campestre: 'MEADOW NECTAR',
+  infusao_silvestre: 'WOOD INFUSION',
+  filtro_lacustre: 'LAKE FILTER',
+  elixir_crepusculo: 'TWILIGHT ELX',
 };
 
 const POTION_SHORT_BOX_PT: Record<PotionId, string> = {
   elixir_orvalho: 'ELIXIR',
   tonico_nevoa: 'TONICO',
   essencia_cinzas: 'ESSENCIA',
+  nectar_campestre: 'NECTAR',
+  infusao_silvestre: 'INFUSAO',
+  filtro_lacustre: 'FILTRO',
+  elixir_crepusculo: 'CREPUSCULO',
 };
 
 export function getPotionName(potionId: PotionId, lang: GameLanguage): string {
@@ -237,6 +249,10 @@ export function getPotionName(potionId: PotionId, lang: GameLanguage): string {
     elixir_orvalho: 'Elixir de Orvalho',
     tonico_nevoa: 'Tônico de Névoa',
     essencia_cinzas: 'Essência de Cinzas',
+    nectar_campestre: 'Néctar Campestre',
+    infusao_silvestre: 'Infusão Silvestre',
+    filtro_lacustre: 'Filtro Lacustre',
+    elixir_crepusculo: 'Elixir do Crepúsculo',
   };
   return pt[potionId];
 }
@@ -261,6 +277,31 @@ const INGREDIENT_EN: Record<IngredientId, { name: string; shortHint: string; ori
     shortHint: 'Silver garden bed / Forest',
     origin: 'Cabin garden & Southern Woods',
   },
+  flor_campo: {
+    name: 'Meadow Daisy',
+    shortHint: 'Sunny meadows & paths',
+    origin: 'Open fields near trails & cabin',
+  },
+  flor_floresta: {
+    name: 'Forest Orchid',
+    shortHint: 'Shaded woodland glades',
+    origin: 'Deep pine clearings',
+  },
+  flor_agua: {
+    name: 'Water Lotus',
+    shortHint: 'Floating on forest lakes',
+    origin: 'Cabin Lake & forest shores',
+  },
+  fruta_silvestre: {
+    name: 'Wild Tree Fruit',
+    shortHint: 'Shake fruit trees',
+    origin: 'Dropped from orchard & forest trees',
+  },
+  frutinha_arbusto: {
+    name: 'Forest Berry',
+    shortHint: 'Glowing berry bushes',
+    origin: 'Gathered from forest berry shrubs',
+  },
   oleo_luminoso: {
     name: 'Luminous Oil',
     shortHint: 'Rhinoceros Beetle / Fox',
@@ -270,6 +311,11 @@ const INGREDIENT_EN: Record<IngredientId, { name: string; shortHint: string; ori
     name: 'Moss Resin',
     shortHint: 'Forest Frog',
     origin: 'Forest Frog & Mossy Glades',
+  },
+  pena_coruja: {
+    name: 'Owl Feather',
+    shortHint: 'Woodland Owl',
+    origin: 'Woodland Owl in quiet pine groves',
   },
   esporo_dourado: {
     name: 'Golden Spore',
@@ -299,8 +345,14 @@ export function getIngredientName(
     flor_orvalho: 'Flor-de-Orvalho',
     cogumelo_vidro: 'Cogumelo Vidro',
     folha_cinza: 'Folha de Cinza',
+    flor_campo: 'Flor do Campo',
+    flor_floresta: 'Orquídea da Mata',
+    flor_agua: "Lótus d'Água",
+    fruta_silvestre: 'Fruta de Árvore',
+    frutinha_arbusto: 'Frutinha de Arbusto',
     oleo_luminoso: 'Óleo Luminoso',
     resina: 'Resina de Musgo',
+    pena_coruja: 'Pena de Coruja',
     esporo_dourado: 'Esporo Dourado',
     lagrima_espelho: 'Lágrima do Espelho',
     seiva_salgueiro: 'Seiva de Salgueiro',
@@ -330,6 +382,10 @@ const RECIPE_EN: Record<RecipeId, { name: string; posterLabel: string }> = {
   elixir_orvalho: { name: 'Dew Elixir', posterLabel: 'DEW' },
   tonico_nevoa: { name: 'Mist Tonic', posterLabel: 'MIST' },
   essencia_cinzas: { name: 'Ash Essence', posterLabel: 'ASH' },
+  nectar_campestre: { name: 'Meadow Nectar', posterLabel: 'NECTAR' },
+  infusao_silvestre: { name: 'Woodland Infusion', posterLabel: 'INFUSION' },
+  filtro_lacustre: { name: 'Lake Filter', posterLabel: 'LAKE FILTER' },
+  elixir_crepusculo: { name: 'Twilight Elixir', posterLabel: 'TWILIGHT' },
   oleo_solar: { name: 'Solar Oil', posterLabel: 'SOLAR OIL' },
   oleo_brasa: { name: 'Ember Oil', posterLabel: 'EMBER OIL' },
   oleo_cristalino: { name: 'Crystal Oil', posterLabel: 'CANDY GLOW [T]' },
@@ -338,6 +394,9 @@ const RECIPE_EN: Record<RecipeId, { name: string; posterLabel: string }> = {
   frasco_suspiro: { name: 'Sigh Flask', posterLabel: 'SOUND [G]' },
   tonico_agilidade: { name: 'Swift Tonic', posterLabel: 'SWIFT [K]' },
   elixir_termico: { name: 'Thermal Elixir', posterLabel: 'THERMAL [J]' },
+  tonico_floral: { name: 'Floral Tonic', posterLabel: 'FLORAL [K]' },
+  unguento_lacustre: { name: 'Lake Balm', posterLabel: 'WARM [J]' },
+  oleo_plumagem: { name: 'Plume Oil', posterLabel: 'PLUME OIL' },
 };
 
 export function getRecipeDisplay(
@@ -582,11 +641,11 @@ const BADGE_COPY_EN: Record<string, { title: string; description: string }> = {
   },
   recipe_collector: {
     title: 'Living Grimoire',
-    description: 'Unlock 5 different recipes on the cauldron wall poster.',
+    description: 'Unlock 5 different recipes in the Recipe Book [Q].',
   },
   master_alchemist: {
     title: 'Master Alchemist',
-    description: 'Discover all 10 recipes on the cauldron wall poster.',
+    description: 'Discover 10 recipes in the Recipe Book [Q].',
   },
   rare_essence: {
     title: 'Rare Essence',
@@ -1278,9 +1337,15 @@ export function getLocalizedInteractablePrompt(
       const ingName = item.ingredientId
         ? getIngredientName(item.ingredientId, 'en', item.label)
         : item.label;
+      const isGardenPlant =
+        item.ingredientId === 'flor_orvalho' ||
+        item.ingredientId === 'cogumelo_vidro' ||
+        item.ingredientId === 'folha_cinza';
       return {
-        label: `Wild ${ingName}`,
-        hint: '[E] Harvest Ingredient + Seed for Garden',
+        label: isGardenPlant ? `Wild ${ingName}` : ingName,
+        hint: isGardenPlant
+          ? '[E] Harvest Ingredient + Seed for Garden'
+          : '[E] Gather Wild Flower',
       };
     }
     case 'watering_can':

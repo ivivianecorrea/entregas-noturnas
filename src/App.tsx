@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { PhotoGalleryModal } from './components/PhotoGalleryModal';
+import { RecipeBookOverlay } from './components/RecipeBookOverlay';
 import { RetroOverlayModal } from './components/RetroOverlayModal';
 import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -142,6 +143,8 @@ const INITIAL_HUD: HudSnapshot = {
   cauldronIngredients: [],
   cauldronState: 'empty',
   cauldronReadyPotionId: null,
+  discoveredIngredients: [],
+  discoveredRecipes: [],
   packingBenchPotionId: null,
   cabinOilCharges: MAX_CABIN_OIL_CHARGES,
   maxCabinOilCharges: MAX_CABIN_OIL_CHARGES,
@@ -634,6 +637,13 @@ export default function App() {
             hud={hud}
             onClose={() => engineRef.current?.closeOverlay()}
             onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
+          />
+        )}
+
+        {hud.mode === 'playing' && hud.activeOverlay === 'recipe_book' && (
+          <RecipeBookOverlay
+            hud={hud}
+            onClose={() => engineRef.current?.closeOverlay(true)}
           />
         )}
 

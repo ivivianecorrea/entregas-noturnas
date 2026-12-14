@@ -309,6 +309,43 @@ export interface CabinLightingProfile {
   allowExteriorWorldLights: boolean;
 }
 
+export interface CabinLightDayNightBalance {
+  nightFactor: number;
+  artificialWarmBoost: number;
+  windowNaturalFactor: number;
+}
+
+/**
+ * Computes smooth day/night weighting for cabin interior light sources so
+ * daytime favors crisp window daylight while night highlights warm hearth,
+ * candles, and central lamp contrast without blowing out surfaces.
+ */
+export function computeCabinLightDayNightBalance(
+  hourFloat: number,
+  rainIntensity = 0
+): CabinLightDayNightBalance {
+  const h = normalizeHour(hourFloat);
+  const rain = Math.max(0, Math.min(1, rainIntensity));
+
+  let nightFactor = 0;
+  if (h >= 20.0 || h < 5.0) {
+    nightFactor = 1;
+  } else if (h >= 16.5 && h < 20.0) {
+    nightFactor = smoothstep01((h - 16.5) / 3.5);
+  } else if (h >= 5.0 && h < 8.2) {
+    nightFactor = 1 - smoothstep01((h - 5.0) / 3.2);
+  }
+
+  const artificialWarmBoost = lerp(0.86, 1.18, nightFactor) * (1 + rain * 0.08 * (1 - nightFactor));
+  const windowNaturalFactor = lerp(1.0, 0.42, nightFactor) * (1 - rain * 0.32);
+
+  return {
+    nightFactor,
+    artificialWarmBoost,
+    windowNaturalFactor,
+  };
+}
+
 export function computeCabinLightingProfile(
   isInsideCabin: boolean,
   atmoSunIntensity: number,
@@ -318,18 +355,20 @@ export function computeCabinLightingProfile(
 ): CabinLightingProfile {
   if (!isInsideCabin) {
     return {
-      cabinLampIntensity: cabinLampOn ? 2.45 : 0.35,
+      cabinLampIntensity: cabinLampOn ? 2.4 : 0.32,
       sunIntensity: atmoSunIntensity,
       hemiIntensity: atmoHemiIntensity,
       allowExteriorWorldLights: true,
     };
   }
 
+  // Inside cabin: keep daytime sun/hemi gentle so roofed interior avoids flat washout,
+  // while night relies on localized central lamp, hearth, candles, and moonlit windows.
   const hasDaySunlight = atmoSunIntensity > 0.25 && stormIntensity < 0.85;
   return {
-    cabinLampIntensity: cabinLampOn ? 2.55 : 0,
-    sunIntensity: hasDaySunlight ? atmoSunIntensity * 0.42 : 0,
-    hemiIntensity: hasDaySunlight ? atmoHemiIntensity * 0.35 : 0,
+    cabinLampIntensity: cabinLampOn ? 2.38 : 0,
+    sunIntensity: hasDaySunlight ? atmoSunIntensity * 0.2 : 0,
+    hemiIntensity: hasDaySunlight ? atmoHemiIntensity * 0.26 : 0,
     allowExteriorWorldLights: false,
   };
 }
@@ -340,6 +379,8 @@ export interface CabinWindowAppearance {
   glassEmissiveIntensity: number;
   bounceColorHex: number;
   bounceIntensity: number;
+  beamColorHex: number;
+  beamOpacity: number;
 }
 
 export function computeCabinWindowAppearance(
@@ -352,64 +393,79 @@ export function computeCabinWindowAppearance(
   const r = Math.max(0, Math.min(1, rainIntensity));
   const flash = Math.max(0, Math.min(1, lightningFlash));
 
-  let glassColorHex = 0xffdca1;
-  let glassEmissiveHex = 0xe8a45c;
-  let glassEmissiveIntensity = 0.82;
-  let bounceColorHex = 0xffc67d;
-  let bounceIntensity = 0.62;
+  let glassColorHex = 0xffe4ad;
+  let glassEmissiveHex = 0xf0b264;
+  let glassEmissiveIntensity = 0.9;
+  let bounceColorHex = 0xffd594;
+  let bounceIntensity = 0.85;
+  let beamColorHex = 0xffe6ad;
+  let beamOpacity = 0.24;
 
   if (h >= 12.0 && h < 16.5) {
-    // Soft warm afternoon daylight
-    glassColorHex = 0xffe4ad;
-    glassEmissiveHex = 0xf2b56b;
-    glassEmissiveIntensity = 0.88;
-    bounceColorHex = 0xffcf88;
-    bounceIntensity = 0.65;
+    // Crisp warm afternoon daylight streaming in through windows
+    glassColorHex = 0xfff0c8;
+    glassEmissiveHex = 0xf5c878;
+    glassEmissiveIntensity = 0.96;
+    bounceColorHex = 0xffe0a6;
+    bounceIntensity = 0.92;
+    beamColorHex = 0xffe9b8;
+    beamOpacity = 0.26;
   } else if (h >= 16.5 && h < 18.8) {
     // Golden sunset blending into twilight indigo
     const t = (h - 16.5) / 2.3;
-    glassColorHex = lerpColorHex(0xffb56b, 0x624d85, t);
-    glassEmissiveHex = lerpColorHex(0xff7f36, 0x3b2f66, t);
-    glassEmissiveIntensity = lerp(0.95, 0.56, t);
-    bounceColorHex = lerpColorHex(0xff9b52, 0x5c538f, t);
-    bounceIntensity = lerp(0.72, 0.36, t);
+    glassColorHex = lerpColorHex(0xffbe73, 0x62508c, t);
+    glassEmissiveHex = lerpColorHex(0xff843b, 0x3b3069, t);
+    glassEmissiveIntensity = lerp(1.02, 0.58, t);
+    bounceColorHex = lerpColorHex(0xff9d4f, 0x5d629c, t);
+    bounceIntensity = lerp(0.95, 0.46, t);
+    beamColorHex = lerpColorHex(0xffa85c, 0x6872b8, t);
+    beamOpacity = lerp(0.28, 0.14, t);
   } else if (h >= 18.8 || h < 5.2) {
-    // Deep moonlit / stormy night blue outside the windows
-    glassColorHex = 0x263b6e;
-    glassEmissiveHex = 0x16264d;
-    glassEmissiveIntensity = 0.48;
-    bounceColorHex = 0x4563a6;
-    bounceIntensity = 0.28;
+    // Deep moonlit night blue outside the windows (contrasts richly with warm hearth & candles)
+    glassColorHex = 0x2c4885;
+    glassEmissiveHex = 0x1a3166;
+    glassEmissiveIntensity = 0.56;
+    bounceColorHex = 0x4f76cc;
+    bounceIntensity = 0.42;
+    beamColorHex = 0x638ae0;
+    beamOpacity = 0.13;
   } else {
     // Dawn / morning awakening (5.2..12.0)
     const t = (h - 5.2) / 6.8;
-    glassColorHex = lerpColorHex(0x4f6496, 0xffdca1, t);
-    glassEmissiveHex = lerpColorHex(0x2e416e, 0xe8a45c, t);
-    glassEmissiveIntensity = lerp(0.5, 0.84, t);
-    bounceColorHex = lerpColorHex(0x6e85ba, 0xffc67d, t);
-    bounceIntensity = lerp(0.32, 0.6, t);
+    glassColorHex = lerpColorHex(0x52699c, 0xffe8b5, t);
+    glassEmissiveHex = lerpColorHex(0x324778, 0xefb76b, t);
+    glassEmissiveIntensity = lerp(0.56, 0.92, t);
+    bounceColorHex = lerpColorHex(0x738cc2, 0xffd999, t);
+    bounceIntensity = lerp(0.45, 0.86, t);
+    beamColorHex = lerpColorHex(0x88a1d8, 0xffe4ad, t);
+    beamOpacity = lerp(0.15, 0.24, t);
   }
 
   if (r > 0.05) {
-    glassColorHex = lerpColorHex(glassColorHex, 0x283857, r * 0.62);
-    glassEmissiveHex = lerpColorHex(glassEmissiveHex, 0x17243d, r * 0.68);
-    glassEmissiveIntensity *= 1 - r * 0.35;
-    bounceColorHex = lerpColorHex(bounceColorHex, 0x455c87, r * 0.6);
-    bounceIntensity *= 1 - r * 0.35;
+    glassColorHex = lerpColorHex(glassColorHex, 0x2c3e61, r * 0.62);
+    glassEmissiveHex = lerpColorHex(glassEmissiveHex, 0x1a2a47, r * 0.68);
+    glassEmissiveIntensity *= 1 - r * 0.36;
+    bounceColorHex = lerpColorHex(bounceColorHex, 0x4d6899, r * 0.6);
+    bounceIntensity *= 1 - r * 0.38;
+    beamColorHex = lerpColorHex(beamColorHex, 0x5c79ab, r * 0.65);
+    beamOpacity *= 1 - r * 0.45;
   }
 
   if (flash > 0.01) {
-    glassColorHex = lerpColorHex(glassColorHex, 0xcfe5ff, Math.min(0.85, flash * 0.85));
-    glassEmissiveHex = lerpColorHex(glassEmissiveHex, 0x9ec4ff, Math.min(0.9, flash * 0.9));
-    glassEmissiveIntensity += flash * 1.1;
-    bounceColorHex = lerpColorHex(bounceColorHex, 0xb8d4ff, Math.min(0.85, flash * 0.85));
-    bounceIntensity += flash * 0.85;
+    glassColorHex = lerpColorHex(glassColorHex, 0xd4e8ff, Math.min(0.88, flash * 0.88));
+    glassEmissiveHex = lerpColorHex(glassEmissiveHex, 0xa8cbff, Math.min(0.92, flash * 0.92));
+    glassEmissiveIntensity += flash * 1.15;
+    bounceColorHex = lerpColorHex(bounceColorHex, 0xc2dcff, Math.min(0.88, flash * 0.88));
+    bounceIntensity += flash * 0.95;
+    beamColorHex = lerpColorHex(beamColorHex, 0xd8ebff, Math.min(0.9, flash * 0.9));
+    beamOpacity = Math.min(0.62, beamOpacity + flash * 0.34);
   }
 
   if (!curtainsOpen) {
     // Closed curtains filter outside light softly into a warm dim curtain tint
     glassEmissiveIntensity *= 0.22;
-    bounceIntensity *= 0.2;
+    bounceIntensity *= 0.12;
+    beamOpacity *= 0.06;
   }
 
   return {
@@ -418,7 +474,10 @@ export function computeCabinWindowAppearance(
     glassEmissiveIntensity,
     bounceColorHex,
     bounceIntensity,
+    beamColorHex,
+    beamOpacity,
   };
 }
+
 
 

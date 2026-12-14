@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CAULDRON_RECIPE_BOOK,
   formatDayDeliveriesHudLine,
   getDeliveryHudStatus,
   getFirstDeliveryTutorialStep,
@@ -34,7 +35,7 @@ interface GameHudProps {
   onTogglePause: () => void;
   onToggleMute: () => void;
   onToggleHeadBob: () => void;
-  onToggleOverlay: (overlay: 'list' | 'map' | 'backpack') => void;
+  onToggleOverlay: (overlay: 'list' | 'map' | 'backpack' | 'recipe_book') => void;
   onToggleWateringCan: () => void;
   onToggleCarryBox: () => void;
   onUseOilFlask: () => void;
@@ -1376,6 +1377,22 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.activeOverlay === 'map' ? '> ' : ''}
               {keyTag('[3]')}
               {en ? 'Map' : 'Mapa'}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleOverlay('recipe_book');
+              }}
+              className={`ps1-hud-btn cursor-pointer text-base font-bold ${
+                hud.activeOverlay === 'recipe_book' ? 'underline decoration-2 underline-offset-4' : ''
+              } ${isTouch ? 'py-1' : ''}`}
+            >
+              {hud.activeOverlay === 'recipe_book' ? '> ' : ''}
+              {keyTag('[Q]')}
+              {en ? 'Recipes' : 'Receitas'} ({hud.discoveredRecipes.length}/
+              {CAULDRON_RECIPE_BOOK.length})
             </button>
           </div>
         </div>

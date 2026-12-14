@@ -119,10 +119,12 @@ export const FAUNA_SPECIES_META: Record<FaunaSpecies, FaunaDropMeta> = {
   },
   owl: {
     label: 'Coruja-do-Bosque',
-    hint: '[E] Coletar Penas Noturnas (Folha de Cinza)',
-    dropLabel: 'Penas Noturnas',
-    ingredientId: 'folha_cinza',
+    hint: '[E] Coletar Pena de Coruja Noturna',
+    dropLabel: 'Pena de Coruja',
+    // Novo material animal exclusivo da coruja para poções complexas e óleos
+    ingredientId: 'pena_coruja',
     amount: 2,
+    bonusSeed: 'folha_cinza',
   },
   boar: {
     label: 'Javali-das-Raízes',
@@ -347,6 +349,8 @@ export interface ForestCritterRig {
   bodyPivot: THREE.Group;
   headPivot?: THREE.Group;
   tailPivot?: THREE.Group;
+  throatSacPivot?: THREE.Group;
+  eyeLids?: THREE.Object3D[];
   legs: THREE.Object3D[];
   hindLegs: THREE.Object3D[];
   homeX: number;
@@ -974,12 +978,24 @@ export function buildForestFauna(
       }
     }
   });
+  // [Melhoria Visual Sapos] Pele orgânica manchada com tons esmeralda, musgo e reflexos claros
   const frogSkinTex = makeNearestTex(32, (ctx, s) => {
     for (let y = 0; y < s; y++) {
       for (let x = 0; x < s; x++) {
-        const wart = hash2d(Math.floor(x / 3), Math.floor(y / 3), 577) > 0.82;
-        const n = hash2d(x, y, 587);
-        ctx.fillStyle = wart ? '#7da852' : n > 0.6 ? '#4e8048' : '#365e38';
+        const spotNoise = hash2d(Math.floor(x / 3), Math.floor(y / 3), 577);
+        const micro = hash2d(x, y, 587);
+        const stripe = Math.abs(x - 16) <= 1 && y > 4 && y < 28;
+        if (spotNoise > 0.82) {
+          ctx.fillStyle = '#254527'; // Mancha escura de musgo
+        } else if (stripe || spotNoise < 0.14) {
+          ctx.fillStyle = '#8cc25d'; // Faixa dorsal e pintas claras
+        } else if (micro > 0.62) {
+          ctx.fillStyle = '#539149'; // Verde folha vibrante
+        } else if (micro > 0.25) {
+          ctx.fillStyle = '#40753b'; // Verde floresta médio
+        } else {
+          ctx.fillStyle = '#325e32'; // Sombra úmida
+        }
         ctx.fillRect(x, y, 1, 1);
       }
     }
@@ -1101,6 +1117,8 @@ export function buildForestFauna(
 
     let headPivot: THREE.Group | undefined;
     let tailPivot: THREE.Group | undefined;
+    let throatSacPivot: THREE.Group | undefined;
+    const eyeLids: THREE.Object3D[] = [];
     const legs: THREE.Object3D[] = [];
     const hindLegs: THREE.Object3D[] = [];
 
@@ -1409,48 +1427,172 @@ export function buildForestFauna(
 
       bodyPivot.add(abdomen, thorax, headShield, hornBase, hornTip, lanternSac);
     } else if (p.species === 'frog') {
-      // Anatomical low-poly Forest Frog: angled crouched body, broad head, protruding eyes, glowing resin throat sac, bent hind legs for jumping
-      const torso = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.24, 0)), frogMat);
-      torso.scale.set(1.05, 0.72, 1.2);
-      torso.rotation.x = -0.32;
-      torso.position.set(0, 0.2, -0.02);
-      const head = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.22, 0.18, 6)), frogMat);
-      head.rotation.x = Math.PI / 2;
-      head.position.set(0, 0.28, 0.19);
-      const throatSac = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.12, 0)), glowResinMat);
-      throatSac.position.set(0, 0.18, 0.24);
-      const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.055, 0));
-      const eyeL = new THREE.Mesh(eyeGeo, amberEyeMat);
-      eyeL.position.set(-0.11, 0.36, 0.2);
-      const eyeR = new THREE.Mesh(eyeGeo, amberEyeMat);
-      eyeR.position.set(0.11, 0.36, 0.2);
+      // [Melhoria Visual Sapos] Sapo anatômico expressivo: dorso arqueado com pintas, barriga clara,
+      // olhos grandes salientes com íris dourada, pupila horizontal e brilho, papo inflável e patas palmadas.
+      const frogBellyMat = mats.makeMat({ color: 0xdbe6b8, emissive: 0x202b14, emissiveIntensity: 0.18 });
+      const frogSpotMat = mats.makeMat({ color: 0x244225 });
+      const frogEyeWhiteMat = mats.makeMat({ color: 0xf7f2dc, emissive: 0x3b3522, emissiveIntensity: 0.25 });
+      const frogSparkMat = mats.makeMat({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.85 });
 
-      // Front supportive legs
-      const fLegL = makeLeg(0.032, 0.024, 0.22, frogMat);
-      fLegL.position.set(-0.16, 0.2, 0.16);
-      const fLegR = makeLeg(0.032, 0.024, 0.22, frogMat);
-      fLegR.position.set(0.16, 0.2, 0.16);
-      legs.push(fLegL, fLegR);
+      // Dorso orgânico arredondado + abdômen claro + pequenas pintas dorsais
+      const torso = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.24, 1)), frogMat);
+      torso.scale.set(1.06, 0.72, 1.24);
+      torso.rotation.x = -0.34;
+      torso.position.set(0, 0.21, -0.02);
 
-      // Folded Z-bent hind legs that extend during hops
+      const belly = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.2, 0)), frogBellyMat);
+      belly.scale.set(0.95, 0.56, 1.12);
+      belly.rotation.x = -0.28;
+      belly.position.set(0, 0.15, 0.01);
+
+      const spotGeo = trackGeo(new THREE.DodecahedronGeometry(0.042, 0));
+      for (const [sx, sy, sz] of [
+        [-0.1, 0.34, -0.05],
+        [0.11, 0.33, -0.08],
+        [-0.07, 0.28, -0.19],
+        [0.08, 0.27, -0.2],
+      ]) {
+        const spot = new THREE.Mesh(spotGeo, frogSpotMat);
+        spot.scale.set(1.1, 0.45, 1.2);
+        spot.position.set(sx, sy, sz);
+        bodyPivot.add(spot);
+      }
+
+      // Cabeça articulada com focinho largo, narinas, papo respiratório e olhos expressivos
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 0.27, 0.18);
+
+      const cranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.18, 1)), frogMat);
+      cranium.scale.set(1.16, 0.68, 1.05);
+      cranium.position.set(0, 0.02, 0.02);
+
+      const snout = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.175, 0.13, 6)), frogMat);
+      snout.rotation.x = Math.PI * 0.5;
+      snout.scale.set(1.18, 1.0, 0.68);
+      snout.position.set(0, 0.0, 0.14);
+
+      const chin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.15, 0.1, 6)), frogBellyMat);
+      chin.rotation.x = Math.PI * 0.5;
+      chin.scale.set(1.1, 1.0, 0.45);
+      chin.position.set(0, -0.045, 0.11);
+
+      // Narinas discretas na ponta do focinho
+      const nostrilGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.014, 0.018));
+      const nostL = new THREE.Mesh(nostrilGeo, darkHoofMat);
+      nostL.position.set(-0.045, 0.042, 0.195);
+      const nostR = new THREE.Mesh(nostrilGeo, darkHoofMat);
+      nostR.position.set(0.045, 0.042, 0.195);
+
+      // Papo (saco vocal) animado na respiração e coaxar
+      throatSacPivot = new THREE.Group();
+      throatSacPivot.position.set(0, -0.075, 0.09);
+      const throatSacMesh = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.105, 1)), glowResinMat);
+      throatSacMesh.scale.set(1.15, 0.85, 1.05);
+      throatSacPivot.add(throatSacMesh);
+
+      // Olhos grandes salientes (arcada, esclera, íris âmbar, pupila horizontal, brilho e pálpebra)
+      const eyeSocketGeo = trackGeo(new THREE.DodecahedronGeometry(0.072, 1));
+      const eyeBallGeo = trackGeo(new THREE.DodecahedronGeometry(0.06, 1));
+      const irisGeo = trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.022, 8));
+      const pupilGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.018, 0.022));
+      const glintGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.012));
+      const lidGeo = trackGeo(new THREE.BoxGeometry(0.115, 0.052, 0.11));
+
+      for (const side of [-1, 1]) {
+        const eyeGroup = new THREE.Group();
+        eyeGroup.position.set(side * 0.115, 0.105, 0.05);
+
+        const ridge = new THREE.Mesh(eyeSocketGeo, frogMat);
+        ridge.scale.set(1.0, 0.88, 1.0);
+        ridge.position.set(0, 0.012, -0.008);
+
+        const sclera = new THREE.Mesh(eyeBallGeo, frogEyeWhiteMat);
+        sclera.position.set(side * 0.005, 0.004, 0.018);
+
+        const iris = new THREE.Mesh(irisGeo, amberEyeMat);
+        iris.rotation.x = Math.PI * 0.5;
+        iris.rotation.z = side * -0.22;
+        iris.position.set(side * 0.014, 0.005, 0.056);
+
+        const pupil = new THREE.Mesh(pupilGeo, darkHoofMat);
+        pupil.rotation.y = side * 0.22;
+        pupil.position.set(side * 0.018, 0.005, 0.066);
+
+        const glint = new THREE.Mesh(glintGeo, frogSparkMat);
+        glint.position.set(side * 0.004, 0.024, 0.072);
+
+        const lid = new THREE.Mesh(lidGeo, frogMat);
+        lid.position.set(side * 0.005, 0.046, 0.018);
+        lid.scale.y = 0.08;
+        eyeLids.push(lid);
+
+        eyeGroup.add(ridge, sclera, iris, pupil, glint, lid);
+        headPivot.add(eyeGroup);
+      }
+
+      headPivot.add(cranium, snout, chin, nostL, nostR, throatSacPivot);
+
+      // Patas dianteiras articuladas com dedinhos abertos
+      const frontToeGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.055, 4));
+      for (const side of [-1, 1]) {
+        const fPivot = new THREE.Group();
+        fPivot.position.set(side * 0.165, 0.19, 0.15);
+        const arm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.19, 5)), frogMat);
+        arm.position.set(0, -0.085, 0.01);
+        arm.rotation.z = side * 0.16;
+        fPivot.add(arm);
+        for (const tAng of [-0.42, 0, 0.42]) {
+          const toe = new THREE.Mesh(frontToeGeo, frogMat);
+          toe.rotation.x = Math.PI * 0.5;
+          toe.rotation.z = -tAng;
+          toe.position.set(
+            side * 0.016 + Math.sin(tAng) * 0.025,
+            -0.175,
+            0.035 + Math.cos(tAng) * 0.025
+          );
+          fPivot.add(toe);
+        }
+        legs.push(fPivot);
+        bodyPivot.add(fPivot);
+      }
+
+      // Pernas traseiras musculosas dobradas em Z com pés palmados de 3 dedos
+      const hindToeGeo = trackGeo(new THREE.ConeGeometry(0.022, 0.11, 4));
       for (const side of [-1, 1]) {
         const hindPivot = new THREE.Group();
-        hindPivot.position.set(side * 0.2, 0.14, -0.14);
-        const thigh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.04, 0.22, 5)), frogMat);
-        thigh.rotation.x = -0.95;
-        thigh.position.set(0, 0.05, -0.08);
-        const shin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.025, 0.24, 5)), frogMat);
-        shin.rotation.x = 0.85;
-        shin.position.set(0, -0.04, -0.08);
-        const foot = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.06, 0.14, 4)), frogMat);
-        foot.rotation.x = Math.PI / 2;
-        foot.position.set(0, -0.12, 0.04);
-        hindPivot.add(thigh, shin, foot);
+        hindPivot.position.set(side * 0.195, 0.145, -0.13);
+
+        const thigh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.046, 0.23, 6)), frogMat);
+        thigh.rotation.x = -0.92;
+        thigh.rotation.z = -side * 0.22;
+        thigh.position.set(side * 0.03, 0.05, -0.075);
+
+        const calf = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.026, 0.24, 5)), frogMat);
+        calf.rotation.x = 0.84;
+        calf.rotation.z = side * 0.12;
+        calf.position.set(side * 0.045, -0.045, -0.085);
+
+        const webSole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.022, 5)), frogMat);
+        webSole.scale.set(1.1, 1, 1.35);
+        webSole.position.set(side * 0.042, -0.13, 0.01);
+
+        hindPivot.add(thigh, calf, webSole);
+        for (const tAng of [-0.46, 0, 0.46]) {
+          const toe = new THREE.Mesh(hindToeGeo, frogMat);
+          toe.rotation.x = Math.PI * 0.5;
+          toe.rotation.z = -tAng;
+          toe.position.set(
+            side * 0.042 + Math.sin(tAng) * 0.048,
+            -0.132,
+            0.055 + Math.cos(tAng) * 0.045
+          );
+          hindPivot.add(toe);
+        }
         hindLegs.push(hindPivot);
         bodyPivot.add(hindPivot);
       }
 
-      bodyPivot.add(torso, head, throatSac, eyeL, eyeR, fLegL, fLegR);
+      bodyPivot.add(torso, belly, headPivot);
     } else if (p.species === 'rabbit') {
       // Anatomical low-poly Rabbit: compact haunches, long tall angled ears, cotton tail, bent hind legs
       const haunch = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.2, 0)), rabbitMat);
@@ -1603,6 +1745,8 @@ export function buildForestFauna(
       bodyPivot,
       headPivot,
       tailPivot,
+      throatSacPivot,
+      eyeLids,
       legs,
       hindLegs,
       homeX: p.x,
@@ -1975,25 +2119,121 @@ export function updateForestFaunaAnimations(
       continue;
     }
 
-    if (c.kind === 'frog' || c.kind === 'rabbit') {
+    // [Melhoria Visual Sapos] Animação orgânica de sapo: respiração com papo inflando, agachamento pré-salto, arco parabólico e pouso macio
+    if (c.kind === 'frog') {
       if (isScared) {
         const curDist = Math.hypot(c.fleeOffsetX, c.fleeOffsetZ);
         if (curDist < 12) {
-          const fleeSpeed = c.kind === 'rabbit' ? 5.6 : 3.8;
-          c.fleeOffsetX += c.fleeDirX * fleeSpeed * dt;
-          c.fleeOffsetZ += c.fleeDirZ * fleeSpeed * dt;
+          c.fleeOffsetX += c.fleeDirX * 3.8 * dt;
+          c.fleeOffsetZ += c.fleeDirZ * 3.8 * dt;
+        }
+      }
+      const hopRate = isScared ? 1.05 : 0.42;
+      const u = ((c.phase * hopRate) % 1 + 1) % 1;
+
+      let hopHeight = 0;
+      let bodyPitch = 0;
+      let scaleX = 1;
+      let scaleY = 1;
+      let scaleZ = 1;
+      let hindExtend = 0;
+      let frontReach = 0;
+
+      if (u < 0.46) {
+        // Repouso no chão: respiração suave + papo pulsante
+        const breath = Math.sin(c.phase * 4.4);
+        scaleY = 1 + breath * 0.035;
+        scaleX = 1 - breath * 0.015;
+        bodyPitch = breath * 0.025;
+      } else if (u < 0.58) {
+        // Antecipação: agacha antes do impulso
+        const crouchT = (u - 0.46) / 0.12;
+        const ease = Math.sin(crouchT * Math.PI * 0.5);
+        scaleX = 1 + ease * 0.11;
+        scaleY = 1 - ease * 0.16;
+        scaleZ = 1 + ease * 0.08;
+        bodyPitch = ease * 0.13;
+        hindExtend = -ease * 0.18;
+      } else if (u < 0.88) {
+        // Salto parabólico no ar com extensão total das pernas
+        const airT = (u - 0.58) / 0.3;
+        const arc = 4 * airT * (1 - airT);
+        hopHeight = arc * (isScared ? 0.52 : 0.38);
+        bodyPitch = THREE.MathUtils.lerp(-0.42, 0.28, airT);
+        scaleX = 1 - arc * 0.08;
+        scaleY = 1 + arc * 0.12;
+        scaleZ = 1 + arc * 0.08;
+        hindExtend = arc * 0.92;
+        frontReach = -arc * 0.55;
+      } else {
+        // Pouso suave com squash-and-stretch amortecido
+        const landT = (u - 0.88) / 0.12;
+        const squash = Math.sin(landT * Math.PI);
+        scaleX = 1 + squash * 0.12;
+        scaleY = 1 - squash * 0.14;
+        scaleZ = 1 + squash * 0.09;
+        bodyPitch = squash * 0.08;
+        hindExtend = -squash * 0.12;
+      }
+
+      const orbitAngle = c.phase * 0.28;
+      const cx = c.homeX + Math.sin(orbitAngle) * c.roamRadius + c.fleeOffsetX;
+      const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * c.roamRadius * 0.8 + c.fleeOffsetZ;
+      const dx = Math.cos(orbitAngle) * c.roamRadius * 0.28;
+      const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.28;
+
+      const gy = groundHeightAt(cx, cz);
+      c.group.position.set(cx, gy + hopHeight, cz);
+      c.group.rotation.y = isScared ? Math.atan2(c.fleeDirX, c.fleeDirZ) : Math.atan2(dx, dz);
+
+      c.bodyPivot.rotation.x = bodyPitch;
+      c.bodyPivot.scale.set(scaleX, scaleY, scaleZ);
+      for (let i = 0; i < c.hindLegs.length; i++) {
+        c.hindLegs[i].rotation.x = hindExtend;
+      }
+      for (let i = 0; i < c.legs.length; i++) {
+        c.legs[i].rotation.x = frontReach * (i % 2 === 0 ? 1 : 0.88);
+      }
+      if (c.throatSacPivot) {
+        const croakCycle = Math.max(0, Math.sin(c.phase * 2.2));
+        const sacPulse = 0.88 + (u < 0.48 ? croakCycle * 0.42 : 0.05);
+        c.throatSacPivot.scale.set(sacPulse, sacPulse * 0.95, sacPulse);
+      }
+      if (c.headPivot) {
+        c.headPivot.rotation.y = u < 0.48 ? Math.sin(c.phase * 1.9) * 0.18 : 0;
+        c.headPivot.rotation.x = u >= 0.58 && u < 0.88 ? -0.1 : 0;
+      }
+      if (c.eyeLids && c.eyeLids.length > 0) {
+        const blinkWindow = ((c.phase * 0.37) % 1 + 1) % 1;
+        const lidScaleY = blinkWindow > 0.94 ? 1.15 : 0.08;
+        for (let i = 0; i < c.eyeLids.length; i++) {
+          c.eyeLids[i].scale.y = lidScaleY;
+        }
+      }
+      c.interactable.x = cx;
+      c.interactable.y = gy + 0.45 + hopHeight;
+      c.interactable.z = cz;
+      continue;
+    }
+
+    if (c.kind === 'rabbit') {
+      if (isScared) {
+        const curDist = Math.hypot(c.fleeOffsetX, c.fleeOffsetZ);
+        if (curDist < 12) {
+          c.fleeOffsetX += c.fleeDirX * 5.6 * dt;
+          c.fleeOffsetZ += c.fleeDirZ * 5.6 * dt;
         }
       }
       // Periodic hop wave with extended hind legs during airborne arc
-      const hopRate = (c.kind === 'rabbit' ? 1.9 : 1.35) * (isScared ? 2.1 : 1);
+      const hopRate = 1.9 * (isScared ? 2.1 : 1);
       const cycle = (c.phase * hopRate) % (Math.PI * 2);
       const rawHop = Math.max(0, Math.sin(cycle));
-      const hopHeight = rawHop * (c.kind === 'rabbit' ? 0.42 : 0.34) * (isScared ? 1.35 : 1);
-      const orbitAngle = c.phase * (c.kind === 'rabbit' ? 0.65 : 0.32);
+      const hopHeight = rawHop * 0.42 * (isScared ? 1.35 : 1);
+      const orbitAngle = c.phase * 0.65;
       const cx = c.homeX + Math.sin(orbitAngle) * c.roamRadius + c.fleeOffsetX;
       const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * c.roamRadius * 0.8 + c.fleeOffsetZ;
-      const dx = Math.cos(orbitAngle) * c.roamRadius * (c.kind === 'rabbit' ? 0.65 : 0.32);
-      const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * (c.kind === 'rabbit' ? 0.65 : 0.32);
+      const dx = Math.cos(orbitAngle) * c.roamRadius * 0.65;
+      const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.65;
 
       const gy = groundHeightAt(cx, cz);
       c.group.position.set(cx, gy + hopHeight, cz);

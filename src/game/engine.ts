@@ -23,6 +23,7 @@ import {
   MAX_CAULDRON_INGREDIENTS,
   packOrderIntoCarriedParcels,
   placePotionInShelfSlot,
+  PLANT_IDS,
   POTION_NAMES,
   replenishDeliveredOrderSlot,
   selectOrderContracts,
@@ -152,6 +153,7 @@ import {
   advanceGameHour,
   computeAtmosphere,
   computeBedTransition,
+  computeCabinLightDayNightBalance,
   computeCabinLightingProfile,
   computeCelestialSkyPositions,
   formatClock,
@@ -1645,7 +1647,7 @@ export class VesperaEngine {
     this.emitHud();
   }
 
-  public toggleOverlay(overlay: 'list' | 'map' | 'backpack') {
+  public toggleOverlay(overlay: 'list' | 'map' | 'backpack' | 'recipe_book') {
     if (
       this.mode !== 'playing' ||
       this.wakeCutscene.active ||
@@ -1671,7 +1673,7 @@ export class VesperaEngine {
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock?.();
     }
-    if (overlay === 'list') {
+    if (overlay === 'list' || overlay === 'recipe_book') {
       this.audio.playParchmentScroll(true, false);
     } else {
       this.audio.playTone(320, 0.06, 'triangle', 0.05);
@@ -1680,10 +1682,10 @@ export class VesperaEngine {
   }
 
   public closeOverlay(playScrollSound = true) {
-    const wasList = this.activeOverlay === 'list';
+    const wasParchment = this.activeOverlay === 'list' || this.activeOverlay === 'recipe_book';
     this.activeOverlay = 'none';
     this.keysHeld.clear();
-    if (wasList && playScrollSound) {
+    if (wasParchment && playScrollSound) {
       this.audio.playParchmentScroll(false, false);
     }
     this.emitHud();
@@ -2454,7 +2456,9 @@ export class VesperaEngine {
     const replenished = replenishDeliveredOrderSlot(
       this.deliveries,
       order.id,
-      this.nextOrderSequence
+      this.nextOrderSequence,
+      Math.random,
+      this.day
     );
     this.deliveries = replenished.deliveries;
     this.nextOrderSequence += 1;
@@ -3023,8 +3027,8 @@ export class VesperaEngine {
       this.showToast(
         newlyDiscovered
           ? this.t(
-              `Nova receita descoberta no Mural: ${evalMix.craftResult.title}! Engarrafe com Frasco Vazio [E].`,
-              `New recipe discovered on the Poster: ${evalMix.craftResult.title}! Bottle with Empty Flask [E].`
+              `Nova receita descoberta no Livro de Receitas [Q]: ${evalMix.craftResult.title}! Engarrafe com Frasco Vazio [E].`,
+              `New recipe discovered in the Recipe Book [Q]: ${evalMix.craftResult.title}! Bottle with Empty Flask [E].`
             )
           : this.t(
               `${evalMix.craftResult.title} pronto no caldeirão! Engarrafe com Frasco Vazio [E].`,
@@ -5005,6 +5009,10 @@ export class VesperaEngine {
         e.preventDefault();
         this.snapCloseBackpack3D();
         this.toggleOverlay('map');
+      } else if (code === 'KeyQ' && !e.repeat) {
+        e.preventDefault();
+        this.snapCloseBackpack3D();
+        this.toggleOverlay('recipe_book');
       } else if (code === 'KeyZ' && !e.repeat) {
         e.preventDefault();
         this.snapCloseBackpack3D();
@@ -5066,6 +5074,11 @@ export class VesperaEngine {
         if (!e.repeat) {
           e.preventDefault();
           this.toggleOverlay('map');
+        }
+      } else if (code === 'KeyQ') {
+        if (!e.repeat) {
+          e.preventDefault();
+          this.toggleOverlay('recipe_book');
         }
       } else if (code === 'KeyZ') {
         if (!e.repeat) {
@@ -5130,6 +5143,7 @@ export class VesperaEngine {
       if (code === 'KeyV' && this.hasRaincoat && this.wearingRaincoat) this.unequipRaincoat();
       if (code === 'Digit2') this.toggleOverlay('list');
       if (code === 'Digit3') this.toggleOverlay('map');
+      if (code === 'KeyQ') this.toggleOverlay('recipe_book');
       if (code === 'Digit4') this.equipLeftHand('watering_can');
       if (code === 'Digit5') this.equipLeftHand('parcel_box');
     }
@@ -5692,9 +5706,11 @@ export class VesperaEngine {
       rainVal,
       true
     );
+    const cabinBalance = computeCabinLightDayNightBalance(this.hourFloat, rainVal);
     const cabinLampFlicker = 0.96 + Math.sin(this.elapsed * 7.5) * 0.04;
+    const lampTimeScale = 0.88 + cabinBalance.nightFactor * 0.22;
     this.world.cabinLight.intensity =
-      cabinLighting.cabinLampIntensity * this.cabinLampBrightness * cabinLampFlicker +
+      cabinLighting.cabinLampIntensity * this.cabinLampBrightness * cabinLampFlicker * lampTimeScale +
       (this.wakeCutscene.active ? this.wakeCutsceneHud.wakeLightBoost * 0.85 : 0);
     this.sunLight.intensity = cabinLighting.sunIntensity;
     this.hemiLight.intensity = cabinLighting.hemiIntensity;
@@ -9178,29 +9194,32 @@ export class VesperaEngine {
     const gy = groundHeightAt(bush.x, bush.z);
     this.world.spawnNatureBurst(bush.x, gy + 0.6, bush.z, bush.berryColorHex);
     this.audio.playBerryCollect(bush.berryType);
+    const addedFruit = this.addIngredientClamped('frutinha_arbusto', 1);
+    const bagSuffixPt = addedFruit > 0 ? ' +1 Frutinha de Arbusto na bolsa.' : '';
+    const bagSuffixEn = addedFruit > 0 ? ' +1 Forest Berry added to pouch.' : '';
 
     if (bush.berryType === 'swift') {
       this.berrySpeedTimer = 8;
       this.showToast(
         this.t(
-          'Frutinha Veloz consumida! +22% Velocidade por 8s (+6 Vida).',
-          'Swift Berry eaten! +22% Move Speed for 8s (+6 Health).'
+          `Frutinha Veloz consumida! +22% Velocidade por 8s (+6 Vida).${bagSuffixPt}`,
+          `Swift Berry eaten! +22% Move Speed for 8s (+6 Health).${bagSuffixEn}`
         )
       );
     } else if (bush.berryType === 'vitality') {
       this.berryRegenTimer = 6;
       this.showToast(
         this.t(
-          'Frutinha Rubi consumida! Regeneração rápida de Vida e Energia por 6s.',
-          'Ruby Berry eaten! Rapid Health & Stamina regeneration for 6s.'
+          `Frutinha Rubi consumida! Regeneração rápida de Vida e Energia por 6s.${bagSuffixPt}`,
+          `Ruby Berry eaten! Rapid Health & Stamina regeneration for 6s.${bagSuffixEn}`
         )
       );
     } else {
       this.berryJumpTimer = 10;
       this.showToast(
         this.t(
-          'Frutinha Salto consumida! +22% Pulo aprimorado por 10s (+6 Vida).',
-          'Spring Berry eaten! +22% Boosted Jump for 10s (+6 Health).'
+          `Frutinha Salto consumida! +22% Pulo aprimorado por 10s (+6 Vida).${bagSuffixPt}`,
+          `Spring Berry eaten! +22% Boosted Jump for 10s (+6 Health).${bagSuffixEn}`
         )
       );
     }
@@ -9245,10 +9264,13 @@ export class VesperaEngine {
     this.audio.playItemCollect('herb');
     const hpGain = Math.max(0, Math.round(this.health - prevHp));
     const stamGain = Math.max(0, Math.round(this.stamina - prevStam));
+    const addedFruit = this.addIngredientClamped('fruta_silvestre', 1);
+    const bagSuffixPt = addedFruit > 0 ? ' +1 Fruta de Árvore na bolsa.' : '';
+    const bagSuffixEn = addedFruit > 0 ? ' +1 Wild Tree Fruit added to pouch.' : '';
     this.showToast(
       this.t(
-        `Fruta coletada! +${hpGain} Vida, +${stamGain} Energia e +2 Moedas.`,
-        `Fruit collected! +${hpGain} Health, +${stamGain} Stamina, and +2 Coins.`
+        `Fruta coletada! +${hpGain} Vida, +${stamGain} Energia e +2 Moedas.${bagSuffixPt}`,
+        `Fruit collected! +${hpGain} Health, +${stamGain} Stamina, and +2 Coins.${bagSuffixEn}`
       )
     );
     this.emitHud();
@@ -9733,7 +9755,21 @@ export class VesperaEngine {
         }
         wp.harvested = true;
         wp.group.visible = false;
-        this.seeds[wp.ingredientId] += 1;
+        if ((PLANT_IDS as readonly string[]).includes(wp.ingredientId)) {
+          this.seeds[wp.ingredientId as PlantIngredientId] += 1;
+        } else {
+          const flowerDisp = getIngredientName(
+            wp.ingredientId,
+            lang,
+            INGREDIENT_NAMES[wp.ingredientId]
+          );
+          this.showToast(
+            this.t(
+              `+1 ${flowerDisp} adicionada à bolsa de ingredientes.`,
+              `+1 ${flowerDisp} added to your ingredient pouch.`
+            )
+          );
+        }
         this.stamina = Math.max(0, this.stamina - 6);
         if (this.stamina <= 0) {
           this.body.staminaExhausted = true;
@@ -10251,6 +10287,8 @@ export class VesperaEngine {
       cauldronState: evaluateCauldronMix(this.cauldronIngredients, this.settings.language).state,
       cauldronReadyPotionId:
         evaluateCauldronMix(this.cauldronIngredients, this.settings.language).craftResult?.potionId ?? null,
+      discoveredIngredients: [...this.discoveredIngredients],
+      discoveredRecipes: [...this.discoveredRecipes],
       packingBenchPotionId: this.packingBenchPotionId,
       packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,

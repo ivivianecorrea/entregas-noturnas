@@ -4,8 +4,10 @@ import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual 
 import {
   abandonActiveOrder,
   abandonOrderContract,
+  ALL_POTION_IDS,
   canStartHealPotion,
   CAULDRON_RECIPE_BOOK,
+  COMPLEX_POTION_IDS,
   countShelfPotions,
   createEmptyIngredients,
   createEmptyPackedBoxes,
@@ -27,9 +29,12 @@ import {
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPackedBoxLabel,
+  getPotionIngredients,
   getRecipePosterEntries,
   HEAL_ANIM_DURATION,
   HEAL_POTION_AMOUNT,
+  INGREDIENT_LIST,
+  isComplexPotion,
   MAX_CAULDRON_INGREDIENTS,
   packOrderIntoCarriedParcels,
   packPotionIntoBox,
@@ -40,6 +45,7 @@ import {
   selectOrderContract,
   selectOrderContracts,
   SHELF_SLOT_COUNT,
+  SIMPLE_POTION_IDS,
   stepHealingPotionAnim,
   storePotionInShelf,
   swapCarriedParcelSlots,
@@ -76,7 +82,11 @@ import {
   pickCampfireIndicesForNight,
   stepCampfireProximityWarmth,
 } from './campfires';
-import { RECIPE_RESULT_SPRITES } from './ingredientSprites';
+import {
+  INGREDIENT_SPRITES,
+  POTION_SPRITES,
+  RECIPE_RESULT_SPRITES,
+} from './ingredientSprites';
 import type { CarriedParcel, IngredientId, RecipeId } from './types';
 import {
   advanceGardenBedNight,
@@ -95,11 +105,13 @@ import {
   mergeCompatibleGeometries,
 } from './treeBuilder';
 import { computePs1InternalSize } from './ps1Config';
+import { PS1_WORLD_LIGHT_COUNT } from './ps1Materials';
 import {
   advanceGameHour,
   canPlayerSleep,
   computeAtmosphere,
   computeBedTransition,
+  computeCabinLightDayNightBalance,
   computeCabinLightingProfile,
   computeCabinWindowAppearance,
   computeCelestialSkyPositions,
@@ -167,6 +179,7 @@ import {
   floorHeightAt,
   groundHeightAt,
   PIER_CENTER,
+  PLAYER_EYE_HEIGHT,
   PLAYER_MOUNT_EYE_HEIGHT,
   PLAYER_RADIUS,
   resolveHorizontalCollision,
@@ -235,6 +248,8 @@ import {
   selectNextAmbientVariant,
 } from './audio';
 import { computeRaincoatReminderMessage } from './engine';
+import { TOWN_SIGNPOST_LAYOUT } from './townBuilder';
+import { CROSSROADS_SIGNPOST_LAYOUT } from './worldBuilder';
 import {
   FOREST_LAKES,
   generateLakeAquaticFlora,
@@ -243,7 +258,12 @@ import {
   walkableLilyPadHeightAt,
   waterSurfaceHeightAt,
 } from './lakes';
-import { fbmNoise2D, generateTerrestrialFloraLayout, proceduralNoise2D } from './floraSystem';
+import {
+  fbmNoise2D,
+  generateTerrestrialFloraLayout,
+  isCabinPerimeterSafe,
+  proceduralNoise2D,
+} from './floraSystem';
 import { generateFullMapForestLayout } from './forestLayout';
 import * as THREE from 'three';
 import {
@@ -373,8 +393,10 @@ import {
   POLAROID_MEMO_MAX_LENGTH,
 } from './bestiary';
 import {
+  computePolaroidPrintStrapSidePoints,
   evaluatePolaroidRaiseChoreography,
   evaluateStudyPickupChoreography,
+  POLAROID_PRINT_STRAP_SEGMENTS,
 } from './viewmodel';
 
 test('time cycle transitions across all 4 phases (Tarde, Anoitecer, Noite, Madrugada)', () => {
@@ -792,7 +814,8 @@ test('deliveries pay barkCoins with fragile seal bonus and dark-cute dialogue', 
 
   const reward = computeDeliveryReward(fragileOrder, upgrades);
   assert.equal(reward.consumedSeal, true);
-  assert.equal(reward.coins, 80);
+  assert.equal(reward.coins, 38);
+  assert.ok(reward.coins <= 100);
 
   for (const order of orders) {
     const dlg = getRecipientDialogue(order);
@@ -2398,9 +2421,9 @@ test('diegetic 3D potion shelf supports per-slot placement, specific bottle pick
   crafted = placed2.craftedPotions;
   slots = placed2.shelfSlots;
   assert.deepEqual(countShelfPotions(slots), {
+    ...createEmptyPotions(),
     elixir_orvalho: 1,
     tonico_nevoa: 1,
-    essencia_cinzas: 0,
   });
 
   // Taking specifically from slot 9 returns Tônico de Névoa and empties only slot 9
@@ -2722,15 +2745,15 @@ test('celestial Sun and Moon positions track 24h cycle accurately across day and
   assert.equal(midnight.sunlightFactor, 0);
 });
 
-test('cauldron mural starts with all ? and black item silhouettes and unlocks progressively', () => {
-  assert.equal(CAULDRON_RECIPE_BOOK.length, 11);
+test('cauldron recipe book starts with all ? and black item silhouettes and unlocks progressively', () => {
+  assert.equal(CAULDRON_RECIPE_BOOK.length, 18);
   for (const entry of CAULDRON_RECIPE_BOOK) {
     assert.ok(RECIPE_RESULT_SPRITES[entry.id], `Missing sprite for recipe ${entry.id}`);
   }
 
   // Initial state: zero ingredients and zero recipes discovered
   const emptyEntries = getRecipePosterEntries(new Set<IngredientId>(), new Set<RecipeId>());
-  assert.equal(emptyEntries.length, 11);
+  assert.equal(emptyEntries.length, 18);
   for (const row of emptyEntries) {
     assert.equal(row.ingADiscovered, false);
     assert.equal(row.ingBDiscovered, false);
@@ -6839,6 +6862,7 @@ test('3-tier dragonfly wooden cargo rack (100/300/600) enforces sequential tiers
   assert.equal(activeIds.length, 4);
 
   let potions = {
+    ...createEmptyPotions(),
     elixir_orvalho: 4,
     tonico_nevoa: 4,
     essencia_cinzas: 4,
@@ -7340,10 +7364,292 @@ test('Polaroid raise choreography smoothly lifts camera from neck chest rest to 
   assert.ok(atEye.strapScale[0] >= chestRest.strapScale[0]);
 });
 
+test('Polaroid print strap stays tautly attached to both camera lugs and wraps behind the nape throughout photo printing', () => {
+  const camDummy = new THREE.Group();
+  const lugL = new THREE.Object3D();
+  lugL.position.set(-0.102, 0.056, 0.006);
+  const lugR = new THREE.Object3D();
+  lugR.position.set(0.102, 0.056, 0.006);
+  camDummy.add(lugL, lugR);
 
+  const lugPosL = new THREE.Vector3();
+  const lugPosR = new THREE.Vector3();
+  const rightAxis = new THREE.Vector3();
+  const ptsL = Array.from({ length: POLAROID_PRINT_STRAP_SEGMENTS + 1 }, () => new THREE.Vector3());
+  const ptsR = Array.from({ length: POLAROID_PRINT_STRAP_SEGMENTS + 1 }, () => new THREE.Vector3());
 
+  for (const p of [0.01, 0.14, 0.5, 0.86, 0.99]) {
+    const raiseT = p < 0.14 ? p / 0.14 : p > 0.86 ? (1 - p) / 0.14 : 1;
+    const smoothRaise = raiseT * raiseT * (3 - 2 * raiseT);
+    camDummy.position.set(
+      THREE.MathUtils.lerp(0.0, 0.04, smoothRaise),
+      THREE.MathUtils.lerp(-0.48, -0.1, smoothRaise),
+      THREE.MathUtils.lerp(-0.34, -0.43, smoothRaise)
+    );
+    camDummy.rotation.set(
+      THREE.MathUtils.lerp(-0.3, -0.12, smoothRaise),
+      THREE.MathUtils.lerp(0.12, -0.24, smoothRaise),
+      0.03
+    );
+    camDummy.updateMatrixWorld(true);
+    lugL.getWorldPosition(lugPosL);
+    lugR.getWorldPosition(lugPosR);
+    rightAxis.set(1, 0, 0).applyQuaternion(camDummy.quaternion).normalize();
 
+    computePolaroidPrintStrapSidePoints(lugPosL, -1, rightAxis, 0, ptsL);
+    computePolaroidPrintStrapSidePoints(lugPosR, 1, rightAxis, 0, ptsR);
 
+    assert.ok(ptsL[0].distanceTo(lugPosL) < 1e-6, 'Left strap start stays pinned to left lug');
+    assert.ok(ptsR[0].distanceTo(lugPosR) < 1e-6, 'Right strap start stays pinned to right lug');
+    assert.ok(
+      ptsL[POLAROID_PRINT_STRAP_SEGMENTS].z > 0.05 && ptsR[POLAROID_PRINT_STRAP_SEGMENTS].z > 0.05,
+      'Both strap ends meet cleanly behind the neck/nape'
+    );
+    for (let i = 0; i < POLAROID_PRINT_STRAP_SEGMENTS; i++) {
+      assert.ok(ptsL[i].distanceTo(ptsL[i + 1]) > 0.02, 'Left strap segment stays taut without collapsing');
+      assert.ok(ptsR[i].distanceTo(ptsR[i + 1]) > 0.02, 'Right strap segment stays taut without collapsing');
+    }
+  }
+});
 
+test('new biome flowers, tree/bush fruits, and owl feather craft 3-ingredient deliverable potions & field recipes', () => {
+  assert.equal(INGREDIENT_LIST.length, 14);
+  assert.equal(FAUNA_SPECIES_META.owl.ingredientId, 'pena_coruja');
 
+  for (const ing of INGREDIENT_LIST) {
+    assert.ok(INGREDIENT_SPRITES[ing.id], `Missing ingredient sprite for ${ing.id}`);
+  }
+  for (const pid of ALL_POTION_IDS) {
+    assert.ok(POTION_SPRITES[pid], `Missing potion sprite for ${pid}`);
+    assert.ok(getPotionIngredients(pid).length >= 2);
+  }
 
+  // 4 complex 3-ingredient delivery potions
+  const nectar = evaluateCauldronMix(['flor_campo', 'frutinha_arbusto', 'resina']);
+  assert.equal(nectar.state, 'ready');
+  assert.equal(nectar.craftResult?.potionId, 'nectar_campestre');
+  assert.equal(isComplexPotion('nectar_campestre'), true);
+
+  const infusao = evaluateCauldronMix(['flor_floresta', 'fruta_silvestre', 'pena_coruja']);
+  assert.equal(infusao.state, 'ready');
+  assert.equal(infusao.craftResult?.potionId, 'infusao_silvestre');
+
+  const filtro = evaluateCauldronMix(['flor_agua', 'flor_orvalho', 'resina']);
+  assert.equal(filtro.state, 'ready');
+  assert.equal(filtro.craftResult?.potionId, 'filtro_lacustre');
+
+  const crepusculo = evaluateCauldronMix(['flor_floresta', 'fruta_silvestre', 'oleo_luminoso']);
+  assert.equal(crepusculo.state, 'ready');
+  assert.equal(crepusculo.craftResult?.potionId, 'elixir_crepusculo');
+
+  // 3 new 2-ingredient field & oil recipes
+  const floralTonic = evaluateCauldronMix(['flor_campo', 'frutinha_arbusto']);
+  assert.equal(floralTonic.state, 'ready');
+  assert.equal(floralTonic.craftResult?.recipeId, 'tonico_floral');
+  assert.equal(floralTonic.craftResult?.sprintTonicGain, 1);
+  assert.equal(floralTonic.craftResult?.healthPotionGain, 1);
+
+  const lakeBalm = evaluateCauldronMix(['flor_agua', 'fruta_silvestre']);
+  assert.equal(lakeBalm.state, 'ready');
+  assert.equal(lakeBalm.craftResult?.recipeId, 'unguento_lacustre');
+  assert.equal(lakeBalm.craftResult?.warmElixirGain, 1);
+
+  const plumeOil = evaluateCauldronMix(['pena_coruja', 'oleo_luminoso']);
+  assert.equal(plumeOil.state, 'ready');
+  assert.equal(plumeOil.craftResult?.recipeId, 'oleo_plumagem');
+  assert.equal(plumeOil.craftResult?.kind, 'lantern_oil');
+});
+
+test('nights 1-2 only serve simple 1x orders while nights 3+ introduce complex 3-ingredient orders and double payouts <= 100 coins', () => {
+  for (const day of [1, 2]) {
+    const orders = createOrdersForDay(day, 1);
+    for (const o of orders) {
+      assert.equal(isComplexPotion(o.potionId), false, `Day ${day} should only spawn simple orders`);
+      assert.equal(getOrderRequiredCount(o), 1, `Day ${day} should only require 1 bottle`);
+    }
+  }
+
+  // Night 3+ guarantees a mix of simple and complex orders
+  const night3 = createOrdersForDay(3, 5);
+  assert.ok(night3.some((o) => !isComplexPotion(o.potionId)));
+  assert.ok(night3.some((o) => isComplexPotion(o.potionId)));
+
+  const night6 = createIndependentOrdersForNight(3, 15, () => 0.72, 6);
+  assert.ok(night6.some((o) => isComplexPotion(o.potionId)));
+
+  const replenishedDay1 = replenishDeliveredOrderSlot(
+    createOrdersForDay(1, 1),
+    createOrdersForDay(1, 1)[0].id,
+    10,
+    () => 0.9,
+    1
+  );
+  assert.equal(isComplexPotion(replenishedDay1.newOrder.potionId), false);
+  assert.equal(getOrderRequiredCount(replenishedDay1.newOrder), 1);
+
+  // Strict max <= 100 coins cap even with max bonuses + double complex order
+  const maxUpgrades = { ...createInitialUpgrades(), fragileSeals: 3, bagLevel: 3 };
+  for (const pid of ALL_POTION_IDS) {
+    for (const reqCount of [1, 2] as const) {
+      for (const tag of ['entrega urgente', 'frasco frágil', 'receita pura', 'selo noturno'] as const) {
+        const reward = computeDeliveryReward(
+          {
+            id: `test-${pid}-${reqCount}-${tag}`,
+            orderNumber: 10,
+            potionId: pid,
+            potionName: pid,
+            requiredCount: reqCount,
+            recipeLabel: pid,
+            townId: 'willow_root',
+            townName: 'Raiz do Salgueiro',
+            recipient: 'Teste',
+            houseId: 'house-1',
+            houseNumber: 1,
+            houseLabel: 'Casa 1',
+            tag,
+            x: 0,
+            z: 0,
+            delivered: false,
+          },
+          maxUpgrades
+        );
+        assert.ok(reward.coins >= 1 && reward.coins <= 100, `Coins ${reward.coins} exceeded 100 cap`);
+      }
+    }
+  }
+
+  // Complex orders pay strictly more than simple orders with matching tag/count
+  const sampleSimple = computeDeliveryReward(
+    {
+      id: 's1',
+      orderNumber: 1,
+      potionId: SIMPLE_POTION_IDS[0],
+      potionName: SIMPLE_POTION_IDS[0],
+      requiredCount: 1,
+      recipeLabel: SIMPLE_POTION_IDS[0],
+      townId: 'mushroom_skylight',
+      townName: 'Clarabóia',
+      recipient: 'Morador',
+      houseId: 'h1',
+      houseNumber: 1,
+      houseLabel: 'Casa 1',
+      tag: 'receita pura',
+      x: 0,
+      z: 0,
+      delivered: false,
+    },
+    createInitialUpgrades()
+  );
+  const sampleComplex = computeDeliveryReward(
+    {
+      id: 'c1',
+      orderNumber: 5,
+      potionId: COMPLEX_POTION_IDS[0],
+      potionName: COMPLEX_POTION_IDS[0],
+      requiredCount: 1,
+      recipeLabel: COMPLEX_POTION_IDS[0],
+      townId: 'mushroom_skylight',
+      townName: 'Clarabóia',
+      recipient: 'Morador',
+      houseId: 'h1',
+      houseNumber: 1,
+      houseLabel: 'Casa 1',
+      tag: 'receita pura',
+      x: 0,
+      z: 0,
+      delivered: false,
+    },
+    createInitialUpgrades()
+  );
+  assert.ok(sampleComplex.coins > sampleSimple.coins);
+});
+
+test('dense shrubs and grass tufts frame cabin perimeter safely without blocking porch or cabin interior', () => {
+  const forest = generateFullMapForestLayout();
+  const pineRots = forest.treeCoords.map((_, idx) => (idx * 1.37) % (Math.PI * 2));
+  const flora = generateTerrestrialFloraLayout({
+    treeCoords: forest.treeCoords,
+    pineRots,
+    twistedCoords: forest.twistedCoords,
+    twistedLocalCanopies: [],
+  });
+  assert.ok(flora.commonShrubs.length >= 900);
+  assert.ok(flora.grassTufts.length >= 1600);
+
+  // Cabin interior and porch front corridor must stay unobstructed
+  assert.equal(isCabinPerimeterSafe(0, 0), false);
+  assert.equal(isCabinPerimeterSafe(0, 5.5), false);
+  // Outer back/side cabin perimeter should allow natural shrub/grass clusters
+  assert.equal(isCabinPerimeterSafe(-6.8, -5.2), true);
+  assert.equal(isCabinPerimeterSafe(7.4, -2.5), true);
+});
+
+test('cabin interior lighting balance harmonizes day window sunlight, night warm hearth/candles, and 10-light shader budget', () => {
+  assert.ok(
+    PS1_WORLD_LIGHT_COUNT >= 10,
+    'PS1_WORLD_LIGHT_COUNT must hold central lamp, hearth, all 4 candles, cauldron, and all 3 windows simultaneously'
+  );
+
+  const midday = computeCabinLightDayNightBalance(13.5, 0);
+  const dusk = computeCabinLightDayNightBalance(18.2, 0);
+  const midnight = computeCabinLightDayNightBalance(23.5, 0);
+
+  assert.equal(midday.nightFactor, 0);
+  assert.equal(midnight.nightFactor, 1);
+  assert.ok(dusk.nightFactor > 0.2 && dusk.nightFactor < 0.8);
+  assert.ok(
+    midnight.artificialWarmBoost > midday.artificialWarmBoost,
+    'Warm hearth & candles shine stronger at night while staying gentler during midday'
+  );
+  assert.ok(
+    midday.windowNaturalFactor > midnight.windowNaturalFactor,
+    'Window daylight contribution peaks during daytime'
+  );
+
+  const dayWin = computeCabinWindowAppearance(14.0, 0, true, 0);
+  const nightWin = computeCabinWindowAppearance(23.0, 0, true, 0);
+  const closedWin = computeCabinWindowAppearance(14.0, 0, false, 0);
+  const lightningWin = computeCabinWindowAppearance(23.0, 0.8, true, 0.9);
+
+  assert.ok(dayWin.beamOpacity > nightWin.beamOpacity);
+  assert.ok(dayWin.beamOpacity > closedWin.beamOpacity * 4);
+  assert.ok(lightningWin.beamOpacity > nightWin.beamOpacity * 2);
+});
+
+test('world signposts keep posts clear of text faces and stay lowered to comfortable player height', () => {
+  // Crossroads double-sided signposts: lower post terminates at or below board bottom so neither text plane is occluded
+  const crPostTopY =
+    CROSSROADS_SIGNPOST_LAYOUT.postCenterY + CROSSROADS_SIGNPOST_LAYOUT.postHeight * 0.5;
+  const crBoardBottomY =
+    CROSSROADS_SIGNPOST_LAYOUT.boardCenterY - CROSSROADS_SIGNPOST_LAYOUT.boardHeight * 0.5;
+  assert.ok(
+    crPostTopY <= crBoardBottomY + 1e-6,
+    `Crossroads post top (${crPostTopY}) must stop at/below board bottom (${crBoardBottomY}) so no wood clips text`
+  );
+  assert.ok(
+    CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ > CROSSROADS_SIGNPOST_LAYOUT.boardDepth * 0.5,
+    'Crossroads front/back text planes must sit cleanly proud of backing board surface'
+  );
+  assert.ok(
+    CROSSROADS_SIGNPOST_LAYOUT.boardCenterY < PLAYER_EYE_HEIGHT,
+    'Crossroads signpost center must be lowered below player eye height'
+  );
+
+  // Town entrance and central plaza signposts: posts stay strictly behind backing boards while text sits forward
+  for (const [name, cfg] of Object.entries(TOWN_SIGNPOST_LAYOUT)) {
+    const postMaxZ = cfg.postCenterZ + cfg.postDepth * 0.5;
+    const boardBackZ = -cfg.boardDepth * 0.5;
+    assert.ok(
+      postMaxZ <= boardBackZ + 1e-6,
+      `${name} town signpost post maxZ (${postMaxZ}) must stay behind backing board (${boardBackZ})`
+    );
+    assert.ok(
+      cfg.textOffsetZ > cfg.boardDepth * 0.5,
+      `${name} town signpost text plane (${cfg.textOffsetZ}) must sit in front of backing board (${cfg.boardDepth * 0.5})`
+    );
+    assert.ok(
+      cfg.boardCenterY < PLAYER_EYE_HEIGHT,
+      `${name} town signpost center (${cfg.boardCenterY}) must be lowered below player eye height (${PLAYER_EYE_HEIGHT})`
+    );
+  }
+});

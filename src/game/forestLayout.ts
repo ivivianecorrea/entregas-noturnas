@@ -222,9 +222,32 @@ export function generateFullMapForestLayout(seedInit = 42): FullMapForestLayout 
     }
   }
 
-  // 5. Scattered ferns along trails & across the entire deep forest
+  // 5. [Maior Densidade de Vegetação] Samambaias e tufos densos ao redor da cabana, trilhas e floresta
+  for (let i = 0; i < 190; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 5.3 + rand() * 11.2;
+    const fx = CABIN_CENTER.x + Math.cos(ang) * dist;
+    const fz = CABIN_CENTER.z + Math.sin(ang) * dist;
+    // Mantém porta frontal, corredor do píer, canteiros e paredes livres
+    if (Math.abs(fx - CABIN_CENTER.x) < 4.95 && Math.abs(fz - CABIN_CENTER.z) < 4.85) continue;
+    if (Math.abs(fx - CABIN_CENTER.x) < 2.85 && fz > 2.2 && fz < 17.8) continue;
+    if (Math.hypot(fx - PIER_CENTER.x, fz - PIER_CENTER.z) < 5.6) continue;
+    if (
+      Math.hypot(fx + 4.2, fz - 6.4) < 2.15 ||
+      Math.hypot(fx - 4.2, fz - 6.4) < 2.15 ||
+      Math.hypot(fx + 4.6, fz - 9.8) < 2.15 ||
+      Math.hypot(fx - 4.6, fz - 9.8) < 2.15
+    ) {
+      continue;
+    }
+    if (distanceToAnyRoad(fx, fz) < 2.3) continue;
+    const water = getWaterProximity(fx, fz);
+    if (water.insideWater || water.edgeDist < 0.9) continue;
+    fernCoords.push({ x: fx, z: fz, s: 0.65 + rand() * 0.6, rot: rand() * Math.PI });
+  }
+
   for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as TownId[]) {
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 160; i++) {
       const t = rand();
       const pt = sampleRoutePoint(townId, t);
       const side = rand() > 0.5 ? 1 : -1;
@@ -232,19 +255,19 @@ export function generateFullMapForestLayout(seedInit = 42): FullMapForestLayout 
       const fx = pt.x + -pt.tz * side * perp;
       const fz = pt.z + pt.tx * side * perp;
       if (!isForestPointClearOfLandmarks(fx, fz, 2.3)) continue;
-      fernCoords.push({ x: fx, z: fz, s: 0.75 + rand() * 0.7, rot: rand() * Math.PI });
+      fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.72, rot: rand() * Math.PI });
     }
   }
 
-  for (let i = 0; i < 950; i++) {
+  for (let i = 0; i < 2150; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 16 + Math.sqrt(rand()) * (WORLD_RADIUS - 30);
+    const dist = 14 + Math.sqrt(rand()) * (WORLD_RADIUS - 28);
     const fx = Math.cos(angle) * dist;
     const fz = Math.sin(angle) * dist;
-    if (!isForestPointClearOfLandmarks(fx, fz, 2.5)) continue;
+    if (!isForestPointClearOfLandmarks(fx, fz, 2.45)) continue;
     const water = getWaterProximity(fx, fz);
-    if (water.insideWater || water.edgeDist < 1.6) continue;
-    fernCoords.push({ x: fx, z: fz, s: 0.75 + rand() * 0.75, rot: rand() * Math.PI });
+    if (water.insideWater || water.edgeDist < 1.3) continue;
+    fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.78, rot: rand() * Math.PI });
   }
 
   return {

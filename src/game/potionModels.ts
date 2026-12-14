@@ -44,6 +44,47 @@ export const POTION_VISUAL_SPECS: Record<PotionId, PotionVisualSpec> = {
     darkHex: '#21634e',
     rimHex: '#e6fff6',
   },
+  // Poções complexas (3 ingredientes) desbloqueadas a partir da Noite 3
+  nectar_campestre: {
+    potionId: 'nectar_campestre',
+    color: 0xffc84d,
+    emissive: 0xb87212,
+    highlightColor: 0xffe9a3,
+    highlightEmissive: 0xf5a623,
+    texHex: '#e8a428',
+    darkHex: '#94580c',
+    rimHex: '#fff7d4',
+  },
+  infusao_silvestre: {
+    potionId: 'infusao_silvestre',
+    color: 0xeb5278,
+    emissive: 0x941f40,
+    highlightColor: 0xffafc3,
+    highlightEmissive: 0xe84872,
+    texHex: '#c9385f',
+    darkHex: '#731932',
+    rimHex: '#ffe6ed',
+  },
+  filtro_lacustre: {
+    potionId: 'filtro_lacustre',
+    color: 0x42e0c8,
+    emissive: 0x12877a,
+    highlightColor: 0xb3fff2,
+    highlightEmissive: 0x35d4bd,
+    texHex: '#29bfa9',
+    darkHex: '#136b61',
+    rimHex: '#e8fffb',
+  },
+  elixir_crepusculo: {
+    potionId: 'elixir_crepusculo',
+    color: 0x8f7cff,
+    emissive: 0x4b2f9e,
+    highlightColor: 0xd2c9ff,
+    highlightEmissive: 0x7d66f2,
+    texHex: '#6c56d9',
+    darkHex: '#392887',
+    rimHex: '#f2edff',
+  },
 };
 
 export interface PotionModelKit {
@@ -134,6 +175,11 @@ export function createPotionModelKit(
   const squareBodyGeo = trackGeo(new THREE.BoxGeometry(0.125, 0.145, 0.125));
   const squareShoulderGeo = trackGeo(new THREE.BoxGeometry(0.082, 0.026, 0.082));
 
+  // 4. Complex potion geometries (facetted diamond / tall chalice / wide jar)
+  const prismBodyGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.155, 6));
+  const chaliceFootGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.072, 0.042, 6));
+  const chaliceBowlGeo = trackGeo(new THREE.CylinderGeometry(0.076, 0.042, 0.115, 7));
+
   const glassMat = trackMat({
     color: 0xd4ebf2,
     emissive: 0x3b4d54,
@@ -155,7 +201,17 @@ export function createPotionModelKit(
     THREE.MeshLambertMaterial
   >;
 
-  for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+  const allPotionIds: PotionId[] = [
+    'elixir_orvalho',
+    'tonico_nevoa',
+    'essencia_cinzas',
+    'nectar_campestre',
+    'infusao_silvestre',
+    'filtro_lacustre',
+    'elixir_crepusculo',
+  ];
+
+  for (const pid of allPotionIds) {
     const spec = POTION_VISUAL_SPECS[pid];
     const tex = makePotionPixelTex(spec.texHex, spec.darkHex, spec.rimHex, textures);
     bodyMats[pid] = trackMat({
@@ -184,8 +240,8 @@ export function createPotionModelKit(
     let rimY = 0.22;
     let corkY = 0.245;
 
-    if (potionId === 'elixir_orvalho') {
-      // Bulbous sky-blue flask
+    if (potionId === 'elixir_orvalho' || potionId === 'nectar_campestre') {
+      // Bulbous flask (Orvalho & Néctar Campestre)
       const lower = new THREE.Mesh(roundLowerGeo, bodyMats[potionId]);
       lower.position.y = 0.0375;
       const upper = new THREE.Mesh(roundUpperGeo, bodyMats[potionId]);
@@ -195,8 +251,8 @@ export function createPotionModelKit(
       neckY = 0.175;
       rimY = 0.205;
       corkY = 0.23;
-    } else if (potionId === 'tonico_nevoa') {
-      // Tapered conical violet flask
+    } else if (potionId === 'tonico_nevoa' || potionId === 'filtro_lacustre') {
+      // Tapered conical / teardrop flask
       const cone = new THREE.Mesh(conicalBodyGeo, bodyMats[potionId]);
       cone.position.y = 0.0825;
       group.add(cone);
@@ -204,8 +260,28 @@ export function createPotionModelKit(
       neckY = 0.19;
       rimY = 0.22;
       corkY = 0.245;
+    } else if (potionId === 'infusao_silvestre') {
+      // Hexagonal prism apothecary bottle
+      const prism = new THREE.Mesh(prismBodyGeo, bodyMats[potionId]);
+      prism.position.y = 0.078;
+      group.add(prism);
+      bodyMeshes.push(prism);
+      neckY = 0.18;
+      rimY = 0.21;
+      corkY = 0.235;
+    } else if (potionId === 'elixir_crepusculo') {
+      // Chalice/goblet twilight bottle
+      const foot = new THREE.Mesh(chaliceFootGeo, bodyMats[potionId]);
+      foot.position.y = 0.021;
+      const bowl = new THREE.Mesh(chaliceBowlGeo, bodyMats[potionId]);
+      bowl.position.y = 0.1;
+      group.add(foot, bowl);
+      bodyMeshes.push(foot, bowl);
+      neckY = 0.182;
+      rimY = 0.212;
+      corkY = 0.238;
     } else {
-      // Square apothecary mint-green bottle
+      // Square apothecary bottle (Essência de Cinzas)
       const box = new THREE.Mesh(squareBodyGeo, bodyMats[potionId]);
       box.position.y = 0.0725;
       const shoulder = new THREE.Mesh(squareShoulderGeo, bodyMats[potionId]);

@@ -123,11 +123,40 @@ export interface TerrestrialFloraLayout {
   forestBells: FlowerInstanceData[];
   forestOrchids: FlowerInstanceData[];
   commonShrubs: ShrubInstanceData[];
+  grassTufts: ShrubInstanceData[];
   berryBushes: BerryBushNode[];
   fruitTrees: FruitTreeNode[];
 }
 
 const TOWN_CENTERS = [TOWN_A, TOWN_B, TOWN_C];
+const CABIN_GARDEN_BED_POSITIONS: ReadonlyArray<[number, number]> = [
+  [-4.2, 6.4],
+  [4.2, 6.4],
+  [-4.6, 9.8],
+  [4.6, 9.8],
+];
+
+/**
+ * [Mais Arbustos & Matos Perto da Cabana] Garante que vegetação próxima da cabana nunca cubra
+ * o interior/paredes, porta da frente, corredor até o píer, canteiros ou margens do lago.
+ */
+export function isCabinPerimeterSafe(x: number, z: number, lakeMargin = 1.15): boolean {
+  const dxCab = Math.abs(x - CABIN_CENTER.x);
+  const dzCab = Math.abs(z - CABIN_CENTER.z);
+  // Parede e interior da cabana + beiral imediato
+  if (dxCab < 4.95 && dzCab < 4.85) return false;
+  // Passagem da porta da cabana até o píer e canteiros frontais
+  if (dxCab < 2.85 && z > 2.2 && z < 17.8) return false;
+  // Canteiros do quintal
+  for (const [bx, bz] of CABIN_GARDEN_BED_POSITIONS) {
+    if (Math.hypot(x - bx, z - bz) < 2.15) return false;
+  }
+  if (Math.hypot(x - PIER_CENTER.x, z - PIER_CENTER.z) < 5.6) return false;
+  if (isPointNearAnyRoadOrBridge(x, z, 2.2)) return false;
+  const lake = sampleLakeStateAt(x, z);
+  if (lake.inLake || lake.edgeDist < lakeMargin) return false;
+  return true;
+}
 
 function isFloraPointSafe(
   x: number,
@@ -317,31 +346,146 @@ export function generateTerrestrialFloraLayout(params: {
   }
 
   // -----------------------------------------------------------------------
-  // 3. Arbustos Comuns Decorativos (sub-bosque variado via ruído procedural)
+  // 3. [Maior Densidade de Vegetação] Arbustos Comuns Decorativos (floresta + entorno da cabana)
   // -----------------------------------------------------------------------
   const commonShrubs: ShrubInstanceData[] = [];
-  const shrubTints = [0x6fa863, 0x5d9458, 0x7cb56b, 0x4f8252];
-  for (let attempt = 0; attempt < 1100 && commonShrubs.length < 360; attempt++) {
+  const shrubTints = [0x6fa863, 0x5d9458, 0x7cb56b, 0x4f8252, 0x84bd6e, 0x437349];
+
+  // 3A. Grupos orgânicos de arbustos ao redor da cabana e clareira inicial (respeitando porta, trilhas e canteiros)
+  let cabinShrubClusters = 0;
+  for (let attempt = 0; attempt < 260 && cabinShrubClusters < 22; attempt++) {
     const ang = rand() * Math.PI * 2;
-    const dist = 12 + Math.sqrt(rand()) * (WORLD_RADIUS - 28);
-    const sx = Math.cos(ang) * dist;
-    const sz = Math.sin(ang) * dist;
-    if (!isFloraPointSafe(sx, sz, 2.9, 1.5)) continue;
+    const dist = 5.4 + rand() * 9.8;
+    const cx = CABIN_CENTER.x + Math.cos(ang) * dist;
+    const cz = CABIN_CENTER.z + Math.sin(ang) * dist;
+    if (!isCabinPerimeterSafe(cx, cz, 1.25)) continue;
+    if (countNearbyTrees(cx, cz, 2.2).minDist < 1.35) continue;
 
-    const patchNoise = fbmNoise2D(sx * 0.055 - 8.0, sz * 0.055 + 6.0, 509);
-    if (patchNoise < 0.41) continue;
-    if (countNearbyTrees(sx, sz, 2.4).minDist < 1.45) continue;
+    cabinShrubClusters++;
+    const clusterN = 2 + Math.floor(rand() * 3);
+    for (let k = 0; k < clusterN; k++) {
+      const subA = rand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.65 + rand() * 1.45;
+      const sx = cx + Math.cos(subA) * subR;
+      const sz = cz + Math.sin(subA) * subR;
+      if (!isCabinPerimeterSafe(sx, sz, 1.1)) continue;
+      if (countNearbyTrees(sx, sz, 1.8).minDist < 1.2) continue;
 
-    const baseS = 0.72 + rand() * 0.68;
-    commonShrubs.push({
-      x: sx,
-      z: sz,
-      scaleX: baseS * (0.9 + rand() * 0.3),
-      scaleY: baseS * (0.78 + rand() * 0.34),
-      scaleZ: baseS * (0.9 + rand() * 0.3),
-      rotY: rand() * Math.PI * 2,
-      tintHex: shrubTints[Math.floor(rand() * shrubTints.length)],
-    });
+      const baseS = 0.54 + rand() * 0.46;
+      commonShrubs.push({
+        x: sx,
+        z: sz,
+        scaleX: baseS * (0.9 + rand() * 0.28),
+        scaleY: baseS * (0.72 + rand() * 0.3),
+        scaleZ: baseS * (0.9 + rand() * 0.28),
+        rotY: rand() * Math.PI * 2,
+        tintHex: shrubTints[Math.floor(rand() * shrubTints.length)],
+      });
+    }
+  }
+
+  // 3B. Arbustos densos em aglomerados orgânicos por toda a floresta
+  for (let attempt = 0; attempt < 2400 && commonShrubs.length < 1280; attempt++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 12 + Math.sqrt(rand()) * (WORLD_RADIUS - 26);
+    const cx = Math.cos(ang) * dist;
+    const cz = Math.sin(ang) * dist;
+    if (!isFloraPointSafe(cx, cz, 2.7, 1.35)) continue;
+
+    const patchNoise = fbmNoise2D(cx * 0.055 - 8.0, cz * 0.055 + 6.0, 509);
+    if (patchNoise < 0.34) continue;
+    if (countNearbyTrees(cx, cz, 2.2).minDist < 1.35) continue;
+
+    const clusterTint = shrubTints[Math.floor(rand() * shrubTints.length)];
+    const clusterCount = 2 + Math.floor(rand() * 3);
+    for (let k = 0; k < clusterCount && commonShrubs.length < 1280; k++) {
+      const subA = rand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.75 + rand() * 1.9;
+      const sx = cx + Math.cos(subA) * subR;
+      const sz = cz + Math.sin(subA) * subR;
+      if (!isFloraPointSafe(sx, sz, 2.55, 1.2)) continue;
+      if (countNearbyTrees(sx, sz, 1.9).minDist < 1.25) continue;
+
+      const baseS = 0.65 + rand() * 0.74;
+      commonShrubs.push({
+        x: sx,
+        z: sz,
+        scaleX: baseS * (0.88 + rand() * 0.34),
+        scaleY: baseS * (0.74 + rand() * 0.36),
+        scaleZ: baseS * (0.88 + rand() * 0.34),
+        rotY: rand() * Math.PI * 2,
+        tintHex: k === 0 ? clusterTint : shrubTints[Math.floor(rand() * shrubTints.length)],
+      });
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // 3C. [Mais Matos & Grama Alta] Tufos de capim/mato ao redor da cabana e nas matas
+  // -----------------------------------------------------------------------
+  const grassTufts: ShrubInstanceData[] = [];
+  const grassTints = [0x6da859, 0x5c964e, 0x7fba64, 0x4f8447, 0x8cc46e, 0x679e61];
+
+  // Tufos de mato orgânicos contornando a cabana e os cantos da clareira
+  let cabinGrassClusters = 0;
+  for (let attempt = 0; attempt < 360 && cabinGrassClusters < 58; attempt++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 5.1 + rand() * 12.2;
+    const cx = CABIN_CENTER.x + Math.cos(ang) * dist;
+    const cz = CABIN_CENTER.z + Math.sin(ang) * dist;
+    if (!isCabinPerimeterSafe(cx, cz, 0.85)) continue;
+    if (countNearbyTrees(cx, cz, 1.6).minDist < 0.9) continue;
+
+    cabinGrassClusters++;
+    const bladesInCluster = 3 + Math.floor(rand() * 4);
+    for (let k = 0; k < bladesInCluster; k++) {
+      const subA = rand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.3 + rand() * 1.15;
+      const gx = cx + Math.cos(subA) * subR;
+      const gz = cz + Math.sin(subA) * subR;
+      if (!isCabinPerimeterSafe(gx, gz, 0.75)) continue;
+      const s = 0.72 + rand() * 0.62;
+      grassTufts.push({
+        x: gx,
+        z: gz,
+        scaleX: s * (0.85 + rand() * 0.35),
+        scaleY: s * (0.78 + rand() * 0.55),
+        scaleZ: s * (0.85 + rand() * 0.35),
+        rotY: rand() * Math.PI * 2,
+        tintHex: grassTints[Math.floor(rand() * grassTints.length)],
+      });
+    }
+  }
+
+  // Tufos de mato orgânicos espalhados pela floresta e clareiras
+  for (let attempt = 0; attempt < 1800 && grassTufts.length < 2100; attempt++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 10 + Math.sqrt(rand()) * (WORLD_RADIUS - 24);
+    const cx = Math.cos(ang) * dist;
+    const cz = Math.sin(ang) * dist;
+    if (!isFloraPointSafe(cx, cz, 2.25, 0.9)) continue;
+    const tuftNoise = fbmNoise2D(cx * 0.062 + 3.2, cz * 0.062 - 4.7, 613);
+    if (tuftNoise < 0.32) continue;
+
+    const clusterSize = 2 + Math.floor(rand() * 4);
+    for (let k = 0; k < clusterSize && grassTufts.length < 2100; k++) {
+      const subA = rand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.4 + rand() * 1.45;
+      const gx = cx + Math.cos(subA) * subR;
+      const gz = cz + Math.sin(subA) * subR;
+      if (!isFloraPointSafe(gx, gz, 2.15, 0.8)) continue;
+      if (countNearbyTrees(gx, gz, 1.5).minDist < 0.9) continue;
+
+      const s = 0.75 + rand() * 0.78;
+      grassTufts.push({
+        x: gx,
+        z: gz,
+        scaleX: s * (0.85 + rand() * 0.35),
+        scaleY: s * (0.75 + rand() * 0.6),
+        scaleZ: s * (0.85 + rand() * 0.35),
+        rotY: rand() * Math.PI * 2,
+        tintHex: grassTints[Math.floor(rand() * grassTints.length)],
+      });
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -512,6 +656,7 @@ export function generateTerrestrialFloraLayout(params: {
     forestBells,
     forestOrchids,
     commonShrubs,
+    grassTufts,
     berryBushes,
     fruitTrees,
   };

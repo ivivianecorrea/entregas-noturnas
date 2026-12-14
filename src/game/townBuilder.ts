@@ -73,6 +73,48 @@ export interface TownPhotoLandmark {
   radius: number;
 }
 
+export const TOWN_SIGNPOST_LAYOUT = {
+  entrance: {
+    // Lowered from 2.05m to 1.44m so the entrance sign matches player eye/chest proportion.
+    boardCenterY: 1.44,
+    boardWidth: 2.25,
+    boardHeight: 1.08,
+    boardDepth: 0.12,
+    // Post sits strictly behind the backing board (maxZ = -0.06 <= -boardDepth/2), never covering text.
+    postWidth: 0.18,
+    postHeight: 1.72,
+    postDepth: 0.16,
+    postCenterY: 0.86,
+    postCenterZ: -0.14,
+    // Text plane sits +8mm proud of the front wood face (0.068 > 0.060).
+    textOffsetZ: 0.068,
+    textWidth: 2.12,
+    textHeight: 0.98,
+    proxyCenterY: 1.1,
+    proxyHeight: 2.0,
+    landmarkOffsetY: 1.44,
+  },
+  alley: {
+    // Lowered from 1.72m to 1.26m for comfortable plaza reading height.
+    boardCenterY: 1.26,
+    boardWidth: 1.75,
+    boardHeight: 0.88,
+    boardDepth: 0.10,
+    // Post sits strictly behind the backing board (maxZ = -0.05 <= -boardDepth/2), never covering text.
+    postWidth: 0.15,
+    postHeight: 1.48,
+    postDepth: 0.15,
+    postCenterY: 0.74,
+    postCenterZ: -0.125,
+    // Text plane sits +8mm proud of the front wood face (0.058 > 0.050).
+    textOffsetZ: 0.058,
+    textWidth: 1.64,
+    textHeight: 0.78,
+    proxyCenterY: 0.98,
+    proxyHeight: 1.8,
+  },
+} as const;
+
 export interface TownAnimatedRefs {
   deliveryVisuals: Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>;
   npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }>;
@@ -324,6 +366,10 @@ export function buildThreeTowns(
         emissive: 0x45392a,
         emissiveMap: tex,
         emissiveIntensity: 0.55,
+        // Keep sign text cleanly in front of backing board geometry without z-fighting
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       },
       { affineScale: 0.35 }
     );
@@ -1265,19 +1311,34 @@ export function buildThreeTowns(
     }
 
     // 4. Readable Entrance Sign at South Avenue Gate (-3.1, -30.5) & Central Plaza Sign (3.1, -3.5)
+    // Both posts are mounted cleanly BEHIND their solid wooden backing panels, with text planes
+    // offset +8mm forward and lowered to comfortable player reading height.
+    const entSign = TOWN_SIGNPOST_LAYOUT.entrance;
     const townSignGroup = new THREE.Group();
     townSignGroup.position.set(-3.1, 0, -30.5);
     townSignGroup.rotation.y = Math.PI;
-    const sPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 2.4, 0.18)), mats.barkMat);
-    sPost.position.y = 1.2;
+    const sPost = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(entSign.postWidth, entSign.postHeight, entSign.postDepth)),
+      mats.barkMat
+    );
+    sPost.position.set(0, entSign.postCenterY, entSign.postCenterZ);
     const sBoard = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(2.25, 1.2, 0.12)),
+      trackGeo(new THREE.BoxGeometry(entSign.boardWidth, entSign.boardHeight, entSign.boardDepth)),
+      mats.cabinWallMat
+    );
+    sBoard.position.y = entSign.boardCenterY;
+    const sFrontFace = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(entSign.textWidth, entSign.textHeight)),
       createReadableSign(meta.signMainLines, '#4a321f', '#26170c', '#f5e4c3')
     );
-    sBoard.position.y = 2.05;
-    const sProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.4, 2.5, 1.0)), hitProxyMat);
-    sProxy.position.y = 1.4;
-    townSignGroup.add(sPost, sBoard, sProxy);
+    sFrontFace.position.set(0, entSign.boardCenterY, entSign.textOffsetZ);
+    sFrontFace.renderOrder = 1;
+    const sProxy = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.4, entSign.proxyHeight, 1.0)),
+      hitProxyMat
+    );
+    sProxy.position.y = entSign.proxyCenterY;
+    townSignGroup.add(sPost, sBoard, sFrontFace, sProxy);
     const townSignId = `sign-town-${meta.id}`;
     tagInteractable(townSignGroup, townSignId);
     townGroup.add(townSignGroup);
@@ -1288,7 +1349,7 @@ export function buildThreeTowns(
       label: `Placa · ${meta.name}`,
       hint: meta.signMainLines.join(' · '),
       x: cx - 3.1,
-      y: ty + 1.8,
+      y: ty + entSign.boardCenterY,
       z: cz - 30.5,
       radius: 4.6,
     });
@@ -1299,19 +1360,32 @@ export function buildThreeTowns(
         : meta.id === 'mirror_bridge'
         ? ['PRACA DO CANAL', '< FRASCOS & ROLHAS', 'BANCA DE MAPAS >']
         : ['PRACA DO SALGUEIRO', '< BOTICA DE VIAGEM', 'OFICINA LIBELULA >'];
+    const alSign = TOWN_SIGNPOST_LAYOUT.alley;
     const alleySignGroup = new THREE.Group();
     alleySignGroup.position.set(3.1, 0, -3.5);
     alleySignGroup.rotation.y = Math.PI * 0.88;
-    const aPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.15, 2.0, 0.15)), mats.barkMat);
-    aPost.position.y = 1.0;
+    const aPost = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(alSign.postWidth, alSign.postHeight, alSign.postDepth)),
+      mats.barkMat
+    );
+    aPost.position.set(0, alSign.postCenterY, alSign.postCenterZ);
     const aBoard = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(1.75, 0.92, 0.1)),
+      trackGeo(new THREE.BoxGeometry(alSign.boardWidth, alSign.boardHeight, alSign.boardDepth)),
+      mats.cabinWallMat
+    );
+    aBoard.position.y = alSign.boardCenterY;
+    const aFrontFace = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(alSign.textWidth, alSign.textHeight)),
       createReadableSign(alleyLines, '#46301d', '#24160b', '#f8e6c6')
     );
-    aBoard.position.y = 1.72;
-    const aProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 2.2, 0.9)), hitProxyMat);
-    aProxy.position.y = 1.1;
-    alleySignGroup.add(aPost, aBoard, aProxy);
+    aFrontFace.position.set(0, alSign.boardCenterY, alSign.textOffsetZ);
+    aFrontFace.renderOrder = 1;
+    const aProxy = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.9, alSign.proxyHeight, 0.9)),
+      hitProxyMat
+    );
+    aProxy.position.y = alSign.proxyCenterY;
+    alleySignGroup.add(aPost, aBoard, aFrontFace, aProxy);
     const alleySignId = `sign-alley-${meta.id}`;
     tagInteractable(alleySignGroup, alleySignId);
     townGroup.add(alleySignGroup);
@@ -1322,7 +1396,7 @@ export function buildThreeTowns(
       label: `Placa da Praça · ${meta.name}`,
       hint: alleyLines.join(' · '),
       x: cx + 3.1,
-      y: ty + 1.6,
+      y: ty + alSign.boardCenterY,
       z: cz - 3.5,
       radius: 4.4,
     });
@@ -1531,7 +1605,7 @@ export function buildThreeTowns(
         townId: meta.id,
         label: `Placa · ${meta.name}`,
         x: cx - 3.1,
-        y: ty + 1.8,
+        y: ty + TOWN_SIGNPOST_LAYOUT.entrance.landmarkOffsetY,
         z: cz - 30.5,
         radius: 3.2,
       },

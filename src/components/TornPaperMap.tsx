@@ -217,29 +217,7 @@ function drawTornMapCanvas(
     drawPixelLine(ctx, tC.px, tC.py, tB.px, tB.py, '#286649', 1, true);
   }
 
-  // 4. Only 5 small discrete decorative trees in empty corners (well away from trails & labels)
-  const drawDiscreteTree = (tx: number, ty: number, kind: number) => {
-    const treeCol = '#6e5233';
-    if (kind % 2 === 0) {
-      px(tx, ty - 4, 1, 1, treeCol);
-      px(tx - 1, ty - 3, 3, 1, treeCol);
-      px(tx - 2, ty - 2, 5, 1, treeCol);
-      px(tx, ty - 1, 1, 2, treeCol);
-    } else {
-      px(tx - 1, ty - 3, 3, 1, treeCol);
-      px(tx - 2, ty - 2, 5, 1, treeCol);
-      px(tx - 1, ty - 1, 3, 1, treeCol);
-      px(tx, ty, 1, 1, treeCol);
-    }
-  };
-  const cornerTrees: Array<[number, number]> = [
-    [32, 52],
-    [218, 46],
-    [34, 200],
-    [262, 200],
-    [268, 114],
-  ];
-  cornerTrees.forEach(([tx, ty], i) => drawDiscreteTree(tx, ty, i));
+  // [Limpeza do Mapa] Ícones de árvore removidos do pergaminho do mapa para leitura mais limpa das rotas e marcadores.
 
   // 5. Clean minimal Compass Rose in top-right corner
   const rx = CANVAS_W - 28;

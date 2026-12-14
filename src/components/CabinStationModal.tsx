@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   getOrderHouseShortLabel,
   getOrderRequiredCount,
+  getPotionIngredients,
   INGREDIENT_NAMES,
   PLANT_IDS,
-  POTION_RECIPES,
 } from '../game/alchemy';
 import {
   getHouseLabel,
@@ -232,9 +232,9 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
       hud.carriedParcels?.find((p) => p.orderId === displayOrder.id) ?? null;
     const packedCount = hud.packedBoxes[displayOrder.townId];
     const looseCount = hud.craftedPotions[displayOrder.potionId];
-    const [ingA, ingB] = POTION_RECIPES[displayOrder.potionId];
-    const ingADisp = getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA]);
-    const ingBDisp = getIngredientName(ingB, lang, INGREDIENT_NAMES[ingB]);
+    const orderIngredientNames = getPotionIngredients(displayOrder.potionId).map((ingId) =>
+      getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
+    );
 
     const handlePickOrder = () => {
       if (isClosing) return;
@@ -340,9 +340,12 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                     {en ? 'Ingredients' : 'Ingredientes'}
                   </div>
                   <div className="mt-0.5 text-sm leading-snug text-[#1f1208]">
-                    {reqCount}x {ingADisp}
-                    <br />
-                    {reqCount}x {ingBDisp}
+                    {orderIngredientNames.map((ingDisp, ingIdx) => (
+                      <React.Fragment key={`${ingDisp}-${ingIdx}`}>
+                        {ingIdx > 0 && <br />}
+                        {reqCount}x {ingDisp}
+                      </React.Fragment>
+                    ))}
                   </div>
                 </div>
 

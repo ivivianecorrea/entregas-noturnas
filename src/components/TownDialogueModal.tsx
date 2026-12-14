@@ -3,8 +3,8 @@ import {
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPackedBoxLabel,
+  getPotionIngredients,
   INGREDIENT_NAMES,
-  POTION_RECIPES,
 } from '../game/alchemy';
 import {
   getHouseLabel,
@@ -357,14 +357,9 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
     : '';
   const orderPotionName = order ? getPotionName(order.potionId, lang) : '';
   const orderIngredientsDisplay = order
-    ? (() => {
-        const [ingA, ingB] = POTION_RECIPES[order.potionId];
-        return `${getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA])} + ${getIngredientName(
-          ingB,
-          lang,
-          INGREDIENT_NAMES[ingB]
-        )}`;
-      })()
+    ? getPotionIngredients(order.potionId)
+        .map((ingId) => getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId]))
+        .join(' + ')
     : '';
 
   return (

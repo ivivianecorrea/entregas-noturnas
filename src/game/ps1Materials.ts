@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const PS1_WORLD_LIGHT_COUNT = 8;
+export const PS1_WORLD_LIGHT_COUNT = 10;
 
 export interface Ps1Uniforms {
   uTime: { value: number };

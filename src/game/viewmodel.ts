@@ -223,6 +223,47 @@ export function evaluatePolaroidRaiseChoreography(progress: number): PolaroidRai
   };
 }
 
+export const POLAROID_PRINT_STRAP_SEGMENTS = 7;
+
+/**
+ * Calcula os pontos 3D da alça tensionada da Polaroid durante a fase de impressão:
+ * liga exatamente o pino lateral (lugPos) da câmera na pose de impressão até o lado
+ * correspondente do pescoço/nuca do jogador no espaço do viewmodel (sem folga nem desconexão).
+ */
+export function computePolaroidPrintStrapSidePoints(
+  lugPos: THREE.Vector3,
+  sideSign: -1 | 1,
+  camRightAxis: THREE.Vector3,
+  bobY: number,
+  outPoints: THREE.Vector3[]
+): void {
+  const curveSegments = POLAROID_PRINT_STRAP_SEGMENTS - 1;
+  const neckSideX = sideSign * 0.118;
+  const neckSideY = -0.018 - bobY * 0.15;
+  const neckSideZ = -0.11;
+
+  // Ponto de controle intermediário: sai lateralmente pelo pino para não atravessar o corpo da Polaroid nem a foto saindo
+  const ctrlX =
+    (lugPos.x + neckSideX) * 0.5 + camRightAxis.x * sideSign * 0.048;
+  const ctrlY =
+    (lugPos.y + neckSideY) * 0.5 + camRightAxis.y * sideSign * 0.02 + 0.028;
+  const ctrlZ =
+    (lugPos.z + neckSideZ) * 0.5 + camRightAxis.z * sideSign * 0.048 + 0.032;
+
+  for (let i = 0; i <= curveSegments; i++) {
+    const t = i / curveSegments;
+    const inv = 1 - t;
+    outPoints[i].set(
+      inv * inv * lugPos.x + 2 * inv * t * ctrlX + t * t * neckSideX,
+      inv * inv * lugPos.y + 2 * inv * t * ctrlY + t * t * neckSideY,
+      inv * inv * lugPos.z + 2 * inv * t * ctrlZ + t * t * neckSideZ
+    );
+  }
+
+  // Segmento final envolve a nuca atrás da câmera de visão (z > 0)
+  outPoints[POLAROID_PRINT_STRAP_SEGMENTS].set(0, -0.048 - bobY * 0.15, 0.075);
+}
+
 export type BestiaryRayHit =
   | { kind: 'cover' }
   | { kind: 'left_page' }
@@ -428,12 +469,18 @@ export function createViewmodelRig(): ViewmodelRig {
   potionGroup.position.set(-0.25, -0.23, -0.44);
   potionGroup.visible = false;
 
-  const potionMeshes: Record<PotionId, THREE.Group> = {
-    elixir_orvalho: potionKit.createBottleMesh('elixir_orvalho', { scale: 0.96 }).group,
-    tonico_nevoa: potionKit.createBottleMesh('tonico_nevoa', { scale: 0.96 }).group,
-    essencia_cinzas: potionKit.createBottleMesh('essencia_cinzas', { scale: 0.96 }).group,
-  };
-  for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+  const ALL_POTION_IDS: PotionId[] = [
+    'elixir_orvalho',
+    'tonico_nevoa',
+    'essencia_cinzas',
+    'nectar_campestre',
+    'infusao_silvestre',
+    'filtro_lacustre',
+    'elixir_crepusculo',
+  ];
+  const potionMeshes = {} as Record<PotionId, THREE.Group>;
+  for (const pid of ALL_POTION_IDS) {
+    potionMeshes[pid] = potionKit.createBottleMesh(pid, { scale: 0.96 }).group;
     potionMeshes[pid].visible = false;
     potionGroup.add(potionMeshes[pid]);
   }
@@ -454,8 +501,14 @@ export function createViewmodelRig(): ViewmodelRig {
     'flor_orvalho',
     'cogumelo_vidro',
     'folha_cinza',
+    'flor_campo',
+    'flor_floresta',
+    'flor_agua',
+    'fruta_silvestre',
+    'frutinha_arbusto',
     'oleo_luminoso',
     'resina',
+    'pena_coruja',
     'esporo_dourado',
     'lagrima_espelho',
     'seiva_salgueiro',
@@ -835,6 +888,17 @@ export function createViewmodelRig(): ViewmodelRig {
     polaroidCamGroup.add(sm);
   });
 
+  // Pinos laterais de fixação da alça na pose de impressão/revelação
+  const pStrapLugL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.022, 0.022)), camDarkMat);
+  pStrapLugL.position.set(-0.094, 0.056, 0.006);
+  const pStrapLugR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.022, 0.022)), camDarkMat);
+  pStrapLugR.position.set(0.094, 0.056, 0.006);
+  const pStrapEyeletGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.016, 0.016));
+  const pStrapEyeletL = new THREE.Mesh(pStrapEyeletGeo, pickupBrassMat);
+  pStrapEyeletL.position.set(-0.102, 0.056, 0.006);
+  const pStrapEyeletR = new THREE.Mesh(pStrapEyeletGeo, pickupBrassMat);
+  pStrapEyeletR.position.set(0.102, 0.056, 0.006);
+
   // Photo ejection slot + developing Polaroid card
   const polaroidCardCanvas = document.createElement('canvas');
   polaroidCardCanvas.width = 136;
@@ -862,9 +926,41 @@ export function createViewmodelRig(): ViewmodelRig {
     pLensBarrel,
     pLensGlass,
     pShutterBtn,
+    pStrapLugL,
+    pStrapLugR,
+    pStrapEyeletL,
+    pStrapEyeletR,
     polaroidCardMesh
   );
   scene.add(polaroidCamGroup);
+
+  // Alça 3D dedicada à pose de impressão (atualizada no mesmo frame entre os pinos da Polaroid e a nuca)
+  const polaroidPrintStrapGroup = new THREE.Group();
+  polaroidPrintStrapGroup.visible = false;
+  const printStrapSegGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.009, 1));
+  const createPrintStrapSegments = () =>
+    Array.from({ length: POLAROID_PRINT_STRAP_SEGMENTS }, () => {
+      const m = new THREE.Mesh(printStrapSegGeo, camStrapMat);
+      m.frustumCulled = false;
+      polaroidPrintStrapGroup.add(m);
+      return m;
+    });
+  const printStrapSegsL = createPrintStrapSegments();
+  const printStrapSegsR = createPrintStrapSegments();
+  scene.add(polaroidPrintStrapGroup);
+
+  const printLugPosL = new THREE.Vector3();
+  const printLugPosR = new THREE.Vector3();
+  const printCamRightAxis = new THREE.Vector3();
+  const printStrapMid = new THREE.Vector3();
+  const printStrapPtsL = Array.from(
+    { length: POLAROID_PRINT_STRAP_SEGMENTS + 1 },
+    () => new THREE.Vector3()
+  );
+  const printStrapPtsR = Array.from(
+    { length: POLAROID_PRINT_STRAP_SEGMENTS + 1 },
+    () => new THREE.Vector3()
+  );
 
   let currentLang: GameLanguage = 'pt-BR';
   let lastPolaroidCapturedImage: CanvasImageSource | null = null;
@@ -1259,6 +1355,7 @@ export function createViewmodelRig(): ViewmodelRig {
 
     studyPickupGroup.visible = showStudyPickup || showPolaroidRaise;
     polaroidCamGroup.visible = showPolaroid;
+    polaroidPrintStrapGroup.visible = showPolaroid;
     bestiaryGroup.visible = showBestiary;
     parcelBoxGroup.visible = showBox;
     potionGroup.visible = showPotion;
@@ -1368,6 +1465,36 @@ export function createViewmodelRig(): ViewmodelRig {
         0.04 * Math.sin(elapsed * 2.1)
       );
 
+      // Causa do sumiço anterior: na impressão, `studyPickupGroup` (que tinha a alça) ficava oculto e
+      // `polaroidCamGroup` não possuía pinos nem alça ligada ao pescoço.
+      // Correção: após a transformada final da câmera nesta pose, atualizamos os 2 lados da alça entre
+      // os pinos laterais exatos de `polaroidCamGroup` e a região do pescoço/nuca no mesmo frame.
+      polaroidCamGroup.updateMatrixWorld(true);
+      pStrapEyeletL.getWorldPosition(printLugPosL);
+      pStrapEyeletR.getWorldPosition(printLugPosR);
+      printCamRightAxis.set(1, 0, 0).applyQuaternion(polaroidCamGroup.quaternion).normalize();
+
+      computePolaroidPrintStrapSidePoints(printLugPosL, -1, printCamRightAxis, bobY, printStrapPtsL);
+      computePolaroidPrintStrapSidePoints(printLugPosR, 1, printCamRightAxis, bobY, printStrapPtsR);
+
+      for (let i = 0; i < POLAROID_PRINT_STRAP_SEGMENTS; i++) {
+        const segL = printStrapSegsL[i];
+        const aL = printStrapPtsL[i];
+        const bL = printStrapPtsL[i + 1];
+        printStrapMid.addVectors(aL, bL).multiplyScalar(0.5);
+        segL.position.copy(printStrapMid);
+        segL.lookAt(bL);
+        segL.scale.set(1, 1, Math.max(0.008, aL.distanceTo(bL) * 1.1));
+
+        const segR = printStrapSegsR[i];
+        const aR = printStrapPtsR[i];
+        const bR = printStrapPtsR[i + 1];
+        printStrapMid.addVectors(aR, bR).multiplyScalar(0.5);
+        segR.position.copy(printStrapMid);
+        segR.lookAt(bR);
+        segR.scale.set(1, 1, Math.max(0.008, aR.distanceTo(bR) * 1.1));
+      }
+
       // Slide film card smoothly out of front roller slot (0.04..0.28)
       const ejectT = Math.max(0, Math.min(1, (p - 0.04) / 0.24));
       const ejectSmooth = ejectT * ejectT * (3 - 2 * ejectT);
@@ -1458,7 +1585,7 @@ export function createViewmodelRig(): ViewmodelRig {
     const swayRot = Math.sin(elapsed * 1.5) * 0.05;
 
     if (showPotion && equippedPotionId) {
-      for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+      for (const pid of ALL_POTION_IDS) {
         potionMeshes[pid].visible = pid === equippedPotionId;
       }
       potionGroup.position.set(-0.25 + bobX * 0.7, -0.24 + hoverY - bobY * 0.85, -0.44 + sneezeJoltZ);

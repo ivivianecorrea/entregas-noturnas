@@ -131,7 +131,15 @@ function clampRecordNumbers<K extends string>(
   return out;
 }
 
-const VALID_POTION_IDS: PotionId[] = ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'];
+const VALID_POTION_IDS: PotionId[] = [
+  'elixir_orvalho',
+  'tonico_nevoa',
+  'essencia_cinzas',
+  'nectar_campestre',
+  'infusao_silvestre',
+  'filtro_lacustre',
+  'elixir_crepusculo',
+];
 
 function asPotionOrNull(v: unknown): PotionId | null {
   return typeof v === 'string' && (VALID_POTION_IDS as string[]).includes(v)
@@ -413,10 +421,10 @@ export function sanitizeSerializableProgress(
       ? (src.cauldronIngredients.slice(0, 3) as IngredientId[])
       : [],
     discoveredIngredients: Array.isArray(src.discoveredIngredients)
-      ? (src.discoveredIngredients.slice(0, 16) as IngredientId[])
+      ? (src.discoveredIngredients.slice(0, 24) as IngredientId[])
       : [],
     discoveredRecipes: Array.isArray(src.discoveredRecipes)
-      ? (src.discoveredRecipes.slice(0, 16) as RecipeId[])
+      ? (src.discoveredRecipes.slice(0, 32) as RecipeId[])
       : [],
     packingBenchPotionId: asPotionOrNull(src.packingBenchPotionId),
     packingBenchPotions: (() => {

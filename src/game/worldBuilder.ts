@@ -35,6 +35,7 @@ import {
   FOREST_LAKES,
   lakeDepthAtNormalizedRadius,
   lakeShoreRadiusAtAngle,
+  sampleLakeStateAt,
 } from './lakes';
 import {
   generateTerrestrialFloraLayout,
@@ -45,14 +46,9 @@ import {
 export type { BerryBushNode, FruitTreeNode, TreeFruitType } from './floraSystem';
 import type { Ps1MaterialSet } from './ps1Materials';
 import {
-  drawMuralItemSprite,
-  INGREDIENT_SPRITES,
-  RECIPE_RESULT_SPRITES,
-} from './ingredientSprites';
-import {
+  ALL_POTION_IDS,
   getOrderBoardVisibleSlots,
   getOrderBoxScaleFactor,
-  getRecipePosterEntries,
 } from './alchemy';
 import { getSignpostLines, type GameLanguage } from './i18n';
 import { createPotionModelKit } from './potionModels';
@@ -97,6 +93,7 @@ import {
 import type {
   AabbCollider,
   DeliveryOrder,
+  FlowerIngredientId,
   GardenBedStatus,
   IngredientId,
   InteractableInfo,
@@ -105,6 +102,31 @@ import type {
   RecipeId,
   TownId,
 } from './types';
+
+export const CROSSROADS_SIGNPOST_LAYOUT = {
+  // Lowered from 1.88m to 1.38m so the board sits naturally near player eye/chest level.
+  boardCenterY: 1.38,
+  boardWidth: 1.72,
+  boardHeight: 0.96,
+  boardDepth: 0.12,
+  // Supporting post terminates strictly at the bottom edge of the backing board (0.90m),
+  // preventing the central post from poking through either the front or back text plane.
+  postWidth: 0.18,
+  postHeight: 0.90,
+  postDepth: 0.18,
+  postCenterY: 0.45,
+  // Front & back text planes sit +8mm proud of the backing board faces (0.068 > 0.060).
+  textOffsetZ: 0.068,
+  textWidth: 1.60,
+  textHeight: 0.86,
+  // Upper wooden cap trim rests strictly above the backing board (never overlaps text planes).
+  capY: 1.895,
+  capWidth: 1.80,
+  capHeight: 0.07,
+  capDepth: 0.15,
+  proxyCenterY: 1.0,
+  proxyHeight: 1.95,
+} as const;
 
 export interface CrossroadsSignpost {
   id: string;
@@ -124,7 +146,7 @@ export interface PlantBedVisual {
 
 export interface WildPlantNode {
   id: string;
-  ingredientId: PlantIngredientId;
+  ingredientId: PlantIngredientId | FlowerIngredientId;
   label: string;
   group: THREE.Group;
   harvested: boolean;
@@ -468,7 +490,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   porchAwning.rotation.x = 0.22;
   cabinGroup.add(porchAwning);
 
-  const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.08, 7.2, 3, 1, 3)), mats.cabinFloorMat);
+  // Malhas subdivididas no interior da cabana para gradiente suave da iluminação Gouraud por vértice
+  const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.08, 7.2, 12, 1, 12)), mats.cabinFloorMat);
   floor.position.set(0, 0.16, 0);
   floor.receiveShadow = true;
   cabinGroup.add(floor);
@@ -476,37 +499,37 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   const wallHeight = 3.2;
   const wallY = 0.2 + wallHeight / 2;
-  const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, wallHeight, 0.35, 3, 2, 1)), mats.cabinWallMat);
+  const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, wallHeight, 0.35, 10, 5, 1)), mats.cabinWallMat);
   backWall.position.set(0, wallY, -3.45);
   backWall.castShadow = true;
   backWall.receiveShadow = true;
   cabinGroup.add(backWall);
 
-  const leftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 2, 3)), mats.cabinWallMat);
+  const leftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 5, 10)), mats.cabinWallMat);
   leftWall.position.set(-3.45, wallY, 0);
   leftWall.castShadow = true;
   cabinGroup.add(leftWall);
 
-  const rightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 2, 3)), mats.cabinWallMat);
+  const rightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 5, 10)), mats.cabinWallMat);
   rightWall.position.set(3.45, wallY, 0);
   rightWall.castShadow = true;
   cabinGroup.add(rightWall);
 
-  const frontLeftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 2, 2, 1)), mats.cabinWallMat);
+  const frontLeftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 4, 5, 1)), mats.cabinWallMat);
   frontLeftWall.position.set(-2.45, wallY, 3.45);
   frontLeftWall.castShadow = true;
   cabinGroup.add(frontLeftWall);
 
-  const frontRightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 2, 2, 1)), mats.cabinWallMat);
+  const frontRightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 4, 5, 1)), mats.cabinWallMat);
   frontRightWall.position.set(2.45, wallY, 3.45);
   frontRightWall.castShadow = true;
   cabinGroup.add(frontRightWall);
 
-  const doorHeader = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.7, 0.75, 0.42)), mats.cabinWallMat);
+  const doorHeader = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.7, 0.75, 0.42, 4, 2, 1)), mats.cabinWallMat);
   doorHeader.position.set(0, 3.05, 3.45);
   cabinGroup.add(doorHeader);
 
-  const roofPanelGeo = trackGeo(new THREE.BoxGeometry(4.8, 0.24, 8.2));
+  const roofPanelGeo = trackGeo(new THREE.BoxGeometry(4.8, 0.24, 8.2, 6, 1, 10));
   const roofLeft = new THREE.Mesh(roofPanelGeo, mats.roofMat);
   roofLeft.position.set(-1.9, 4.25, 0);
   roofLeft.rotation.z = 0.56;
@@ -537,10 +560,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   chimney.castShadow = true;
   cabinGroup.add(chimney);
 
-  const porchLanternBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.38, 0.28)), mats.warmWindowMat);
-  porchLanternBody.position.set(1.55, 2.55, 5.15);
-  cabinGroup.add(porchLanternBody);
+  // Lampião da varanda com suporte metálico e tampa rústica
+  const porchLanternGroup = new THREE.Group();
+  porchLanternGroup.position.set(1.55, 2.55, 5.15);
+  const porchLanternBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.34, 0.26)), mats.warmWindowMat);
+  const porchLanternCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.24, 0.14, 4)), mats.barkMat);
+  porchLanternCap.rotation.y = Math.PI / 4;
+  porchLanternCap.position.y = 0.23;
+  const porchLanternBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.3, 0.05, 0.3)), mats.barkMat);
+  porchLanternBase.position.y = -0.19;
+  const porchLanternStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.28, 5)), mats.barkMat);
+  porchLanternStem.position.y = 0.38;
+  porchLanternGroup.add(porchLanternBody, porchLanternCap, porchLanternBase, porchLanternStem);
+  cabinGroup.add(porchLanternGroup);
 
+  // Melhoria de Iluminação — Luz Central da Cabana (distribuição aconchegante com decaimento suave)
   // Central Hanging Cabin Light Fixture pivoted at ceiling mount (0, 5.02, 0), light core at (0, 2.84, 0)
   const centerLampGroup = new THREE.Group();
   centerLampGroup.position.set(0, 5.02, 0);
@@ -548,7 +582,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   ceilingPlate.position.set(0, 0, 0);
   const suspensionRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 1.9, 5)), mats.barkMat);
   suspensionRod.position.set(0, -0.97, 0);
-  const lampHood = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.36, 0.18, 6)), mats.brassMat);
+  const lampHood = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.38, 0.19, 6)), mats.brassMat);
   lampHood.position.set(0, -1.96, 0);
   const lampCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -570,7 +604,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   centerLampGroup.add(ceilingPlate, suspensionRod, lampHood, lampCore, lampBase);
   cabinGroup.add(centerLampGroup);
 
-  const cabinLight = new THREE.PointLight(0xffb45c, 2.55, 8.2, 1.35);
+  // Alcance ajustado (6.8m) evita que o centro lave os cantos e preserva contraste quente ao redor
+  const cabinLight = new THREE.PointLight(0xffb45c, 2.38, 6.8, 1.4);
   cabinLight.position.set(0, -2.18, 0);
   centerLampGroup.add(cabinLight);
   ambientLights.push(cabinLight);
@@ -660,6 +695,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     elixir_orvalho: '#48d8a8',
     tonico_nevoa: '#689cff',
     essencia_cinzas: '#f27c38',
+    nectar_campestre: '#ffcf5c',
+    infusao_silvestre: '#e072d8',
+    filtro_lacustre: '#73e5ff',
+    elixir_crepusculo: '#ff7066',
   };
 
   const drawOrderSlipTexture = (
@@ -884,110 +923,13 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   // Shared potion & empty flask kit for cabin stations
   const potionKit = createPotionModelKit(mats.uniforms);
 
-  // Interior Prop B: Mural de Receitas na Parede (pixelado rústico acima do caldeirão, com descoberta progressiva)
-  const posterW = 212;
-  const posterH = 222;
-  const posterCanvas = document.createElement('canvas');
-  posterCanvas.width = posterW;
-  posterCanvas.height = posterH;
-  const pCtx = posterCanvas.getContext('2d')!;
-  pCtx.imageSmoothingEnabled = false;
-
-  const posterTex = new THREE.CanvasTexture(posterCanvas);
-  posterTex.minFilter = THREE.NearestFilter;
-  posterTex.magFilter = THREE.NearestFilter;
-  posterTex.generateMipmaps = false;
-  posterTex.colorSpace = THREE.SRGBColorSpace;
-  textures.push(posterTex);
-
-  const drawPlus = (px: number, py: number) => {
-    pCtx.fillStyle = '#472c1b';
-    pCtx.fillRect(px + 2, py, 2, 6);
-    pCtx.fillRect(px, py + 2, 6, 2);
-  };
-  const drawArrow = (ax: number, ay: number) => {
-    pCtx.fillStyle = '#5c2d1e';
-    pCtx.fillRect(ax, ay + 2, 6, 2);
-    pCtx.fillRect(ax + 4, ay, 2, 6);
-    pCtx.fillRect(ax + 6, ay + 1, 2, 4);
-  };
-
+  // Melhoria 4: O antigo mural físico na parede acima do caldeirão foi removido em favor
+  // do Livro de Receitas legível na interface ([Q]), mantendo apenas o callback no-op para compatibilidade.
   const updateRecipePoster = (
-    discoveredIngredients: ReadonlySet<IngredientId>,
-    discoveredRecipes: ReadonlySet<RecipeId>,
-    lang: GameLanguage = 'pt-BR'
-  ) => {
-    pCtx.imageSmoothingEnabled = false;
-    // Wood frame & warm aged parchment
-    pCtx.fillStyle = '#4f321e';
-    pCtx.fillRect(0, 0, posterW, posterH);
-    pCtx.fillStyle = '#e5d4af';
-    pCtx.fillRect(4, 4, posterW - 8, posterH - 8);
-    pCtx.strokeStyle = '#9d8258';
-    pCtx.lineWidth = 2;
-    pCtx.strokeRect(6, 6, posterW - 12, posterH - 12);
-    // Corner tacks
-    pCtx.fillStyle = '#6b221a';
-    pCtx.fillRect(8, 8, 3, 3);
-    pCtx.fillRect(posterW - 11, 8, 3, 3);
-    pCtx.fillRect(8, posterH - 11, 3, 3);
-    pCtx.fillRect(posterW - 11, posterH - 11, 3, 3);
-
-    const entries = getRecipePosterEntries(discoveredIngredients, discoveredRecipes, lang);
-    const knownCount = entries.filter((e) => e.recipeDiscovered).length;
-
-    // Header
-    pCtx.fillStyle = '#3c2516';
-    pCtx.font = 'bold 8px monospace';
-    pCtx.fillText(
-      lang === 'en' ? `RECIPES (${knownCount}/${entries.length})` : `RECEITAS (${knownCount}/${entries.length})`,
-      16,
-      17
-    );
-    pCtx.fillStyle = '#8b6f47';
-    pCtx.fillRect(12, 21, posterW - 24, 1);
-
-    entries.forEach((row, idx) => {
-      const ry = 25 + idx * 17;
-      if (idx > 0) {
-        pCtx.fillStyle = '#d3be93';
-        pCtx.fillRect(12, ry - 1, posterW - 24, 1);
-      }
-      if (row.ingC) {
-        drawMuralItemSprite(pCtx, INGREDIENT_SPRITES[row.ingA], 10, ry, row.ingADiscovered, 1);
-        drawPlus(27, ry + 5);
-        drawMuralItemSprite(pCtx, INGREDIENT_SPRITES[row.ingB], 34, ry, row.ingBDiscovered, 1);
-        drawPlus(51, ry + 5);
-        drawMuralItemSprite(pCtx, INGREDIENT_SPRITES[row.ingC], 58, ry, row.ingCDiscovered, 1);
-        drawArrow(75, ry + 5);
-        drawMuralItemSprite(pCtx, RECIPE_RESULT_SPRITES[row.id], 85, ry, row.recipeDiscovered, 1);
-        pCtx.fillStyle = row.recipeDiscovered ? '#2c190e' : '#5e4931';
-        pCtx.font = 'bold 8px monospace';
-        pCtx.fillText(row.label, 104, ry + 11);
-      } else {
-        drawMuralItemSprite(pCtx, INGREDIENT_SPRITES[row.ingA], 10, ry, row.ingADiscovered, 1);
-        drawPlus(29, ry + 5);
-        drawMuralItemSprite(pCtx, INGREDIENT_SPRITES[row.ingB], 38, ry, row.ingBDiscovered, 1);
-        drawArrow(57, ry + 5);
-        drawMuralItemSprite(pCtx, RECIPE_RESULT_SPRITES[row.id], 68, ry, row.recipeDiscovered, 1);
-        pCtx.fillStyle = row.recipeDiscovered ? '#2c190e' : '#5e4931';
-        pCtx.font = 'bold 8px monospace';
-        pCtx.fillText(row.label, 89, ry + 11);
-      }
-    });
-
-    posterTex.needsUpdate = true;
-  };
-
-  // Start completely undiscovered (? and black item silhouettes)
-  updateRecipePoster(new Set<IngredientId>(), new Set<RecipeId>());
-
-  const posterMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.94, 2.1, 0.06)),
-    mats.makeMat({ map: posterTex }, { affineScale: 0.35 })
-  );
-  posterMesh.position.set(-2.18, 2.22, -3.26);
-  cabinGroup.add(posterMesh);
+    _discoveredIngredients: ReadonlySet<IngredientId>,
+    _discoveredRecipes: ReadonlySet<RecipeId>,
+    _lang: GameLanguage = 'pt-BR'
+  ) => {};
 
   // Interior Prop B2: Caldeirão 3D (Alchemy Cauldron Workbench + Splash/Steam Particles)
   const cauldronGroup = new THREE.Group();
@@ -1347,12 +1289,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   // Inner bottle slots inside the open crate (supports 1 or 2 bottles side-by-side)
   const cratePotionSlots: Array<Record<PotionId, THREE.Group>> = [0, 1].map(() => {
-    const slotMap: Record<PotionId, THREE.Group> = {
-      elixir_orvalho: potionKit.createBottleMesh('elixir_orvalho', { scale: 0.92 }).group,
-      tonico_nevoa: potionKit.createBottleMesh('tonico_nevoa', { scale: 0.92 }).group,
-      essencia_cinzas: potionKit.createBottleMesh('essencia_cinzas', { scale: 0.92 }).group,
-    };
-    for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+    const slotMap = {} as Record<PotionId, THREE.Group>;
+    for (const pid of ALL_POTION_IDS) {
+      slotMap[pid] = potionKit.createBottleMesh(pid, { scale: 0.92 }).group;
       slotMap[pid].position.set(0, 0.08, 0);
       slotMap[pid].visible = false;
       packingCrateGroup.add(slotMap[pid]);
@@ -1389,7 +1328,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cratePotionSlots.forEach((slotMap, slotIdx) => {
       const slotPid = list[slotIdx] ?? null;
       const offsetX = !sideBySide ? 0 : slotIdx === 0 ? -0.095 : 0.095;
-      for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+      for (const pid of ALL_POTION_IDS) {
         slotMap[pid].position.set(offsetX, 0.08, 0);
         slotMap[pid].visible = !sealedVisual && pid === slotPid;
       }
@@ -1477,7 +1416,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   });
 
   const slotColliderGeo = trackGeo(new THREE.BoxGeometry(0.2, 0.34, 0.3));
-  const potionIds: PotionId[] = ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'];
+  const potionIds: readonly PotionId[] = ALL_POTION_IDS;
 
   interface ShelfSlotVisual {
     slotIndex: number;
@@ -1744,6 +1683,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     lampCoreMat,
     cabinLight,
     bedGroup,
+    cauldronBrewMat: brewMat,
+    oilGlassMat,
+    porchLanternPos: new THREE.Vector3(1.55, 2.55, 5.15),
   });
 
   // Porch Prop: Suporte fixo + Regador ao lado da porta de entrada da casa
@@ -1979,6 +1921,195 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       ingredientId: wc.species,
     });
   }
+
+  // 4C. FLORES DE BIOMA COLETÁVEIS (Campo, Floresta e Água) para novas receitas alquímicas
+  const campoPetalMat = mats.makeMat({
+    color: 0xffe46b,
+    emissive: 0x6b5314,
+    emissiveIntensity: 0.45,
+  });
+  const campoCoreMat = mats.makeMat({ color: 0xd97324 });
+  const florestaPetalMat = mats.makeMat({
+    color: 0xe67be0,
+    emissive: 0x5c1f63,
+    emissiveIntensity: 0.65,
+  });
+  const florestaCoreMat = mats.makeMat({
+    color: 0xffe0ff,
+    emissive: 0xb85ad6,
+    emissiveIntensity: 0.55,
+  });
+  const lotusPetalMat = mats.makeMat({
+    color: 0xffa8cf,
+    emissive: 0x6e2449,
+    emissiveIntensity: 0.55,
+  });
+  const lotusPadMat = mats.makeMat({
+    color: 0x357848,
+    emissive: 0x122b1a,
+    emissiveIntensity: 0.25,
+  });
+
+  const createWildFlowerCluster = (flowerId: FlowerIngredientId): THREE.Group => {
+    const grp = new THREE.Group();
+    if (flowerId === 'flor_campo') {
+      const spots = [
+        [-0.32, -0.18, 1.0],
+        [0.05, 0.16, 1.15],
+        [0.36, -0.1, 0.92],
+      ];
+      for (const [ox, oz, sc] of spots) {
+        const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 0.38 * sc, 5)), stemMatShared);
+        stem.position.set(ox, 0.19 * sc, oz);
+        const head = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18 * sc, 0.14 * sc, 0.06, 6)), campoPetalMat);
+        head.position.set(ox, 0.39 * sc, oz);
+        const core = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.07 * sc, 6, 5)), campoCoreMat);
+        core.position.set(ox, 0.42 * sc, oz);
+        grp.add(stem, head, core);
+      }
+    } else if (flowerId === 'flor_floresta') {
+      const spots = [
+        [-0.28, -0.14, 1.0],
+        [0.14, 0.18, 1.12],
+        [0.32, -0.2, 0.95],
+      ];
+      for (const [ox, oz, sc] of spots) {
+        const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.045, 0.44 * sc, 5)), stemMatShared);
+        stem.position.set(ox, 0.22 * sc, oz);
+        stem.rotation.z = ox * 0.18;
+        const blossom = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16 * sc, 0)), florestaPetalMat);
+        blossom.position.set(ox, 0.45 * sc, oz);
+        blossom.scale.set(1.15, 0.85, 1.15);
+        const heart = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.08 * sc, 0)), florestaCoreMat);
+        heart.position.set(ox, 0.48 * sc, oz);
+        grp.add(stem, blossom, heart);
+      }
+    } else {
+      // flor_agua: vitória-régia compacta com lótus rosa em camadas sobre a lâmina d'água
+      const pad = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.46, 0.44, 0.035, 10, 1, false, 0.2, Math.PI * 1.85)),
+        lotusPadMat
+      );
+      pad.position.set(0, 0.02, 0);
+      grp.add(pad);
+      for (let p = 0; p < 5; p++) {
+        const ang = (p / 5) * Math.PI * 2;
+        const petal = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.24, 4)), lotusPetalMat);
+        petal.position.set(Math.cos(ang) * 0.11, 0.13, Math.sin(ang) * 0.11);
+        petal.rotation.z = -Math.cos(ang) * 0.55;
+        petal.rotation.x = Math.sin(ang) * 0.55;
+        grp.add(petal);
+      }
+      const center = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.08, 6, 5)), campoPetalMat);
+      center.position.set(0, 0.14, 0);
+      grp.add(center);
+    }
+    return grp;
+  };
+
+  const landFlowerConfigs: Array<{
+    id: string;
+    species: 'flor_campo' | 'flor_floresta';
+    label: string;
+    x: number;
+    z: number;
+  }> = [
+    // Flores do Campo (áreas abertas próximas às trilhas e clareiras ensolaradas)
+    { id: 'flower-campo-1', species: 'flor_campo', label: 'Flor do Campo', x: -8.8, z: 12.2 },
+    { id: 'flower-campo-2', species: 'flor_campo', label: 'Flor do Campo', x: 7.4, z: 15.8 },
+    { id: 'flower-campo-3', species: 'flor_campo', label: 'Flor do Campo', x: -6.5, z: 27.5 },
+    { id: 'flower-campo-4', species: 'flor_campo', label: 'Flor do Campo', x: 6.2, z: 38.0 },
+    { id: 'flower-campo-5', species: 'flor_campo', label: 'Flor do Campo', x: -42.0, z: 66.0 },
+    { id: 'flower-campo-6', species: 'flor_campo', label: 'Flor do Campo', x: 48.0, z: 62.0 },
+    { id: 'flower-campo-7', species: 'flor_campo', label: 'Flor do Campo', x: -98.0, z: 82.0 },
+    { id: 'flower-campo-8', species: 'flor_campo', label: 'Flor do Campo', x: 102.0, z: 78.0 },
+    // Orquídeas da Mata (clareiras arborizadas ao longo das rotas)
+    { id: 'flower-mata-1', species: 'flor_floresta', label: 'Orquídea da Mata', x: -16.5, z: 34.0 },
+    { id: 'flower-mata-2', species: 'flor_floresta', label: 'Orquídea da Mata', x: -34.0, z: 108.0 },
+    { id: 'flower-mata-3', species: 'flor_floresta', label: 'Orquídea da Mata', x: 38.0, z: 112.0 },
+    { id: 'flower-mata-4', species: 'flor_floresta', label: 'Orquídea da Mata', x: -156.0, z: 146.0 },
+    { id: 'flower-mata-5', species: 'flor_floresta', label: 'Orquídea da Mata', x: 172.0, z: 148.0 },
+    { id: 'flower-mata-6', species: 'flor_floresta', label: 'Orquídea da Mata', x: -46.0, z: 232.0 },
+    { id: 'flower-mata-7', species: 'flor_floresta', label: 'Orquídea da Mata', x: 248.0, z: 238.0 },
+    { id: 'flower-mata-8', species: 'flor_floresta', label: 'Orquídea da Mata', x: -252.0, z: 244.0 },
+  ];
+
+  for (const fc of landFlowerConfigs) {
+    if (sampleLakeStateAt(fc.x, fc.z).inLake) continue;
+    const gy = groundHeightAt(fc.x, fc.z);
+    const fg = new THREE.Group();
+    fg.position.set(fc.x, gy, fc.z);
+    const cluster = createWildFlowerCluster(fc.species);
+    fg.add(cluster);
+    const fProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.35, 1.05, 1.35)), hitProxyMat);
+    fProxy.position.y = 0.42;
+    fg.add(fProxy);
+    tagInteractable(fg, fc.id);
+    root.add(fg);
+    interactableTargets.push(fg);
+    wildPlants.set(fc.id, {
+      id: fc.id,
+      ingredientId: fc.species,
+      label: fc.label,
+      group: fg,
+      harvested: false,
+    });
+    interactables.push({
+      id: fc.id,
+      kind: 'wild_plant',
+      label: fc.label,
+      hint: '[E] Colher Flor Silvestre',
+      x: fc.x,
+      y: gy + 0.42,
+      z: fc.z,
+      radius: 3.3,
+      ingredientId: fc.species,
+    });
+  }
+
+  // Lótus d'Água coletáveis nos lagos (Lago da Cabana + lagos da floresta)
+  FOREST_LAKES.forEach((lake, lakeIdx) => {
+    const angles = [0.65, 2.75, 4.45];
+    const perLakeCount = lakeIdx === 0 ? 3 : 2;
+    for (let i = 0; i < perLakeCount; i++) {
+      const ang = angles[i % angles.length] + lakeIdx * 0.4;
+      const shoreR = lakeShoreRadiusAtAngle(lake, ang);
+      const r = shoreR * (0.58 + i * 0.11);
+      const fx = lake.x + Math.cos(ang) * r;
+      const fz = lake.z + Math.sin(ang) * r;
+      const sample = sampleLakeStateAt(fx, fz);
+      if (!sample.inLake) continue;
+
+      const fid = `flower-agua-${lake.id}-${i + 1}`;
+      const fg = new THREE.Group();
+      fg.position.set(fx, lake.waterLevel + 0.025, fz);
+      fg.add(createWildFlowerCluster('flor_agua'));
+      const fProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 1.0, 1.45)), hitProxyMat);
+      fProxy.position.y = 0.36;
+      fg.add(fProxy);
+      tagInteractable(fg, fid);
+      root.add(fg);
+      interactableTargets.push(fg);
+      wildPlants.set(fid, {
+        id: fid,
+        ingredientId: 'flor_agua',
+        label: "Lótus d'Água",
+        group: fg,
+        harvested: false,
+      });
+      interactables.push({
+        id: fid,
+        kind: 'wild_plant',
+        label: "Lótus d'Água",
+        hint: '[E] Colher Flor Aquática',
+        x: fx,
+        y: lake.waterLevel + 0.35,
+        z: fz,
+        radius: 3.5,
+        ingredientId: 'flor_agua',
+      });
+    }
+  });
 
   // 5. Daytime forest wildlife is spawned after tree placement (step 7C) so animals stay strictly in safe forest clearings away from cabin walls and trunks.
 
@@ -2820,9 +2951,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   twistedCanopies.computeBoundingSphere();
   root.add(twistedTrunks, twistedCanopies);
 
-  // Scattered Crossed Alpha-Test Forest Fern / Grass Tufts along trails & across the full forest
+  // Scattered Crossed Alpha-Test Forest Fern / Grass Tufts along trails, cabin clearing & forest
   const fernGeo = buildCrossedFoliageGeo(1.05, 0.95, 0.45);
   const ferns = new THREE.InstancedMesh(fernGeo, mats.fernTuftMat, fernCoords.length);
+  const fernTintPalette = [0xffffff, 0xdef5cf, 0xcbe8be, 0xe8f7d4];
   fernCoords.forEach((fc, idx) => {
     const gy = groundHeightAt(fc.x, fc.z);
     dummy.position.set(fc.x, gy - 0.04, fc.z);
@@ -2830,6 +2962,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dummy.scale.setScalar(fc.s);
     dummy.updateMatrix();
     ferns.setMatrixAt(idx, dummy.matrix);
+    tintColor.setHex(fernTintPalette[idx % fernTintPalette.length]);
+    ferns.setColorAt(idx, tintColor);
   });
   ferns.computeBoundingSphere();
   root.add(ferns);
@@ -2954,6 +3088,40 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   });
   commonShrubsInstanced.computeBoundingSphere();
   root.add(commonShrubsInstanced);
+
+  // [Mais Matos & Grama Alta] Tufos instanciados de capim/mato com lâminas variadas e balanço no vento
+  const tuftBlades: THREE.BufferGeometry[] = [];
+  for (let b = 0; b < 5; b++) {
+    const bAng = (b / 5) * Math.PI * 2 + (b % 2) * 0.28;
+    const bLean = 0.24 + (b % 3) * 0.1;
+    const bH = 0.44 + (b % 3) * 0.11;
+    const blade = new THREE.ConeGeometry(0.085, bH, 3);
+    blade.translate(0, bH * 0.5, 0);
+    blade.rotateX(bLean);
+    blade.rotateY(bAng);
+    blade.translate(Math.sin(bAng) * 0.09, 0, Math.cos(bAng) * 0.09);
+    tuftBlades.push(blade);
+  }
+  const grassTuftGeo = trackGeo(mergeCompatibleGeometries(tuftBlades));
+  tuftBlades.forEach((g) => g.dispose());
+
+  const grassTuftsInstanced = new THREE.InstancedMesh(
+    grassTuftGeo,
+    mats.shrubMat,
+    Math.max(1, floraLayout.grassTufts.length)
+  );
+  floraLayout.grassTufts.forEach((gt, idx) => {
+    const gy = groundHeightAt(gt.x, gt.z);
+    dummy.position.set(gt.x, gy - 0.03, gt.z);
+    dummy.rotation.set(0, gt.rotY, 0);
+    dummy.scale.set(gt.scaleX, gt.scaleY, gt.scaleZ);
+    dummy.updateMatrix();
+    grassTuftsInstanced.setMatrixAt(idx, dummy.matrix);
+    tintColor.setHex(gt.tintHex);
+    grassTuftsInstanced.setColorAt(idx, tintColor);
+  });
+  grassTuftsInstanced.computeBoundingSphere();
+  root.add(grassTuftsInstanced);
 
   // Arbustos com frutinhas interativos (folhagem + cachos instanciados)
   const berryBushFoliage = new THREE.InstancedMesh(
@@ -3468,23 +3636,58 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     return `rgb(${r}, ${g}, ${bl})`;
   };
 
+  const signpostPostGeo = trackGeo(
+    new THREE.BoxGeometry(
+      CROSSROADS_SIGNPOST_LAYOUT.postWidth,
+      CROSSROADS_SIGNPOST_LAYOUT.postHeight,
+      CROSSROADS_SIGNPOST_LAYOUT.postDepth
+    )
+  );
+  const signpostCleatGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.07, 0.16));
+  const signpostBackingGeo = trackGeo(
+    new THREE.BoxGeometry(
+      CROSSROADS_SIGNPOST_LAYOUT.boardWidth,
+      CROSSROADS_SIGNPOST_LAYOUT.boardHeight,
+      CROSSROADS_SIGNPOST_LAYOUT.boardDepth
+    )
+  );
+  const signpostCapGeo = trackGeo(
+    new THREE.BoxGeometry(
+      CROSSROADS_SIGNPOST_LAYOUT.capWidth,
+      CROSSROADS_SIGNPOST_LAYOUT.capHeight,
+      CROSSROADS_SIGNPOST_LAYOUT.capDepth
+    )
+  );
+  const signpostFaceGeo = trackGeo(
+    new THREE.PlaneGeometry(
+      CROSSROADS_SIGNPOST_LAYOUT.textWidth,
+      CROSSROADS_SIGNPOST_LAYOUT.textHeight
+    )
+  );
+  const signpostProxyGeo = trackGeo(
+    new THREE.BoxGeometry(2.0, CROSSROADS_SIGNPOST_LAYOUT.proxyHeight, 1.0)
+  );
+
   for (const cfg of ROUTE_CROSSROADS) {
     const sy = groundHeightAt(cfg.x, cfg.z);
     const sg = new THREE.Group();
     sg.position.set(cfg.x, sy, cfg.z);
     sg.rotation.y = cfg.rotY;
 
-    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 2.3, 0.18)), mats.barkMat);
-    post.position.y = 1.15;
-    sg.add(post);
+    // Lowered post + support cleat stop cleanly below the backing board so central wood
+    // never protrudes through the double-sided text planes.
+    const post = new THREE.Mesh(signpostPostGeo, mats.barkMat);
+    post.position.y = CROSSROADS_SIGNPOST_LAYOUT.postCenterY;
+    const cleat = new THREE.Mesh(signpostCleatGeo, mats.barkMat);
+    cleat.position.y = 0.87;
+    sg.add(post, cleat);
 
-    // Solid wooden backing board (no face texture stretching on sides/edges)
-    const signBacking = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(1.72, 1.0, 0.1)),
-      mats.cabinWallMat
-    );
-    signBacking.position.y = 1.88;
-    sg.add(signBacking);
+    // Solid wooden backing board + top cap trim (no face texture stretching on sides/edges)
+    const signBacking = new THREE.Mesh(signpostBackingGeo, mats.cabinWallMat);
+    signBacking.position.y = CROSSROADS_SIGNPOST_LAYOUT.boardCenterY;
+    const signCap = new THREE.Mesh(signpostCapGeo, mats.barkMat);
+    signCap.position.y = CROSSROADS_SIGNPOST_LAYOUT.capY;
+    sg.add(signBacking, signCap);
 
     const signCanvas = document.createElement('canvas');
     signCanvas.width = 256;
@@ -3505,23 +3708,32 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         emissiveMap: signTex,
         emissiveIntensity: 0.42,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       },
       { affineScale: 0.25 }
     );
 
-    // Single non-overlapping face plane cleanly offset 6mm in front of backing wood (zero z-fighting)
-    const signFaceGeo = trackGeo(new THREE.PlaneGeometry(1.60, 0.90));
-    const signFrontPlane = new THREE.Mesh(signFaceGeo, signFaceMat);
-    signFrontPlane.position.set(0, 1.88, 0.056);
-    const signBackPlane = new THREE.Mesh(signFaceGeo, signFaceMat);
-    signBackPlane.position.set(0, 1.88, -0.056);
+    // Offset text planes 8mm in front of both backing faces with renderOrder=1 so lettering stays crisp and unobstructed
+    const signFrontPlane = new THREE.Mesh(signpostFaceGeo, signFaceMat);
+    signFrontPlane.position.set(
+      0,
+      CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
+      CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ
+    );
+    signFrontPlane.renderOrder = 1;
+    const signBackPlane = new THREE.Mesh(signpostFaceGeo, signFaceMat);
+    signBackPlane.position.set(
+      0,
+      CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
+      -CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ
+    );
     signBackPlane.rotation.y = Math.PI;
+    signBackPlane.renderOrder = 1;
     sg.add(signFrontPlane, signBackPlane);
 
-    const signProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.0, 2.2, 1.0)), hitProxyMat);
-    signProxy.position.y = 1.4;
+    const signProxy = new THREE.Mesh(signpostProxyGeo, hitProxyMat);
+    signProxy.position.y = CROSSROADS_SIGNPOST_LAYOUT.proxyCenterY;
     sg.add(signProxy);
 
     tagInteractable(sg, cfg.id);
@@ -3534,7 +3746,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       label: 'Placa de Direção',
       hint: cfg.lines.join(' · '),
       x: cfg.x,
-      y: sy + 1.8,
+      y: sy + CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
       z: cfg.z,
       radius: 4.0,
     };

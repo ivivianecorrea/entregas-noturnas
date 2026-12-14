@@ -65,16 +65,52 @@ export const INGREDIENT_LIST: IngredientMeta[] = [
     accentHex: '#a4d4b4',
   },
   {
+    id: 'flor_campo',
+    name: 'Flor do Campo',
+    shortHint: 'Campos abertos e beiras de trilha',
+    accentHex: '#ffd966',
+  },
+  {
+    id: 'flor_floresta',
+    name: 'Orquídea da Mata',
+    shortHint: 'Clareiras sombreadas da mata',
+    accentHex: '#e67be0',
+  },
+  {
+    id: 'flor_agua',
+    name: "Lótus d'Água",
+    shortHint: 'Sobre lagos e margens calmas',
+    accentHex: '#ff9ec9',
+  },
+  {
+    id: 'fruta_silvestre',
+    name: 'Fruta de Árvore',
+    shortHint: 'Sacuda árvores frutíferas',
+    accentHex: '#ff5c6c',
+  },
+  {
+    id: 'frutinha_arbusto',
+    name: 'Frutinha de Arbusto',
+    shortHint: 'Arbustos frutíferos na floresta',
+    accentHex: '#cf66db',
+  },
+  {
     id: 'oleo_luminoso',
     name: 'Óleo Luminoso',
-    shortHint: 'Besouro-Lanterna',
+    shortHint: 'Besouro-Lanterna / Raposa',
     accentHex: '#ffb347',
   },
   {
     id: 'resina',
     name: 'Resina de Musgo',
-    shortHint: 'Sapo-de-Musgo',
+    shortHint: 'Sapo-da-Floresta',
     accentHex: '#7ad975',
+  },
+  {
+    id: 'pena_coruja',
+    name: 'Pena de Coruja',
+    shortHint: 'Coruja-do-Bosque',
+    accentHex: '#c8b8db',
   },
   {
     id: 'esporo_dourado',
@@ -100,24 +136,65 @@ export const INGREDIENT_NAMES: Record<IngredientId, string> = {
   flor_orvalho: 'Flor-de-Orvalho',
   cogumelo_vidro: 'Cogumelo Vidro',
   folha_cinza: 'Folha de Cinza',
+  flor_campo: 'Flor do Campo',
+  flor_floresta: 'Orquídea da Mata',
+  flor_agua: "Lótus d'Água",
+  fruta_silvestre: 'Fruta de Árvore',
+  frutinha_arbusto: 'Frutinha de Arbusto',
   oleo_luminoso: 'Óleo Luminoso',
   resina: 'Resina de Musgo',
+  pena_coruja: 'Pena de Coruja',
   esporo_dourado: 'Esporo Dourado',
   lagrima_espelho: 'Lágrima do Espelho',
   seiva_salgueiro: 'Seiva de Salgueiro',
 };
 
+export const SIMPLE_POTION_IDS: readonly PotionId[] = [
+  'elixir_orvalho',
+  'tonico_nevoa',
+  'essencia_cinzas',
+];
+
+export const COMPLEX_POTION_IDS: readonly PotionId[] = [
+  'nectar_campestre',
+  'infusao_silvestre',
+  'filtro_lacustre',
+  'elixir_crepusculo',
+];
+
+export const ALL_POTION_IDS: readonly PotionId[] = [
+  ...SIMPLE_POTION_IDS,
+  ...COMPLEX_POTION_IDS,
+];
+
+export function isComplexPotion(potionId: PotionId): boolean {
+  return (COMPLEX_POTION_IDS as readonly string[]).includes(potionId);
+}
+
 export const POTION_NAMES: Record<PotionId, string> = {
   elixir_orvalho: 'Elixir de Orvalho',
   tonico_nevoa: 'Tônico de Névoa',
   essencia_cinzas: 'Essência de Cinzas',
+  nectar_campestre: 'Néctar Campestre',
+  infusao_silvestre: 'Infusão Silvestre',
+  filtro_lacustre: 'Filtro Lacustre',
+  elixir_crepusculo: 'Elixir do Crepúsculo',
 };
 
-export const POTION_RECIPES: Record<PotionId, [PlantIngredientId, PlantIngredientId]> = {
+export const POTION_RECIPES: Record<PotionId, IngredientId[]> = {
   elixir_orvalho: ['flor_orvalho', 'cogumelo_vidro'],
   tonico_nevoa: ['cogumelo_vidro', 'folha_cinza'],
   essencia_cinzas: ['flor_orvalho', 'folha_cinza'],
+  // Novas receitas complexas (3 ingredientes: flores de bioma, frutas e materiais animais)
+  nectar_campestre: ['flor_campo', 'frutinha_arbusto', 'resina'],
+  infusao_silvestre: ['flor_floresta', 'fruta_silvestre', 'pena_coruja'],
+  filtro_lacustre: ['flor_agua', 'flor_orvalho', 'resina'],
+  elixir_crepusculo: ['flor_floresta', 'fruta_silvestre', 'oleo_luminoso'],
 };
+
+export function getPotionIngredients(potionId: PotionId): IngredientId[] {
+  return POTION_RECIPES[potionId] ?? POTION_RECIPES.elixir_orvalho;
+}
 
 export interface DeliveryHudStatus {
   state: 0 | 1 | 2 | 3 | 4;
@@ -219,22 +296,24 @@ export function getDeliveryHudStatus(
       };
     }
 
-    const [ingA, ingB] = POTION_RECIPES[activeContract.potionId];
-    const countA = Math.min(reqCount, hud.ingredients[ingA] ?? 0);
-    const countB = Math.min(reqCount, hud.ingredients[ingB] ?? 0);
-    const ingADisp = getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA]);
-    const ingBDisp = getIngredientName(ingB, lang, INGREDIENT_NAMES[ingB]);
+    const reqIngs = getPotionIngredients(activeContract.potionId);
+    const reqProgressParts = reqIngs.map((ingId) => {
+      const cnt = Math.min(reqCount, hud.ingredients[ingId] ?? 0);
+      const disp = getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId]);
+      return `${cnt}/${reqCount}x ${disp}`;
+    });
+    const reqJoined = reqProgressParts.join(', ');
     return {
       state: 1,
       contractLine,
       stepLine:
         lang === 'en'
           ? isNight
-            ? `Cauldron: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
-            : `Wait for dusk · Cauldron: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
+            ? `Cauldron: ${qtyPrefix}${potionDisplay} (${reqJoined})`
+            : `Wait for dusk · Cauldron: ${qtyPrefix}${potionDisplay} (${reqJoined})`
           : isNight
-          ? `Caldeirão: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
-          : `Aguarda o anoitecer · Caldeirão: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`,
+          ? `Caldeirão: ${qtyPrefix}${potionDisplay} (${reqJoined})`
+          : `Aguarda o anoitecer · Caldeirão: ${qtyPrefix}${potionDisplay} (${reqJoined})`,
     };
   }
 
@@ -581,15 +660,13 @@ export function getFirstDeliveryTutorialStep(
     };
   }
 
-  const [reqA, reqB] = POTION_RECIPES[activeContract.potionId];
-  const hasAInCauldron = hud.cauldronIngredients.includes(reqA);
-  const hasBInCauldron = hud.cauldronIngredients.includes(reqB);
-  const missing: PlantIngredientId[] = [];
-  if (!hasAInCauldron && (hud.ingredients[reqA] ?? 0) <= 0) missing.push(reqA);
-  if (!hasBInCauldron && (hud.ingredients[reqB] ?? 0) <= 0) missing.push(reqB);
-
-  const reqADisp = getIngredientName(reqA, lang, INGREDIENT_NAMES[reqA]);
-  const reqBDisp = getIngredientName(reqB, lang, INGREDIENT_NAMES[reqB]);
+  const reqList = getPotionIngredients(activeContract.potionId);
+  const missing: IngredientId[] = reqList.filter(
+    (reqId) => !hud.cauldronIngredients.includes(reqId) && (hud.ingredients[reqId] ?? 0) <= 0
+  );
+  const recipeText = reqList
+    .map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id]))
+    .join(' + ');
 
   if (missing.length > 0) {
     return {
@@ -600,14 +677,15 @@ export function getFirstDeliveryTutorialStep(
       instruction: en
         ? `Harvest ${missing.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' & ')} [E] near the cabin.`
         : `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} [E] perto da cabana.`,
-      tip: en ? `Recipe: ${reqADisp} + ${reqBDisp}.` : `Receita: ${reqADisp} + ${reqBDisp}.`,
+      tip: en ? `Recipe: ${recipeText}.` : `Receita: ${recipeText}.`,
     };
   }
 
-  const nextNeeded = !hasAInCauldron ? reqA : reqB;
+  const remainingNeeded = reqList.filter((id) => !hud.cauldronIngredients.includes(id));
+  const nextNeeded = remainingNeeded[0] ?? reqList[0];
   const nextNeededDisp = getIngredientName(nextNeeded, lang, INGREDIENT_NAMES[nextNeeded]);
   const holdingRequired =
-    hud.equippedIngredientId === reqA || hud.equippedIngredientId === reqB;
+    hud.equippedIngredientId !== null && reqList.includes(hud.equippedIngredientId);
   return {
     stepNumber: 4,
     totalSteps: TOTAL_STEPS,
@@ -621,7 +699,7 @@ export function getFirstDeliveryTutorialStep(
         : en
         ? `Open Backpack [1], grab ${nextNeededDisp} and drop in Cauldron [E].`
         : `Abra a Mochila [1], pegue ${nextNeededDisp} e ponha no Caldeirão [E].`,
-    tip: `${en ? 'Needed' : 'Falta'}: ${[!hasAInCauldron ? reqADisp : null, !hasBInCauldron ? reqBDisp : null].filter(Boolean).join(' + ')}.`,
+    tip: `${en ? 'Needed' : 'Falta'}: ${remainingNeeded.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' + ')}.`,
   };
 }
 
@@ -729,6 +807,60 @@ export const CAULDRON_RECIPE_BOOK: CauldronRecipeBookEntry[] = [
     posterLabel: 'TERMICO [J]',
     name: 'Elixir Térmico',
   },
+  // Novas receitas de entrega complexas (3 ingredientes) e elixires/óleos de campo
+  {
+    id: 'nectar_campestre',
+    ingA: 'flor_campo',
+    ingB: 'frutinha_arbusto',
+    ingC: 'resina',
+    posterLabel: 'NECTAR',
+    name: 'Néctar Campestre',
+  },
+  {
+    id: 'infusao_silvestre',
+    ingA: 'flor_floresta',
+    ingB: 'fruta_silvestre',
+    ingC: 'pena_coruja',
+    posterLabel: 'INFUSAO',
+    name: 'Infusão Silvestre',
+  },
+  {
+    id: 'filtro_lacustre',
+    ingA: 'flor_agua',
+    ingB: 'flor_orvalho',
+    ingC: 'resina',
+    posterLabel: 'FILTRO',
+    name: 'Filtro Lacustre',
+  },
+  {
+    id: 'elixir_crepusculo',
+    ingA: 'flor_floresta',
+    ingB: 'fruta_silvestre',
+    ingC: 'oleo_luminoso',
+    posterLabel: 'CREPUSCULO',
+    name: 'Elixir do Crepúsculo',
+  },
+  {
+    id: 'tonico_floral',
+    ingA: 'flor_campo',
+    ingB: 'frutinha_arbusto',
+    posterLabel: 'FLORAL [K]',
+    name: 'Tônico Floral',
+  },
+  {
+    id: 'unguento_lacustre',
+    ingA: 'flor_agua',
+    ingB: 'fruta_silvestre',
+    posterLabel: 'TERMICO [J]',
+    name: 'Bálsamo Lacustre',
+  },
+  {
+    id: 'oleo_plumagem',
+    ingA: 'pena_coruja',
+    ingB: 'oleo_luminoso',
+    posterLabel: 'OLEO PLUMA',
+    name: 'Óleo de Plumagem',
+  },
 ];
 
 export interface RecipePosterEntry {
@@ -775,8 +907,14 @@ export function createEmptyIngredients(): IngredientInventory {
     flor_orvalho: 0,
     cogumelo_vidro: 0,
     folha_cinza: 0,
+    flor_campo: 0,
+    flor_floresta: 0,
+    flor_agua: 0,
+    fruta_silvestre: 0,
+    frutinha_arbusto: 0,
     oleo_luminoso: 0,
     resina: 0,
+    pena_coruja: 0,
     esporo_dourado: 0,
     lagrima_espelho: 0,
     seiva_salgueiro: 0,
@@ -796,6 +934,10 @@ export function createEmptyPotions(): PotionInventory {
     elixir_orvalho: 0,
     tonico_nevoa: 0,
     essencia_cinzas: 0,
+    nectar_campestre: 0,
+    infusao_silvestre: 0,
+    filtro_lacustre: 0,
+    elixir_crepusculo: 0,
   };
 }
 
@@ -1780,6 +1922,43 @@ export function previewCraft(
         : '+1 frasco de cura e +1 Tônico de Corrida [K]',
     };
   }
+  if (pair === 'flor_campo+frutinha_arbusto') {
+    return {
+      recipeId: 'tonico_floral',
+      kind: 'field_tonic',
+      healthPotionGain: 1,
+      sprintTonicGain: 1,
+      healthGain: 20,
+      title: en ? 'Floral Tonic' : 'Tônico Floral',
+      description: en
+        ? '+1 healing flask, +1 Sprint Tonic [K] & +20 HP'
+        : '+1 frasco de cura, +1 Tônico de Corrida [K] e +20 de vida',
+    };
+  }
+  if (pair === 'flor_agua+fruta_silvestre') {
+    return {
+      recipeId: 'unguento_lacustre',
+      kind: 'field_tonic',
+      warmElixirGain: 1,
+      healthGain: 20,
+      title: en ? 'Lake Balm' : 'Bálsamo Lacustre',
+      description: en
+        ? '+1 Thermal Elixir [J] & +20 HP'
+        : '+1 Elixir Térmico [J] e +20 de vida',
+    };
+  }
+  if (pair === 'oleo_luminoso+pena_coruja') {
+    return {
+      recipeId: 'oleo_plumagem',
+      kind: 'lantern_oil',
+      oilGain: 35,
+      oilFlaskGain: 2,
+      title: en ? 'Plume Oil' : 'Óleo de Plumagem',
+      description: en
+        ? '+2 oil flasks [R] & +35% lantern oil'
+        : '+2 frascos de óleo [R] e +35% no lampião',
+    };
+  }
   if (has('esporo_dourado') || has('lagrima_espelho') || has('seiva_salgueiro')) {
     return {
       kind: 'field_tonic',
@@ -1828,8 +2007,14 @@ export const INGREDIENT_BREW_HEX: Record<IngredientId, number> = {
   flor_orvalho: 0x42b8e8,
   cogumelo_vidro: 0x9c5ee8,
   folha_cinza: 0x6ab88a,
+  flor_campo: 0xf7c948,
+  flor_floresta: 0xd957c8,
+  flor_agua: 0xff8fbd,
+  fruta_silvestre: 0xe64553,
+  frutinha_arbusto: 0xb842b8,
   oleo_luminoso: 0xf09d30,
   resina: 0x5eb848,
+  pena_coruja: 0xb8a3cf,
   esporo_dourado: 0xf5cc42,
   lagrima_espelho: 0x68c4ff,
   seiva_salgueiro: 0xd97336,
@@ -1874,12 +2059,24 @@ function getReadyBrewColors(res: CraftResult): { brewHex: number; emissiveHex: n
     if (res.potionId === 'tonico_nevoa') {
       return { brewHex: 0xb97cff, emissiveHex: 0x6c35bd };
     }
+    if (res.potionId === 'nectar_campestre') {
+      return { brewHex: 0xffc84d, emissiveHex: 0xb87212 };
+    }
+    if (res.potionId === 'infusao_silvestre') {
+      return { brewHex: 0xeb5278, emissiveHex: 0x941f40 };
+    }
+    if (res.potionId === 'filtro_lacustre') {
+      return { brewHex: 0x42e0c8, emissiveHex: 0x12877a };
+    }
+    if (res.potionId === 'elixir_crepusculo') {
+      return { brewHex: 0x8f7cff, emissiveHex: 0x4b2f9e };
+    }
     return { brewHex: 0x56d9a6, emissiveHex: 0x1e805c };
   }
   if (res.kind === 'lantern_oil') {
     return { brewHex: 0xffb347, emissiveHex: 0xc26510 };
   }
-  if (res.recipeId === 'elixir_termico' || res.warmElixirGain) {
+  if (res.recipeId === 'elixir_termico' || res.recipeId === 'unguento_lacustre' || res.warmElixirGain) {
     return { brewHex: 0xff7b29, emissiveHex: 0xc43c08 };
   }
   return { brewHex: 0xff5263, emissiveHex: 0xa31a29 };
@@ -1918,6 +2115,14 @@ function resolveStrictTwoIngredientCraft(
     return previewCraft(a, b, lang);
   }
   if (has('resina') && hasPlant) {
+    return previewCraft(a, b, lang);
+  }
+  // Novas receitas de campo & óleo (2 ingredientes)
+  if (
+    pair === 'flor_campo+frutinha_arbusto' ||
+    pair === 'flor_agua+fruta_silvestre' ||
+    pair === 'oleo_luminoso+pena_coruja'
+  ) {
     return previewCraft(a, b, lang);
   }
   return null;
@@ -2009,6 +2214,62 @@ export function evaluateCauldronMix(
     };
   }
 
+  // Poções complexas de entrega (3 ingredientes) desbloqueadas a partir da Noite 3
+  const complexThreeSpecs: Record<
+    string,
+    { potionId: PotionId; titlePt: string; titleEn: string; descPt: string; descEn: string }
+  > = {
+    'flor_campo+frutinha_arbusto+resina': {
+      potionId: 'nectar_campestre',
+      titlePt: 'Néctar Campestre (Solto)',
+      titleEn: 'Meadow Nectar (Loose)',
+      descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
+      descEn: 'Complex order — pack at the Workbench before delivering',
+    },
+    'flor_floresta+fruta_silvestre+pena_coruja': {
+      potionId: 'infusao_silvestre',
+      titlePt: 'Infusão Silvestre (Solta)',
+      titleEn: 'Woodland Infusion (Loose)',
+      descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
+      descEn: 'Complex order — pack at the Workbench before delivering',
+    },
+    'flor_agua+flor_orvalho+resina': {
+      potionId: 'filtro_lacustre',
+      titlePt: 'Filtro Lacustre (Solto)',
+      titleEn: 'Lake Filter (Loose)',
+      descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
+      descEn: 'Complex order — pack at the Workbench before delivering',
+    },
+    'flor_floresta+fruta_silvestre+oleo_luminoso': {
+      potionId: 'elixir_crepusculo',
+      titlePt: 'Elixir do Crepúsculo (Solto)',
+      titleEn: 'Twilight Elixir (Loose)',
+      descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
+      descEn: 'Complex order — pack at the Workbench before delivering',
+    },
+  };
+
+  const complexMatch = complexThreeSpecs[sortedKey];
+  if (complexMatch) {
+    const complexCraft: CraftResult = {
+      recipeId: complexMatch.potionId,
+      kind: 'order_potion',
+      potionId: complexMatch.potionId,
+      title: en ? complexMatch.titleEn : complexMatch.titlePt,
+      description: en ? complexMatch.descEn : complexMatch.descPt,
+    };
+    const { brewHex, emissiveHex } = getReadyBrewColors(complexCraft);
+    return {
+      state: 'ready',
+      ingredients: list,
+      craftResult: complexCraft,
+      brewHex,
+      emissiveHex,
+      bonusExtraBottle: false,
+      statusLabel: en ? `${complexCraft.title} ready!` : `${complexCraft.title} pronta!`,
+    };
+  }
+
   const triples: Array<[IngredientId, IngredientId, IngredientId]> = [
     [i0, i1, i2],
     [i0, i2, i1],
@@ -2020,8 +2281,10 @@ export function evaluateCauldronMix(
     if (!base) continue;
 
     if (base.kind === 'order_potion' && base.potionId) {
-      const [reqA, reqB] = POTION_RECIPES[base.potionId];
-      const matchingRare: Record<PotionId, IngredientId> = {
+      const reqList = getPotionIngredients(base.potionId);
+      const reqA = reqList[0];
+      const reqB = reqList[1] ?? reqList[0];
+      const matchingRare: Partial<Record<PotionId, IngredientId>> = {
         elixir_orvalho: 'esporo_dourado',
         tonico_nevoa: 'lagrima_espelho',
         essencia_cinzas: 'seiva_salgueiro',
@@ -2059,7 +2322,7 @@ export function evaluateCauldronMix(
       }
     }
 
-    if (base.kind === 'lantern_oil' && (extra === 'oleo_luminoso' || extra === 'resina')) {
+    if (base.kind === 'lantern_oil' && (extra === 'oleo_luminoso' || extra === 'resina' || extra === 'pena_coruja')) {
       const boosted: CraftResult = {
         ...base,
         oilGain: (base.oilGain ?? 20) + 15,
@@ -2129,11 +2392,17 @@ const TOWN_POTION_BY_ID: Record<TownId, PotionId> = {
   willow_root: 'essencia_cinzas',
 };
 
-const TOWN_RECIPE_LABEL_BY_ID: Record<TownId, string> = {
-  mushroom_skylight: 'Flor-de-Orvalho + Cogumelo Vidro',
-  mirror_bridge: 'Cogumelo Vidro + Folha de Cinza',
-  willow_root: 'Flor-de-Orvalho + Folha de Cinza',
+const TOWN_COMPLEX_POTIONS_BY_ID: Record<TownId, readonly PotionId[]> = {
+  mushroom_skylight: ['infusao_silvestre', 'elixir_crepusculo'],
+  mirror_bridge: ['filtro_lacustre', 'nectar_campestre'],
+  willow_root: ['nectar_campestre', 'elixir_crepusculo'],
 };
+
+function formatPotionRecipeLabelPt(potionId: PotionId): string {
+  return getPotionIngredients(potionId)
+    .map((id) => INGREDIENT_NAMES[id])
+    .join(' + ');
+}
 
 const RECIPIENTS_A = ['Boticária Elara', 'Esporólogo Milo', 'Guardião Ivo'];
 const RECIPIENTS_B = ['Faroleiro Orin', 'Barqueira Selene', 'Vidraceiro Bram'];
@@ -2153,17 +2422,41 @@ export function pickIndependentRandomTownId(rng: () => number = Math.random): To
 export function generateRandomDeliveryOrder(
   orderNumber: number,
   rng: () => number = Math.random,
-  forcedTownId?: TownId
+  forcedTownId?: TownId,
+  options?: { day?: number; complexityMode?: 'simple' | 'complex' | 'auto' }
 ): DeliveryOrder {
   const townId = forcedTownId ?? pickIndependentRandomTownId(rng);
   const spots = TOWN_DELIVERY_SPOTS[townId];
   const spot = spots[Math.floor(clampUnitRng(rng) * spots.length)];
   const center = TOWN_COORDS_BY_ID[townId];
-  const potionId = TOWN_POTION_BY_ID[townId];
-  const tag = TAG_POOL[Math.floor(clampUnitRng(rng) * TAG_POOL.length)];
   const safeNum = Math.max(1, Math.floor(orderNumber));
+  const explicitDay = options?.day;
+  const day = explicitDay ?? 1;
+  const mode = options?.complexityMode ?? 'auto';
+
+  // Noites 1 e 2: apenas pedidos simples de 2 ingredientes e 1 frasco.
+  // A partir da Noite 3: mistura gradual de receitas complexas (3 ingredientes) e pedidos duplos.
+  let potionId: PotionId = TOWN_POTION_BY_ID[townId];
+  if (day >= 3) {
+    const complexPool = TOWN_COMPLEX_POTIONS_BY_ID[townId];
+    const complexChance = Math.min(0.62, 0.38 + (day - 3) * 0.08);
+    const shouldUseComplex =
+      mode === 'complex' || (mode === 'auto' && clampUnitRng(rng) < complexChance);
+    if (shouldUseComplex) {
+      potionId = complexPool[Math.floor(clampUnitRng(rng) * complexPool.length)];
+    }
+  }
+
+  const tag = TAG_POOL[Math.floor(clampUnitRng(rng) * TAG_POOL.length)];
   const reqRoll = clampUnitRng(rng);
-  const requiredCount = safeNum >= 4 && reqRoll > 0.55 ? 2 : 1;
+  let requiredCount = 1;
+  if (explicitDay === undefined) {
+    // Mantém compatibilidade determinística quando day não é informado
+    requiredCount = safeNum >= 4 && reqRoll > 0.55 ? 2 : 1;
+  } else if (day >= 3) {
+    const doubleThreshold = Math.max(0.45, 0.72 - (day - 3) * 0.05);
+    requiredCount = reqRoll > doubleThreshold ? 2 : 1;
+  }
 
   return {
     id: `order-${safeNum}-${spot.spotId}`,
@@ -2177,7 +2470,7 @@ export function generateRandomDeliveryOrder(
     potionId,
     potionName: POTION_NAMES[potionId],
     requiredCount,
-    recipeLabel: TOWN_RECIPE_LABEL_BY_ID[townId],
+    recipeLabel: formatPotionRecipeLabelPt(potionId),
     tag,
     x: center.x + spot.standX,
     z: center.z + spot.standZ,
@@ -2188,21 +2481,35 @@ export function generateRandomDeliveryOrder(
 export function createIndependentOrdersForNight(
   count = 3,
   startingOrderNumber = 1,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  day = 1
 ): DeliveryOrder[] {
   const base = Math.max(1, Math.floor(startingOrderNumber));
-  return Array.from({ length: count }, (_, idx) =>
-    generateRandomDeliveryOrder(base + idx, rng)
-  );
+  return Array.from({ length: count }, (_, idx) => {
+    const mode = day >= 3 ? (idx === 0 ? 'simple' : idx === 1 ? 'complex' : 'auto') : 'simple';
+    return generateRandomDeliveryOrder(base + idx, rng, undefined, { day, complexityMode: mode });
+  });
 }
 
 export function replenishDeliveredOrderSlot(
   deliveries: ReadonlyArray<DeliveryOrder>,
   deliveredOrderId: string,
   nextOrderNumber: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  day = 1
 ): { deliveries: DeliveryOrder[]; newOrder: DeliveryOrder } {
-  const newOrder = generateRandomDeliveryOrder(nextOrderNumber, rng);
+  const remaining = deliveries.filter((d) => d.id !== deliveredOrderId && !d.delivered);
+  let complexityMode: 'simple' | 'complex' | 'auto' = day <= 2 ? 'simple' : 'auto';
+  if (day >= 3 && remaining.length > 0) {
+    const hasSimple = remaining.some((d) => !isComplexPotion(d.potionId));
+    const hasComplex = remaining.some((d) => isComplexPotion(d.potionId));
+    if (!hasComplex) complexityMode = 'complex';
+    else if (!hasSimple) complexityMode = 'simple';
+  }
+  const newOrder = generateRandomDeliveryOrder(nextOrderNumber, rng, undefined, {
+    day,
+    complexityMode,
+  });
   const idx = deliveries.findIndex((d) => d.id === deliveredOrderId);
   if (idx >= 0) {
     const next = deliveries.map((d, i) => (i === idx ? newOrder : d));
@@ -2254,7 +2561,20 @@ export function createOrdersPreservingActiveContracts(
     if (i < preserved.length) {
       slots.push(preserved[i]);
     } else {
-      slots.push(generateRandomDeliveryOrder(seq, rng));
+      let complexityMode: 'simple' | 'complex' | 'auto' = day <= 2 ? 'simple' : 'auto';
+      if (day >= 3) {
+        const hasSimple = slots.some((s) => !isComplexPotion(s.potionId));
+        const hasComplex = slots.some((s) => isComplexPotion(s.potionId));
+        if (!hasComplex && i === 2) complexityMode = 'complex';
+        else if (!hasSimple && i === 2) complexityMode = 'simple';
+        else if (!hasComplex && i === 1) complexityMode = 'complex';
+      }
+      slots.push(
+        generateRandomDeliveryOrder(seq, rng, undefined, {
+          day,
+          complexityMode,
+        })
+      );
       seq += 1;
     }
   }
@@ -2272,6 +2592,32 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
   const spotA = TOWN_DELIVERY_SPOTS.mushroom_skylight[idx % TOWN_DELIVERY_SPOTS.mushroom_skylight.length];
   const spotB = TOWN_DELIVERY_SPOTS.mirror_bridge[idx % TOWN_DELIVERY_SPOTS.mirror_bridge.length];
   const spotC = TOWN_DELIVERY_SPOTS.willow_root[idx % TOWN_DELIVERY_SPOTS.willow_root.length];
+
+  // Noites 1 e 2: apenas poções básicas simples (2 ingredientes, 1 unidade)
+  // Noite 3+: mistura garantida entre poções simples e poções complexas (3 ingredientes) + caixas duplas graduais
+  let potionA: PotionId = 'elixir_orvalho';
+  let potionB: PotionId = 'tonico_nevoa';
+  let potionC: PotionId = 'essencia_cinzas';
+  let reqA = 1;
+  let reqB = 1;
+  let reqC = 1;
+
+  if (day >= 3) {
+    const complexSlot = idx % 3;
+    const secondComplexSlot = day >= 5 ? (idx + 1) % 3 : -1;
+    const complexA = TOWN_COMPLEX_POTIONS_BY_ID.mushroom_skylight[idx % 2];
+    const complexB = TOWN_COMPLEX_POTIONS_BY_ID.mirror_bridge[idx % 2];
+    const complexC = TOWN_COMPLEX_POTIONS_BY_ID.willow_root[idx % 2];
+
+    if (complexSlot === 0 || secondComplexSlot === 0) potionA = complexA;
+    if (complexSlot === 1 || secondComplexSlot === 1) potionB = complexB;
+    if (complexSlot === 2 || secondComplexSlot === 2) potionC = complexC;
+
+    if (idx % 3 === 0) reqA = 2;
+    else if (idx % 3 === 1) reqB = 2;
+    else reqC = 2;
+  }
+
   return [
     {
       id: 'order-moss',
@@ -2282,10 +2628,10 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       houseId: spotA.spotId,
       houseNumber: spotA.houseNumber,
       houseLabel: spotA.houseLabel,
-      potionId: 'elixir_orvalho',
-      potionName: POTION_NAMES.elixir_orvalho,
-      requiredCount: 1,
-      recipeLabel: TOWN_RECIPE_LABEL_BY_ID.mushroom_skylight,
+      potionId: potionA,
+      potionName: POTION_NAMES[potionA],
+      requiredCount: reqA,
+      recipeLabel: formatPotionRecipeLabelPt(potionA),
       tag: TAG_POOL[idx % TAG_POOL.length],
       x: TOWN_A.x + spotA.standX,
       z: TOWN_A.z + spotA.standZ,
@@ -2300,10 +2646,10 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       houseId: spotB.spotId,
       houseNumber: spotB.houseNumber,
       houseLabel: spotB.houseLabel,
-      potionId: 'tonico_nevoa',
-      potionName: POTION_NAMES.tonico_nevoa,
-      requiredCount: 1,
-      recipeLabel: TOWN_RECIPE_LABEL_BY_ID.mirror_bridge,
+      potionId: potionB,
+      potionName: POTION_NAMES[potionB],
+      requiredCount: reqB,
+      recipeLabel: formatPotionRecipeLabelPt(potionB),
       tag: TAG_POOL[(idx + 1) % TAG_POOL.length],
       x: TOWN_B.x + spotB.standX,
       z: TOWN_B.z + spotB.standZ,
@@ -2318,10 +2664,10 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       houseId: spotC.spotId,
       houseNumber: spotC.houseNumber,
       houseLabel: spotC.houseLabel,
-      potionId: 'essencia_cinzas',
-      potionName: POTION_NAMES.essencia_cinzas,
-      requiredCount: 1,
-      recipeLabel: TOWN_RECIPE_LABEL_BY_ID.willow_root,
+      potionId: potionC,
+      potionName: POTION_NAMES[potionC],
+      requiredCount: reqC,
+      recipeLabel: formatPotionRecipeLabelPt(potionC),
       tag: TAG_POOL[(idx + 2) % TAG_POOL.length],
       x: TOWN_C.x + spotC.standX,
       z: TOWN_C.z + spotC.standZ,

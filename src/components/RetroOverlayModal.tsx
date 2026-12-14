@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ALL_POTION_IDS,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPackedBoxLabel,
+  getPotionIngredients,
   INGREDIENT_NAMES,
-  POTION_RECIPES,
 } from '../game/alchemy';
 import {
   getHouseLabel,
@@ -253,12 +254,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                   : getOrderHouseShortLabel(ord, lang);
                 const ordPotionDisplay = getPotionName(ord.potionId, lang);
                 const ordRecipientDisplay = getRecipientName(ord.recipient, lang);
-                const [ingA, ingB] = POTION_RECIPES[ord.potionId];
-                const ordRecipeDisplay = `${getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA])} + ${getIngredientName(
-                  ingB,
-                  lang,
-                  INGREDIENT_NAMES[ingB]
-                )}`;
+                const ordRecipeDisplay = getPotionIngredients(ord.potionId)
+                  .map((ingId) => getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId]))
+                  .join(' + ');
                 const ordLoose = hud.craftedPotions[ord.potionId];
                 const ordParcel =
                   hud.carriedParcels?.find((p) => p.orderId === ord.id) ?? null;
@@ -413,7 +411,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
 
           <div className="font-map-hand mt-5 flex flex-col items-center justify-center gap-3 border-t-2 border-[#4a2b14]/45 pt-3 text-base font-bold text-[#1f1208]">
             <div className="flex flex-wrap justify-center gap-x-4 gap-y-1">
-              {(['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]).map((pid) => (
+              {ALL_POTION_IDS.filter(
+                (pid, i) => i < 3 || (hud.craftedPotions[pid] ?? 0) > 0
+              ).map((pid) => (
                 <span key={pid}>
                   {getPotionName(pid, lang)}: {hud.craftedPotions[pid]}
                 </span>

@@ -56,13 +56,27 @@ export interface Backpack3DRig {
   dispose: () => void;
 }
 
-const ALL_POTIONS: PotionId[] = ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'];
+const ALL_POTIONS: PotionId[] = [
+  'elixir_orvalho',
+  'tonico_nevoa',
+  'essencia_cinzas',
+  'nectar_campestre',
+  'infusao_silvestre',
+  'filtro_lacustre',
+  'elixir_crepusculo',
+];
 const ALL_INGREDIENTS: IngredientId[] = [
   'flor_orvalho',
   'cogumelo_vidro',
   'folha_cinza',
+  'flor_campo',
+  'flor_floresta',
+  'flor_agua',
+  'fruta_silvestre',
+  'frutinha_arbusto',
   'oleo_luminoso',
   'resina',
+  'pena_coruja',
   'esporo_dourado',
   'lagrima_espelho',
   'seiva_salgueiro',
