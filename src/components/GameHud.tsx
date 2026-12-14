@@ -1110,6 +1110,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               : '[ESPAÇO] SUBIR À SUPERFÍCIE · [CTRL] MERGULHAR'}
           </div>
         )}
+        {!hud.isMounted && hud.waterZone !== 'deep' && hud.isCrouching && !hud.isBeingDragged && !isTouch && (
+          <div className="ps1-hud-text text-sm font-bold leading-snug text-[#d7f5b5]">
+            {en
+              ? 'CROUCHED · STEALTH ([CTRL] STAND)'
+              : 'AGACHADO · FURTIVO ([CTRL] LEVANTAR)'}
+          </div>
+        )}
         {hud.recentBadgeUnlock && (
           <div
             key={hud.recentBadgeUnlock.unlockSeq}
@@ -1137,6 +1144,15 @@ export const GameHud: React.FC<GameHudProps> = ({
             aria-live="polite"
           >
             {hud.bestiaryAlertText} ({hud.bestiaryDiscoveredCount}/{hud.bestiaryTotalCount})
+          </div>
+        )}
+        {hud.animalStealthHintText && (
+          <div
+            className="ps1-hud-text max-w-xl border border-[#ffe885]/70 bg-[#1a110a]/80 px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
+            role="status"
+            aria-live="polite"
+          >
+            {adaptControlPromptText(hud.animalStealthHintText, hud.activeControlMode, lang)}
           </div>
         )}
         {hud.toastMessage && (
@@ -1512,23 +1528,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </>
               )}
-              {hud.hasWateringCan && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleWateringCan();
-                  }}
-                  className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
-                    hud.holdingWateringCan ? 'underline decoration-2 underline-offset-4' : ''
-                  } ${isTouch ? 'py-1' : ''}`}
-                >
-                  {hud.holdingWateringCan ? '> ' : ''}
-                  {keyTag('[4]')}
-                  {en ? 'Watering Can' : 'Regador'}
-                </button>
-              )}
               {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
                 <button
                   type="button"
@@ -1542,12 +1541,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                   } ${isTouch ? 'py-1' : ''}`}
                 >
                   {hud.isCarryingBox ? '> ' : ''}
-                  {keyTag('[5]')}
+                  {keyTag('[4]')}
                   {rackParcels.length > 0 && handParcel
                     ? `${en ? 'Swap Box' : 'Trocar Caixa'} (${
                         parcelShortTown ?? (en ? 'Hands' : 'Mãos')
                       } · ${carriedList.length}/${maxContracts})`
                     : `${en ? 'Box' : 'Caixa'} (${parcelShortTown ?? totalPackedBoxes})`}
+                </button>
+              )}
+              {hud.hasWateringCan && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleWateringCan();
+                  }}
+                  className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                    hud.holdingWateringCan ? 'underline decoration-2 underline-offset-4' : ''
+                  } ${isTouch ? 'py-1' : ''}`}
+                >
+                  {hud.holdingWateringCan ? '> ' : ''}
+                  {keyTag('[5]')}
+                  {en ? 'Watering Can' : 'Regador'}
                 </button>
               )}
               {hud.consumables.soundFlasks > 0 && (

@@ -38,6 +38,7 @@ import {
   sampleLakeStateAt,
 } from './lakes';
 import {
+  generateDayFlowerFireflyParticles,
   generateTerrestrialFloraLayout,
   type BerryBushNode,
   type FruitTreeNode,
@@ -54,6 +55,7 @@ import { getSignpostLines, type GameLanguage } from './i18n';
 import { createPotionModelKit } from './potionModels';
 import { GARDEN_DRY_GROWTH_DAYS, GARDEN_WATERED_GROWTH_DAYS } from './garden';
 import {
+  bridgeDeckHeightAt,
   MIRROR_PUDDLES,
   NARROW_BRIDGES,
   ROUTE_CROSSROADS,
@@ -284,6 +286,13 @@ export interface WorldRefs {
     uNightFactor: { value: number };
     uPixelRatio: { value: number };
   };
+  dayFlowerFirefliesPoints: THREE.Points;
+  dayFlowerFirefliesUniforms: {
+    uTime: { value: number };
+    uDayFactor: { value: number };
+    uPixelRatio: { value: number };
+  };
+  sampleTerrainSurfaceY: (x: number, z: number) => number;
   ambientLights: THREE.PointLight[];
   treeColliders: AabbCollider[];
   chimneySmokeOrigin: THREE.Vector3;
@@ -346,7 +355,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   );
 
   // 1. Low-poly terrain mesh with vertex heightfield & bridge ravines
-  const terrainGeo = trackGeo(new THREE.PlaneGeometry(WORLD_RADIUS * 2.15, WORLD_RADIUS * 2.15, 136, 136));
+  const TERRAIN_SEGMENTS = 136;
+  const TERRAIN_SPAN = WORLD_RADIUS * 2.15;
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(TERRAIN_SPAN, TERRAIN_SPAN, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
@@ -355,6 +366,65 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     posAttr.setY(i, groundHeightAt(x, z));
   }
   terrainGeo.computeVertexNormals();
+  const terrainIndexAttr = terrainGeo.getIndex();
+  const terrainHalfSpan = TERRAIN_SPAN * 0.5;
+  const terrainCellSize = TERRAIN_SPAN / TERRAIN_SEGMENTS;
+  const evalTerrainTriY = (
+    ia: number,
+    ib: number,
+    ic: number,
+    px: number,
+    pz: number
+  ): number | null => {
+    const ax = posAttr.getX(ia);
+    const az = posAttr.getZ(ia);
+    const bx = posAttr.getX(ib);
+    const bz = posAttr.getZ(ib);
+    const cx = posAttr.getX(ic);
+    const cz = posAttr.getZ(ic);
+    const denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+    if (Math.abs(denom) < 1e-8) return null;
+    const w1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / denom;
+    const w2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / denom;
+    const w3 = 1 - w1 - w2;
+    if (w1 >= -1e-4 && w2 >= -1e-4 && w3 >= -1e-4) {
+      return w1 * posAttr.getY(ia) + w2 * posAttr.getY(ib) + w3 * posAttr.getY(ic);
+    }
+    return null;
+  };
+  const sampleTerrainSurfaceY = (x: number, z: number): number => {
+    let surfaceY = groundHeightAt(x, z);
+    if (
+      terrainIndexAttr &&
+      Math.abs(x) <= terrainHalfSpan &&
+      Math.abs(z) <= terrainHalfSpan
+    ) {
+      const ix = Math.max(0, Math.min(TERRAIN_SEGMENTS - 1, Math.floor((x + terrainHalfSpan) / terrainCellSize)));
+      const iz = Math.max(0, Math.min(TERRAIN_SEGMENTS - 1, Math.floor((z + terrainHalfSpan) / terrainCellSize)));
+      const base = (iz * TERRAIN_SEGMENTS + ix) * 6;
+      const t1 = evalTerrainTriY(
+        terrainIndexAttr.getX(base),
+        terrainIndexAttr.getX(base + 1),
+        terrainIndexAttr.getX(base + 2),
+        x,
+        z
+      );
+      if (t1 !== null) {
+        surfaceY = t1;
+      } else {
+        const t2 = evalTerrainTriY(
+          terrainIndexAttr.getX(base + 3),
+          terrainIndexAttr.getX(base + 4),
+          terrainIndexAttr.getX(base + 5),
+          x,
+          z
+        );
+        if (t2 !== null) surfaceY = t2;
+      }
+    }
+    return Math.max(surfaceY, bridgeDeckHeightAt(x, z));
+  };
+
   const terrainMesh = new THREE.Mesh(terrainGeo, mats.terrainMat);
   terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
@@ -899,7 +969,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       slip.pinMat.color.setHex(isActive ? 0xe8b238 : 0xb83c4c);
       slip.pinMat.emissive.setHex(isActive ? 0x7a520a : 0x3b0f14);
 
-      const drawKey = `${order.id}|${order.orderNumber}|${order.potionId}|${isActive}|${isHovered}|${lang}`;
+      const drawKey = `${order.id}|${order.orderNumber}|${order.townId}|${order.potionId}|${order.requiredCount ?? 1}|${isActive}|${isHovered}|${lang}`;
       if (slip.lastDrawKey !== drawKey) {
         slip.lastDrawKey = drawKey;
         drawOrderSlipTexture(slip.ctx, order, isActive, isHovered, lang);
@@ -3628,7 +3698,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     root,
     mats,
     forestObstacleCircles,
-    groundHeightAt,
+    sampleTerrainSurfaceY,
     interactables,
     interactableTargets,
     trackGeo,
@@ -4511,6 +4581,119 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   firefliesPoints.frustumCulled = false;
   root.add(firefliesPoints);
 
+  // Daytime atmospheric glowing fireflies & golden pollen motes drifting around forest flowers
+  const dayFlowerParticles = [
+    ...generateDayFlowerFireflyParticles({
+      flowerAnchors: landFlowerConfigs.map((fc) => ({ x: fc.x, z: fc.z, scale: 1.18 })),
+      groundHeightAt: sampleTerrainSurfaceY,
+      maxParticles: 64,
+      rand,
+    }),
+    ...generateDayFlowerFireflyParticles({
+      flowerAnchors: [
+        ...floraLayout.forestBells,
+        ...floraLayout.forestOrchids,
+        ...floraLayout.meadowDaisies.filter((fl) => Math.hypot(fl.x - CABIN_CENTER.x, fl.z - CABIN_CENTER.z) > 18),
+      ],
+      groundHeightAt: sampleTerrainSurfaceY,
+      maxParticles: 660,
+      rand,
+    }),
+  ];
+  const dayCount = dayFlowerParticles.length;
+  const dayPos = new Float32Array(dayCount * 3);
+  const dayOrbit = new Float32Array(dayCount * 4);
+  const dayColors = new Float32Array(dayCount * 3);
+  const dayScales = new Float32Array(dayCount);
+  const daySeedColor = new THREE.Color();
+  dayFlowerParticles.forEach((dp, idx) => {
+    dayPos[idx * 3] = dp.anchorX;
+    dayPos[idx * 3 + 1] = dp.anchorY;
+    dayPos[idx * 3 + 2] = dp.anchorZ;
+    dayOrbit[idx * 4] = dp.orbitRadius;
+    dayOrbit[idx * 4 + 1] = dp.orbitSpeed;
+    dayOrbit[idx * 4 + 2] = dp.bobAmp;
+    dayOrbit[idx * 4 + 3] = dp.phase;
+    daySeedColor.setHex(dp.colorHex);
+    dayColors[idx * 3] = daySeedColor.r;
+    dayColors[idx * 3 + 1] = daySeedColor.g;
+    dayColors[idx * 3 + 2] = daySeedColor.b;
+    dayScales[idx] = dp.scale;
+  });
+
+  const dayFfGeo = trackGeo(new THREE.BufferGeometry());
+  dayFfGeo.setAttribute('position', new THREE.BufferAttribute(dayPos, 3));
+  dayFfGeo.setAttribute('aOrbit', new THREE.BufferAttribute(dayOrbit, 4));
+  dayFfGeo.setAttribute('aColor', new THREE.BufferAttribute(dayColors, 3));
+  dayFfGeo.setAttribute('aScale', new THREE.BufferAttribute(dayScales, 1));
+
+  const dayFlowerFirefliesUniforms = {
+    uTime: { value: 0 },
+    uDayFactor: { value: 1 },
+    uPixelRatio: { value: 1 },
+  };
+  const dayFfMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: dayFlowerFirefliesUniforms,
+      vertexShader: `
+        attribute vec4 aOrbit;
+        attribute vec3 aColor;
+        attribute float aScale;
+        uniform float uTime;
+        uniform float uDayFactor;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          float radius = aOrbit.x;
+          float speed = aOrbit.y;
+          float bobAmp = aOrbit.z;
+          float phase = aOrbit.w;
+
+          float t = uTime * speed + phase;
+          vec3 p = position;
+          p.x += cos(t) * radius + sin(t * 1.7 + phase) * 0.14;
+          p.y += sin(t * 1.35 + phase * 0.7) * bobAmp + cos(uTime * 2.1 + phase) * 0.06;
+          p.z += sin(t) * radius * 0.88 + cos(t * 1.4 - phase) * 0.14;
+
+          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+          float dist = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+
+          float distFade = smoothstep(58.0, 20.0, dist) * smoothstep(0.35, 1.3, dist);
+          float twinkle = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * 2.4 + phase * 3.7), 1.6);
+          vAlpha = distFade * twinkle * uDayFactor;
+          vColor = aColor;
+
+          float rawSize = (28.0 * aScale / max(dist, 1.0)) * uPixelRatio;
+          gl_PointSize = clamp(rawSize, 3.0, 15.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha < 0.025) discard;
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float d = length(uv) * 2.0;
+          if (d > 1.0) discard;
+          float core = exp(-d * d * 8.5);
+          float halo = pow(max(0.0, 1.0 - d), 2.2) * 0.62;
+          float intensity = min(1.0, core + halo);
+          vec3 col = mix(vColor, vec3(1.0, 0.99, 0.9), core * 0.65);
+          gl_FragColor = vec4(col * (0.85 + core * 0.45), vAlpha * intensity);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const dayFlowerFirefliesPoints = new THREE.Points(dayFfGeo, dayFfMat);
+  dayFlowerFirefliesPoints.frustumCulled = false;
+  root.add(dayFlowerFirefliesPoints);
+
   return {
     root,
     interactables,
@@ -4571,6 +4754,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     getPhotoGalleryCanvasPointFromWorld: cabinDecor.getPhotoGalleryCanvasPointFromWorld,
     firefliesPoints,
     firefliesUniforms,
+    dayFlowerFirefliesPoints,
+    dayFlowerFirefliesUniforms,
+    sampleTerrainSurfaceY,
     ambientLights,
     treeColliders,
     chimneySmokeOrigin: new THREE.Vector3(CABIN_CENTER.x - 2.3, baseY + 6.2, CABIN_CENTER.z - 2.1),

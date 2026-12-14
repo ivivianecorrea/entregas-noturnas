@@ -91,10 +91,14 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/Pressione \[E\]/g, 'Toque em Interagir'],
   [/press \[E\]/gi, 'tap Interact'],
   [/Press \[E\]/g, 'Tap Interact'],
-  [/Aperte \[5\]/g, 'Toque em Caixa'],
-  [/aperte \[5\]/gi, 'toque em Caixa'],
-  [/Press \[5\]/g, 'Tap Box'],
-  [/press \[5\]/gi, 'tap Box'],
+  [/Aperte \[4\]/g, 'Toque em Caixa'],
+  [/aperte \[4\]/gi, 'toque em Caixa'],
+  [/Press \[4\]/g, 'Tap Box'],
+  [/press \[4\]/gi, 'tap Box'],
+  [/Aperte \[5\]/g, 'Toque em Regador'],
+  [/aperte \[5\]/gi, 'toque em Regador'],
+  [/Press \[5\]/g, 'Tap Watering Can'],
+  [/press \[5\]/gi, 'tap Watering Can'],
   [/Lampião \(Botão Direito\)/gi, 'Botão Lampião'],
   [/Botão Direito do mouse/gi, 'botão Lampião'],
   [/Botão Direito/gi, 'botão Lampião'],
@@ -111,6 +115,10 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\[WASD\]/gi, 'Analógico'],
   [/\[Espaço\]/gi, 'Subir'],
   [/\[Space\]/gi, 'Ascend'],
+  [/usando \[Ctrl\]/gi, 'pelo botão Agachar'],
+  [/agachado com \[Ctrl\]/gi, 'usando o botão Agachar'],
+  [/Aproxime-se agachado \[Ctrl\]/gi, 'Aproxime-se usando Agachar'],
+  [/aproxime-se agachado \[Ctrl\]/gi, 'aproxime-se usando Agachar'],
   [/\[C \/ Ctrl\]/gi, 'Descer'],
   [/\[Ctrl\]/gi, 'Descer'],
   [/\[Clique\]/gi, 'Toque'],
@@ -159,6 +167,9 @@ export function adaptControlPromptText(
       .replace(/\[H\]/gi, 'Tea')
       .replace(/\[X\]/gi, 'Camera')
       .replace(/\[Z\]/gi, 'Bestiary')
+      .replace(/using \[Ctrl\]/gi, 'with the Crouch button')
+      .replace(/crouch with \[Ctrl\]/gi, 'tap Crouch')
+      .replace(/Crouch with \[Ctrl\]/g, 'Tap Crouch')
       .replace(/\[C \/ Ctrl\]/gi, 'Descend')
       .replace(/\[Ctrl\]/gi, 'Descend');
   }

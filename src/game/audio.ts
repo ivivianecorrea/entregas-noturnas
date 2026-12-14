@@ -30,28 +30,28 @@ export function getRetroItemCollectSequence(
   switch (variant) {
     case 'critter':
       return [
-        { offset: 0, duration: 0.06, freq: 587.33, wave: 'square', volume: 0.06 },
-        { offset: 0.055, duration: 0.06, freq: 739.99, wave: 'square', volume: 0.06 },
-        { offset: 0.11, duration: 0.06, freq: 880.0, wave: 'square', volume: 0.065 },
-        { offset: 0.165, duration: 0.12, freq: 1174.66, wave: 'square', volume: 0.065 },
+        { offset: 0, duration: 0.06, freq: 587.33, wave: 'square', volume: 0.11 },
+        { offset: 0.055, duration: 0.06, freq: 739.99, wave: 'square', volume: 0.11 },
+        { offset: 0.11, duration: 0.06, freq: 880.0, wave: 'square', volume: 0.12 },
+        { offset: 0.165, duration: 0.12, freq: 1174.66, wave: 'square', volume: 0.12 },
       ];
     case 'tool':
       return [
-        { offset: 0, duration: 0.055, freq: 440.0, wave: 'square', volume: 0.055 },
-        { offset: 0.055, duration: 0.095, freq: 659.25, wave: 'square', volume: 0.06 },
+        { offset: 0, duration: 0.055, freq: 440.0, wave: 'square', volume: 0.105 },
+        { offset: 0.055, duration: 0.095, freq: 659.25, wave: 'square', volume: 0.115 },
       ];
     case 'parcel':
       return [
-        { offset: 0, duration: 0.065, freq: 293.66, wave: 'triangle', volume: 0.075 },
-        { offset: 0.055, duration: 0.065, freq: 392.0, wave: 'square', volume: 0.055 },
-        { offset: 0.115, duration: 0.11, freq: 523.25, wave: 'square', volume: 0.06 },
+        { offset: 0, duration: 0.065, freq: 293.66, wave: 'triangle', volume: 0.14 },
+        { offset: 0.055, duration: 0.065, freq: 392.0, wave: 'square', volume: 0.105 },
+        { offset: 0.115, duration: 0.11, freq: 523.25, wave: 'square', volume: 0.115 },
       ];
     case 'herb':
     default:
       return [
-        { offset: 0, duration: 0.05, freq: 523.25, wave: 'square', volume: 0.055 },
-        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.06 },
-        { offset: 0.1, duration: 0.1, freq: 783.99, wave: 'square', volume: 0.06 },
+        { offset: 0, duration: 0.05, freq: 523.25, wave: 'square', volume: 0.105 },
+        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.115 },
+        { offset: 0.1, duration: 0.1, freq: 783.99, wave: 'square', volume: 0.115 },
       ];
   }
 }
@@ -62,48 +62,48 @@ export function getRetroPotionConsumeSequence(
   switch (variant) {
     case 'sprint':
       return [
-        { offset: 0, duration: 0.055, freq: 392.0, wave: 'square', volume: 0.06 },
-        { offset: 0.05, duration: 0.055, freq: 523.25, wave: 'square', volume: 0.06 },
-        { offset: 0.1, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.065 },
-        { offset: 0.15, duration: 0.065, freq: 783.99, wave: 'square', volume: 0.065 },
-        { offset: 0.21, duration: 0.14, freq: 1046.5, wave: 'square', volume: 0.07 },
+        { offset: 0, duration: 0.055, freq: 392.0, wave: 'square', volume: 0.115 },
+        { offset: 0.05, duration: 0.055, freq: 523.25, wave: 'square', volume: 0.115 },
+        { offset: 0.1, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.125 },
+        { offset: 0.15, duration: 0.065, freq: 783.99, wave: 'square', volume: 0.125 },
+        { offset: 0.21, duration: 0.14, freq: 1046.5, wave: 'square', volume: 0.135 },
       ];
     case 'oil':
       return [
-        { offset: 0, duration: 0.07, freq: 246.94, endFreq: 185.0, wave: 'triangle', volume: 0.075 },
-        { offset: 0.08, duration: 0.07, freq: 293.66, endFreq: 220.0, wave: 'triangle', volume: 0.075 },
-        { offset: 0.16, duration: 0.09, freq: 440.0, endFreq: 587.33, wave: 'square', volume: 0.055 },
+        { offset: 0, duration: 0.07, freq: 246.94, endFreq: 185.0, wave: 'triangle', volume: 0.14 },
+        { offset: 0.08, duration: 0.07, freq: 293.66, endFreq: 220.0, wave: 'triangle', volume: 0.14 },
+        { offset: 0.16, duration: 0.09, freq: 440.0, endFreq: 587.33, wave: 'square', volume: 0.105 },
       ];
     case 'sound':
       return [
-        { offset: 0, duration: 0.08, freq: 659.25, endFreq: 987.77, wave: 'square', volume: 0.065 },
-        { offset: 0.09, duration: 0.11, freq: 987.77, endFreq: 783.99, wave: 'square', volume: 0.05 },
-        { offset: 0.21, duration: 0.14, freq: 783.99, endFreq: 523.25, wave: 'square', volume: 0.036 },
+        { offset: 0, duration: 0.08, freq: 659.25, endFreq: 987.77, wave: 'square', volume: 0.12 },
+        { offset: 0.09, duration: 0.11, freq: 987.77, endFreq: 783.99, wave: 'square', volume: 0.095 },
+        { offset: 0.21, duration: 0.14, freq: 783.99, endFreq: 523.25, wave: 'square', volume: 0.072 },
       ];
     case 'sweet':
       return [
-        { offset: 0, duration: 0.055, freq: 880.0, wave: 'square', volume: 0.05 },
-        { offset: 0.055, duration: 0.055, freq: 1174.66, wave: 'square', volume: 0.055 },
-        { offset: 0.11, duration: 0.11, freq: 1318.51, wave: 'square', volume: 0.055 },
+        { offset: 0, duration: 0.055, freq: 880.0, wave: 'square', volume: 0.095 },
+        { offset: 0.055, duration: 0.055, freq: 1174.66, wave: 'square', volume: 0.105 },
+        { offset: 0.11, duration: 0.11, freq: 1318.51, wave: 'square', volume: 0.105 },
       ];
     case 'tea':
       return [
-        { offset: 0, duration: 0.08, freq: 349.23, endFreq: 440.0, wave: 'triangle', volume: 0.07 },
-        { offset: 0.085, duration: 0.08, freq: 440.0, endFreq: 523.25, wave: 'triangle', volume: 0.075 },
-        { offset: 0.17, duration: 0.085, freq: 587.33, wave: 'sine', volume: 0.07 },
-        { offset: 0.255, duration: 0.15, freq: 698.46, wave: 'triangle', volume: 0.075 },
+        { offset: 0, duration: 0.08, freq: 349.23, endFreq: 440.0, wave: 'triangle', volume: 0.13 },
+        { offset: 0.085, duration: 0.08, freq: 440.0, endFreq: 523.25, wave: 'triangle', volume: 0.14 },
+        { offset: 0.17, duration: 0.085, freq: 587.33, wave: 'sine', volume: 0.13 },
+        { offset: 0.255, duration: 0.15, freq: 698.46, wave: 'triangle', volume: 0.14 },
       ];
     case 'heal':
     default:
       return [
         // 8-bit cork pop + stepped liquid gulps + sparkling heal arpeggio
-        { offset: 0.0, duration: 0.055, freq: 330.0, endFreq: 660.0, wave: 'square', volume: 0.055 },
-        { offset: 0.18, duration: 0.09, freq: 240.0, endFreq: 340.0, wave: 'triangle', volume: 0.08 },
-        { offset: 0.36, duration: 0.09, freq: 270.0, endFreq: 380.0, wave: 'triangle', volume: 0.08 },
-        { offset: 0.54, duration: 0.09, freq: 310.0, endFreq: 440.0, wave: 'triangle', volume: 0.08 },
-        { offset: 0.72, duration: 0.065, freq: 523.25, wave: 'square', volume: 0.055 },
-        { offset: 0.785, duration: 0.065, freq: 659.25, wave: 'square', volume: 0.06 },
-        { offset: 0.85, duration: 0.14, freq: 783.99, wave: 'square', volume: 0.065 },
+        { offset: 0.0, duration: 0.055, freq: 330.0, endFreq: 660.0, wave: 'square', volume: 0.105 },
+        { offset: 0.18, duration: 0.09, freq: 240.0, endFreq: 340.0, wave: 'triangle', volume: 0.15 },
+        { offset: 0.36, duration: 0.09, freq: 270.0, endFreq: 380.0, wave: 'triangle', volume: 0.15 },
+        { offset: 0.54, duration: 0.09, freq: 310.0, endFreq: 440.0, wave: 'triangle', volume: 0.15 },
+        { offset: 0.72, duration: 0.065, freq: 523.25, wave: 'square', volume: 0.105 },
+        { offset: 0.785, duration: 0.065, freq: 659.25, wave: 'square', volume: 0.115 },
+        { offset: 0.85, duration: 0.14, freq: 783.99, wave: 'square', volume: 0.125 },
       ];
   }
 }
@@ -111,9 +111,9 @@ export function getRetroPotionConsumeSequence(
 export function getRetroSneezeSequence(): RetroChipNote[] {
   return [
     // Quick 8-bit pre-sneeze inhale + crisp descending "Atchim!" chirp
-    { offset: 0.0, duration: 0.055, freq: 290, endFreq: 470, wave: 'triangle', volume: 0.045 },
-    { offset: 0.105, duration: 0.045, freq: 880, endFreq: 420, wave: 'square', volume: 0.065 },
-    { offset: 0.145, duration: 0.095, freq: 410, endFreq: 160, wave: 'square', volume: 0.06 },
+    { offset: 0.0, duration: 0.055, freq: 290, endFreq: 470, wave: 'triangle', volume: 0.09 },
+    { offset: 0.105, duration: 0.045, freq: 880, endFreq: 420, wave: 'square', volume: 0.125 },
+    { offset: 0.145, duration: 0.095, freq: 410, endFreq: 160, wave: 'square', volume: 0.115 },
   ];
 }
 
@@ -122,16 +122,16 @@ export function getRetroDragonflyBurstSequence(
 ): RetroChipNote[] {
   if (kind === 'takeoff') {
     return [
-      { offset: 0, duration: 0.055, freq: 196.0, endFreq: 261.63, wave: 'square', volume: 0.055 },
-      { offset: 0.055, duration: 0.055, freq: 261.63, endFreq: 349.23, wave: 'square', volume: 0.06 },
-      { offset: 0.11, duration: 0.07, freq: 392.0, endFreq: 523.25, wave: 'square', volume: 0.06 },
-      { offset: 0.18, duration: 0.11, freq: 523.25, endFreq: 659.25, wave: 'triangle', volume: 0.07 },
+      { offset: 0, duration: 0.055, freq: 196.0, endFreq: 261.63, wave: 'square', volume: 0.105 },
+      { offset: 0.055, duration: 0.055, freq: 261.63, endFreq: 349.23, wave: 'square', volume: 0.115 },
+      { offset: 0.11, duration: 0.07, freq: 392.0, endFreq: 523.25, wave: 'square', volume: 0.115 },
+      { offset: 0.18, duration: 0.11, freq: 523.25, endFreq: 659.25, wave: 'triangle', volume: 0.13 },
     ];
   }
   return [
-    { offset: 0, duration: 0.06, freq: 440.0, endFreq: 330.0, wave: 'square', volume: 0.055 },
-    { offset: 0.06, duration: 0.07, freq: 311.13, endFreq: 220.0, wave: 'square', volume: 0.05 },
-    { offset: 0.13, duration: 0.09, freq: 164.81, endFreq: 110.0, wave: 'triangle', volume: 0.075 },
+    { offset: 0, duration: 0.06, freq: 440.0, endFreq: 330.0, wave: 'square', volume: 0.105 },
+    { offset: 0.06, duration: 0.07, freq: 311.13, endFreq: 220.0, wave: 'square', volume: 0.095 },
+    { offset: 0.13, duration: 0.09, freq: 164.81, endFreq: 110.0, wave: 'triangle', volume: 0.14 },
   ];
 }
 
@@ -217,12 +217,12 @@ export function computeNightAmbienceProfile(
   outdoors: boolean
 ): NightAmbienceProfile {
   const nf = clamp(nightFactor, 0, 1);
-  const outdoorScale = outdoors ? 1.0 : 0.28;
+  const outdoorScale = outdoors ? 1.0 : 0.34;
   const cricketFade = clamp((nf - 0.14) / 0.5, 0, 1);
   return {
-    droneGain: 0.012 + nf * 0.018,
-    windGain: (0.012 + nf * 0.036) * (outdoors ? 1.0 : 0.3),
-    cricketBedGain: cricketFade * 0.016 * outdoorScale,
+    droneGain: 0.028 + nf * 0.042,
+    windGain: (0.03 + nf * 0.082) * (outdoors ? 1.0 : 0.34),
+    cricketBedGain: cricketFade * 0.038 * outdoorScale,
     nightEventRate: nf > 0.18 ? (0.45 + nf * 0.85) * (outdoors ? 1.0 : 0.4) : 0,
   };
 }
@@ -255,12 +255,12 @@ export function computeDragonflyFlightAudioParams(
     const farFade = distance >= 28 ? 0 : clamp(1 - Math.max(0, distance - 18) / 10, 0, 1);
     return {
       distance,
-      wingGain: 0.036 * farFade,
+      wingGain: 0.078 * farFade,
       wingFreqHz: 98,
       wingSubFreqHz: 196,
       wingFlutterHz: 13.5,
       wingFilterHz: 390,
-      wingNoiseGain: 0.024 * farFade,
+      wingNoiseGain: 0.054 * farFade,
       flightWindGain: 0,
       flightWindFreqHz: 280,
       flightWindPan: 0,
@@ -274,18 +274,18 @@ export function computeDragonflyFlightAudioParams(
 
   const effort = clamp(speedNorm * 0.65 + climbEffort * 0.25 + boostFactor * 0.35, 0, 1.3);
 
-  const wingGain = 0.044 + effort * 0.026;
+  const wingGain = 0.095 + effort * 0.056;
   const wingFreqHz = 112 + effort * 24;
   const wingSubFreqHz = wingFreqHz * 2;
   const wingFlutterHz = 21 + effort * 11;
   const wingFilterHz = 460 + effort * 340;
-  const wingNoiseGain = 0.032 + effort * 0.022;
+  const wingNoiseGain = 0.068 + effort * 0.048;
 
   // Rushing wind builds with airspeed, altitude, and dive/climb speed
   const flightWindGain = clamp(
-    0.007 + speedNorm * 0.075 + altFactor * 0.018 + climbEffort * 0.02 + boostFactor * 0.028,
+    0.016 + speedNorm * 0.145 + altFactor * 0.036 + climbEffort * 0.04 + boostFactor * 0.055,
     0,
-    0.135
+    0.26
   );
   const flightWindFreqHz = clamp(290 + speedNorm * 680 + climbEffort * 190 + boostFactor * 220, 260, 1380);
   const flightWindPan = clamp(-input.bankAngle * 2.2, -0.35, 0.35);
@@ -331,7 +331,7 @@ export function computeDragonflyWingBeatParams(
   const freqHz = 128 + effort * 34 + (beatParity % 2 === 0 ? 0 : 14);
   const endFreqHz = freqHz * 0.68;
   const durationSec = clamp(0.036 - effort * 0.005, 0.028, 0.038);
-  const volume = clamp(0.011 + effort * 0.007, 0.01, 0.019);
+  const volume = clamp(0.022 + effort * 0.014, 0.02, 0.038);
   const filterHz = clamp(340 + effort * 150, 320, 520);
 
   return {
@@ -398,25 +398,25 @@ export function computeThunder3DAudioParams(
   const isNear = input.kind === 'near';
 
   const rumblePeakGain =
-    (isNear ? 0.52 - distNorm * 0.1 : 0.30 - distNorm * 0.08) * shelterMult;
+    (isNear ? 0.62 - distNorm * 0.12 : 0.38 - distNorm * 0.1) * shelterMult;
   const lowpassStartHz = isNear
     ? (input.outdoors ? 1480 - distNorm * 420 : 420)
     : (input.outdoors ? 360 - distNorm * 110 : 170);
   const lowpassEndHz = isNear ? 68 : 50;
 
   const crackGain = isNear
-    ? (0.34 - distNorm * 0.09) * shelterMult
-    : 0.058 * (1 - distNorm * 0.45) * shelterMult;
-  const subGain = isNear ? 0.32 * shelterMult : 0.11 * shelterMult;
+    ? (0.42 - distNorm * 0.1) * shelterMult
+    : 0.085 * (1 - distNorm * 0.45) * shelterMult;
+  const subGain = isNear ? 0.38 * shelterMult : 0.15 * shelterMult;
 
   const echoDelaySec = isNear
     ? 0.46 + distNorm * 0.14
     : 0.68 + distNorm * 0.24;
   const echoGain =
-    (isNear ? 0.20 : 0.13) * shelterMult;
+    (isNear ? 0.25 : 0.18) * shelterMult;
   const strikeSparkGain = isNear
-    ? 0.25 * shelterMult
-    : 0.072 * shelterMult;
+    ? 0.32 * shelterMult
+    : 0.11 * shelterMult;
 
   return {
     distance,
@@ -453,12 +453,12 @@ export function computeRainAudioProfile(
       heavyGain: 0,
     };
   }
-  const shelterMult = outdoors ? 1.0 : 0.42;
+  const shelterMult = outdoors ? 1.0 : 0.44;
   const heavyNorm = clamp((r - 0.32) / 0.68, 0, 1);
   const lightFilterHz = outdoors ? 360 + r * 170 : 220 + r * 80;
-  const lightGain = (0.015 + Math.min(1, r * 1.3) * 0.031) * shelterMult;
+  const lightGain = (0.038 + Math.min(1, r * 1.3) * 0.076) * shelterMult;
   const heavyFilterHz = outdoors ? 195 + heavyNorm * 115 : 130 + heavyNorm * 65;
-  const heavyGain = heavyNorm * heavyNorm * 0.048 * shelterMult;
+  const heavyGain = heavyNorm * heavyNorm * 0.115 * shelterMult;
   return {
     lightFilterHz,
     lightGain,
@@ -538,13 +538,30 @@ export function computeCabinHearthAudioProfile(
     proximity,
     stereoPan,
     spatialAttenuation,
-    bedGain: (0.042 + nf * 0.008) * brewBoost,
+    bedGain: (0.095 + nf * 0.018) * brewBoost,
     bedFilterHz: 250 + proximity * 215 + (input.cauldronActive ? 45 : 0),
     crackleGainScale: (0.45 + 0.75 * proximity) * brewBoost,
   };
 }
 
-export const MASTER_HEADROOM_BOOST = 1.85;
+export const MASTER_HEADROOM_BOOST = 3.25;
+export const SFX_BUS_BOOST = 1.35;
+export const AMBIENCE_BUS_BOOST = 1.45;
+export const VOICES_BUS_BOOST = 1.35;
+
+export const MASTER_LIMITER_CONFIG = {
+  threshold: -7,
+  knee: 6,
+  ratio: 12,
+  attack: 0.002,
+  release: 0.12,
+} as const;
+
+export function shapeVolumeSliderCurve(rawVolume: number): number {
+  const norm = clamp(Number.isFinite(rawVolume) ? rawVolume : 1, 0, 1);
+  if (norm <= 0) return 0;
+  return Math.pow(norm, 0.82);
+}
 
 export interface AudioBusGainsInput extends AudioVolumeSettings {
   muted: boolean;
@@ -558,12 +575,15 @@ export interface AudioBusGains {
 }
 
 export function computeAudioBusGains(input: AudioBusGainsInput): AudioBusGains {
-  const masterNorm = clamp(Number.isFinite(input.masterVolume) ? input.masterVolume : 1, 0, 1);
+  const masterCurve = shapeVolumeSliderCurve(input.masterVolume);
+  const sfxCurve = shapeVolumeSliderCurve(input.sfxVolume);
+  const ambienceCurve = shapeVolumeSliderCurve(input.ambienceVolume);
+  const voicesCurve = shapeVolumeSliderCurve(input.voicesVolume);
   return {
-    masterGain: input.muted ? 0 : masterNorm * MASTER_HEADROOM_BOOST,
-    sfxGain: clamp(Number.isFinite(input.sfxVolume) ? input.sfxVolume : 1, 0, 1),
-    ambienceGain: clamp(Number.isFinite(input.ambienceVolume) ? input.ambienceVolume : 1, 0, 1),
-    voicesGain: clamp(Number.isFinite(input.voicesVolume) ? input.voicesVolume : 1, 0, 1),
+    masterGain: input.muted ? 0 : masterCurve * MASTER_HEADROOM_BOOST,
+    sfxGain: sfxCurve * SFX_BUS_BOOST,
+    ambienceGain: ambienceCurve * AMBIENCE_BUS_BOOST,
+    voicesGain: voicesCurve * VOICES_BUS_BOOST,
   };
 }
 
@@ -1060,6 +1080,17 @@ export function computeFaunaVocalizationIntervalSec(input: FaunaSoundIntervalInp
   }
 }
 
+export interface FrogAirInflationSpec {
+  offsetSec: number;
+  durationSec: number;
+  startFreqHz: number;
+  endFreqHz: number;
+  filterStartHz: number;
+  filterEndHz: number;
+  q: number;
+  gain: number;
+}
+
 export interface AnimalSoundSyllableSpec {
   offsetSec: number;
   durationSec: number;
@@ -1071,14 +1102,20 @@ export interface AnimalSoundSyllableSpec {
   pulseRateHz: number;
   breathMix: number;
   gain: number;
+  fmModHz?: number;
+  fmDepthHz?: number;
+  bandpassCenterHz?: number;
+  bandpassQ?: number;
 }
 
 export interface AnimalSoundProfile {
   species: WorldAnimalSoundSpecies;
   pitchJitter: number;
+  airInflations?: FrogAirInflationSpec[];
   syllables: AnimalSoundSyllableSpec[];
   wingFlaps: Array<{ offsetSec: number; durationSec: number; centerHz: number; gain: number }>;
   clicks: Array<{ offsetSec: number; durationSec: number; centerHz: number; q: number; gain: number }>;
+  totalDurationSec?: number;
   cleanupMs: number;
 }
 
@@ -1088,41 +1125,95 @@ export function buildAnimalSoundProfile(
 ): AnimalSoundProfile {
   const rand = options?.rand ?? Math.random;
   const scared = Boolean(options?.scared);
-  const jitter = clamp(options?.pitchJitter ?? 0.91 + rand() * 0.18, 0.78, 1.24);
+  const jitter = clamp(options?.pitchJitter ?? 0.9 + rand() * 0.2, 0.78, 1.24);
+  const airInflations: FrogAirInflationSpec[] = [];
   const syllables: AnimalSoundSyllableSpec[] = [];
   const wingFlaps: AnimalSoundProfile['wingFlaps'] = [];
   const clicks: AnimalSoundProfile['clicks'] = [];
 
   if (species === 'frog') {
-    // Sapo-do-Brejo: "rib-bit!" (2 ou 3 sílabas com pulsos glotais distintos + ressonância dupla de saco vocal)
-    const count = scared ? 1 : rand() < 0.28 ? 3 : 2;
-    const baseFreq = (96 + rand() * 34) * jitter;
-    let cursor = 0;
+    // Sapo-do-Brejo:
+    // Etapa 1: Garganta / saco vocal inflando de ar (onda grave oca e elástica subindo em ressonância)
+    // Etapa 2: Coachar característico ("cróac-cróac" / "wrebt") com AM/FM em 26–43 Hz + bandpass 300–650 Hz + queda de pitch
+    const inflateDur = scared ? 0.1 + rand() * 0.03 : 0.21 + rand() * 0.08;
+    const inflateStartHz = (56 + rand() * 12) * jitter;
+    const inflateEndHz = (90 + rand() * 16) * jitter;
+    airInflations.push({
+      offsetSec: 0,
+      durationSec: inflateDur,
+      startFreqHz: inflateStartHz,
+      endFreqHz: inflateEndHz,
+      filterStartHz: 145 * jitter,
+      filterEndHz: 245 * jitter,
+      q: 2.35,
+      gain: scared ? 0.095 : 0.11,
+    });
+
+    const count = scared ? 1 : rand() < 0.26 ? 3 : 2;
+    const baseFreq = clamp((86 + rand() * 26) * jitter, 68, 138);
+    let cursor = inflateDur + (scared ? 0.015 : 0.028 + rand() * 0.025);
+
     for (let i = 0; i < count; i++) {
       const isLast = i === count - 1;
-      const dur = scared ? 0.115 : i === 0 ? 0.095 + rand() * 0.025 : isLast ? 0.16 + rand() * 0.045 : 0.11;
+      const dur = scared
+        ? 0.145 + rand() * 0.03
+        : i === 0
+        ? 0.145 + rand() * 0.035
+        : isLast
+        ? 0.195 + rand() * 0.055
+        : 0.15 + rand() * 0.03;
+      const pulseHz = 27 + rand() * 13 + (i === 0 ? 0 : 2.5); // 27..42.5 Hz granulação da garganta
+      const fLow = clamp((318 + rand() * 68 + i * 22) * jitter, 300, 460);
+      const fHigh = clamp((505 + rand() * 98 + (isLast ? 35 : 0)) * jitter, Math.max(fLow + 45, 420), 650);
+      const bpCenter = clamp((fLow + fHigh) * 0.5, 330, 620);
+
       syllables.push({
         offsetSec: cursor,
         durationSec: dur,
-        startFreqHz: baseFreq * (i === 0 ? 0.94 : 1.03),
-        peakFreqHz: baseFreq * (isLast ? 1.18 : 1.12),
-        endFreqHz: baseFreq * (isLast ? 0.8 : 0.96),
-        formantLowHz: (310 + rand() * 60 + i * 25) * jitter,
-        formantHighHz: (940 + rand() * 210 + (isLast ? 140 : 0)) * jitter,
-        pulseRateHz: 24 + rand() * 11 + i * 4,
-        breathMix: 0.24,
-        gain: scared ? 0.046 : i === 0 ? 0.036 : 0.042,
+        startFreqHz: clamp(baseFreq * (i === 0 ? 1.02 : 0.98), 64, 152),
+        peakFreqHz: baseFreq * (i === 0 ? 1.16 : 1.13),
+        endFreqHz: baseFreq * (isLast ? 0.67 : 0.72), // queda rápida "cró-ac" no fim da sílaba
+        formantLowHz: fLow,
+        formantHighHz: fHigh,
+        pulseRateHz: pulseHz,
+        fmModHz: pulseHz,
+        fmDepthHz: 15 + rand() * 8,
+        bandpassCenterHz: bpCenter,
+        bandpassQ: 3.4 + rand() * 0.85,
+        breathMix: 0.16,
+        gain: scared ? 0.165 : i === 0 ? 0.145 : 0.162,
       });
-      clicks.push({
-        offsetSec: cursor,
-        durationSec: 0.018,
-        centerHz: (720 + rand() * 140) * jitter,
-        q: 2.0,
-        gain: 0.016,
-      });
-      cursor += dur + (i === 0 ? 0.055 + rand() * 0.045 : 0.08 + rand() * 0.05);
+
+      const gapToNext = i === 0 ? 0.085 + rand() * 0.05 : 0.11 + rand() * 0.06;
+      if (!isLast && !scared && gapToNext >= 0.08) {
+        // Breve retomada elástica de ar entre um coachar e o próximo
+        airInflations.push({
+          offsetSec: cursor + dur + 0.008,
+          durationSec: Math.max(0.055, gapToNext - 0.016),
+          startFreqHz: inflateStartHz * 1.05,
+          endFreqHz: inflateEndHz * 0.96,
+          filterStartHz: 155 * jitter,
+          filterEndHz: 225 * jitter,
+          q: 2.0,
+          gain: 0.058,
+        });
+      }
+
+      cursor += dur + gapToNext;
     }
-    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 780 };
+
+    const lastSyl = syllables[syllables.length - 1];
+    const totalDurationSec = lastSyl ? lastSyl.offsetSec + lastSyl.durationSec + 0.24 : inflateDur + 0.24;
+    return {
+      species,
+      pitchJitter: jitter,
+      airInflations,
+      syllables,
+      wingFlaps,
+      clicks,
+      totalDurationSec,
+      cleanupMs: Math.round((totalDurationSec + 0.3) * 1000),
+    };
   }
 
   if (species === 'bat') {
@@ -1135,7 +1226,7 @@ export function buildAnimalSoundProfile(
         offsetSec: fCursor,
         durationSec: 0.068,
         centerHz: (380 + (i % 2) * 95 + rand() * 70) * jitter,
-        gain: (scared ? 0.025 : 0.019) * (0.9 + rand() * 0.2),
+        gain: (scared ? 0.058 : 0.044) * (0.9 + rand() * 0.2),
       });
       fCursor += step;
     }
@@ -1153,7 +1244,7 @@ export function buildAnimalSoundProfile(
         formantHighHz: 2800 * jitter,
         pulseRateHz: 0,
         breathMix: 0.15,
-        gain: scared ? 0.014 : 0.011,
+        gain: scared ? 0.034 : 0.026,
       });
       cCursor += 0.048 + rand() * 0.036;
     }
@@ -1174,13 +1265,13 @@ export function buildAnimalSoundProfile(
         formantHighHz: base * 2.0,
         pulseRateHz: 5.4,
         breathMix: 0.34,
-        gain: 0.026,
+        gain: 0.062,
       });
       wingFlaps.push({
         offsetSec: 0.04,
         durationSec: 0.16,
         centerHz: 340,
-        gain: 0.022,
+        gain: 0.052,
       });
     } else {
       const gap1 = 0.44 + rand() * 0.14;
@@ -1196,7 +1287,7 @@ export function buildAnimalSoundProfile(
           formantHighHz: base * 1.9,
           pulseRateHz: 4.8,
           breathMix: 0.32,
-          gain: 0.022,
+          gain: 0.052,
         },
         {
           offsetSec: gap1,
@@ -1208,7 +1299,7 @@ export function buildAnimalSoundProfile(
           formantHighHz: base * 1.95,
           pulseRateHz: 5.0,
           breathMix: 0.3,
-          gain: 0.02,
+          gain: 0.048,
         },
         {
           offsetSec: gap1 + gap2,
@@ -1220,7 +1311,7 @@ export function buildAnimalSoundProfile(
           formantHighHz: base * 1.8,
           pulseRateHz: 4.6,
           breathMix: 0.36,
-          gain: 0.024,
+          gain: 0.056,
         }
       );
     }
@@ -1244,7 +1335,7 @@ export function buildAnimalSoundProfile(
         formantHighHz: (1460 + rand() * 140) * jitter,
         pulseRateHz: 0,
         breathMix: 0.48,
-        gain: scared ? 0.031 : 0.026,
+        gain: scared ? 0.072 : 0.06,
       });
       cursor += dur + (scared ? 0.095 : 0.14 + rand() * 0.06);
     }
@@ -1268,13 +1359,13 @@ export function buildAnimalSoundProfile(
         formantHighHz: (490 + rand() * 85) * jitter,
         pulseRateHz: 31 + rand() * 8,
         breathMix: 0.54,
-        gain: scared ? 0.036 : 0.03,
+        gain: scared ? 0.084 : 0.07,
       });
       wingFlaps.push({
         offsetSec: cursor + 0.015,
         durationSec: dur * 0.85,
         centerHz: (520 + rand() * 160) * jitter,
-        gain: 0.024,
+        gain: 0.056,
       });
       cursor += dur + 0.065 + rand() * 0.045;
     }
@@ -1288,7 +1379,7 @@ export function buildAnimalSoundProfile(
         offsetSec: 0,
         durationSec: 0.18,
         centerHz: (1180 + rand() * 220) * jitter,
-        gain: 0.032,
+        gain: 0.074,
       });
       syllables.push({
         offsetSec: 0.02,
@@ -1300,7 +1391,7 @@ export function buildAnimalSoundProfile(
         formantHighHz: 1320 * jitter,
         pulseRateHz: 0,
         breathMix: 0.65,
-        gain: 0.024,
+        gain: 0.056,
       });
     } else {
       const base = (285 + rand() * 45) * jitter;
@@ -1314,7 +1405,7 @@ export function buildAnimalSoundProfile(
         formantHighHz: (1190 + rand() * 110) * jitter,
         pulseRateHz: 5.5,
         breathMix: 0.4,
-        gain: 0.022,
+        gain: 0.052,
       });
     }
     return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 560 };
@@ -1337,14 +1428,14 @@ export function buildAnimalSoundProfile(
         formantHighHz: 2150 * jitter,
         pulseRateHz: 0,
         breathMix: 0.55,
-        gain: scared ? 0.018 : 0.015,
+        gain: scared ? 0.044 : 0.036,
       });
       clicks.push({
         offsetSec: cursor,
         durationSec: 0.015,
         centerHz: (1920 + rand() * 320) * jitter,
         q: 2.6,
-        gain: 0.018,
+        gain: 0.044,
       });
       cursor += dur + 0.045 + rand() * 0.032;
     }
@@ -1366,13 +1457,13 @@ export function buildAnimalSoundProfile(
         formantHighHz: 240,
         pulseRateHz: 0,
         breathMix: 0.6,
-        gain: 0.026,
+        gain: 0.062,
       });
       wingFlaps.push({
         offsetSec: cursor,
         durationSec: 0.055,
         centerHz: 210 + rand() * 60,
-        gain: 0.024,
+        gain: 0.056,
       });
       cursor += 0.11 + rand() * 0.035;
     }
@@ -1387,7 +1478,7 @@ export function buildAnimalSoundProfile(
         formantHighHz: 1550 * jitter,
         pulseRateHz: 0,
         breathMix: 0.28,
-        gain: 0.012,
+        gain: 0.03,
       });
     }
     return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 420 };
@@ -1403,7 +1494,7 @@ export function buildAnimalSoundProfile(
         durationSec: 0.014,
         centerHz: (2250 + rand() * 550) * jitter,
         q: 3.4,
-        gain: 0.015,
+        gain: 0.036,
       });
       cursor += 0.036 + rand() * 0.022;
     }
@@ -1417,7 +1508,7 @@ export function buildAnimalSoundProfile(
       formantHighHz: 680 * jitter,
       pulseRateHz: 46,
       breathMix: 0.58,
-      gain: 0.017,
+      gain: 0.04,
     });
     return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 360 };
   }
@@ -1433,15 +1524,202 @@ export function buildAnimalSoundProfile(
     formantHighHz: (290 + rand() * 55) * jitter,
     pulseRateHz: 18,
     breathMix: 0.82,
-    gain: 0.023,
+    gain: 0.056,
   });
   wingFlaps.push({
     offsetSec: 0.04,
     durationSec: 0.46,
     centerHz: (230 + rand() * 50) * jitter,
-    gain: 0.024,
+    gain: 0.058,
   });
   return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 760 };
+}
+
+export type BotanicalHarvestKind = 'plant' | 'berry';
+
+export interface BotanicalBrushLayerSpec {
+  offsetSec: number;
+  durationSec: number;
+  startFreqHz: number;
+  endFreqHz: number;
+  q: number;
+  gain: number;
+  flutterHz?: number;
+}
+
+export interface BotanicalSoilGrainSpec {
+  offsetSec: number;
+  durationSec: number;
+  centerHz: number;
+  q: number;
+  gain: number;
+}
+
+export interface BotanicalHarvestSoundProfile {
+  kind: BotanicalHarvestKind;
+  pitchJitter: number;
+  filterJitter: number;
+  durationScale: number;
+  leafBrushes: BotanicalBrushLayerSpec[];
+  soilGrains: BotanicalSoilGrainSpec[];
+  rootThud: {
+    offsetSec: number;
+    durationSec: number;
+    startHz: number;
+    endHz: number;
+    lowpassHz: number;
+    gain: number;
+  } | null;
+  twigSnaps: Array<{
+    offsetSec: number;
+    durationSec: number;
+    centerHz: number;
+    q: number;
+    gain: number;
+  }>;
+  berryPluckPop: {
+    offsetSec: number;
+    durationSec: number;
+    startHz: number;
+    endHz: number;
+    gain: number;
+  } | null;
+  cleanupMs: number;
+}
+
+export function buildBotanicalHarvestSoundProfile(
+  kind: BotanicalHarvestKind,
+  options?: { rand?: () => number }
+): BotanicalHarvestSoundProfile {
+  const rand = options?.rand ?? Math.random;
+  const pitchJitter = 0.86 + rand() * 0.28;
+  const filterJitter = 0.84 + rand() * 0.32;
+  const durationScale = 0.86 + rand() * 0.28;
+
+  if (kind === 'plant') {
+    // Plantas (ervas, flores, cogumelos, raízes):
+    // 1. Atrito orgânico de folhas/caules sendo puxados
+    const leafBrushes: BotanicalBrushLayerSpec[] = [
+      {
+        offsetSec: 0,
+        durationSec: (0.14 + rand() * 0.045) * durationScale,
+        startFreqHz: (1680 + rand() * 520) * filterJitter,
+        endFreqHz: (820 + rand() * 260) * filterJitter,
+        q: 1.2 + rand() * 0.35,
+        gain: 0.145,
+      },
+      {
+        offsetSec: 0.032 + rand() * 0.02,
+        durationSec: (0.11 + rand() * 0.04) * durationScale,
+        startFreqHz: (2350 + rand() * 550) * filterJitter,
+        endFreqHz: (1180 + rand() * 320) * filterJitter,
+        q: 1.45 + rand() * 0.4,
+        gain: 0.11,
+      },
+    ];
+
+    // 2. Terra solta / granulada se desfazendo ao arrancar a raiz do solo
+    const grainCount = 3 + (rand() > 0.55 ? 1 : 0);
+    const soilGrains: BotanicalSoilGrainSpec[] = [];
+    let gCursor = 0.042 + rand() * 0.018;
+    for (let i = 0; i < grainCount; i++) {
+      const dur = (0.034 + rand() * 0.022) * durationScale;
+      soilGrains.push({
+        offsetSec: gCursor,
+        durationSec: dur,
+        centerHz: (340 + rand() * 380) * filterJitter,
+        q: 1.65 + rand() * 0.75,
+        gain: (0.125 - i * 0.015) * (0.9 + rand() * 0.2),
+      });
+      gCursor += 0.024 + rand() * 0.02;
+    }
+
+    // 3. Puxão terroso abafado da raiz/solo cedendo
+    const rootThud = {
+      offsetSec: 0.038 + rand() * 0.016,
+      durationSec: (0.095 + rand() * 0.025) * durationScale,
+      startHz: (108 + rand() * 26) * pitchJitter,
+      endHz: (42 + rand() * 12) * pitchJitter,
+      lowpassHz: 240 * filterJitter,
+      gain: 0.115,
+    };
+
+    return {
+      kind,
+      pitchJitter,
+      filterJitter,
+      durationScale,
+      leafBrushes,
+      soilGrains,
+      rootThud,
+      twigSnaps: [],
+      berryPluckPop: null,
+      cleanupMs: Math.round((0.36 * durationScale + 0.1) * 1000),
+    };
+  }
+
+  // Frutinhas (berries / arbustos frutíferos):
+  // Folhagem densa e galhinhos vibrando rapidamente ao puxar os frutos, sem terra arrancada
+  const leafBrushes: BotanicalBrushLayerSpec[] = [
+    {
+      offsetSec: 0,
+      durationSec: (0.095 + rand() * 0.025) * durationScale,
+      startFreqHz: (2150 + rand() * 520) * filterJitter,
+      endFreqHz: (1280 + rand() * 320) * filterJitter,
+      q: 1.25 + rand() * 0.3,
+      gain: 0.135,
+      flutterHz: 20 + rand() * 7,
+    },
+    {
+      offsetSec: (0.048 + rand() * 0.018) * durationScale,
+      durationSec: (0.105 + rand() * 0.03) * durationScale,
+      startFreqHz: (2780 + rand() * 640) * filterJitter,
+      endFreqHz: (1520 + rand() * 380) * filterJitter,
+      q: 1.45 + rand() * 0.35,
+      gain: 0.125,
+      flutterHz: 24 + rand() * 8,
+    },
+    {
+      offsetSec: (0.102 + rand() * 0.024) * durationScale,
+      durationSec: (0.09 + rand() * 0.032) * durationScale,
+      startFreqHz: (2420 + rand() * 580) * filterJitter,
+      endFreqHz: (1360 + rand() * 320) * filterJitter,
+      q: 1.35 + rand() * 0.35,
+      gain: 0.092,
+      flutterHz: 18 + rand() * 6,
+    },
+  ];
+
+  const snapCount = 2 + (rand() > 0.62 ? 1 : 0);
+  const twigSnaps: BotanicalHarvestSoundProfile['twigSnaps'] = [];
+  for (let i = 0; i < snapCount; i++) {
+    twigSnaps.push({
+      offsetSec: (0.028 + i * (0.036 + rand() * 0.016)) * durationScale,
+      durationSec: 0.018 + rand() * 0.008,
+      centerHz: (1580 + rand() * 760) * pitchJitter,
+      q: 2.8 + rand() * 0.9,
+      gain: (0.088 - i * 0.012) * (0.9 + rand() * 0.2),
+    });
+  }
+
+  return {
+    kind,
+    pitchJitter,
+    filterJitter,
+    durationScale,
+    leafBrushes,
+    soilGrains: [],
+    rootThud: null,
+    twigSnaps,
+    berryPluckPop: {
+      offsetSec: (0.045 + rand() * 0.02) * durationScale,
+      durationSec: 0.032,
+      startHz: (360 + rand() * 90) * pitchJitter,
+      endHz: (540 + rand() * 120) * pitchJitter,
+      gain: 0.044,
+    },
+    cleanupMs: Math.round((0.32 * durationScale + 0.1) * 1000),
+  };
 }
 
 export class GameAudio {
@@ -1531,9 +1809,9 @@ export class GameAudio {
     return this.ctx;
   }
 
-  private tryReserveAnimalVoice(durationMs: number, minGapMs = 620): boolean {
+  private tryReserveAnimalVoice(durationMs: number, minGapMs = 620, maxConcurrent = 3): boolean {
     const nowMs = Date.now();
-    if (this.activeAnimalVoices >= 3) return false;
+    if (this.activeAnimalVoices >= maxConcurrent) return false;
     if (nowMs - this.lastAnimalSoundMs < minGapMs) return false;
     this.activeAnimalVoices += 1;
     this.lastAnimalSoundMs = nowMs;
@@ -1559,11 +1837,11 @@ export class GameAudio {
 
       if (typeof ctx.createDynamicsCompressor === 'function') {
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -10;
-        comp.knee.value = 12;
-        comp.ratio.value = 4;
-        comp.attack.value = 0.004;
-        comp.release.value = 0.14;
+        comp.threshold.value = MASTER_LIMITER_CONFIG.threshold;
+        comp.knee.value = MASTER_LIMITER_CONFIG.knee;
+        comp.ratio.value = MASTER_LIMITER_CONFIG.ratio;
+        comp.attack.value = MASTER_LIMITER_CONFIG.attack;
+        comp.release.value = MASTER_LIMITER_CONFIG.release;
         masterBus.connect(comp);
         comp.connect(ctx.destination);
         this.masterCompressor = comp;
@@ -1623,11 +1901,11 @@ export class GameAudio {
   public playVolumePreview(target: AudioCategory | 'master') {
     if (this.muted) return;
     if (target === 'voices') {
-      this.playTone(587.33, 0.12, 'triangle', 0.075, 'voices');
+      this.playTone(587.33, 0.12, 'triangle', 0.14, 'voices');
     } else if (target === 'ambience') {
-      this.playTone(329.63, 0.14, 'sine', 0.065, 'ambience');
+      this.playTone(329.63, 0.14, 'sine', 0.13, 'ambience');
     } else {
-      this.playTone(466.16, 0.1, 'triangle', 0.07, 'sfx');
+      this.playTone(466.16, 0.1, 'triangle', 0.135, 'sfx');
     }
   }
 
@@ -1638,10 +1916,10 @@ export class GameAudio {
     }
     const now = this.ctx?.currentTime ?? 0;
     if (this.droneGain && this.ctx) {
-      this.droneGain.gain.setTargetAtTime(muted ? 0 : 0.02, now, 0.08);
+      this.droneGain.gain.setTargetAtTime(muted ? 0 : 0.042, now, 0.08);
     }
     if (this.windGain && this.ctx) {
-      this.windGain.gain.setTargetAtTime(muted ? 0 : 0.015, now, 0.12);
+      this.windGain.gain.setTargetAtTime(muted ? 0 : 0.036, now, 0.12);
     }
     if (muted) {
       this.stopJumpscareScreamCry();
@@ -2005,7 +2283,7 @@ export class GameAudio {
       osc.frequency.value = 64;
       filter.type = 'lowpass';
       filter.frequency.value = 160;
-      gain.gain.value = this.muted ? 0 : 0.016;
+      gain.gain.value = this.muted ? 0 : 0.036;
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(this.getBus(ctx, 'ambience'));
@@ -2034,7 +2312,7 @@ export class GameAudio {
       lfoGain.connect(windFilter.frequency);
 
       const windGain = ctx.createGain();
-      windGain.gain.value = this.muted ? 0 : 0.014;
+      windGain.gain.value = this.muted ? 0 : 0.034;
 
       src.connect(windFilter);
       windFilter.connect(windGain);
@@ -2273,10 +2551,10 @@ export class GameAudio {
       this.wingFilter.frequency.setTargetAtTime(params.wingFilterHz, now, 0.08);
     }
     if (this.wingNoiseGain) {
-      this.wingNoiseGain.gain.setTargetAtTime(input.mounted ? 0.24 : 0, now, 0.08);
+      this.wingNoiseGain.gain.setTargetAtTime(input.mounted ? 0.34 : 0, now, 0.08);
     }
     if (this.wingGain) {
-      this.wingGain.gain.setTargetAtTime(input.active && input.mounted ? params.wingGain * 0.45 : 0, now, 0.07);
+      this.wingGain.gain.setTargetAtTime(input.active && input.mounted ? params.wingGain * 0.62 : 0, now, 0.07);
     }
 
     if (input.active && input.mounted) {
@@ -2789,9 +3067,9 @@ export class GameAudio {
 
     // Pio noturno quente e aerado: "huu... hu-huuu" com sopro suave e vibrato natural
     const notes: Array<{ offset: number; dur: number; freq: number; endFreq: number; peak: number }> = [
-      { offset: 0, dur: 0.34, freq: basePitch, endFreq: basePitch * 0.9, peak: 0.022 },
-      { offset: 0.56, dur: 0.18, freq: basePitch * 1.03, endFreq: basePitch * 0.97, peak: 0.019 },
-      { offset: 0.8, dur: 0.48, freq: basePitch * 0.96, endFreq: basePitch * 0.81, peak: 0.024 },
+      { offset: 0, dur: 0.34, freq: basePitch, endFreq: basePitch * 0.9, peak: 0.052 },
+      { offset: 0.56, dur: 0.18, freq: basePitch * 1.03, endFreq: basePitch * 0.97, peak: 0.046 },
+      { offset: 0.8, dur: 0.48, freq: basePitch * 0.96, endFreq: basePitch * 0.81, peak: 0.058 },
     ];
 
     for (const n of notes) {
@@ -2874,7 +3152,7 @@ export class GameAudio {
       46,
       0.95,
       pos.stereoPan,
-      0.75,
+      0.85,
       'ambience'
     );
 
@@ -2889,7 +3167,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime(0.024 + Math.random() * 0.012, now + dur * 0.3);
+    gain.gain.linearRampToValueAtTime(0.056 + Math.random() * 0.028, now + dur * 0.3);
     gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     src.connect(bp);
@@ -2930,7 +3208,7 @@ export class GameAudio {
       54,
       0.95,
       pos.stereoPan,
-      0.65,
+      0.78,
       'ambience'
     );
 
@@ -2961,7 +3239,7 @@ export class GameAudio {
       lp.frequency.value = 2150;
 
       const gain = ctx.createGain();
-      const peak = 0.02 + Math.random() * 0.012;
+      const peak = 0.048 + Math.random() * 0.026;
       gain.gain.setValueAtTime(0.0004, cursor);
       gain.gain.linearRampToValueAtTime(peak, cursor + sylDur * 0.34);
       gain.gain.exponentialRampToValueAtTime(0.0004, cursor + sylDur);
@@ -3008,7 +3286,7 @@ export class GameAudio {
       62,
       0.85,
       pos.stereoPan,
-      0.65,
+      0.78,
       'ambience'
     );
 
@@ -3023,7 +3301,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0004, now);
-    gain.gain.linearRampToValueAtTime(0.022, now + dur * 0.38);
+    gain.gain.linearRampToValueAtTime(0.052, now + dur * 0.38);
     gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
 
     src.connect(bp);
@@ -3060,7 +3338,7 @@ export class GameAudio {
       46,
       1.05,
       pos.stereoPan,
-      0.7,
+      0.82,
       'ambience'
     );
 
@@ -3072,7 +3350,7 @@ export class GameAudio {
     snapBp.Q.value = 2.4;
     const snapGain = ctx.createGain();
     snapGain.gain.setValueAtTime(0.0005, now);
-    snapGain.gain.linearRampToValueAtTime(0.026, now + 0.005);
+    snapGain.gain.linearRampToValueAtTime(0.062, now + 0.005);
     snapGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.065);
     snapSrc.connect(snapBp);
     snapBp.connect(snapGain);
@@ -3089,7 +3367,7 @@ export class GameAudio {
       osc.frequency.exponentialRampToValueAtTime(140, t2 + 0.045);
       const g2 = ctx.createGain();
       g2.gain.setValueAtTime(0.0005, t2);
-      g2.gain.linearRampToValueAtTime(0.018, t2 + 0.004);
+      g2.gain.linearRampToValueAtTime(0.044, t2 + 0.004);
       g2.gain.exponentialRampToValueAtTime(0.0005, t2 + 0.05);
       osc.connect(g2);
       g2.connect(out);
@@ -3196,7 +3474,7 @@ export class GameAudio {
         thumpOsc.frequency.exponentialRampToValueAtTime(44, cursor + 0.055);
         const thumpGain = ctx.createGain();
         thumpGain.gain.setValueAtTime(0.0004, cursor);
-        thumpGain.gain.linearRampToValueAtTime(0.03 * gScale * approachBoost, cursor + 0.008);
+        thumpGain.gain.linearRampToValueAtTime(0.072 * gScale * approachBoost, cursor + 0.008);
         thumpGain.gain.exponentialRampToValueAtTime(0.0004, cursor + 0.065);
         thumpOsc.connect(thumpGain);
         thumpGain.connect(out);
@@ -3212,7 +3490,7 @@ export class GameAudio {
         bp.Q.value = 1.6;
         const cGain = ctx.createGain();
         cGain.gain.setValueAtTime(0.0004, cursor);
-        cGain.gain.linearRampToValueAtTime(0.022 * gScale * approachBoost, cursor + 0.012);
+        cGain.gain.linearRampToValueAtTime(0.054 * gScale * approachBoost, cursor + 0.012);
         cGain.gain.exponentialRampToValueAtTime(0.0004, cursor + stepDur);
         crunchSrc.connect(bp);
         bp.connect(cGain);
@@ -3239,7 +3517,7 @@ export class GameAudio {
         bp.Q.value = 1.3;
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.0004, cursor);
-        g.gain.linearRampToValueAtTime(0.034 * gScale, cursor + dur * 0.32);
+        g.gain.linearRampToValueAtTime(0.078 * gScale, cursor + dur * 0.32);
         g.gain.exponentialRampToValueAtTime(0.0004, cursor + dur);
         src.connect(bp);
         bp.connect(g);
@@ -3259,7 +3537,7 @@ export class GameAudio {
       bp.Q.value = 2.5;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0004, now);
-      g.gain.linearRampToValueAtTime(0.036 * gScale, now + 0.005);
+      g.gain.linearRampToValueAtTime(0.084 * gScale, now + 0.005);
       g.gain.exponentialRampToValueAtTime(0.0004, now + 0.07);
       snapSrc.connect(bp);
       bp.connect(g);
@@ -3274,7 +3552,7 @@ export class GameAudio {
       woodOsc.frequency.exponentialRampToValueAtTime(112, now + 0.055);
       const wg = ctx.createGain();
       wg.gain.setValueAtTime(0.0004, now);
-      wg.gain.linearRampToValueAtTime(0.025 * gScale, now + 0.004);
+      wg.gain.linearRampToValueAtTime(0.058 * gScale, now + 0.004);
       wg.gain.exponentialRampToValueAtTime(0.0004, now + 0.06);
       woodOsc.connect(wg);
       wg.connect(out);
@@ -3323,7 +3601,7 @@ export class GameAudio {
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0004, cursor);
-        env.gain.linearRampToValueAtTime(0.021 * gScale, cursor + dur * 0.25);
+        env.gain.linearRampToValueAtTime(0.052 * gScale, cursor + dur * 0.25);
         env.gain.exponentialRampToValueAtTime(0.0004, cursor + dur);
 
         osc.connect(lp);
@@ -3386,7 +3664,7 @@ export class GameAudio {
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0004, cursor);
-        env.gain.linearRampToValueAtTime((0.025 + Math.random() * 0.01) * gScale, cursor + sylDur * 0.34);
+        env.gain.linearRampToValueAtTime((0.06 + Math.random() * 0.024) * gScale, cursor + sylDur * 0.34);
         env.gain.exponentialRampToValueAtTime(0.0004, cursor + sylDur);
 
         glottal.connect(gMix);
@@ -3421,7 +3699,7 @@ export class GameAudio {
       bp.Q.value = 3.1;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0004, now);
-      g.gain.linearRampToValueAtTime(0.029 * gScale, now + dur * 0.38);
+      g.gain.linearRampToValueAtTime(0.068 * gScale, now + dur * 0.38);
       g.gain.exponentialRampToValueAtTime(0.0004, now + dur);
       src.connect(bp);
       bp.connect(g);
@@ -3459,7 +3737,7 @@ export class GameAudio {
 
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0004, now);
-      env.gain.linearRampToValueAtTime(0.026 * gScale, now + dur * 0.28);
+      env.gain.linearRampToValueAtTime(0.062 * gScale, now + dur * 0.28);
       env.gain.exponentialRampToValueAtTime(0.0004, now + dur);
 
       groan.connect(bp);
@@ -3520,13 +3798,13 @@ export class GameAudio {
     const phrase =
       Math.random() < 0.5
         ? [
-            { off: 0, dur: 0.11, f0: base, f1: base * 1.18, peak: 0.016 },
-            { off: 0.15, dur: 0.13, f0: base * 1.16, f1: base * 1.32, peak: 0.018 },
-            { off: 0.34, dur: 0.17, f0: base * 1.24, f1: base * 0.96, peak: 0.015 },
+            { off: 0, dur: 0.11, f0: base, f1: base * 1.18, peak: 0.038 },
+            { off: 0.15, dur: 0.13, f0: base * 1.16, f1: base * 1.32, peak: 0.042 },
+            { off: 0.34, dur: 0.17, f0: base * 1.24, f1: base * 0.96, peak: 0.036 },
           ]
         : [
-            { off: 0, dur: 0.12, f0: base * 1.15, f1: base * 0.94, peak: 0.016 },
-            { off: 0.22, dur: 0.15, f0: base * 1.05, f1: base * 1.28, peak: 0.017 },
+            { off: 0, dur: 0.12, f0: base * 1.15, f1: base * 0.94, peak: 0.038 },
+            { off: 0.22, dur: 0.15, f0: base * 1.05, f1: base * 1.28, peak: 0.04 },
           ];
 
     for (const n of phrase) {
@@ -3581,15 +3859,15 @@ export class GameAudio {
       68,
       0.85,
       pos.stereoPan,
-      0.65,
+      0.78,
       'ambience'
     );
 
     const fBase = 440 + Math.random() * 55;
     const notes = [
-      { off: 0, dur: 0.24, f0: fBase, f1: fBase * 1.12, peak: 0.016 },
-      { off: 0.34, dur: 0.16, f0: fBase * 1.14, f1: fBase * 1.06, peak: 0.014 },
-      { off: 0.56, dur: 0.34, f0: fBase * 1.04, f1: fBase * 0.9, peak: 0.017 },
+      { off: 0, dur: 0.24, f0: fBase, f1: fBase * 1.12, peak: 0.038 },
+      { off: 0.34, dur: 0.16, f0: fBase * 1.14, f1: fBase * 1.06, peak: 0.034 },
+      { off: 0.56, dur: 0.34, f0: fBase * 1.04, f1: fBase * 0.9, peak: 0.04 },
     ];
     for (const n of notes) {
       const start = now + n.off;
@@ -3642,7 +3920,7 @@ export class GameAudio {
       46,
       1.05,
       pos.stereoPan,
-      0.55,
+      0.7,
       'ambience'
     );
 
@@ -3660,7 +3938,7 @@ export class GameAudio {
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0003, start);
-      gain.gain.linearRampToValueAtTime(0.009, start + 0.015);
+      gain.gain.linearRampToValueAtTime(0.024, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0003, start + 0.058);
 
       osc.connect(lp);
@@ -3699,7 +3977,7 @@ export class GameAudio {
       58,
       0.9,
       pos.stereoPan,
-      0.55,
+      0.7,
       'ambience'
     );
 
@@ -3717,8 +3995,8 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0004, now);
-    gain.gain.linearRampToValueAtTime(0.012, now + dur * 0.42);
-    gain.gain.linearRampToValueAtTime(0.01, now + dur * 0.72);
+    gain.gain.linearRampToValueAtTime(0.03, now + dur * 0.42);
+    gain.gain.linearRampToValueAtTime(0.025, now + dur * 0.72);
     gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
 
     src.connect(bp);
@@ -3757,7 +4035,7 @@ export class GameAudio {
       42,
       0.9,
       pos.stereoPan,
-      0.65,
+      0.78,
       'ambience'
     );
 
@@ -3771,7 +4049,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0004, now);
-    gain.gain.linearRampToValueAtTime(0.015, now + dur * 0.38);
+    gain.gain.linearRampToValueAtTime(0.036, now + dur * 0.38);
     gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
 
     src.connect(bp);
@@ -3788,16 +4066,47 @@ export class GameAudio {
   // =========================================================================
 
   /**
-   * Coachar procedimental dos sapos ("rib-bit!" com textura de saco vocal + formante).
+   * Coachar procedimental dos sapos (etapa de garganta inflando + "cróac-cróac" ressonante).
    * Respeita distância 3D, pan estéreo, estado de mudo/volume e limite anti-spam.
    */
   public playFrogCroak3D(
     x: number,
     y: number,
     z: number,
-    options?: { scared?: boolean; indoors?: boolean; pitchJitter?: number }
+    options?: {
+      scared?: boolean;
+      indoors?: boolean;
+      pitchJitter?: number;
+      onPlayedProfile?: (profile: AnimalSoundProfile) => void;
+    }
   ): boolean {
     return this.playAnimalSound3D('frog', x, y, z, options);
+  }
+
+  /**
+   * Toca imediatamente o som característico da espécie ao capturar/coletar um animal no mundo.
+   * Roteia para o barramento de SFX e ignora trava anti-spam para sempre dar retorno na coleta.
+   */
+  public playAnimalCollectSound(
+    species: WorldAnimalSoundSpecies,
+    x: number,
+    y: number,
+    z: number,
+    options?: {
+      pitchJitter?: number;
+      onPlayedProfile?: (profile: AnimalSoundProfile) => void;
+    }
+  ): boolean {
+    return this.playAnimalSound3D(species, x, y, z, {
+      scared: false,
+      indoors: false,
+      pitchJitter: options?.pitchJitter,
+      ignoreCooldown: true,
+      busCategoryOverride: 'sfx',
+      minGainScale: 0.9,
+      ensureCtx: true,
+      onPlayedProfile: options?.onPlayedProfile,
+    });
   }
 
   /**
@@ -3813,10 +4122,15 @@ export class GameAudio {
       scared?: boolean;
       indoors?: boolean;
       pitchJitter?: number;
+      ignoreCooldown?: boolean;
+      busCategoryOverride?: AudioCategory;
+      minGainScale?: number;
+      ensureCtx?: boolean;
+      onPlayedProfile?: (profile: AnimalSoundProfile) => void;
     }
   ): boolean {
-    const ctx = this.getRunningContext();
-    if (!ctx) return false;
+    const ctx = options?.ensureCtx ? this.ensureContext() : this.getRunningContext();
+    if (!ctx || this.muted) return false;
 
     const maxDist = computeWorldAnimalMaxDistance(species);
     const spatial = computeAnimalSoundSpatialParams({
@@ -3831,19 +4145,24 @@ export class GameAudio {
       maxDistance: maxDist,
       indoors: options?.indoors,
     });
-    if (!spatial.audible) return false;
+    const minGainScale = options?.minGainScale ?? 0;
+    const effectiveGainScale = Math.max(minGainScale, spatial.gainScale);
+    if (!spatial.audible && minGainScale <= 0) return false;
 
     const scared = options?.scared ?? false;
-    const minGapMs = scared ? 260 : 680;
-    const voiceHoldMs = species === 'owl' ? 1250 : species === 'frog' ? 760 : 620;
-    if (!this.tryReserveAnimalVoice(voiceHoldMs, minGapMs)) return false;
+    if (!options?.ignoreCooldown) {
+      const minGapMs = scared ? 240 : species === 'frog' ? 320 : 680;
+      const voiceHoldMs = species === 'owl' ? 1250 : species === 'frog' ? 880 : 620;
+      const maxConcurrent = species === 'frog' ? 4 : 3;
+      if (!this.tryReserveAnimalVoice(voiceHoldMs, minGapMs, maxConcurrent)) return false;
+    }
 
     const now = ctx.currentTime;
     const profile = buildAnimalSoundProfile(species, {
       scared,
       pitchJitter: options?.pitchJitter,
     });
-    const busCategory: AudioCategory = scared ? 'sfx' : 'ambience';
+    const busCategory: AudioCategory = options?.busCategoryOverride ?? (scared ? 'sfx' : 'ambience');
     const out = this.createSpatialOutput3D(
       ctx,
       x,
@@ -3853,17 +4172,72 @@ export class GameAudio {
       maxDist,
       1.15,
       spatial.stereoPan,
-      spatial.gainScale,
+      effectiveGainScale,
       busCategory
     );
 
     const airLp = ctx.createBiquadFilter();
     airLp.type = 'lowpass';
-    airLp.frequency.setValueAtTime(spatial.airLowpassHz, now);
+    airLp.frequency.setValueAtTime(Math.max(1200, spatial.airLowpassHz), now);
     airLp.Q.value = 0.7;
     airLp.connect(out);
 
-    const distScale = clamp(spatial.gainScale * 1.15, 0.22, 1);
+    const distScale = clamp(effectiveGainScale * 1.18, 0.24, 1.08);
+
+    // 0. Etapa pré-coachar (sapos): garganta / saco vocal inflando com ar (som grave, oco e elástico)
+    if (profile.airInflations && profile.airInflations.length > 0) {
+      for (const inf of profile.airInflations) {
+        const start = now + inf.offsetSec;
+        const dur = Math.max(0.04, inf.durationSec);
+
+        const sacOsc = ctx.createOscillator();
+        sacOsc.type = 'triangle';
+        sacOsc.frequency.setValueAtTime(Math.max(32, inf.startFreqHz), start);
+        sacOsc.frequency.exponentialRampToValueAtTime(Math.max(36, inf.endFreqHz), start + dur);
+
+        const sacSub = ctx.createOscillator();
+        sacSub.type = 'sine';
+        sacSub.frequency.setValueAtTime(Math.max(28, inf.startFreqHz * 0.72), start);
+        sacSub.frequency.exponentialRampToValueAtTime(Math.max(32, inf.endFreqHz * 0.75), start + dur);
+
+        const sacFilter = ctx.createBiquadFilter();
+        sacFilter.type = 'bandpass';
+        sacFilter.frequency.setValueAtTime(Math.max(80, inf.filterStartHz), start);
+        sacFilter.frequency.exponentialRampToValueAtTime(Math.max(100, inf.filterEndHz), start + dur);
+        sacFilter.Q.value = inf.q;
+
+        const sacGain = ctx.createGain();
+        const peakGain = inf.gain * distScale;
+        sacGain.gain.setValueAtTime(0.0004, start);
+        sacGain.gain.linearRampToValueAtTime(peakGain, start + dur * 0.56);
+        sacGain.gain.exponentialRampToValueAtTime(Math.max(0.0008, peakGain * 0.35), start + dur * 0.94);
+        sacGain.gain.exponentialRampToValueAtTime(0.0004, start + dur);
+
+        // Sopro de ar oco acompanhando o enchimento do papo
+        const puffSrc = ctx.createBufferSource();
+        puffSrc.buffer = this.createPinkNoiseBuffer(ctx, Math.max(0.08, dur + 0.04));
+        const puffGain = ctx.createGain();
+        puffGain.gain.setValueAtTime(0.28, start);
+
+        const subGain = ctx.createGain();
+        subGain.gain.setValueAtTime(0.52, start);
+
+        sacOsc.connect(sacFilter);
+        sacSub.connect(subGain);
+        subGain.connect(sacFilter);
+        puffSrc.connect(puffGain);
+        puffGain.connect(sacFilter);
+        sacFilter.connect(sacGain);
+        sacGain.connect(airLp);
+
+        sacOsc.start(start);
+        sacSub.start(start);
+        puffSrc.start(start);
+        sacOsc.stop(start + dur + 0.02);
+        sacSub.stop(start + dur + 0.02);
+        puffSrc.stop(start + dur + 0.02);
+      }
+    }
 
     // 1. Camada de asas / farfalhar / bufo nasal em ruído rosa filtrado
     for (const wf of profile.wingFlaps) {
@@ -3888,7 +4262,7 @@ export class GameAudio {
       src.stop(start + wf.durationSec + 0.03);
     }
 
-    // 2. Estalos percussivos curtos (garganta de sapo, carapaça de besouro, dentes de esquilo)
+    // 2. Estalos percussivos curtos (carapaça de besouro, dentes de esquilo)
     for (const ck of profile.clicks) {
       const start = now + ck.offsetSec;
       const src = ctx.createBufferSource();
@@ -3908,14 +4282,17 @@ export class GameAudio {
       src.stop(start + ck.durationSec + 0.02);
     }
 
-    // 3. Sílabas vocais com formantes duplos, vibrato/pulsação glotal e camada de ar natural
+    // 3. Sílabas vocais com formantes duplos, vibrato/pulsação glotal AM/FM e camada de ar natural
     for (const syl of profile.syllables) {
       const start = now + syl.offsetSec;
       const dur = syl.durationSec;
       const envGain = ctx.createGain();
-      const attack = Math.min(0.045, Math.max(0.004, dur * 0.16));
+      const attack = species === 'frog' ? Math.min(0.024, dur * 0.16) : Math.min(0.045, Math.max(0.004, dur * 0.16));
       envGain.gain.setValueAtTime(0.0004, start);
       envGain.gain.linearRampToValueAtTime(syl.gain * distScale, start + attack);
+      if (species === 'frog') {
+        envGain.gain.setValueAtTime(syl.gain * distScale * 0.88, start + dur * 0.58);
+      }
       envGain.gain.exponentialRampToValueAtTime(0.0004, start + dur);
       envGain.connect(airLp);
 
@@ -3928,7 +4305,7 @@ export class GameAudio {
           ? 'triangle'
           : 'sawtooth';
       osc.frequency.setValueAtTime(Math.max(30, syl.startFreqHz), start);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(30, syl.peakFreqHz), start + dur * 0.38);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, syl.peakFreqHz), start + (species === 'frog' ? dur * 0.26 : dur * 0.38));
       osc.frequency.exponentialRampToValueAtTime(Math.max(28, syl.endFreqHz), start + dur);
 
       // Sub-harmônico / calor corporal para evitar timbre fino de sintetizador
@@ -3943,37 +4320,49 @@ export class GameAudio {
         start + dur
       );
       const subGain = ctx.createGain();
-      subGain.gain.setValueAtTime(species === 'owl' ? 0.14 : 0.28, start);
+      subGain.gain.setValueAtTime(species === 'owl' ? 0.14 : species === 'frog' ? 0.36 : 0.28, start);
 
       // Formantes duplos (garganta + cavidade nasal/bucal)
       const f1 = ctx.createBiquadFilter();
       f1.type = species === 'owl' || species === 'rabbit' ? 'lowpass' : 'bandpass';
       f1.frequency.setValueAtTime(Math.max(80, syl.formantLowHz), start);
       if (species === 'frog') {
-        f1.frequency.exponentialRampToValueAtTime(syl.formantLowHz * 1.28, start + dur * 0.5);
-        f1.frequency.exponentialRampToValueAtTime(syl.formantLowHz * 0.9, start + dur);
+        f1.frequency.exponentialRampToValueAtTime(Math.min(650, syl.formantLowHz * 1.24), start + dur * 0.34);
+        f1.frequency.exponentialRampToValueAtTime(Math.max(280, syl.formantLowHz * 0.86), start + dur);
       }
-      f1.Q.value = species === 'frog' ? 3.1 : species === 'owl' ? 1.1 : 2.1;
+      f1.Q.value = species === 'frog' ? (syl.bandpassQ ?? 3.6) : species === 'owl' ? 1.1 : 2.1;
 
       const f2 = ctx.createBiquadFilter();
       f2.type = 'bandpass';
-      f2.frequency.setValueAtTime(Math.max(120, syl.formantHighHz), start);
+      f2.frequency.setValueAtTime(Math.max(120, syl.bandpassCenterHz ?? syl.formantHighHz), start);
       if (species === 'frog') {
-        f2.frequency.exponentialRampToValueAtTime(syl.formantHighHz * 1.22, start + dur * 0.45);
-        f2.frequency.exponentialRampToValueAtTime(syl.formantHighHz * 0.85, start + dur);
+        const bpBase = syl.bandpassCenterHz ?? syl.formantHighHz;
+        f2.frequency.exponentialRampToValueAtTime(Math.min(650, bpBase * 1.18), start + dur * 0.32);
+        f2.frequency.exponentialRampToValueAtTime(Math.max(290, bpBase * 0.82), start + dur);
       }
-      f2.Q.value = species === 'frog' ? 2.5 : 2.0;
+      f2.Q.value = species === 'frog' ? (syl.bandpassQ ?? 3.4) : 2.0;
 
       const f2Gain = ctx.createGain();
-      f2Gain.gain.setValueAtTime(species === 'owl' ? 0.25 : 0.65, start);
+      f2Gain.gain.setValueAtTime(species === 'owl' ? 0.25 : species === 'frog' ? 0.82 : 0.65, start);
 
       const modTarget =
         syl.pulseRateHz > 0 && species !== 'owl' && species !== 'deer'
           ? ctx.createGain()
           : envGain;
       if (modTarget !== envGain) {
-        modTarget.gain.setValueAtTime(0.68, start);
-        modTarget.connect(envGain);
+        modTarget.gain.setValueAtTime(species === 'frog' ? 0.62 : 0.68, start);
+        if (species === 'frog') {
+          // Ressonador peaking de cavidade bucal (~450 Hz) para corpo orgânico de coachar
+          const throatPeak = ctx.createBiquadFilter();
+          throatPeak.type = 'peaking';
+          throatPeak.frequency.setValueAtTime(syl.bandpassCenterHz ?? 450, start);
+          throatPeak.Q.value = 2.2;
+          throatPeak.gain.setValueAtTime(4.5, start);
+          modTarget.connect(throatPeak);
+          throatPeak.connect(envGain);
+        } else {
+          modTarget.connect(envGain);
+        }
       }
 
       osc.connect(f1);
@@ -3987,17 +4376,29 @@ export class GameAudio {
         f2Gain.connect(modTarget);
       }
 
-      // Modulação glotal / vibrato orgânico
+      // Modulação glotal AM/FM orgânica (textura granulada de garganta vibrando nos sapos)
       if (syl.pulseRateHz > 0) {
         const lfo = ctx.createOscillator();
         lfo.type = 'sine';
         lfo.frequency.setValueAtTime(syl.pulseRateHz, start);
-        const lfoGain = ctx.createGain();
         if (species === 'owl' || species === 'deer') {
+          const lfoGain = ctx.createGain();
           lfoGain.gain.setValueAtTime(Math.max(2.5, syl.peakFreqHz * 0.015), start);
           lfo.connect(lfoGain);
           lfoGain.connect(osc.frequency);
+        } else if (species === 'frog') {
+          // AM rápida + FM simultânea em 25–45 Hz para granulação orgânica da membrana
+          const amGain = ctx.createGain();
+          amGain.gain.setValueAtTime(0.42, start);
+          lfo.connect(amGain);
+          amGain.connect(modTarget.gain);
+
+          const fmGain = ctx.createGain();
+          fmGain.gain.setValueAtTime(syl.fmDepthHz ?? 16, start);
+          lfo.connect(fmGain);
+          fmGain.connect(osc.frequency);
         } else {
+          const lfoGain = ctx.createGain();
           lfoGain.gain.setValueAtTime(0.32, start);
           lfo.connect(lfoGain);
           lfoGain.connect(modTarget.gain);
@@ -4027,6 +4428,7 @@ export class GameAudio {
       subOsc.stop(start + dur + 0.025);
     }
 
+    options?.onPlayedProfile?.(profile);
     this.scheduleDisconnect(airLp, profile.cleanupMs);
     this.scheduleDisconnect(out, profile.cleanupMs + 80);
     return true;
@@ -4052,7 +4454,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime(0.018, now + dur * 0.25);
+    gain.gain.linearRampToValueAtTime(0.044, now + dur * 0.25);
     gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     osc.connect(bp);
@@ -4103,7 +4505,7 @@ export class GameAudio {
     filter.Q.value = 5.5;
 
     gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime(0.022 + Math.random() * 0.014, now + dur * 0.22);
+    gain.gain.linearRampToValueAtTime(0.054 + Math.random() * 0.032, now + dur * 0.22);
     gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     const panned = this.connectWithRandomPan(ctx, gain, 1.7, 'ambience');
@@ -4121,7 +4523,7 @@ export class GameAudio {
     freq: number,
     duration: number,
     type: OscillatorType = 'triangle',
-    volume = 0.08,
+    volume = 0.15,
     category: AudioCategory = 'sfx'
   ) {
     const ctx = this.ensureContext();
@@ -4163,7 +4565,7 @@ export class GameAudio {
       plankBp.Q.value = 2.1;
 
       const bodyGain = ctx.createGain();
-      bodyGain.gain.setValueAtTime(0.068 * scale, now);
+      bodyGain.gain.setValueAtTime(0.145 * scale, now);
       bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
 
       bodyOsc.connect(plankBp);
@@ -4180,7 +4582,7 @@ export class GameAudio {
       tapBp.frequency.setValueAtTime(880 * pitchVar, now);
       tapBp.Q.value = 2.6;
       const tapGain = ctx.createGain();
-      tapGain.gain.setValueAtTime(0.044 * scale, now);
+      tapGain.gain.setValueAtTime(0.095 * scale, now);
       tapGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
 
       tapSrc.connect(tapBp);
@@ -4201,7 +4603,7 @@ export class GameAudio {
       clickOsc.frequency.exponentialRampToValueAtTime(78, now + 0.045);
 
       const clickGain = ctx.createGain();
-      clickGain.gain.setValueAtTime(0.045 * scale, now);
+      clickGain.gain.setValueAtTime(0.098 * scale, now);
       clickGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.05);
 
       clickOsc.connect(clickGain);
@@ -4216,7 +4618,7 @@ export class GameAudio {
       gritBp.frequency.setValueAtTime(1450 * pitchVar, now);
       gritBp.Q.value = 2.4;
       const gritGain = ctx.createGain();
-      gritGain.gain.setValueAtTime(0.036 * scale, now);
+      gritGain.gain.setValueAtTime(0.078 * scale, now);
       gritGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.032);
 
       gritSrc.connect(gritBp);
@@ -4241,7 +4643,7 @@ export class GameAudio {
 
       const splashGain = ctx.createGain();
       splashGain.gain.setValueAtTime(0.001, now);
-      splashGain.gain.linearRampToValueAtTime(0.068 * scale, now + 0.014);
+      splashGain.gain.linearRampToValueAtTime(0.145 * scale, now + 0.014);
       splashGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
 
       splashSrc.connect(splashBp);
@@ -4255,7 +4657,7 @@ export class GameAudio {
       bubbleOsc.frequency.setValueAtTime(210 * pitchVar, now + 0.02);
       bubbleOsc.frequency.exponentialRampToValueAtTime(340 * pitchVar, now + 0.09);
       const bubbleGain = ctx.createGain();
-      bubbleGain.gain.setValueAtTime(0.022 * scale, now + 0.02);
+      bubbleGain.gain.setValueAtTime(0.048 * scale, now + 0.02);
       bubbleGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
 
       bubbleOsc.connect(bubbleGain);
@@ -4278,7 +4680,7 @@ export class GameAudio {
 
     const brushGain = ctx.createGain();
     brushGain.gain.setValueAtTime(0.0008, now);
-    brushGain.gain.linearRampToValueAtTime(0.046 * scale, now + 0.012);
+    brushGain.gain.linearRampToValueAtTime(0.1 * scale, now + 0.012);
     brushGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
 
     brushSrc.connect(brushBp);
@@ -4292,7 +4694,7 @@ export class GameAudio {
     earthOsc.frequency.setValueAtTime(84 * pitchVar, now);
     earthOsc.frequency.exponentialRampToValueAtTime(44, now + 0.055);
     const earthGain = ctx.createGain();
-    earthGain.gain.setValueAtTime(0.032 * scale, now);
+    earthGain.gain.setValueAtTime(0.072 * scale, now);
     earthGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.06);
 
     earthOsc.connect(earthGain);
@@ -4312,7 +4714,7 @@ export class GameAudio {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(140, now);
     osc.frequency.exponentialRampToValueAtTime(260, now + 0.14);
-    gain.gain.setValueAtTime(0.07, now);
+    gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
     osc.connect(gain);
     gain.connect(this.getBus(ctx, 'sfx'));
@@ -4321,22 +4723,22 @@ export class GameAudio {
   }
 
   public playInteract() {
-    this.playTone(440, 0.11, 'triangle', 0.08, 'sfx');
-    setTimeout(() => this.playTone(587, 0.14, 'triangle', 0.07, 'sfx'), 65);
+    this.playTone(440, 0.11, 'triangle', 0.15, 'sfx');
+    setTimeout(() => this.playTone(587, 0.14, 'triangle', 0.13, 'sfx'), 65);
   }
 
   public playDelivery() {
-    this.playTone(523.25, 0.14, 'triangle', 0.09, 'voices');
-    setTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.09, 'voices'), 90);
-    setTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.1, 'voices'), 180);
+    this.playTone(523.25, 0.14, 'triangle', 0.16, 'voices');
+    setTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.16, 'voices'), 90);
+    setTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.18, 'voices'), 180);
   }
 
   public playHurt() {
-    this.playTone(130, 0.2, 'sawtooth', 0.1, 'sfx');
+    this.playTone(130, 0.2, 'sawtooth', 0.18, 'sfx');
   }
 
   public playLanternSwitch(isBright: boolean) {
-    this.playTone(isBright ? 520 : 280, 0.08, 'triangle', 0.06, 'sfx');
+    this.playTone(isBright ? 520 : 280, 0.08, 'triangle', 0.125, 'sfx');
   }
 
   private playChipSequence(
@@ -4384,26 +4786,167 @@ export class GameAudio {
     this.playChipSequence(getRetroItemCollectSequence(variant));
   }
 
-  // Efeito sonoro de coleta de fruta silvestre e ativação de buff
-  public playBerryCollect(variant: 'swift' | 'vitality' | 'leap') {
-    if (variant === 'swift') {
-      this.playChipSequence([
-        { offset: 0, duration: 0.045, freq: 587.33, wave: 'triangle', volume: 0.065 },
-        { offset: 0.045, duration: 0.045, freq: 783.99, wave: 'triangle', volume: 0.07 },
-        { offset: 0.09, duration: 0.09, freq: 1046.5, wave: 'square', volume: 0.06 },
-      ]);
-    } else if (variant === 'leap') {
-      this.playChipSequence([
-        { offset: 0, duration: 0.05, freq: 440, endFreq: 660, wave: 'triangle', volume: 0.065 },
-        { offset: 0.055, duration: 0.1, freq: 880, endFreq: 1318.5, wave: 'triangle', volume: 0.065 },
-      ]);
-    } else {
-      this.playChipSequence([
-        { offset: 0, duration: 0.055, freq: 523.25, wave: 'sine', volume: 0.07 },
-        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'triangle', volume: 0.065 },
-        { offset: 0.1, duration: 0.11, freq: 987.77, wave: 'triangle', volume: 0.065 },
-      ]);
+  public playBotanicalHarvest(kind: BotanicalHarvestKind) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+
+    const now = ctx.currentTime;
+    const profile = buildBotanicalHarvestSoundProfile(kind);
+    const out = this.createStereoPannerOrPass(ctx, (Math.random() - 0.5) * 0.28, 'sfx');
+
+    // 1. Atrito / farfalhar de folhas e arbustos
+    for (const lb of profile.leafBrushes) {
+      const start = now + lb.offsetSec;
+      const dur = Math.max(0.04, lb.durationSec);
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, Math.max(0.08, dur + 0.04));
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(Math.max(120, lb.startFreqHz), start);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(100, lb.endFreqHz), start + dur);
+      bp.Q.value = lb.q;
+
+      const envGain = ctx.createGain();
+      envGain.gain.setValueAtTime(0.0005, start);
+      envGain.gain.linearRampToValueAtTime(lb.gain, start + Math.min(0.018, dur * 0.22));
+      envGain.gain.exponentialRampToValueAtTime(0.0005, start + dur);
+
+      if (lb.flutterHz && lb.flutterHz > 0) {
+        const modGain = ctx.createGain();
+        modGain.gain.setValueAtTime(0.72, start);
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(lb.flutterHz, start);
+        const lfoDepth = ctx.createGain();
+        lfoDepth.gain.setValueAtTime(0.28, start);
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(modGain.gain);
+        bp.connect(modGain);
+        modGain.connect(envGain);
+        lfo.start(start);
+        lfo.stop(start + dur + 0.02);
+      } else {
+        bp.connect(envGain);
+      }
+
+      src.connect(bp);
+      envGain.connect(out);
+      src.start(start);
+      src.stop(start + dur + 0.025);
     }
+
+    // 2. Grãos de terra solta / solo revirado (exclusivo de plantas/raízes)
+    for (const sg of profile.soilGrains) {
+      const start = now + sg.offsetSec;
+      const dur = Math.max(0.02, sg.durationSec);
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, Math.max(0.06, dur + 0.03));
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(Math.max(120, sg.centerHz), start);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(90, sg.centerHz * 0.68), start + dur);
+      bp.Q.value = sg.q;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0005, start);
+      gain.gain.linearRampToValueAtTime(sg.gain, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + dur);
+
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(out);
+      src.start(start);
+      src.stop(start + dur + 0.02);
+    }
+
+    // 3. Puxão abafado da raiz no solo (exclusivo de plantas/cogumelos/raízes)
+    if (profile.rootThud) {
+      const rt = profile.rootThud;
+      const start = now + rt.offsetSec;
+      const dur = Math.max(0.04, rt.durationSec);
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(Math.max(36, rt.startHz), start);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(32, rt.endHz), start + dur);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.max(120, rt.lowpassHz), start);
+      lp.Q.value = 0.9;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0006, start);
+      gain.gain.linearRampToValueAtTime(rt.gain, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + dur);
+
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    }
+
+    // 4. Estalos leves de galhos pequenos (arbustos de frutinhas)
+    for (const ts of profile.twigSnaps) {
+      const start = now + ts.offsetSec;
+      const dur = Math.max(0.012, ts.durationSec);
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, 0.06);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(ts.centerHz, start);
+      bp.Q.value = ts.q;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0005, start);
+      gain.gain.linearRampToValueAtTime(ts.gain, start + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + dur);
+
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(out);
+      src.start(start);
+      src.stop(start + dur + 0.015);
+    }
+
+    // 5. Desprendimento suave da frutinha do raminho
+    if (profile.berryPluckPop) {
+      const bp = profile.berryPluckPop;
+      const start = now + bp.offsetSec;
+      const dur = Math.max(0.02, bp.durationSec);
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(bp.startHz, start);
+      osc.frequency.exponentialRampToValueAtTime(bp.endHz, start + dur);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0005, start);
+      gain.gain.linearRampToValueAtTime(bp.gain, start + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + dur);
+
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + dur + 0.015);
+    }
+
+    this.scheduleDisconnect(out, profile.cleanupMs);
+  }
+
+  public playPlantHarvest() {
+    this.playBotanicalHarvest('plant');
+  }
+
+  public playBerryHarvest() {
+    this.playBotanicalHarvest('berry');
+  }
+
+  // Coleta de frutinha silvestre em arbusto (substitui o som genérico por farfalhar denso de arbusto e galhos)
+  public playBerryCollect(_variant?: 'swift' | 'vitality' | 'leap') {
+    this.playBerryHarvest();
   }
 
   // Efeito sonoro ao sacudir árvore frutífera (farfalhar + queda de frutas)
@@ -4420,7 +4963,7 @@ export class GameAudio {
     bp.Q.value = 1.1;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.085, now + 0.03);
+    gain.gain.linearRampToValueAtTime(0.17, now + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.26);
     rustle.connect(bp);
     bp.connect(gain);
@@ -4430,8 +4973,8 @@ export class GameAudio {
     this.scheduleDisconnect(gain, 340);
 
     this.playChipSequence([
-      { offset: 0.06, duration: 0.05, freq: 349.23, endFreq: 220, wave: 'triangle', volume: 0.065 },
-      { offset: 0.15, duration: 0.06, freq: 440, endFreq: 261.63, wave: 'triangle', volume: 0.06 },
+      { offset: 0.06, duration: 0.05, freq: 349.23, endFreq: 220, wave: 'triangle', volume: 0.125 },
+      { offset: 0.15, duration: 0.06, freq: 440, endFreq: 261.63, wave: 'triangle', volume: 0.115 },
     ], 0, 'sfx');
   }
 
@@ -4475,7 +5018,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0008, burstStart);
-    gain.gain.linearRampToValueAtTime(0.11, burstStart + 0.015);
+    gain.gain.linearRampToValueAtTime(0.2, burstStart + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0008, burstStart + burstDur);
 
     src.connect(bp);
@@ -4508,8 +5051,8 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0008, now);
-    gain.gain.linearRampToValueAtTime(puttingOn ? 0.068 : 0.062, now + 0.032);
-    gain.gain.linearRampToValueAtTime(0.038, now + 0.095);
+    gain.gain.linearRampToValueAtTime(puttingOn ? 0.145 : 0.135, now + 0.032);
+    gain.gain.linearRampToValueAtTime(0.082, now + 0.095);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
 
     src.connect(bp);
@@ -4528,7 +5071,7 @@ export class GameAudio {
     foldOsc.frequency.setValueAtTime(puttingOn ? 260 : 310, foldStart);
     foldOsc.frequency.exponentialRampToValueAtTime(puttingOn ? 350 : 210, foldStart + 0.075);
     foldGain.gain.setValueAtTime(0.0008, foldStart);
-    foldGain.gain.linearRampToValueAtTime(0.02, foldStart + 0.015);
+    foldGain.gain.linearRampToValueAtTime(0.045, foldStart + 0.015);
     foldGain.gain.exponentialRampToValueAtTime(0.0008, foldStart + 0.08);
     foldOsc.connect(foldGain);
     foldGain.connect(this.getBus(ctx, 'sfx'));
@@ -4537,8 +5080,8 @@ export class GameAudio {
   }
 
   public playFairyScreech() {
-    this.playTone(840, 0.16, 'sine', 0.07, 'voices');
-    setTimeout(() => this.playTone(1080, 0.14, 'triangle', 0.05, 'voices'), 60);
+    this.playTone(840, 0.16, 'sine', 0.14, 'voices');
+    setTimeout(() => this.playTone(1080, 0.14, 'triangle', 0.105, 'voices'), 60);
   }
 
   public playDirectionalAlert(pan: number) {
@@ -4550,7 +5093,7 @@ export class GameAudio {
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(190, now);
     osc.frequency.exponentialRampToValueAtTime(420, now + 0.32);
-    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.setValueAtTime(0.17, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
 
     const bus = this.getBus(ctx, 'voices');
@@ -4578,7 +5121,7 @@ export class GameAudio {
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(98, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + 0.38);
-    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.setValueAtTime(0.2, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
     osc.connect(gain);
     gain.connect(this.getBus(ctx, 'sfx'));
@@ -4587,56 +5130,56 @@ export class GameAudio {
   }
 
   public playUncannyRustle() {
-    this.playTone(170, 0.08, 'triangle', 0.035);
-    setTimeout(() => this.playTone(135, 0.09, 'sine', 0.03), 55);
+    this.playTone(170, 0.08, 'triangle', 0.085);
+    setTimeout(() => this.playTone(135, 0.09, 'sine', 0.075), 55);
   }
 
   public playSporeLeap() {
-    this.playTone(280, 0.14, 'sawtooth', 0.075);
-    setTimeout(() => this.playTone(190, 0.12, 'triangle', 0.06), 60);
+    this.playTone(280, 0.14, 'sawtooth', 0.15);
+    setTimeout(() => this.playTone(190, 0.12, 'triangle', 0.125), 60);
   }
 
   public playCauldronBubble(ready: boolean, spoiled: boolean) {
     if (spoiled) {
-      this.playTone(170, 0.16, 'sawtooth', 0.075);
-      setTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.07), 80);
+      this.playTone(170, 0.16, 'sawtooth', 0.15);
+      setTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.14), 80);
       return;
     }
-    this.playTone(320, 0.09, 'sine', 0.06);
-    setTimeout(() => this.playTone(430, 0.09, 'sine', 0.055), 70);
-    setTimeout(() => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.065), 145);
+    this.playTone(320, 0.09, 'sine', 0.125);
+    setTimeout(() => this.playTone(430, 0.09, 'sine', 0.115), 70);
+    setTimeout(() => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.135), 145);
     if (ready) {
-      setTimeout(() => this.playTone(860, 0.2, 'sine', 0.06), 240);
+      setTimeout(() => this.playTone(860, 0.2, 'sine', 0.125), 240);
     }
   }
 
   public playCauldronEmpty() {
-    this.playTone(240, 0.1, 'triangle', 0.055);
-    setTimeout(() => this.playTone(175, 0.14, 'sine', 0.055), 65);
-    setTimeout(() => this.playTone(125, 0.18, 'sine', 0.045), 140);
+    this.playTone(240, 0.1, 'triangle', 0.115);
+    setTimeout(() => this.playTone(175, 0.14, 'sine', 0.115), 65);
+    setTimeout(() => this.playTone(125, 0.18, 'sine', 0.095), 140);
   }
 
   public playBottlingPotion() {
-    this.playTone(540, 0.08, 'sine', 0.06);
-    setTimeout(() => this.playTone(680, 0.11, 'triangle', 0.065), 75);
-    setTimeout(() => this.playTone(910, 0.16, 'sine', 0.07), 160);
+    this.playTone(540, 0.08, 'sine', 0.125);
+    setTimeout(() => this.playTone(680, 0.11, 'triangle', 0.135), 75);
+    setTimeout(() => this.playTone(910, 0.16, 'sine', 0.145), 160);
   }
 
   public playBoxPack() {
-    this.playTone(260, 0.07, 'square', 0.045);
-    setTimeout(() => this.playTone(390, 0.09, 'triangle', 0.05), 65);
+    this.playTone(260, 0.07, 'square', 0.095);
+    setTimeout(() => this.playTone(390, 0.09, 'triangle', 0.105), 65);
   }
 
   public playBoxSeal() {
-    this.playTone(310, 0.08, 'triangle', 0.06);
-    setTimeout(() => this.playTone(440, 0.09, 'triangle', 0.06), 75);
-    setTimeout(() => this.playTone(620, 0.14, 'sine', 0.07), 160);
+    this.playTone(310, 0.08, 'triangle', 0.125);
+    setTimeout(() => this.playTone(440, 0.09, 'triangle', 0.125), 75);
+    setTimeout(() => this.playTone(620, 0.14, 'sine', 0.145), 160);
   }
 
   public playOilBarrelRefill() {
     const notes = [210, 260, 320, 410];
     notes.forEach((f, idx) => {
-      setTimeout(() => this.playTone(f, 0.12, 'sine', 0.065), idx * 85);
+      setTimeout(() => this.playTone(f, 0.12, 'sine', 0.135), idx * 85);
     });
   }
 
@@ -4662,8 +5205,8 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.075, now + 0.14);
-    gain.gain.setValueAtTime(0.068, now + 0.56);
+    gain.gain.linearRampToValueAtTime(0.155, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now + 0.56);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     src.connect(bandpass);
@@ -4676,23 +5219,23 @@ export class GameAudio {
 
     const dropNotes = [610, 760, 640, 840, 560];
     dropNotes.forEach((freq, i) => {
-      setTimeout(() => this.playTone(freq, 0.065, 'sine', 0.022, 'sfx'), 110 + i * 130);
+      setTimeout(() => this.playTone(freq, 0.065, 'sine', 0.052, 'sfx'), 110 + i * 130);
     });
   }
 
   public playBackpackOpen() {
-    this.playTone(210, 0.09, 'triangle', 0.055, 'sfx');
-    setTimeout(() => this.playTone(340, 0.08, 'sine', 0.045, 'sfx'), 65);
-    setTimeout(() => this.playTone(480, 0.06, 'triangle', 0.04, 'sfx'), 140);
+    this.playTone(210, 0.09, 'triangle', 0.115, 'sfx');
+    setTimeout(() => this.playTone(340, 0.08, 'sine', 0.095, 'sfx'), 65);
+    setTimeout(() => this.playTone(480, 0.06, 'triangle', 0.085, 'sfx'), 140);
   }
 
   public playBackpackClose() {
-    this.playTone(410, 0.06, 'triangle', 0.045, 'sfx');
-    setTimeout(() => this.playTone(250, 0.09, 'triangle', 0.05, 'sfx'), 75);
+    this.playTone(410, 0.06, 'triangle', 0.095, 'sfx');
+    setTimeout(() => this.playTone(250, 0.09, 'triangle', 0.105, 'sfx'), 75);
   }
 
   public playBackpackHover() {
-    this.playTone(580, 0.035, 'sine', 0.018, 'sfx');
+    this.playTone(580, 0.035, 'sine', 0.045, 'sfx');
   }
 
   public playBadgeUnlock() {
@@ -4703,7 +5246,7 @@ export class GameAudio {
       { freq: 1046.5, dur: 0.24, delay: 250 },
     ];
     fanfare.forEach((n) => {
-      setTimeout(() => this.playTone(n.freq, n.dur, 'square', 0.055, 'voices'), n.delay);
+      setTimeout(() => this.playTone(n.freq, n.dur, 'square', 0.115, 'voices'), n.delay);
     });
   }
 
@@ -4714,7 +5257,7 @@ export class GameAudio {
       { freq: 587.33, dur: 0.24, delay: 230 },
     ];
     notes.forEach((n) => {
-      setTimeout(() => this.playTone(n.freq, n.dur, 'triangle', 0.036, 'voices'), n.delay);
+      setTimeout(() => this.playTone(n.freq, n.dur, 'triangle', 0.085, 'voices'), n.delay);
     });
   }
 
@@ -4750,7 +5293,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime((0.011 + Math.random() * 0.01) * scale, now + 0.005);
+    gain.gain.linearRampToValueAtTime((0.026 + Math.random() * 0.024) * scale, now + 0.005);
     gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     src.connect(bp);
@@ -4768,7 +5311,7 @@ export class GameAudio {
       puffLp.frequency.setValueAtTime(320 + Math.random() * 140, now);
       const puffGain = ctx.createGain();
       puffGain.gain.setValueAtTime(0.0005, now);
-      puffGain.gain.linearRampToValueAtTime(0.014 * scale, now + 0.022);
+      puffGain.gain.linearRampToValueAtTime(0.032 * scale, now + 0.022);
       puffGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.14);
       puffSrc.connect(puffLp);
       puffLp.connect(puffGain);
@@ -4827,7 +5370,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime((0.015 + Math.random() * 0.012) * atten, now + 0.006);
+    gain.gain.linearRampToValueAtTime((0.034 + Math.random() * 0.028) * atten, now + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
     src.connect(bp);
@@ -4844,7 +5387,7 @@ export class GameAudio {
       puffLp.frequency.setValueAtTime(290 + Math.random() * 140, now);
       const puffGain = ctx.createGain();
       puffGain.gain.setValueAtTime(0.0005, now);
-      puffGain.gain.linearRampToValueAtTime(0.016 * atten, now + 0.024);
+      puffGain.gain.linearRampToValueAtTime(0.036 * atten, now + 0.024);
       puffGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.16);
       puffSrc.connect(puffLp);
       puffLp.connect(puffGain);
@@ -4869,7 +5412,7 @@ export class GameAudio {
     lp.frequency.exponentialRampToValueAtTime(260, now + 0.3);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + 0.04);
+    g.gain.linearRampToValueAtTime(0.12, now + 0.04);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
     src.connect(lp);
     lp.connect(g);
@@ -4878,9 +5421,9 @@ export class GameAudio {
     src.stop(now + 0.34);
     this.scheduleDisconnect(g, 380);
 
-    this.playTone(329.63, 0.13, 'sine', 0.036, 'sfx');
-    setTimeout(() => this.playTone(440.0, 0.14, 'sine', 0.038, 'sfx'), 85);
-    setTimeout(() => this.playTone(554.37, 0.2, 'triangle', 0.034, 'sfx'), 175);
+    this.playTone(329.63, 0.13, 'sine', 0.078, 'sfx');
+    setTimeout(() => this.playTone(440.0, 0.14, 'sine', 0.082, 'sfx'), 85);
+    setTimeout(() => this.playTone(554.37, 0.2, 'triangle', 0.074, 'sfx'), 175);
   }
 
   public playLampCordPull(turnedOn: boolean) {
@@ -4899,7 +5442,7 @@ export class GameAudio {
 
     const cordGain = ctx.createGain();
     cordGain.gain.setValueAtTime(0.0006, now);
-    cordGain.gain.linearRampToValueAtTime(0.032, now + 0.014);
+    cordGain.gain.linearRampToValueAtTime(0.07, now + 0.014);
     cordGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.085);
 
     cordSrc.connect(cordBp);
@@ -4918,7 +5461,7 @@ export class GameAudio {
 
     const clickGain = ctx.createGain();
     clickGain.gain.setValueAtTime(0.0008, clickTime);
-    clickGain.gain.linearRampToValueAtTime(0.068, clickTime + 0.003);
+    clickGain.gain.linearRampToValueAtTime(0.14, clickTime + 0.003);
     clickGain.gain.exponentialRampToValueAtTime(0.0006, clickTime + 0.052);
 
     clickOsc.connect(clickGain);
@@ -4935,7 +5478,7 @@ export class GameAudio {
 
     const chimeGain = ctx.createGain();
     chimeGain.gain.setValueAtTime(0.0006, chimeTime);
-    chimeGain.gain.linearRampToValueAtTime(0.026, chimeTime + 0.012);
+    chimeGain.gain.linearRampToValueAtTime(0.058, chimeTime + 0.012);
     chimeGain.gain.exponentialRampToValueAtTime(0.0006, chimeTime + 0.11);
 
     chimeOsc.connect(chimeGain);
@@ -4961,7 +5504,7 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0006, now);
-    gain.gain.linearRampToValueAtTime(0.048, now + 0.035);
+    gain.gain.linearRampToValueAtTime(0.105, now + 0.035);
     gain.gain.exponentialRampToValueAtTime(0.0006, now + dur);
 
     src.connect(bp);
@@ -4980,7 +5523,7 @@ export class GameAudio {
       osc.frequency.exponentialRampToValueAtTime(230, t + 0.032);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0006, t);
-      g.gain.linearRampToValueAtTime(0.022, t + 0.004);
+      g.gain.linearRampToValueAtTime(0.048, t + 0.004);
       g.gain.exponentialRampToValueAtTime(0.0006, t + 0.036);
       osc.connect(g);
       g.connect(this.getBus(ctx, 'sfx'));
@@ -5002,7 +5545,7 @@ export class GameAudio {
     latchOsc.frequency.exponentialRampToValueAtTime(opening ? 310 : 590, latchT + 0.042);
     const latchGain = ctx.createGain();
     latchGain.gain.setValueAtTime(0.0006, latchT);
-    latchGain.gain.linearRampToValueAtTime(0.052, latchT + 0.004);
+    latchGain.gain.linearRampToValueAtTime(0.11, latchT + 0.004);
     latchGain.gain.exponentialRampToValueAtTime(0.0006, latchT + 0.048);
     latchOsc.connect(latchGain);
     latchGain.connect(this.getBus(ctx, 'sfx'));
@@ -5021,7 +5564,7 @@ export class GameAudio {
 
     const woodGain = ctx.createGain();
     woodGain.gain.setValueAtTime(0.0006, now);
-    woodGain.gain.linearRampToValueAtTime(0.045, now + 0.04);
+    woodGain.gain.linearRampToValueAtTime(0.098, now + 0.04);
     woodGain.gain.exponentialRampToValueAtTime(0.0006, now + woodDur);
 
     woodSrc.connect(woodBp);
@@ -5040,7 +5583,7 @@ export class GameAudio {
       thudOsc.frequency.exponentialRampToValueAtTime(48, thudT + 0.085);
       const thudGain = ctx.createGain();
       thudGain.gain.setValueAtTime(0.0008, thudT);
-      thudGain.gain.linearRampToValueAtTime(0.065, thudT + 0.008);
+      thudGain.gain.linearRampToValueAtTime(0.135, thudT + 0.008);
       thudGain.gain.exponentialRampToValueAtTime(0.0006, thudT + 0.095);
       thudOsc.connect(thudGain);
       thudGain.connect(this.getBus(ctx, 'sfx'));
@@ -5079,7 +5622,7 @@ export class GameAudio {
 
     const clothGain = ctx.createGain();
     clothGain.gain.setValueAtTime(0.0005, now);
-    clothGain.gain.linearRampToValueAtTime(0.024, now + 0.012);
+    clothGain.gain.linearRampToValueAtTime(0.052, now + 0.012);
     clothGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.085);
 
     clothSrc.connect(clothBp);
@@ -5097,8 +5640,8 @@ export class GameAudio {
 
     const sqGain = ctx.createGain();
     sqGain.gain.setValueAtTime(0.0006, now);
-    sqGain.gain.linearRampToValueAtTime(0.044, now + 0.018);
-    sqGain.gain.linearRampToValueAtTime(0.032, now + 0.068);
+    sqGain.gain.linearRampToValueAtTime(0.095, now + 0.018);
+    sqGain.gain.linearRampToValueAtTime(0.068, now + 0.068);
     sqGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.155);
 
     const oscMain = ctx.createOscillator();
@@ -5136,7 +5679,7 @@ export class GameAudio {
 
     const rebGain = ctx.createGain();
     rebGain.gain.setValueAtTime(0.0005, rebT);
-    rebGain.gain.linearRampToValueAtTime(0.018, rebT + 0.014);
+    rebGain.gain.linearRampToValueAtTime(0.04, rebT + 0.014);
     rebGain.gain.exponentialRampToValueAtTime(0.0005, rebT + 0.088);
 
     rebOsc.connect(rebGain);
@@ -5169,8 +5712,8 @@ export class GameAudio {
     clothBp.Q.value = 1.15;
     const clothGain = ctx.createGain();
     clothGain.gain.setValueAtTime(0.0008, now);
-    clothGain.gain.linearRampToValueAtTime(0.055, now + 0.08);
-    clothGain.gain.linearRampToValueAtTime(0.032, now + 0.28);
+    clothGain.gain.linearRampToValueAtTime(0.115, now + 0.08);
+    clothGain.gain.linearRampToValueAtTime(0.068, now + 0.28);
     clothGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.52);
     clothSrc.connect(clothBp);
     clothBp.connect(clothGain);
@@ -5191,7 +5734,7 @@ export class GameAudio {
     strapBp.Q.value = 1.5;
     const strapGain = ctx.createGain();
     strapGain.gain.setValueAtTime(0.0008, strapT);
-    strapGain.gain.linearRampToValueAtTime(0.056, strapT + 0.09);
+    strapGain.gain.linearRampToValueAtTime(0.115, strapT + 0.09);
     strapGain.gain.exponentialRampToValueAtTime(0.0006, strapT + 0.54);
     strapSrc.connect(strapBp);
     strapBp.connect(strapGain);
@@ -5210,7 +5753,7 @@ export class GameAudio {
     brushBp.Q.value = 1.1;
     const brushGain = ctx.createGain();
     brushGain.gain.setValueAtTime(0.0006, brushT);
-    brushGain.gain.linearRampToValueAtTime(0.032, brushT + 0.12);
+    brushGain.gain.linearRampToValueAtTime(0.068, brushT + 0.12);
     brushGain.gain.exponentialRampToValueAtTime(0.0005, brushT + 0.5);
     brushSrc.connect(brushBp);
     brushBp.connect(brushGain);
@@ -5230,7 +5773,7 @@ export class GameAudio {
     settleBp.Q.value = 1.4;
     const settleGain = ctx.createGain();
     settleGain.gain.setValueAtTime(0.0008, settleT);
-    settleGain.gain.linearRampToValueAtTime(0.038, settleT + 0.05);
+    settleGain.gain.linearRampToValueAtTime(0.08, settleT + 0.05);
     settleGain.gain.exponentialRampToValueAtTime(0.0006, settleT + 0.24);
     settleSrc.connect(settleBp);
     settleBp.connect(settleGain);
@@ -5239,8 +5782,8 @@ export class GameAudio {
     settleSrc.stop(settleT + 0.25);
     this.scheduleDisconnect(settleGain, 1520);
 
-    this.playTone(440, 0.09, 'triangle', 0.032, 'sfx');
-    setTimeout(() => this.playTone(587.33, 0.14, 'sine', 0.035, 'sfx'), 420);
+    this.playTone(440, 0.09, 'triangle', 0.072, 'sfx');
+    setTimeout(() => this.playTone(587.33, 0.14, 'sine', 0.078, 'sfx'), 420);
   }
 
   public playPolaroidEquip(raising: boolean) {
@@ -5257,7 +5800,7 @@ export class GameAudio {
     clothBp.Q.value = 1.6;
     const clothGain = ctx.createGain();
     clothGain.gain.setValueAtTime(0.0008, now);
-    clothGain.gain.linearRampToValueAtTime(0.042, now + 0.04);
+    clothGain.gain.linearRampToValueAtTime(0.09, now + 0.04);
     clothGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
     clothSrc.connect(clothBp);
     clothBp.connect(clothGain);
@@ -5266,7 +5809,7 @@ export class GameAudio {
     clothSrc.stop(now + 0.21);
     this.scheduleDisconnect(clothGain, 260);
 
-    this.playTone(raising ? 540 : 340, 0.045, 'triangle', 0.04, 'sfx');
+    this.playTone(raising ? 540 : 340, 0.045, 'triangle', 0.088, 'sfx');
   }
 
   public playPolaroidShutter() {
@@ -5282,7 +5825,7 @@ export class GameAudio {
     snapHp.frequency.value = 1650;
     const snapGain = ctx.createGain();
     snapGain.gain.setValueAtTime(0.001, now);
-    snapGain.gain.linearRampToValueAtTime(0.11, now + 0.004);
+    snapGain.gain.linearRampToValueAtTime(0.21, now + 0.004);
     snapGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
     snapSrc.connect(snapHp);
     snapHp.connect(snapGain);
@@ -5297,7 +5840,7 @@ export class GameAudio {
     clickOsc.frequency.setValueAtTime(980, now);
     clickOsc.frequency.exponentialRampToValueAtTime(220, now + 0.032);
     const clickGain = ctx.createGain();
-    clickGain.gain.setValueAtTime(0.055, now);
+    clickGain.gain.setValueAtTime(0.115, now);
     clickGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.036);
     clickOsc.connect(clickGain);
     clickGain.connect(this.getBus(ctx, 'sfx'));
@@ -5310,7 +5853,7 @@ export class GameAudio {
     flashOsc.frequency.exponentialRampToValueAtTime(2480, now + 0.16);
     const flashGain = ctx.createGain();
     flashGain.gain.setValueAtTime(0.0006, now + 0.025);
-    flashGain.gain.linearRampToValueAtTime(0.024, now + 0.045);
+    flashGain.gain.linearRampToValueAtTime(0.052, now + 0.045);
     flashGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
     flashOsc.connect(flashGain);
     flashGain.connect(this.getBus(ctx, 'sfx'));
@@ -5335,8 +5878,8 @@ export class GameAudio {
     whirBp.Q.value = 1.9;
     const whirGain = ctx.createGain();
     whirGain.gain.setValueAtTime(0.0008, now);
-    whirGain.gain.linearRampToValueAtTime(0.055, now + 0.04);
-    whirGain.gain.setValueAtTime(0.048, now + 0.3);
+    whirGain.gain.linearRampToValueAtTime(0.115, now + 0.04);
+    whirGain.gain.setValueAtTime(0.1, now + 0.3);
     whirGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.43);
     whirOsc.connect(whirBp);
     whirBp.connect(whirGain);
@@ -5354,7 +5897,7 @@ export class GameAudio {
     slideBp.Q.value = 1.4;
     const slideGain = ctx.createGain();
     slideGain.gain.setValueAtTime(0.0006, now);
-    slideGain.gain.linearRampToValueAtTime(0.036, now + 0.06);
+    slideGain.gain.linearRampToValueAtTime(0.078, now + 0.06);
     slideGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.44);
     slideSrc.connect(slideBp);
     slideBp.connect(slideGain);
@@ -5376,14 +5919,14 @@ export class GameAudio {
     thumpOsc.frequency.exponentialRampToValueAtTime(opening ? 210 : 88, now + 0.08);
     const thumpGain = ctx.createGain();
     thumpGain.gain.setValueAtTime(0.001, now);
-    thumpGain.gain.linearRampToValueAtTime(0.055, now + 0.008);
+    thumpGain.gain.linearRampToValueAtTime(0.115, now + 0.008);
     thumpGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.095);
     thumpOsc.connect(thumpGain);
     thumpGain.connect(this.getBus(ctx, 'sfx'));
     thumpOsc.start(now);
     thumpOsc.stop(now + 0.1);
 
-    this.playTone(opening ? 620 : 410, 0.05, 'sine', 0.025, 'sfx');
+    this.playTone(opening ? 620 : 410, 0.05, 'sine', 0.056, 'sfx');
   }
 
   public playBestiaryPageFlip() {
@@ -5399,7 +5942,7 @@ export class GameAudio {
     bp.Q.value = 1.3;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0006, now);
-    gain.gain.linearRampToValueAtTime(0.046, now + 0.03);
+    gain.gain.linearRampToValueAtTime(0.098, now + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.16);
     src.connect(bp);
     bp.connect(gain);
@@ -5450,19 +5993,19 @@ export class GameAudio {
 
     if (opening) {
       if (cascade) {
-        triggerRustle(0, 0.34, 680, 1780, 0.038);
-        triggerRustle(0.06, 0.34, 780, 1940, 0.032);
-        triggerRustle(0.12, 0.35, 860, 2100, 0.03);
+        triggerRustle(0, 0.34, 680, 1780, 0.082);
+        triggerRustle(0.06, 0.34, 780, 1940, 0.072);
+        triggerRustle(0.12, 0.35, 860, 2100, 0.066);
       } else {
-        triggerRustle(0, 0.39, 620, 1880, 0.046);
+        triggerRustle(0, 0.39, 620, 1880, 0.098);
       }
       return;
     }
 
     // Closing: soft descending paper roll + subtle wooden cylinder settle
-    triggerRustle(0, cascade ? 0.28 : 0.29, 1760, 560, cascade ? 0.044 : 0.04);
+    triggerRustle(0, cascade ? 0.28 : 0.29, 1760, 560, cascade ? 0.095 : 0.086);
     if (cascade) {
-      triggerRustle(0.045, 0.24, 1540, 520, 0.028);
+      triggerRustle(0.045, 0.24, 1540, 520, 0.062);
     }
 
     const settleAt = now + 0.21;
@@ -5472,7 +6015,7 @@ export class GameAudio {
     osc.frequency.exponentialRampToValueAtTime(92, settleAt + 0.065);
     const oscGain = ctx.createGain();
     oscGain.gain.setValueAtTime(0.0005, settleAt);
-    oscGain.gain.linearRampToValueAtTime(0.022, settleAt + 0.012);
+    oscGain.gain.linearRampToValueAtTime(0.052, settleAt + 0.012);
     oscGain.gain.exponentialRampToValueAtTime(0.0005, settleAt + 0.075);
     osc.connect(oscGain);
     oscGain.connect(this.getBus(ctx, 'sfx'));
@@ -5500,7 +6043,7 @@ export class GameAudio {
     const now = ctx.currentTime;
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0.001, now);
-    masterGain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    masterGain.gain.linearRampToValueAtTime(0.28, now + 0.025);
     masterGain.connect(this.getBus(ctx, 'voices'));
 
     // 1. Continuous looping shriek breath / rasp noise

@@ -11,6 +11,7 @@ import {
   createOrdersForDay,
   createOrdersPreservingActiveContracts,
   derivePackedBoxesFromParcels,
+  ensureOrderBoardSlotsFilled,
   evaluateCauldronMix,
   findFirstEmptyShelfSlot,
   getOrderBoardVisibleSlots,
@@ -75,10 +76,12 @@ import {
 } from './townBuilder';
 import {
   scareFaunaOnSneeze,
-  scareFaunaOnSprint,
+  stepFaunaStealthDetection,
   stepForestFaunaSounds,
+  triggerFrogVocalSacSync,
   updateForestFaunaAnimations,
 } from './faunaBuilder';
+import { computeDayFlowerFireflyVisibility } from './floraSystem';
 import {
   CAMPFIRE_COUNT,
   CAMPFIRE_INTERACT_IMMUNITY_DURATION,
@@ -129,6 +132,7 @@ import {
   floorHeightAt,
   groundHeightAt,
   PIER_CENTER,
+  PLAYER_CROUCH_EYE_HEIGHT,
   PLAYER_EYE_HEIGHT,
   PLAYER_MOUNT_EYE_HEIGHT,
   PLAYER_RADIUS,
@@ -529,6 +533,14 @@ export class VesperaEngine {
   private batAmbienceCooldown = 6.5;
   private sprintStartleCooldown = 0;
   private nightCreatureAudioCooldown = 8.0;
+  private crouchToggled = false;
+  private ctrlPressStartMs = 0;
+  private ctrlHeldToCrouch = false;
+  private ctrlConsumedUntoggle = false;
+  private crouchProgress = 0;
+  private stealthAnimalHintShown = false;
+  private animalStealthHintText: string | null = null;
+  private animalStealthHintTimer = 0;
   private activeCampfireIndices: number[] = pickCampfireIndicesForNight();
   private campfirePositions: Array<{ x: number; y: number; z: number }> = [];
   private nearCampfireWarmth = false;
@@ -1073,6 +1085,13 @@ export class VesperaEngine {
     this.studyPickupAnimTimer = 0;
     this.bestiaryAlertText = null;
     this.bestiaryAlertTimer = 0;
+    this.crouchToggled = false;
+    this.ctrlHeldToCrouch = false;
+    this.ctrlConsumedUntoggle = false;
+    this.crouchProgress = 0;
+    this.stealthAnimalHintShown = false;
+    this.animalStealthHintText = null;
+    this.animalStealthHintTimer = 0;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
     this.hasRaincoat = false;
@@ -1457,8 +1476,14 @@ export class VesperaEngine {
       );
       this.activeContractOrderIds = rolled.activeContractOrderIds;
       this.activeContractOrderId = this.activeContractOrderIds[0] ?? null;
-      this.deliveries = rolled.deliveries;
-      this.nextOrderSequence = Math.max(this.nextOrderSequence, rolled.nextOrderSequence);
+      const filled = ensureOrderBoardSlotsFilled(
+        rolled.deliveries,
+        Math.max(this.nextOrderSequence, rolled.nextOrderSequence),
+        Math.random,
+        this.day
+      );
+      this.deliveries = filled.deliveries;
+      this.nextOrderSequence = filled.nextOrderSequence;
     } else {
       this.activeContractOrderIds = [];
       this.activeContractOrderId = null;
@@ -1492,6 +1517,12 @@ export class VesperaEngine {
     this.batAmbienceCooldown = 6.5;
     this.sprintStartleCooldown = 0;
     this.nightCreatureAudioCooldown = 8.0;
+    this.crouchToggled = false;
+    this.ctrlHeldToCrouch = false;
+    this.ctrlConsumedUntoggle = false;
+    this.crouchProgress = 0;
+    this.animalStealthHintText = null;
+    this.animalStealthHintTimer = 0;
     this.audio.updateRainAudio(0, false, false);
 
     this.maturedBedsToastCount = 0;
@@ -2508,7 +2539,7 @@ export class VesperaEngine {
       this.day
     );
     this.deliveries = replenished.deliveries;
-    this.nextOrderSequence += 1;
+    this.nextOrderSequence = replenished.nextOrderSequence;
     const newSpotId = this.getOrderSpotId(replenished.newOrder);
     if (newSpotId !== spotId) {
       this.recentlyDeliveredSpots.delete(newSpotId);
@@ -2534,8 +2565,8 @@ export class VesperaEngine {
     this.showToast(
       hadRemaining
         ? this.t(
-            `${dlgLines.deliveredLine} +${reward.coins} moedas${bonusStr}! A próxima encomenda já está em suas mãos [5].`,
-            `${dlgLines.deliveredLine} +${reward.coins} coins${bonusStr}! Your next parcel is now in hand [5].`
+            `${dlgLines.deliveredLine} +${reward.coins} moedas${bonusStr}! A próxima encomenda já está em suas mãos [4].`,
+            `${dlgLines.deliveredLine} +${reward.coins} coins${bonusStr}! Your next parcel is now in hand [4].`
           )
         : this.t(
             `+${reward.coins} moedas${bonusStr}! Novo pedido #${replenished.newOrder.orderNumber} (${newTownDisp}) disponível no Mural!`,
@@ -2722,12 +2753,12 @@ export class VesperaEngine {
     this.showToast(
       res.packedSlot === 'rack'
         ? this.t(
-            `${res.message} Alterne entre mão e traseira com [5].`,
-            `${res.message} Swap between hand and rear rack with [5].`
+            `${res.message} Alterne entre mão e traseira com [4].`,
+            `${res.message} Swap between hand and rear rack with [4].`
           )
         : this.t(
-            `${res.message} Caixa Embalada visível [5].`,
-            `${res.message} Packed Box ready in hand [5].`
+            `${res.message} Caixa Embalada visível [4].`,
+            `${res.message} Packed Box ready in hand [4].`
           )
     );
     this.emitHud();
@@ -2910,7 +2941,15 @@ export class VesperaEngine {
           closestScared.interactable.x,
           closestScared.interactable.y,
           closestScared.interactable.z,
-          { scared: true }
+          {
+            scared: true,
+            pitchJitter: closestScared.vocalPitchJitter,
+            onPlayedProfile: (profile) => {
+              if (closestScared.kind === 'frog') {
+                triggerFrogVocalSacSync(closestScared, profile);
+              }
+            },
+          }
         );
       }
     }
@@ -3477,12 +3516,12 @@ export class VesperaEngine {
     this.showToast(
       res.packedSlot === 'rack'
         ? this.t(
-            `${res.message}${houseSuffix} Use [5] para alternar com a caixa das mãos.`,
-            `${res.message}${houseSuffix} Press [5] to swap with the box in hand.`
+            `${res.message}${houseSuffix} Use [4] para alternar com a caixa das mãos.`,
+            `${res.message}${houseSuffix} Press [4] to swap with the box in hand.`
           )
         : this.t(
-            `${res.message}${houseSuffix} Caixa Embalada em mãos [5]!`,
-            `${res.message}${houseSuffix} Packed Box in hand [5]!`
+            `${res.message}${houseSuffix} Caixa Embalada em mãos [4]!`,
+            `${res.message}${houseSuffix} Packed Box in hand [4]!`
           )
     );
     this.emitHud();
@@ -3618,6 +3657,7 @@ export class VesperaEngine {
       packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
+      stealthAnimalHintShown: this.stealthAnimalHintShown,
       settings: { ...this.settings },
       bestiary: {
         unlocked: this.hasBestiaryKit,
@@ -3676,6 +3716,7 @@ export class VesperaEngine {
     this.tutorialCompleted = snap.tutorialCompleted;
     this.tutorialReturnedToCabin = snap.tutorialReturnedToCabin;
     this.tutorialRewardGranted = false;
+    this.stealthAnimalHintShown = Boolean(snap.stealthAnimalHintShown);
     this.ingredients = { ...snap.ingredients };
     this.seeds = { ...snap.seeds };
     this.craftedPotions = { ...snap.craftedPotions };
@@ -3729,7 +3770,6 @@ export class VesperaEngine {
     this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
     this.persistRaincoatState();
     this.syncBackpackContents();
-    this.deliveries = snap.deliveries.map((d) => ({ ...d }));
     this.activeContractOrderIds = snap.activeContractOrderIds
       ? [...snap.activeContractOrderIds]
       : snap.activeContractOrderId
@@ -3739,9 +3779,12 @@ export class VesperaEngine {
     this.carriedParcels = snap.carriedParcels
       ? snap.carriedParcels.map((p) => ({ ...p }))
       : [];
-    this.nextOrderSequence =
+    const savedSeq =
       snap.nextOrderSequence ??
-      Math.max(4, this.deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0) + 1);
+      Math.max(4, snap.deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0) + 1);
+    const stocked = ensureOrderBoardSlotsFilled(snap.deliveries, savedSeq, Math.random, this.day);
+    this.deliveries = stocked.deliveries;
+    this.nextOrderSequence = stocked.nextOrderSequence;
     this.syncDeliveryVisuals();
     syncTownVillagerOrders(this.world.townResidents, this.deliveries);
     this.syncActiveParcelVisual();
@@ -5086,6 +5129,14 @@ export class VesperaEngine {
         e.preventDefault();
         this.snapCloseBackpack3D();
         this.toggleOverlay('map');
+      } else if (code === 'Digit4' && !e.repeat) {
+        e.preventDefault();
+        this.snapCloseBackpack3D();
+        this.equipLeftHand('parcel_box');
+      } else if (code === 'Digit5' && !e.repeat) {
+        e.preventDefault();
+        this.snapCloseBackpack3D();
+        this.equipLeftHand('watering_can');
       } else if (code === 'KeyQ' && !e.repeat) {
         e.preventDefault();
         this.snapCloseBackpack3D();
@@ -5152,6 +5203,18 @@ export class VesperaEngine {
           e.preventDefault();
           this.toggleOverlay('map');
         }
+      } else if (code === 'Digit4') {
+        if (!e.repeat) {
+          e.preventDefault();
+          this.closeOverlay(false);
+          this.equipLeftHand('parcel_box');
+        }
+      } else if (code === 'Digit5') {
+        if (!e.repeat) {
+          e.preventDefault();
+          this.closeOverlay(false);
+          this.equipLeftHand('watering_can');
+        }
       } else if (code === 'KeyQ') {
         if (!e.repeat) {
           e.preventDefault();
@@ -5202,6 +5265,10 @@ export class VesperaEngine {
 
     if (this.mode !== 'playing') return;
 
+    if (code === 'ControlLeft' || code === 'ControlRight') {
+      e.preventDefault();
+    }
+
     if (!this.keysHeld.has(code)) {
       if (code === 'Space') this.jumpJustPressed = true;
       if (code === 'KeyE') this.triggerPrimaryAction();
@@ -5221,18 +5288,58 @@ export class VesperaEngine {
       if (code === 'Digit2') this.toggleOverlay('list');
       if (code === 'Digit3') this.toggleOverlay('map');
       if (code === 'KeyQ') this.toggleOverlay('recipe_book');
-      if (code === 'Digit4') this.equipLeftHand('watering_can');
-      if (code === 'Digit5') this.equipLeftHand('parcel_box');
+      if (code === 'Digit4') this.equipLeftHand('parcel_box');
+      if (code === 'Digit5') this.equipLeftHand('watering_can');
+      if (
+        (code === 'ControlLeft' || code === 'ControlRight') &&
+        !this.body.isMounted &&
+        this.waterZone !== 'deep'
+      ) {
+        if (this.crouchToggled) {
+          this.crouchToggled = false;
+          this.ctrlConsumedUntoggle = true;
+          this.ctrlHeldToCrouch = false;
+        } else {
+          this.ctrlConsumedUntoggle = false;
+          this.ctrlHeldToCrouch = true;
+          this.ctrlPressStartMs = performance.now();
+        }
+        this.emitHud();
+      }
     }
     this.keysHeld.add(code);
   };
 
   private handleKeyUp = (e: KeyboardEvent) => {
     this.keysHeld.delete(e.code);
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
+      const otherCtrlHeld =
+        (e.code === 'ControlLeft' && this.keysHeld.has('ControlRight')) ||
+        (e.code === 'ControlRight' && this.keysHeld.has('ControlLeft'));
+      if (!otherCtrlHeld) {
+        if (
+          this.mode === 'playing' &&
+          !this.body.isMounted &&
+          this.waterZone !== 'deep' &&
+          !this.ctrlConsumedUntoggle &&
+          this.ctrlHeldToCrouch
+        ) {
+          const heldMs = performance.now() - this.ctrlPressStartMs;
+          if (heldMs < 350) {
+            this.crouchToggled = true;
+          }
+        }
+        this.ctrlHeldToCrouch = false;
+        this.ctrlConsumedUntoggle = false;
+        this.emitHud();
+      }
+    }
   };
 
   private handleWindowBlur = () => {
     this.keysHeld.clear();
+    this.ctrlHeldToCrouch = false;
+    this.ctrlConsumedUntoggle = false;
     this.resetTouchInputs();
     this.isDraggingLook = false;
   };
@@ -5240,6 +5347,8 @@ export class VesperaEngine {
   private handleVisibility = () => {
     if (document.hidden) {
       this.keysHeld.clear();
+      this.ctrlHeldToCrouch = false;
+      this.ctrlConsumedUntoggle = false;
       this.resetTouchInputs();
       this.isDraggingLook = false;
     }
@@ -5850,6 +5959,15 @@ export class VesperaEngine {
     this.world.firefliesUniforms.uNightFactor.value = nightFactor;
     this.world.firefliesUniforms.uPixelRatio.value = 1;
 
+    const dayFireflyVisibility = computeDayFlowerFireflyVisibility(
+      nightFactor,
+      this.mode === 'playing' ? this.weatherState.rainIntensity : 0
+    );
+    this.world.dayFlowerFirefliesUniforms.uTime.value = this.elapsed;
+    this.world.dayFlowerFirefliesUniforms.uDayFactor.value = dayFireflyVisibility;
+    this.world.dayFlowerFirefliesUniforms.uPixelRatio.value = 1;
+    this.world.dayFlowerFirefliesPoints.visible = dayFireflyVisibility > 0.015;
+
     const signTick = Math.floor(this.elapsed * 2.5);
     const lanternProfile =
       this.mode === 'playing'
@@ -5909,7 +6027,7 @@ export class VesperaEngine {
       this.elapsed,
       dt,
       isDragonflyFlightWindow(this.hourFloat),
-      groundHeightAt,
+      this.world.sampleTerrainSurfaceY,
       this.body.x,
       this.body.z
     );
@@ -6533,6 +6651,13 @@ export class VesperaEngine {
         this.bestiaryAlertText = null;
       }
     }
+    if (this.animalStealthHintTimer > 0) {
+      this.animalStealthHintTimer = Math.max(0, this.animalStealthHintTimer - dt);
+      if (this.animalStealthHintTimer <= 0) {
+        this.animalStealthHintText = null;
+        this.emitHud();
+      }
+    }
 
     if (this.leftHandItem === 'bestiary' && !this.polaroidViewfinderActive) {
       if (this.bestiaryBookPhase === 'opening') {
@@ -6782,12 +6907,23 @@ export class VesperaEngine {
       this.cabinDoorCollider,
       this.world.cabinDecor.getDoorOpenProgress()
     );
+    const ctrlHeld = this.keysHeld.has('ControlLeft') || this.keysHeld.has('ControlRight');
+    if (this.body.isMounted || this.waterZone === 'deep') {
+      this.crouchToggled = false;
+    }
+    const wantsCrouch =
+      !pickingUpStudyKit &&
+      !this.body.isMounted &&
+      this.waterZone !== 'deep' &&
+      (this.crouchToggled || (ctrlHeld && !this.ctrlConsumedUntoggle));
+
     const moveRes = stepPlayerMovement(
       this.body,
       {
         forward,
         strafe,
         sprint,
+        crouching: wantsCrouch,
         jumpJustPressed: this.jumpJustPressed,
         jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
         ascend,
@@ -6811,6 +6947,13 @@ export class VesperaEngine {
     this.stamina = moveRes.stamina;
     this.waterZone = moveRes.waterZone;
     this.submergedEye = moveRes.submergedEye;
+    if (this.waterZone === 'deep') {
+      this.crouchToggled = false;
+    }
+    const targetCrouchProgress =
+      this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep' ? 1 : 0;
+    this.crouchProgress +=
+      (targetCrouchProgress - this.crouchProgress) * (1 - Math.exp(-12 * dt));
     if (prevWaterZone === 'dry' && moveRes.waterZone !== 'dry' && !this.body.isMounted) {
       this.audio.playFootstep('water', 1.15);
     }
@@ -6849,7 +6992,11 @@ export class VesperaEngine {
       this.lastStepDist = this.body.walkDistance;
       const surface = detectFootstepSurface(this.body.x, this.body.z);
       const speedRatio = Math.hypot(this.body.vx, this.body.vz) / WALK_SPEED;
-      this.audio.playFootstep(surface, Math.max(0.78, Math.min(1.22, speedRatio)));
+      const stealthStepMult = this.body.isCrouching ? 0.42 : 1;
+      this.audio.playFootstep(
+        surface,
+        Math.max(0.32, Math.min(1.22, speedRatio) * stealthStepMult)
+      );
     }
 
     const inCabin = Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) < 4.5;
@@ -7070,7 +7217,10 @@ export class VesperaEngine {
       struggleInput
     );
 
-    const bobFactor = this.settings.headBobEnabled && this.body.grounded ? Math.min(1, speed / 6.5) : 0;
+    const bobFactor =
+      this.settings.headBobEnabled && this.body.grounded
+        ? Math.min(1, speed / 6.5) * (1 - 0.5 * this.crouchProgress)
+        : 0;
     const bobY = Math.sin(this.body.walkDistance * 2.9) * 0.055 * bobFactor;
     const bobX = Math.cos(this.body.walkDistance * 1.45) * 0.03 * bobFactor;
 
@@ -7091,9 +7241,14 @@ export class VesperaEngine {
           Math.exp(-3.8 * ((sneezeProgress - 0.26) / 0.74)) *
           Math.sin(((sneezeProgress - 0.26) / 0.74) * Math.PI);
 
+    const onFootEyeHeight = THREE.MathUtils.lerp(
+      PLAYER_EYE_HEIGHT,
+      PLAYER_CROUCH_EYE_HEIGHT,
+      this.crouchProgress
+    );
     this.camera.position.set(
       this.body.x + bobX,
-      this.body.y + (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : PLAYER_EYE_HEIGHT) + bobY,
+      this.body.y + (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : onFootEyeHeight) + bobY,
       this.body.z
     );
     this.camera.rotation.set(
@@ -7264,9 +7419,31 @@ export class VesperaEngine {
     }
   }
 
+  public toggleCrouch() {
+    if (this.mode !== 'playing' || this.body.isMounted || this.waterZone === 'deep') {
+      return;
+    }
+    this.crouchToggled = !this.crouchToggled;
+    this.ctrlHeldToCrouch = false;
+    this.ctrlConsumedUntoggle = false;
+    this.emitHud();
+  }
+
+  private showAnimalStealthHintOnce() {
+    if (this.stealthAnimalHintShown) return;
+    this.stealthAnimalHintShown = true;
+    this.animalStealthHintTimer = 7.0;
+    this.animalStealthHintText = this.t(
+      'Dica furtiva: para interagir com os animais sem assustá-los, aproxime-se agachado usando [Ctrl].',
+      'Stealth tip: to interact with animals without scaring them, approach crouched using [Ctrl].'
+    );
+    this.notifyProgressChanged(false);
+    this.emitHud();
+  }
+
   /**
    * [Sons dos Animais do Mundo] Atualiza vocalizações espaciais de sapos (coachar próximo à água/noite),
-   * fauna da floresta, morcegos crepusculares e sustos ao correr com Shift.
+   * fauna da floresta, morcegos crepusculares, detecção furtiva e sustos ao correr com Shift.
    */
   private updateWorldAnimalAudio(
     dt: number,
@@ -7280,21 +7457,46 @@ export class VesperaEngine {
     this.nightCreatureAudioCooldown = Math.max(0, this.nightCreatureAudioCooldown - dt);
 
     const outdoors = !inCabin && !inTownSanctuary;
-    const isMovingFast = sprint && Math.hypot(this.body.vx, this.body.vz) > 4.2;
+    const isMovingFast =
+      sprint && !this.body.isCrouching && Math.hypot(this.body.vx, this.body.vz) > 4.2;
 
-    if (isMovingFast && !this.body.isMounted && this.sprintStartleCooldown <= 0) {
-      const startled = scareFaunaOnSprint(this.world.critters, this.body.x, this.body.z, 6.2);
-      if (startled.length > 0) {
-        this.sprintStartleCooldown = 2.6;
-        const first = startled[0];
+    if (!this.body.isMounted && !inCabin && this.waterZone !== 'deep') {
+      const stealthRes = stepFaunaStealthDetection(this.world.critters, {
+        playerX: this.body.x,
+        playerZ: this.body.z,
+        isCrouching: Boolean(this.body.isCrouching),
+        isSprinting: isMovingFast,
+        isMounted: this.body.isMounted,
+      });
+      if (stealthRes.nearbyHintSpecies && !this.stealthAnimalHintShown) {
+        this.showAnimalStealthHintOnce();
+      }
+      if (stealthRes.startled.length > 0 && this.sprintStartleCooldown <= 0) {
+        this.sprintStartleCooldown = 1.8;
+        const first = stealthRes.startled[0];
+        const startledRig = this.world.critters.find((c) => c.id === first.id);
         this.audio.playAnimalSound3D(
           first.kind,
           first.interactable.x,
           first.interactable.y,
           first.interactable.z,
-          { scared: true, indoors: inCabin }
+          {
+            scared: true,
+            indoors: inCabin,
+            pitchJitter: startledRig?.vocalPitchJitter,
+            onPlayedProfile: (profile) => {
+              if (startledRig && startledRig.kind === 'frog') {
+                triggerFrogVocalSacSync(startledRig, profile);
+              }
+            },
+          }
         );
-      } else if (outdoors && nightFactor >= 0.25 && this.batAmbienceCooldown <= 0) {
+      } else if (
+        isMovingFast &&
+        outdoors &&
+        nightFactor >= 0.25 &&
+        this.batAmbienceCooldown <= 0
+      ) {
         // Morcegos crepusculares se assustam na copa quando o jogador corre com Shift à noite
         this.sprintStartleCooldown = 3.2;
         this.batAmbienceCooldown = 9.5 + Math.random() * 6.5;
@@ -7307,6 +7509,9 @@ export class VesperaEngine {
           this.body.z + Math.sin(ang) * r,
           { scared: true, indoors: false }
         );
+        if (r <= 12 && !this.stealthAnimalHintShown) {
+          this.showAnimalStealthHintOnce();
+        }
       }
     }
 
@@ -7322,9 +7527,16 @@ export class VesperaEngine {
       dt,
     });
     if (soundEv) {
+      const vocalRig = this.world.critters.find((c) => c.id === soundEv.id);
       this.audio.playAnimalSound3D(soundEv.species, soundEv.x, soundEv.y, soundEv.z, {
         scared: soundEv.scared,
         indoors: inCabin,
+        pitchJitter: vocalRig?.vocalPitchJitter,
+        onPlayedProfile: (profile) => {
+          if (vocalRig && vocalRig.kind === 'frog') {
+            triggerFrogVocalSacSync(vocalRig, profile);
+          }
+        },
       });
     }
 
@@ -7340,6 +7552,9 @@ export class VesperaEngine {
         this.camera.position.z + Math.sin(ang) * dist,
         { scared: false, indoors: false }
       );
+      if (!this.body.isMounted && dist <= 12.5 && !this.stealthAnimalHintShown) {
+        this.showAnimalStealthHintOnce();
+      }
     }
 
     // Som espacial discreto de criatura noturna quando houver encontro ativo próximo
@@ -7740,8 +7955,8 @@ export class VesperaEngine {
     if (this.thiefStolenTownId) {
       this.restoreStolenParcelSafe(
         this.t(
-          'Encomenda recuperada intacta em mãos [5]!',
-          'Parcel recovered intact in your hands [5]!'
+          'Encomenda recuperada intacta em mãos [4]!',
+          'Parcel recovered intact in your hands [4]!'
         )
       );
     } else {
@@ -8877,9 +9092,18 @@ export class VesperaEngine {
             }).label
           : locPrompt.label;
         if (crit && crit.scaredTimer > 0) {
+          const scaredHint =
+            crit.scareReason === 'approach'
+              ? this.t(
+                  'Assustado! Aproxime-se agachado [Ctrl]',
+                  'Startled! Crouch with [Ctrl] to approach'
+                )
+              : crit.scareReason === 'sprint'
+              ? this.t('Assustado com a corrida!', 'Startled by running!')
+              : this.t('Assustado pelo espirro!', 'Startled by your sneeze!');
           this.activePrompt = {
             label: critDisp,
-            hint: this.t('Assustado pelo espirro!', 'Startled by your sneeze!'),
+            hint: scaredHint,
             available: false,
           };
           return;
@@ -8940,13 +9164,13 @@ export class VesperaEngine {
                 )
               : inRack
               ? this.t(
-                  '[5] Trazer Caixa da Traseira para as Mãos ou [E] Falar',
-                  '[5] Move Box from Rear Rack to Hands or [E] Talk'
+                  '[4] Trazer Caixa da Traseira para as Mãos ou [E] Falar',
+                  '[4] Move Box from Rear Rack to Hands or [E] Talk'
                 )
               : hasMatchingBox
               ? this.t(
-                  '[5] Segurar Caixa Embalada ou [E] Falar',
-                  '[5] Hold Packed Box or [E] Talk'
+                  '[4] Segurar Caixa Embalada ou [E] Falar',
+                  '[4] Hold Packed Box or [E] Talk'
                 )
               : this.t(
                   `[E] Falar (exige encomenda #${order.orderNumber} de ${townDisp})`,
@@ -9409,7 +9633,7 @@ export class VesperaEngine {
 
     const gy = groundHeightAt(bush.x, bush.z);
     this.world.spawnNatureBurst(bush.x, gy + 0.6, bush.z, bush.berryColorHex);
-    this.audio.playBerryCollect(bush.berryType);
+    this.audio.playBerryHarvest();
     const addedFruit = this.addIngredientClamped('frutinha_arbusto', 1);
     const bagSuffixPt = addedFruit > 0 ? ' +1 Frutinha de Arbusto na bolsa.' : '';
     const bagSuffixEn = addedFruit > 0 ? ' +1 Forest Berry added to pouch.' : '';
@@ -9477,7 +9701,7 @@ export class VesperaEngine {
         ? 0x9c59d1
         : 0xf5c842;
     this.world.spawnNatureBurst(collected.x, collected.y + 0.2, collected.z, burstColor);
-    this.audio.playItemCollect('herb');
+    this.audio.playBerryHarvest();
     const hpGain = Math.max(0, Math.round(this.health - prevHp));
     const stamGain = Math.max(0, Math.round(this.stamina - prevStam));
     const addedFruit = this.addIngredientClamped('fruta_silvestre', 1);
@@ -9990,7 +10214,7 @@ export class VesperaEngine {
         if (this.stamina <= 0) {
           this.body.staminaExhausted = true;
         }
-        this.audio.playItemCollect('herb');
+        this.audio.playPlantHarvest();
         break;
       }
       case 'plant_bed': {
@@ -10015,7 +10239,7 @@ export class VesperaEngine {
               return true;
             });
             this.syncAllGardenVisuals();
-            this.audio.playItemCollect('herb');
+            this.audio.playPlantHarvest();
             if (added < 2) {
               this.showToast(
                 this.t(
@@ -10062,10 +10286,20 @@ export class VesperaEngine {
         if (crit.scaredTimer > 0) {
           this.audio.playHurt();
           this.showToast(
-            this.t(
-              'O animal se assustou com seu espirro! Aguarde ele se acalmar.',
-              'The animal got startled by your sneeze! Wait for it to calm down.'
-            )
+            crit.scareReason === 'approach'
+              ? this.t(
+                  'O animal se assustou! Agache usando [Ctrl] para se aproximar sem assustá-lo.',
+                  'The animal got startled! Crouch using [Ctrl] to approach quietly.'
+                )
+              : crit.scareReason === 'sprint'
+              ? this.t(
+                  'O animal se assustou com sua corrida! Aguarde ou chegue agachado [Ctrl].',
+                  'The animal was startled by running! Wait or approach crouched [Ctrl].'
+                )
+              : this.t(
+                  'O animal se assustou com seu espirro! Aguarde ele se acalmar.',
+                  'The animal got startled by your sneeze! Wait for it to calm down.'
+                )
           );
           break;
         }
@@ -10098,7 +10332,13 @@ export class VesperaEngine {
           s.capturedSpecies.push(crit.kind);
           return true;
         });
-        this.audio.playItemCollect('critter');
+        this.audio.playAnimalCollectSound(
+          crit.kind,
+          crit.interactable.x,
+          crit.interactable.y,
+          crit.interactable.z,
+          { pitchJitter: crit.vocalPitchJitter }
+        );
         this.emitHud();
         break;
       }
@@ -10214,6 +10454,9 @@ export class VesperaEngine {
         break;
       }
       case 'dragonfly': {
+        this.crouchToggled = false;
+        this.ctrlHeldToCrouch = false;
+        this.ctrlConsumedUntoggle = false;
         const mods = getDragonflyFlightModifiers(this.upgrades);
         sanitizeMountedTakeoffState(this.body, this.colliders, mods.takeoffBoost, mods.maxAltitude);
         this.takeoffGraceTimer = 1.65;
@@ -10253,7 +10496,7 @@ export class VesperaEngine {
         this.syncActiveParcelVisual();
         this.audio.playItemCollect('parcel');
         this.showToast(
-          this.t('Caixa Embalada recuperada [5]!', 'Packed Box recovered [5]!')
+          this.t('Caixa Embalada recuperada [4]!', 'Packed Box recovered [4]!')
         );
         break;
       }
@@ -10512,6 +10755,10 @@ export class VesperaEngine {
       maxCabinOilCharges: MAX_CABIN_OIL_CHARGES,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
       isCarryingBox: this.isCarryingBox(),
+      isCrouching: Boolean(
+        this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep'
+      ),
+      animalStealthHintText: this.animalStealthHintText,
       isMounted: this.body.isMounted,
       isRidingDragonfly: this.body.isMounted,
       isPointerLocked: this.isPointerLocked,

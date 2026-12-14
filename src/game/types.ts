@@ -417,6 +417,7 @@ export interface HudSnapshot {
   maxCabinOilCharges: number;
   carryingPurchasedOilBarrel: boolean;
   isCarryingBox: boolean;
+  isCrouching: boolean;
   isMounted: boolean;
   isRidingDragonfly: boolean;
   isPointerLocked: boolean;
@@ -450,6 +451,7 @@ export interface HudSnapshot {
   faunaMarkers: FaunaMapMarker[];
   activePrompt: { label: string; hint: string; available: boolean } | null;
   toastMessage: string | null;
+  animalStealthHintText: string | null;
   healAnimActive: boolean;
   healAnimId: number;
   settings: GameSettings;

@@ -154,6 +154,8 @@ const INITIAL_HUD: HudSnapshot = {
   maxCabinOilCharges: MAX_CABIN_OIL_CHARGES,
   carryingPurchasedOilBarrel: false,
   isCarryingBox: false,
+  isCrouching: false,
+  animalStealthHintText: null,
   isMounted: false,
   isRidingDragonfly: false,
   isPointerLocked: false,
@@ -640,6 +642,7 @@ export default function App() {
               onSecondaryAction={() => engineRef.current?.triggerTouchSecondaryAction()}
               onJumpChange={(held) => engineRef.current?.setTouchJumpHeld(held)}
               onDescendChange={(held) => engineRef.current?.setTouchDescendHeld(held)}
+              onToggleCrouch={() => engineRef.current?.toggleCrouch()}
               onToggleLantern={() => engineRef.current?.toggleLanternMode()}
               onUseHotTea={() => engineRef.current?.useHotTea()}
               onUseWarmElixir={() => engineRef.current?.useWarmElixir()}

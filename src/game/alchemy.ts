@@ -568,8 +568,8 @@ export function getFirstDeliveryTutorialStep(
           ? 'Head to the pier and mount the Dragonfly.'
           : 'Vá ao píer e monte na Libélula.'
         : en
-        ? 'Hold the box [5], head to the pier and mount the Dragonfly.'
-        : 'Segure a caixa [5], vá ao píer e monte na Libélula.',
+        ? 'Hold the box [4], head to the pier and mount the Dragonfly.'
+        : 'Segure a caixa [4], vá ao píer e monte na Libélula.',
       tip: '',
     };
   }
@@ -584,8 +584,8 @@ export function getFirstDeliveryTutorialStep(
         ? `Interact with the Workbench to seal ${potionDisp}.`
         : `Interaja com a Bancada para lacrar ${potionDisp}.`,
       tip: en
-        ? 'The parcel goes straight into your hands [5].'
-        : 'A caixa vai direto para suas mãos [5].',
+        ? 'The parcel goes straight into your hands [4].'
+        : 'A caixa vai direto para suas mãos [4].',
     };
   }
 
@@ -2491,13 +2491,50 @@ export function createIndependentOrdersForNight(
   });
 }
 
+export function ensureOrderBoardSlotsFilled(
+  deliveries: ReadonlyArray<DeliveryOrder>,
+  nextOrderNumber: number,
+  rng: () => number = Math.random,
+  day = 1
+): { deliveries: DeliveryOrder[]; addedOrders: DeliveryOrder[]; nextOrderSequence: number } {
+  const maxExisting = deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0);
+  let seq = Math.max(1, Math.floor(nextOrderNumber), maxExisting + 1);
+  const slots: DeliveryOrder[] = [];
+  const addedOrders: DeliveryOrder[] = [];
+
+  for (let i = 0; i < 3; i++) {
+    const existing = deliveries[i];
+    if (existing && !existing.delivered) {
+      slots.push(existing);
+    } else {
+      let complexityMode: 'simple' | 'complex' | 'auto' = day <= 2 ? 'simple' : 'auto';
+      if (day >= 3) {
+        const currentPool = [...slots, ...deliveries.slice(i + 1).filter((d) => !d.delivered)];
+        const hasSimple = currentPool.some((d) => !isComplexPotion(d.potionId));
+        const hasComplex = currentPool.some((d) => isComplexPotion(d.potionId));
+        if (!hasComplex) complexityMode = 'complex';
+        else if (!hasSimple) complexityMode = 'simple';
+      }
+      const generated = generateRandomDeliveryOrder(seq, rng, undefined, {
+        day,
+        complexityMode,
+      });
+      seq += 1;
+      slots.push(generated);
+      addedOrders.push(generated);
+    }
+  }
+
+  return { deliveries: slots, addedOrders, nextOrderSequence: seq };
+}
+
 export function replenishDeliveredOrderSlot(
   deliveries: ReadonlyArray<DeliveryOrder>,
   deliveredOrderId: string,
   nextOrderNumber: number,
   rng: () => number = Math.random,
   day = 1
-): { deliveries: DeliveryOrder[]; newOrder: DeliveryOrder } {
+): { deliveries: DeliveryOrder[]; newOrder: DeliveryOrder; nextOrderSequence: number } {
   const remaining = deliveries.filter((d) => d.id !== deliveredOrderId && !d.delivered);
   let complexityMode: 'simple' | 'complex' | 'auto' = day <= 2 ? 'simple' : 'auto';
   if (day >= 3 && remaining.length > 0) {
@@ -2506,22 +2543,28 @@ export function replenishDeliveredOrderSlot(
     if (!hasComplex) complexityMode = 'complex';
     else if (!hasSimple) complexityMode = 'simple';
   }
-  const newOrder = generateRandomDeliveryOrder(nextOrderNumber, rng, undefined, {
+  const maxExisting = deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0);
+  let seq = Math.max(1, Math.floor(nextOrderNumber), maxExisting + 1);
+  const newOrder = generateRandomDeliveryOrder(seq, rng, undefined, {
     day,
     complexityMode,
   });
+  seq += 1;
+
   const idx = deliveries.findIndex((d) => d.id === deliveredOrderId);
-  if (idx >= 0) {
-    const next = deliveries.map((d, i) => (i === idx ? newOrder : d));
-    return { deliveries: next, newOrder };
-  }
-  const next = [...deliveries];
-  if (next.length < 3) {
-    next.push(newOrder);
-  } else {
-    next[0] = newOrder;
-  }
-  return { deliveries: next, newOrder };
+  const replaced =
+    idx >= 0
+      ? deliveries.map((d, i) => (i === idx ? newOrder : d))
+      : deliveries.length < 3
+      ? [...deliveries, newOrder]
+      : [newOrder, ...deliveries.slice(1)];
+
+  const filled = ensureOrderBoardSlotsFilled(replaced, seq, rng, day);
+  return {
+    deliveries: filled.deliveries,
+    newOrder,
+    nextOrderSequence: filled.nextOrderSequence,
+  };
 }
 
 export function createOrdersPreservingActiveContracts(

@@ -89,6 +89,7 @@ export interface SerializableGameProgress {
   completedDeliveriesCount: number;
   tutorialCompleted: boolean;
   tutorialReturnedToCabin: boolean;
+  stealthAnimalHintShown?: boolean;
   activeContractOrderId: string | null;
   activeContractOrderIds?: string[];
   carriedParcels?: CarriedParcel[];
@@ -406,6 +407,7 @@ export function sanitizeSerializableProgress(
     completedDeliveriesCount,
     tutorialCompleted: Boolean(src.tutorialCompleted),
     tutorialReturnedToCabin: Boolean(src.tutorialReturnedToCabin),
+    stealthAnimalHintShown: Boolean(src.stealthAnimalHintShown),
     activeContractOrderId: resolvedPrimaryContractId,
     activeContractOrderIds,
     carriedParcels,

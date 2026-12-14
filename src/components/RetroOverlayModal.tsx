@@ -313,12 +313,12 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                         ? en
                           ? `Parcel sealed (${
                               ordParcel.slot === 'rack'
-                                ? 'on Dragonfly Rear Rack · [5] Swap'
+                                ? 'on Dragonfly Rear Rack · [4] Swap'
                                 : 'In Hands'
                             })`
                           : `Encomenda lacrada (${
                               ordParcel.slot === 'rack'
-                                ? 'na Traseira da Libélula · [5] Trocar'
+                                ? 'na Traseira da Libélula · [4] Trocar'
                                 : 'Em Mãos'
                             })`
                         : legacyPacked > 0
@@ -434,23 +434,23 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                       ? 'Swap Parcel (Hands ↔ Rack)'
                       : 'Trocar Encomenda (Mãos ↔ Traseira)'
                     : en
-                    ? '[5] Swap Parcel (Hands ↔ Rack)'
-                    : '[5] Trocar Encomenda (Mãos ↔ Traseira)'
+                    ? '[4] Swap Parcel (Hands ↔ Rack)'
+                    : '[4] Trocar Encomenda (Mãos ↔ Traseira)'
                   : hud.isCarryingBox
                   ? isTouch
                     ? en
                       ? 'Put Box Away'
                       : 'Guardar Caixa'
                     : en
-                    ? '[5] Put Box Away'
-                    : '[5] Guardar Caixa'
+                    ? '[4] Put Box Away'
+                    : '[4] Guardar Caixa'
                   : isTouch
                   ? en
                     ? 'Hold Box'
                     : 'Segurar Caixa'
                   : en
-                  ? '[5] Hold Box'
-                  : '[5] Segurar Caixa'}
+                  ? '[4] Hold Box'
+                  : '[4] Segurar Caixa'}
               </button>
             )}
           </div>

@@ -21,8 +21,11 @@ export { TOWN_A, TOWN_B, TOWN_C };
 export const WORLD_RADIUS = 640;
 export const PLAYER_RADIUS = 0.45;
 export const PLAYER_COLLISION_HEIGHT = 1.72;
+export const PLAYER_CROUCH_COLLISION_HEIGHT = 1.12;
 export const PLAYER_EYE_HEIGHT = 1.68;
+export const PLAYER_CROUCH_EYE_HEIGHT = 1.04;
 export const WALK_SPEED = 5.4;
+export const CROUCH_WALK_SPEED_MULT = 0.52;
 export const EXHAUSTED_WALK_SPEED = 3.5;
 export const SPRINT_SPEED = 8.6;
 export const STAMINA_SPRINT_DRAIN_PER_SEC = 100 / 12;
@@ -72,6 +75,7 @@ export interface PlayerBodyState {
   jumpBufferTimer: number;
   walkDistance: number;
   isMounted: boolean;
+  isCrouching?: boolean;
   staminaExhausted?: boolean;
 }
 
@@ -79,6 +83,7 @@ export interface MoveInput {
   forward: number; // -1..1
   strafe: number; // -1..1
   sprint: boolean;
+  crouching?: boolean;
   jumpJustPressed: boolean;
   jumpHeld: boolean;
   ascend: number; // -1..1 for dragonfly flight
@@ -245,10 +250,11 @@ function resolveCircleAgainstCollider(
   outZ: number,
   y: number,
   radius: number,
-  box: AabbCollider
+  box: AabbCollider,
+  collisionHeight = PLAYER_COLLISION_HEIGHT
 ): { x: number; z: number } {
   if (y >= box.maxY) return { x: outX, z: outZ };
-  if (box.minY !== undefined && y + PLAYER_COLLISION_HEIGHT <= box.minY) {
+  if (box.minY !== undefined && y + collisionHeight <= box.minY) {
     return { x: outX, z: outZ };
   }
 
@@ -330,7 +336,8 @@ export function resolveHorizontalCollision(
   y: number,
   z: number,
   radius: number,
-  colliders: AabbCollider[]
+  colliders: AabbCollider[],
+  collisionHeight = PLAYER_COLLISION_HEIGHT
 ): { x: number; z: number } {
   let outX = x;
   let outZ = z;
@@ -339,13 +346,13 @@ export function resolveHorizontalCollision(
   for (let pass = 0; pass < 4; pass++) {
     for (const box of colliders) {
       if (box.isWall) continue;
-      const res = resolveCircleAgainstCollider(outX, outZ, y, radius, box);
+      const res = resolveCircleAgainstCollider(outX, outZ, y, radius, box, collisionHeight);
       outX = res.x;
       outZ = res.z;
     }
     for (const box of colliders) {
       if (!box.isWall) continue;
-      const res = resolveCircleAgainstCollider(outX, outZ, y, radius, box);
+      const res = resolveCircleAgainstCollider(outX, outZ, y, radius, box, collisionHeight);
       outX = res.x;
       outZ = res.z;
     }
@@ -363,10 +370,14 @@ export function resolveHorizontalCollision(
   return { x: outX, z: outZ };
 }
 
-export function cabinCeilingMaxYAt(x: number, z: number): number {
+export function cabinCeilingMaxYAt(
+  x: number,
+  z: number,
+  collisionHeight = PLAYER_COLLISION_HEIGHT
+): number {
   if (Math.abs(x) < 3.45 && Math.abs(z) < 3.45) {
     const roofInnerY = 5.35 - Math.abs(x) * 0.56;
-    return Math.max(1.4, roofInnerY - PLAYER_COLLISION_HEIGHT);
+    return Math.max(1.4, roofInnerY - collisionHeight);
   }
   return Infinity;
 }
@@ -584,6 +595,7 @@ export function stepPlayerMovement(
     const hitCeiling = input.ascend > 0 && (body.y >= maxFlyY - 0.14 || rawY >= maxFlyY - 0.05);
 
     body.grounded = false;
+    body.isCrouching = false;
     body.walkDistance += Math.hypot(body.vx, body.vz) * clampedDt;
     // Dragonfly flight never consumes player stamina; allow calm recovery while flying
     const regenMult = Math.max(0.25, Math.min(2, input.staminaRegenMult ?? 1));
@@ -615,6 +627,10 @@ export function stepPlayerMovement(
     ? 'shallow'
     : 'dry';
 
+  const crouching = Boolean(input.crouching) && waterZone !== 'deep';
+  body.isCrouching = crouching;
+  const collisionHeight = crouching ? PLAYER_CROUCH_COLLISION_HEIGHT : PLAYER_COLLISION_HEIGHT;
+
   const wantsMove = Math.abs(input.forward) > 0.01 || Math.abs(input.strafe) > 0.01;
   const boostActive = Boolean(input.sprintBoostActive);
   let exhausted = Boolean(body.staminaExhausted) && !boostActive;
@@ -623,7 +639,11 @@ export function stepPlayerMovement(
   }
 
   const canSprint =
-    (input.sprint || boostActive) && wantsMove && !exhausted && (stamina > 0 || boostActive);
+    !crouching &&
+    (input.sprint || boostActive) &&
+    wantsMove &&
+    !exhausted &&
+    (stamina > 0 || boostActive);
   const baseSpeed = canSprint
     ? SPRINT_SPEED * (boostActive ? 1.38 : 1)
     : exhausted
@@ -635,8 +655,12 @@ export function stepPlayerMovement(
       : waterZone === 'shallow'
       ? 1 - 0.36 * Math.min(1, lakeSample.depth / SHALLOW_WATER_MAX_DEPTH)
       : 1;
+  const crouchSpeedScale = crouching ? CROUCH_WALK_SPEED_MULT : 1;
   const speed =
-    baseSpeed * Math.max(0.4, Math.min(1.6, input.walkSpeedMult ?? 1)) * waterSpeedScale;
+    baseSpeed *
+    Math.max(0.4, Math.min(1.6, input.walkSpeedMult ?? 1)) *
+    waterSpeedScale *
+    crouchSpeedScale;
   const jumpMult = Math.max(0.75, Math.min(1.5, input.jumpVelocityMult ?? 1));
 
   let nextStamina = stamina;
@@ -736,12 +760,19 @@ export function stepPlayerMovement(
     const prevY = body.y;
     const nextX = body.x + body.vx * subDt;
     const nextZ = body.z + body.vz * subDt;
-    const resolved = resolveHorizontalCollision(nextX, body.y, nextZ, PLAYER_RADIUS, colliders);
+    const resolved = resolveHorizontalCollision(
+      nextX,
+      body.y,
+      nextZ,
+      PLAYER_RADIUS,
+      colliders,
+      collisionHeight
+    );
     body.x = resolved.x;
     body.z = resolved.z;
 
     let nextY = body.y + body.vy * subDt;
-    const ceilingY = cabinCeilingMaxYAt(body.x, body.z);
+    const ceilingY = cabinCeilingMaxYAt(body.x, body.z, collisionHeight);
     if (nextY > ceilingY) {
       nextY = ceilingY;
       if (body.vy > 0) body.vy = 0;
@@ -765,8 +796,9 @@ export function stepPlayerMovement(
     body.walkDistance += Math.hypot(body.vx, body.vz) * clampedDt;
   }
 
+  const eyeHeight = crouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
   const postLake = sampleLakeStateAt(body.x, body.z);
-  const submergedEye = postLake.inLake && body.y + PLAYER_EYE_HEIGHT < postLake.waterLevel;
+  const submergedEye = postLake.inLake && body.y + eyeHeight < postLake.waterLevel;
 
   return {
     stamina: nextStamina,

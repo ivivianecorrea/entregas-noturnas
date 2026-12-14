@@ -10,6 +10,7 @@ import {
   sampleRoutePoint,
 } from './routes';
 import {
+  type AnimalSoundProfile,
   computeAnimalSoundSpatialParams,
   computeFaunaVocalizationIntervalSec,
   computeWorldAnimalMaxDistance,
@@ -338,6 +339,199 @@ export interface FaunaPlacement {
   anchorTree?: FaunaTreeAnchor;
 }
 
+export interface FrogVocalSyncTimeline {
+  airInflations: Array<{ offsetSec: number; durationSec: number }>;
+  syllables: Array<{ offsetSec: number; durationSec: number; pulseRateHz: number }>;
+  totalDurationSec: number;
+}
+
+export interface FrogVocalSacEvalResult {
+  x: number;
+  y: number;
+  z: number;
+  headPitchOffset: number;
+  bodyLiftY: number;
+  active: boolean;
+}
+
+const FROG_SAC_REST_X = 0.94;
+const FROG_SAC_REST_Y = 0.68;
+const FROG_SAC_REST_Z = 0.94;
+const FROG_SAC_RELEASE_TAIL_SEC = 0.24;
+export const FROG_GROUND_CLEARANCE = 0.036;
+
+/**
+ * Amostra a altura real do terreno no centro e sob os 4 cantos da base do sapo
+ * para garantir que patas, barriga e garganta fiquem apoiadas acima do solo mesmo em rampas/margens.
+ */
+export function resolveFrogSupportSurfaceY(
+  x: number,
+  z: number,
+  scale: number,
+  groundHeightAt: (px: number, pz: number) => number
+): number {
+  const s = Math.max(0.5, scale || 1);
+  const footSpan = 0.26 * s;
+  let maxY = groundHeightAt(x, z);
+  const f1 = groundHeightAt(x + footSpan, z);
+  const f2 = groundHeightAt(x - footSpan, z);
+  const f3 = groundHeightAt(x, z + footSpan);
+  const f4 = groundHeightAt(x, z - footSpan);
+  if (f1 > maxY) maxY = f1;
+  if (f2 > maxY) maxY = f2;
+  if (f3 > maxY) maxY = f3;
+  if (f4 > maxY) maxY = f4;
+  return maxY + FROG_GROUND_CLEARANCE * s;
+}
+
+export function buildFrogVocalSyncTimeline(
+  profile: Pick<AnimalSoundProfile, 'airInflations' | 'syllables'>
+): FrogVocalSyncTimeline {
+  const airInflations = (profile.airInflations ?? []).map((inf) => ({
+    offsetSec: inf.offsetSec,
+    durationSec: Math.max(0.03, inf.durationSec),
+  }));
+  const syllables = profile.syllables.map((s) => ({
+    offsetSec: s.offsetSec,
+    durationSec: Math.max(0.04, s.durationSec),
+    pulseRateHz: Math.max(20, s.pulseRateHz || 30),
+  }));
+  let maxEnd = 0;
+  for (const inf of airInflations) {
+    maxEnd = Math.max(maxEnd, inf.offsetSec + inf.durationSec);
+  }
+  for (const syl of syllables) {
+    maxEnd = Math.max(maxEnd, syl.offsetSec + syl.durationSec);
+  }
+  return {
+    airInflations,
+    syllables,
+    totalDurationSec: maxEnd + FROG_SAC_RELEASE_TAIL_SEC,
+  };
+}
+
+export function evaluateFrogVocalSacInto(
+  timeline: FrogVocalSyncTimeline | null | undefined,
+  elapsedSec: number,
+  out: FrogVocalSacEvalResult
+): FrogVocalSacEvalResult {
+  if (!timeline || elapsedSec < 0 || elapsedSec >= timeline.totalDurationSec) {
+    out.x = FROG_SAC_REST_X;
+    out.y = FROG_SAC_REST_Y;
+    out.z = FROG_SAC_REST_Z;
+    out.headPitchOffset = 0;
+    out.bodyLiftY = 0;
+    out.active = false;
+    return out;
+  }
+
+  let level = 0; // 0 = repouso, 1 = saco vocal completamente inflado
+  let vib = 0;
+  let headLift = 0;
+  let bodyLift = 0;
+  let handled = false;
+
+  // Fase 1: Garganta inflando com ar (ou retomada elástica entre coachados)
+  for (let i = 0; i < timeline.airInflations.length; i++) {
+    const inf = timeline.airInflations[i];
+    if (elapsedSec >= inf.offsetSec && elapsedSec <= inf.offsetSec + inf.durationSec) {
+      const u = Math.max(0, Math.min(1, (elapsedSec - inf.offsetSec) / inf.durationSec));
+      const easeOut = Math.sin(u * Math.PI * 0.5);
+      const startFloor = i === 0 ? 0.04 : 0.44;
+      level = startFloor + (1 - startFloor) * easeOut;
+      headLift = -0.14 * level;
+      bodyLift = 0.055 * level;
+      handled = true;
+      break;
+    }
+  }
+
+  // Fase 2: Coachar ("cróac-cróac") com contração progressiva e vibração rápida da membrana
+  if (!handled) {
+    const sylCount = timeline.syllables.length;
+    for (let i = 0; i < sylCount; i++) {
+      const syl = timeline.syllables[i];
+      const sylEnd = syl.offsetSec + syl.durationSec;
+      if (elapsedSec >= syl.offsetSec && elapsedSec <= sylEnd) {
+        const u = Math.max(0, Math.min(1, (elapsedSec - syl.offsetSec) / syl.durationSec));
+        const isFirst = i === 0;
+        const startLvl = isFirst ? 0.98 : 0.86;
+        const endLvl = i === sylCount - 1 ? 0.36 : 0.48;
+        level = startLvl + (endLvl - startLvl) * (u * u * (3 - 2 * u));
+        // Vibração rápida sincronizada ao AM/FM da garganta (27-42 Hz)
+        const envVib = Math.sin(u * Math.PI);
+        vib = Math.sin(elapsedSec * syl.pulseRateHz * Math.PI * 2) * 0.13 * (0.45 + 0.55 * envVib);
+        headLift = -0.12 * level;
+        bodyLift = 0.048 * level;
+        handled = true;
+        break;
+      }
+      // Pequena pausa entre fim da inflação e início da 1ª sílaba ou entre sílabas
+      if (elapsedSec < syl.offsetSec) {
+        level = i === 0 ? 0.98 : 0.62;
+        headLift = -0.13 * level;
+        bodyLift = 0.05 * level;
+        handled = true;
+        break;
+      }
+    }
+  }
+
+  // Fase 3: Desinflando suavemente até o repouso após o último coachar
+  if (!handled) {
+    const lastSyl = timeline.syllables[timeline.syllables.length - 1];
+    const releaseStart = lastSyl ? lastSyl.offsetSec + lastSyl.durationSec : 0;
+    const relDur = Math.max(0.06, timeline.totalDurationSec - releaseStart);
+    const ru = Math.max(0, Math.min(1, (elapsedSec - releaseStart) / relDur));
+    const smooth = 1 - ru * ru * (3 - 2 * ru);
+    level = 0.36 * smooth;
+    headLift = -0.06 * smooth;
+    bodyLift = 0.02 * smooth;
+  }
+
+  // Expansão principalmente para frente (Z) e para os lados (X), mantendo a altura vertical controlada acima do chão
+  const totalFactor = Math.max(0, level + vib);
+  out.x = FROG_SAC_REST_X + totalFactor * 0.96;
+  out.y = FROG_SAC_REST_Y + totalFactor * 0.42;
+  out.z = FROG_SAC_REST_Z + totalFactor * 1.15;
+  out.headPitchOffset = headLift;
+  out.bodyLiftY = bodyLift;
+  out.active = true;
+  return out;
+}
+
+export function evaluateFrogVocalSacScale(
+  timeline: FrogVocalSyncTimeline | null | undefined,
+  elapsedSec: number
+): FrogVocalSacEvalResult {
+  return evaluateFrogVocalSacInto(timeline, elapsedSec, {
+    x: FROG_SAC_REST_X,
+    y: FROG_SAC_REST_Y,
+    z: FROG_SAC_REST_Z,
+    headPitchOffset: 0,
+    bodyLiftY: 0,
+    active: false,
+  });
+}
+
+export function triggerFrogVocalSacSync(
+  rig: Pick<ForestCritterRig, 'kind' | 'vocalTimeline' | 'vocalAnimElapsed'>,
+  profile: Pick<AnimalSoundProfile, 'airInflations' | 'syllables'>
+): void {
+  if (rig.kind !== 'frog') return;
+  rig.vocalTimeline = buildFrogVocalSyncTimeline(profile);
+  rig.vocalAnimElapsed = 0;
+}
+
+const _frogSacEvalScratch: FrogVocalSacEvalResult = {
+  x: FROG_SAC_REST_X,
+  y: FROG_SAC_REST_Y,
+  z: FROG_SAC_REST_Z,
+  headPitchOffset: 0,
+  bodyLiftY: 0,
+  active: false,
+};
+
 export interface ForestCritterRig {
   id: string;
   zoneId?: string;
@@ -365,7 +559,11 @@ export interface ForestCritterRig {
   cooldown: number;
   captured: boolean;
   scaredTimer: number;
+  scareReason?: 'sneeze' | 'sprint' | 'approach';
   soundCooldown: number;
+  vocalPitchJitter?: number;
+  vocalTimeline?: FrogVocalSyncTimeline | null;
+  vocalAnimElapsed?: number;
   fleeOffsetX: number;
   fleeOffsetZ: number;
   fleeDirX: number;
@@ -1103,7 +1301,10 @@ export function buildForestFauna(
   const rigs: ForestCritterRig[] = [];
 
   for (const p of placements) {
-    const gy = groundHeightAt(p.x, p.z);
+    const gy =
+      p.species === 'frog'
+        ? resolveFrogSupportSurfaceY(p.x, p.z, p.scale, groundHeightAt)
+        : groundHeightAt(p.x, p.z);
     const meta = FAUNA_SPECIES_META[p.species];
     const foxMat = getVariantMat('fox', p.rarity);
     const deerMat = getVariantMat('deer', p.rarity);
@@ -1440,23 +1641,23 @@ export function buildForestFauna(
       const frogEyeWhiteMat = mats.makeMat({ color: 0xf7f2dc, emissive: 0x3b3522, emissiveIntensity: 0.25 });
       const frogSparkMat = mats.makeMat({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.85 });
 
-      // Dorso orgânico arredondado + abdômen claro + pequenas pintas dorsais
+      // Dorso orgânico arredondado + abdômen claro + pequenas pintas dorsais (com pivô na sola das patas)
       const torso = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.24, 1)), frogMat);
       torso.scale.set(1.06, 0.72, 1.24);
       torso.rotation.x = -0.34;
-      torso.position.set(0, 0.21, -0.02);
+      torso.position.set(0, 0.245, -0.02);
 
       const belly = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.2, 0)), frogBellyMat);
       belly.scale.set(0.95, 0.56, 1.12);
       belly.rotation.x = -0.28;
-      belly.position.set(0, 0.15, 0.01);
+      belly.position.set(0, 0.185, 0.01);
 
       const spotGeo = trackGeo(new THREE.DodecahedronGeometry(0.042, 0));
       for (const [sx, sy, sz] of [
-        [-0.1, 0.34, -0.05],
-        [0.11, 0.33, -0.08],
-        [-0.07, 0.28, -0.19],
-        [0.08, 0.27, -0.2],
+        [-0.1, 0.375, -0.05],
+        [0.11, 0.365, -0.08],
+        [-0.07, 0.315, -0.19],
+        [0.08, 0.305, -0.2],
       ]) {
         const spot = new THREE.Mesh(spotGeo, frogSpotMat);
         spot.scale.set(1.1, 0.45, 1.2);
@@ -1464,9 +1665,9 @@ export function buildForestFauna(
         bodyPivot.add(spot);
       }
 
-      // Cabeça articulada com focinho largo, narinas, papo respiratório e olhos expressivos
+      // Cabeça articulada elevada para acomodar o papo acima do solo
       headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.27, 0.18);
+      headPivot.position.set(0, 0.305, 0.18);
 
       const cranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.18, 1)), frogMat);
       cranium.scale.set(1.16, 0.68, 1.05);
@@ -1489,11 +1690,17 @@ export function buildForestFauna(
       const nostR = new THREE.Mesh(nostrilGeo, darkHoofMat);
       nostR.position.set(0.045, 0.042, 0.195);
 
-      // Papo (saco vocal) animado na respiração e coaxar
+      // Papo (saco vocal) orgânico sob a mandíbula que infla para frente e para os lados, sem encostar no solo
+      const frogThroatMat = mats.makeMat({
+        color: 0xeee7b2,
+        emissive: 0x24210c,
+        emissiveIntensity: 0.08,
+      });
       throatSacPivot = new THREE.Group();
-      throatSacPivot.position.set(0, -0.075, 0.09);
-      const throatSacMesh = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.105, 1)), glowResinMat);
-      throatSacMesh.scale.set(1.15, 0.85, 1.05);
+      throatSacPivot.position.set(0, -0.048, 0.115);
+      const throatSacMesh = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.105, 1)), frogThroatMat);
+      throatSacMesh.position.set(0, -0.008, 0.032);
+      throatSacMesh.scale.set(1.06, 0.68, 1.06);
       throatSacPivot.add(throatSacMesh);
 
       // Olhos grandes salientes (arcada, esclera, íris âmbar, pupila horizontal, brilho e pálpebra)
@@ -1538,13 +1745,13 @@ export function buildForestFauna(
 
       headPivot.add(cranium, snout, chin, nostL, nostR, throatSacPivot);
 
-      // Patas dianteiras articuladas com dedinhos abertos
+      // Patas dianteiras articuladas com dedinhos apoiados em y >= 0
       const frontToeGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.055, 4));
       for (const side of [-1, 1]) {
         const fPivot = new THREE.Group();
-        fPivot.position.set(side * 0.165, 0.19, 0.15);
+        fPivot.position.set(side * 0.165, 0.215, 0.15);
         const arm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.19, 5)), frogMat);
-        arm.position.set(0, -0.085, 0.01);
+        arm.position.set(0, -0.095, 0.01);
         arm.rotation.z = side * 0.16;
         fPivot.add(arm);
         for (const tAng of [-0.42, 0, 0.42]) {
@@ -1553,7 +1760,7 @@ export function buildForestFauna(
           toe.rotation.z = -tAng;
           toe.position.set(
             side * 0.016 + Math.sin(tAng) * 0.025,
-            -0.175,
+            -0.195,
             0.035 + Math.cos(tAng) * 0.025
           );
           fPivot.add(toe);
@@ -1562,25 +1769,25 @@ export function buildForestFauna(
         bodyPivot.add(fPivot);
       }
 
-      // Pernas traseiras musculosas dobradas em Z com pés palmados de 3 dedos
+      // Pernas traseiras musculosas dobradas em Z com sola palmada apoiada em y >= 0
       const hindToeGeo = trackGeo(new THREE.ConeGeometry(0.022, 0.11, 4));
       for (const side of [-1, 1]) {
         const hindPivot = new THREE.Group();
-        hindPivot.position.set(side * 0.195, 0.145, -0.13);
+        hindPivot.position.set(side * 0.195, 0.165, -0.13);
 
         const thigh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.046, 0.23, 6)), frogMat);
         thigh.rotation.x = -0.92;
         thigh.rotation.z = -side * 0.22;
-        thigh.position.set(side * 0.03, 0.05, -0.075);
+        thigh.position.set(side * 0.03, 0.055, -0.075);
 
         const calf = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.026, 0.24, 5)), frogMat);
         calf.rotation.x = 0.84;
         calf.rotation.z = side * 0.12;
-        calf.position.set(side * 0.045, -0.045, -0.085);
+        calf.position.set(side * 0.045, -0.05, -0.085);
 
         const webSole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.022, 5)), frogMat);
         webSole.scale.set(1.1, 1, 1.35);
-        webSole.position.set(side * 0.042, -0.13, 0.01);
+        webSole.position.set(side * 0.042, -0.145, 0.01);
 
         hindPivot.add(thigh, calf, webSole);
         for (const tAng of [-0.46, 0, 0.46]) {
@@ -1589,7 +1796,7 @@ export function buildForestFauna(
           toe.rotation.z = -tAng;
           toe.position.set(
             side * 0.042 + Math.sin(tAng) * 0.048,
-            -0.132,
+            -0.142,
             0.055 + Math.cos(tAng) * 0.045
           );
           hindPivot.add(toe);
@@ -1763,6 +1970,9 @@ export function buildForestFauna(
       captured: false,
       scaredTimer: 0,
       soundCooldown: 1.4 + ((rigs.length * 1.63) % 6.2),
+      vocalPitchJitter: Number((0.85 + rand() * 0.3).toFixed(3)),
+      vocalTimeline: null,
+      vocalAnimElapsed: 0,
       fleeOffsetX: 0,
       fleeOffsetZ: 0,
       fleeDirX: 0,
@@ -1974,6 +2184,7 @@ export interface FaunaSneezeTarget {
   captured: boolean;
   kind: FaunaSpecies;
   scaredTimer: number;
+  scareReason?: 'sneeze' | 'sprint' | 'approach';
   fleeDirX: number;
   fleeDirZ: number;
   interactable: Pick<InteractableInfo, 'x' | 'z'>;
@@ -1996,6 +2207,7 @@ export function scareFaunaOnSneeze(
       c.fleeDirX = dist > 0.001 ? dx * invLen : 1;
       c.fleeDirZ = dist > 0.001 ? dz * invLen : 0;
       c.scaredTimer = c.kind === 'owl' ? 4.5 : 6.5;
+      c.scareReason = 'sneeze';
       scaredCount += 1;
     }
   }
@@ -2007,6 +2219,7 @@ export interface FaunaVocalTarget {
   kind: FaunaSpecies;
   captured: boolean;
   scaredTimer: number;
+  scareReason?: 'sneeze' | 'sprint' | 'approach';
   soundCooldown: number;
   fleeDirX: number;
   fleeDirZ: number;
@@ -2021,6 +2234,91 @@ export interface FaunaSoundTriggerEvent {
   z: number;
   scared: boolean;
   waterNear: boolean;
+}
+
+export const SKITTISH_STEALTH_SPECIES: ReadonlySet<FaunaSpecies> = new Set([
+  'owl',
+  'squirrel',
+  'deer',
+  'fox',
+  'rabbit',
+]);
+
+export const STEALTH_HINT_ANIMAL_SPECIES: ReadonlySet<FaunaSpecies> = new Set([
+  'owl',
+  'squirrel',
+  'deer',
+]);
+
+export function getFaunaDetectionRadius(
+  species: FaunaSpecies,
+  isCrouching: boolean,
+  isSprinting: boolean
+): number {
+  if (!SKITTISH_STEALTH_SPECIES.has(species)) {
+    return isSprinting && !isCrouching ? 6.2 : 0;
+  }
+  if (isCrouching) {
+    return 0.95;
+  }
+  if (isSprinting) {
+    return 9.2;
+  }
+  if (species === 'owl' || species === 'deer' || species === 'squirrel') {
+    return 6.0;
+  }
+  return 5.0;
+}
+
+export function stepFaunaStealthDetection(
+  critters: FaunaVocalTarget[],
+  params: {
+    playerX: number;
+    playerZ: number;
+    isCrouching: boolean;
+    isSprinting: boolean;
+    isMounted: boolean;
+    hintRadius?: number;
+  }
+): {
+  startled: FaunaVocalTarget[];
+  nearbyHintSpecies: FaunaSpecies | null;
+} {
+  if (params.isMounted) {
+    return { startled: [], nearbyHintSpecies: null };
+  }
+  const hintRadius = params.hintRadius ?? 10.5;
+  const startled: FaunaVocalTarget[] = [];
+  let nearbyHintSpecies: FaunaSpecies | null = null;
+  let closestHintDist = Infinity;
+
+  for (const c of critters) {
+    if (c.captured) continue;
+    const dx = c.interactable.x - params.playerX;
+    const dz = c.interactable.z - params.playerZ;
+    const dist = Math.hypot(dx, dz);
+
+    if (STEALTH_HINT_ANIMAL_SPECIES.has(c.kind) && dist <= hintRadius && dist < closestHintDist) {
+      closestHintDist = dist;
+      nearbyHintSpecies = c.kind;
+    }
+
+    if (c.scaredTimer > 0.8) continue;
+    const detectRadius = getFaunaDetectionRadius(c.kind, params.isCrouching, params.isSprinting);
+    if (detectRadius > 0 && dist <= detectRadius) {
+      const invLen = dist > 0.001 ? 1 / dist : 0;
+      c.fleeDirX = dist > 0.001 ? dx * invLen : 1;
+      c.fleeDirZ = dist > 0.001 ? dz * invLen : 0;
+      c.scaredTimer = c.kind === 'owl' ? 4.2 : 5.6;
+      c.scareReason = params.isSprinting && !params.isCrouching ? 'sprint' : 'approach';
+      if (c.soundCooldown <= 0.65) {
+        c.soundCooldown = 2.4;
+        startled.push(c);
+      }
+    }
+  }
+
+  return { startled, nearbyHintSpecies };
 }
 
 /**
@@ -2044,6 +2342,7 @@ export function scareFaunaOnSprint(
       c.fleeDirX = dist > 0.001 ? dx * invLen : 1;
       c.fleeDirZ = dist > 0.001 ? dz * invLen : 0;
       c.scaredTimer = c.kind === 'owl' ? 3.4 : 4.8;
+      c.scareReason = 'sprint';
       if (c.soundCooldown <= 0.65) {
         c.soundCooldown = 2.4;
         startled.push(c);
@@ -2117,7 +2416,10 @@ export function stepForestFaunaSounds(
   if (!bestCandidate) return null;
 
   const { critter, waterNear, interval } = bestCandidate;
-  critter.soundCooldown = interval * (0.78 + rand() * 0.44);
+  critter.soundCooldown =
+    critter.kind === 'frog'
+      ? interval * (0.62 + rand() * 0.76)
+      : interval * (0.78 + rand() * 0.44);
   return {
     id: critter.id,
     species: critter.kind,
@@ -2157,11 +2459,16 @@ export function updateForestFaunaAnimations(
     const isScared = c.scaredTimer > 0;
     if (isScared) {
       c.scaredTimer = Math.max(0, c.scaredTimer - dt);
+      if (c.scaredTimer <= 0) {
+        c.scareReason = undefined;
+      }
     } else if (Math.abs(c.fleeOffsetX) > 0.01 || Math.abs(c.fleeOffsetZ) > 0.01) {
+      c.scareReason = undefined;
       const settle = Math.exp(-1.5 * dt);
       c.fleeOffsetX *= settle;
       c.fleeOffsetZ *= settle;
     } else {
+      c.scareReason = undefined;
       c.fleeOffsetX = 0;
       c.fleeOffsetZ = 0;
     }
@@ -2316,8 +2623,41 @@ export function updateForestFaunaAnimations(
       const dx = Math.cos(orbitAngle) * c.roamRadius * 0.28;
       const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.28;
 
-      const gy = groundHeightAt(cx, cz);
-      c.group.position.set(cx, gy + hopHeight, cz);
+      let sacHeadLift = 0;
+      let sacBodyLift = 0;
+      if (c.vocalTimeline) {
+        c.vocalAnimElapsed = (c.vocalAnimElapsed ?? 0) + dt;
+        evaluateFrogVocalSacInto(c.vocalTimeline, c.vocalAnimElapsed, _frogSacEvalScratch);
+        if (_frogSacEvalScratch.active) {
+          if (c.throatSacPivot) {
+            c.throatSacPivot.scale.set(
+              _frogSacEvalScratch.x,
+              _frogSacEvalScratch.y,
+              _frogSacEvalScratch.z
+            );
+          }
+          sacHeadLift = _frogSacEvalScratch.headPitchOffset;
+          sacBodyLift = _frogSacEvalScratch.bodyLiftY;
+        } else {
+          c.vocalTimeline = null;
+          c.vocalAnimElapsed = 0;
+          if (c.throatSacPivot) {
+            const idleBreath = 0.94 + Math.sin(c.phase * 3.6) * 0.04;
+            c.throatSacPivot.scale.set(idleBreath, FROG_SAC_REST_Y, idleBreath);
+          }
+        }
+      } else if (c.throatSacPivot) {
+        const idleBreath = 0.94 + Math.sin(c.phase * 3.6) * 0.04;
+        c.throatSacPivot.scale.set(idleBreath, FROG_SAC_REST_Y, idleBreath);
+      }
+
+      const frogScale = c.group.scale.y || 1;
+      const supportY = resolveFrogSupportSurfaceY(cx, cz, frogScale, groundHeightAt);
+      const pitchComp =
+        (Math.max(0, Math.sin(bodyPitch)) * 0.14 + Math.max(0, 1 - scaleY) * 0.05) * frogScale;
+      const finalY = supportY + hopHeight + pitchComp + sacBodyLift * frogScale;
+
+      c.group.position.set(cx, finalY, cz);
       c.group.rotation.y = isScared ? Math.atan2(c.fleeDirX, c.fleeDirZ) : Math.atan2(dx, dz);
 
       c.bodyPivot.rotation.x = bodyPitch;
@@ -2328,14 +2668,10 @@ export function updateForestFaunaAnimations(
       for (let i = 0; i < c.legs.length; i++) {
         c.legs[i].rotation.x = frontReach * (i % 2 === 0 ? 1 : 0.88);
       }
-      if (c.throatSacPivot) {
-        const croakCycle = Math.max(0, Math.sin(c.phase * 2.2));
-        const sacPulse = 0.88 + (u < 0.48 ? croakCycle * 0.42 : 0.05);
-        c.throatSacPivot.scale.set(sacPulse, sacPulse * 0.95, sacPulse);
-      }
+
       if (c.headPivot) {
         c.headPivot.rotation.y = u < 0.48 ? Math.sin(c.phase * 1.9) * 0.18 : 0;
-        c.headPivot.rotation.x = u >= 0.58 && u < 0.88 ? -0.1 : 0;
+        c.headPivot.rotation.x = (u >= 0.58 && u < 0.88 ? -0.1 : 0) + sacHeadLift;
       }
       if (c.eyeLids && c.eyeLids.length > 0) {
         const blinkWindow = ((c.phase * 0.37) % 1 + 1) % 1;
@@ -2345,7 +2681,7 @@ export function updateForestFaunaAnimations(
         }
       }
       c.interactable.x = cx;
-      c.interactable.y = gy + 0.45 + hopHeight;
+      c.interactable.y = finalY + 0.45 * frogScale;
       c.interactable.z = cz;
       continue;
     }

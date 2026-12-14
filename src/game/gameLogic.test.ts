@@ -18,6 +18,7 @@ import {
   createOrdersForDay,
   createOrdersPreservingActiveContract,
   createOrdersPreservingActiveContracts,
+  ensureOrderBoardSlotsFilled,
   evaluateCauldronMix,
   findFirstEmptyShelfSlot,
   formatDayDeliveriesHudLine,
@@ -172,6 +173,7 @@ import {
   createCabinDoorCollider,
   createInitialDeliveries,
   createStaticColliders,
+  CROUCH_WALK_SPEED_MULT,
   DRAGONFLY_MAX_FLY_HEIGHT,
   DRAGONFLY_MOUNT_FORWARD_OFFSET,
   DRAGONFLY_MOUNT_SCALE,
@@ -180,6 +182,9 @@ import {
   floorHeightAt,
   groundHeightAt,
   PIER_CENTER,
+  PLAYER_COLLISION_HEIGHT,
+  PLAYER_CROUCH_COLLISION_HEIGHT,
+  PLAYER_CROUCH_EYE_HEIGHT,
   PLAYER_EYE_HEIGHT,
   PLAYER_MOUNT_EYE_HEIGHT,
   PLAYER_RADIUS,
@@ -221,17 +226,27 @@ import {
   FAUNA_HABITAT_ZONES,
   FAUNA_SPECIES_META,
   generateForestFaunaPlacements,
+  getFaunaDetectionRadius,
+  buildFrogVocalSyncTimeline,
+  evaluateFrogVocalSacScale,
+  FROG_GROUND_CLEARANCE,
   getWaterProximity,
+  resolveFrogSupportSurfaceY,
   scareFaunaOnSneeze,
   scareFaunaOnSprint,
+  STEALTH_HINT_ANIMAL_SPECIES,
   stepFaunaRespawns,
+  stepFaunaStealthDetection,
   stepForestFaunaSounds,
+  triggerFrogVocalSacSync,
   type FaunaSneezeTarget,
   type FaunaSpecies,
   type FaunaVocalTarget,
 } from './faunaBuilder';
 import {
+  AMBIENCE_BUS_BOOST,
   buildAnimalSoundProfile,
+  buildBotanicalHarvestSoundProfile,
   CABIN_HEARTH_POS,
   computeAnimalSoundSpatialParams,
   computeAudioBusGains,
@@ -254,8 +269,12 @@ import {
   getRetroPotionConsumeSequence,
   getRetroSneezeSequence,
   MASTER_HEADROOM_BOOST,
+  MASTER_LIMITER_CONFIG,
   NIGHT_FOREST_SOUND_VARIANTS,
   selectNextAmbientVariant,
+  SFX_BUS_BOOST,
+  shapeVolumeSliderCurve,
+  VOICES_BUS_BOOST,
 } from './audio';
 import { computeRaincoatReminderMessage } from './engine';
 import { TOWN_SIGNPOST_LAYOUT } from './townBuilder';
@@ -270,7 +289,9 @@ import {
 } from './lakes';
 import {
   CABIN_FLORA_PROTECTED_RADIUS,
+  computeDayFlowerFireflyVisibility,
   fbmNoise2D,
+  generateDayFlowerFireflyParticles,
   generateTerrestrialFloraLayout,
   isCabinPerimeterSafe,
   proceduralNoise2D,
@@ -3265,7 +3286,8 @@ test('retro 8-bit chiptune sequences cover dragonfly flight bursts, item collect
 
   const hoverBeat = computeDragonflyWingBeatParams(0, 0, false, 0);
   const fastBeat = computeDragonflyWingBeatParams(18, 3, true, 1);
-  assert.ok(hoverBeat.volume > 0 && hoverBeat.volume <= 0.025);
+  assert.ok(hoverBeat.volume > 0 && hoverBeat.volume <= 0.04);
+  assert.ok(fastBeat.volume >= hoverBeat.volume && fastBeat.volume <= 0.05);
   assert.ok(fastBeat.intervalSec < hoverBeat.intervalSec);
   assert.ok(fastBeat.filterHz <= 550);
   assert.ok(fastBeat.durationSec >= 0.02 && fastBeat.durationSec <= 0.05);
@@ -3361,8 +3383,16 @@ test('adaptive input system auto-detects environment, honors manual overrides, a
     '(ou Espaço)'
   );
   assert.equal(
-    adaptControlPromptText('Aperte [5] para segurar a caixa e entregue na vila.', 'touch'),
+    adaptControlPromptText('Aperte [4] para segurar a caixa e entregue na vila.', 'touch'),
     'Toque em Caixa para segurar a caixa e entregue na vila.'
+  );
+  assert.equal(
+    adaptControlPromptText('Aperte [5] para usar o regador e agache usando [Ctrl].', 'touch', 'pt-BR'),
+    'Toque em Regador para usar o regador e agache pelo botão Agachar.'
+  );
+  assert.equal(
+    adaptControlPromptText('Approach crouched using [Ctrl].', 'touch', 'en'),
+    'Approach crouched with the Crouch button.'
   );
 });
 
@@ -4670,11 +4700,23 @@ test('cabin cauldron hearth audio scales smoothly by 3D proximity, pans spatiall
   assert.ok(nearCauldron.crackleGainScale > acrossCabin.crackleGainScale);
   assert.ok(nearCauldron.stereoPan < -0.5, 'Facing -Z from doorway, cauldron hearth on cabin left should pan left');
   assert.ok(brewingNear.bedGain > nearCauldron.bedGain);
-  assert.ok(nearCauldron.bedGain <= 0.08, 'Hearth fire volume should remain calm and cozy');
+  assert.ok(nearCauldron.bedGain > 0.08 && nearCauldron.bedGain <= 0.16, 'Hearth fire volume should be clearly audible yet calm and cozy');
 });
 
 test('audio bus gain calculation applies boosted headroom, clamps volumes, and mutes cleanly', () => {
-  assert.equal(MASTER_HEADROOM_BOOST, 1.85);
+  assert.equal(MASTER_HEADROOM_BOOST, 3.25);
+  assert.equal(SFX_BUS_BOOST, 1.35);
+  assert.equal(AMBIENCE_BUS_BOOST, 1.45);
+  assert.equal(VOICES_BUS_BOOST, 1.35);
+
+  assert.ok(MASTER_LIMITER_CONFIG.threshold < 0 && MASTER_LIMITER_CONFIG.threshold >= -12);
+  assert.ok(MASTER_LIMITER_CONFIG.ratio >= 8);
+  assert.ok(MASTER_LIMITER_CONFIG.attack > 0 && MASTER_LIMITER_CONFIG.attack <= 0.01);
+
+  assert.equal(shapeVolumeSliderCurve(0), 0);
+  assert.equal(shapeVolumeSliderCurve(1), 1);
+  assert.ok(shapeVolumeSliderCurve(0.5) > 0.5 && shapeVolumeSliderCurve(0.5) < 0.7);
+
   const full = computeAudioBusGains({
     muted: false,
     masterVolume: 1,
@@ -4683,9 +4725,21 @@ test('audio bus gain calculation applies boosted headroom, clamps volumes, and m
     voicesVolume: 0.9,
   });
   assert.equal(full.masterGain, MASTER_HEADROOM_BOOST);
-  assert.equal(full.sfxGain, 0.8);
-  assert.equal(full.ambienceGain, 0.65);
-  assert.equal(full.voicesGain, 0.9);
+  assert.equal(full.sfxGain, shapeVolumeSliderCurve(0.8) * SFX_BUS_BOOST);
+  assert.equal(full.ambienceGain, shapeVolumeSliderCurve(0.65) * AMBIENCE_BUS_BOOST);
+  assert.equal(full.voicesGain, shapeVolumeSliderCurve(0.9) * VOICES_BUS_BOOST);
+
+  const half = computeAudioBusGains({
+    muted: false,
+    masterVolume: 0.5,
+    sfxVolume: 0.5,
+    ambienceVolume: 0.5,
+    voicesVolume: 0.5,
+  });
+  assert.ok(half.masterGain > 1.7 && half.masterGain < full.masterGain);
+  assert.ok(half.sfxGain > 0.5 && half.sfxGain < SFX_BUS_BOOST);
+  assert.ok(half.ambienceGain > 0.5 && half.ambienceGain < AMBIENCE_BUS_BOOST);
+  assert.ok(half.voicesGain > 0.5 && half.voicesGain < VOICES_BUS_BOOST);
 
   const muted = computeAudioBusGains({
     muted: true,
@@ -4705,8 +4759,8 @@ test('audio bus gain calculation applies boosted headroom, clamps volumes, and m
   });
   assert.equal(clamped.masterGain, MASTER_HEADROOM_BOOST);
   assert.equal(clamped.sfxGain, 0);
-  assert.equal(clamped.ambienceGain, 1);
-  assert.equal(clamped.voicesGain, 1);
+  assert.equal(clamped.ambienceGain, AMBIENCE_BUS_BOOST);
+  assert.equal(clamped.voicesGain, VOICES_BUS_BOOST);
 
   const audio = new GameAudio();
   audio.setVolumeSettings({
@@ -8242,4 +8296,291 @@ test('buildAnimalSoundProfile generates species-distinct natural vocalizations w
   assert.ok(beetleScared.clicks.length >= 4, 'Scared beetle produces extra chitinous clicks');
 });
 
+test('crouching slows player walk speed, disables sprint drain, and lowers collision height cleanly', () => {
+  assert.ok(PLAYER_CROUCH_EYE_HEIGHT < PLAYER_EYE_HEIGHT);
+  assert.ok(PLAYER_CROUCH_COLLISION_HEIGHT < PLAYER_COLLISION_HEIGHT);
+  assert.ok(CROUCH_WALK_SPEED_MULT > 0.3 && CROUCH_WALK_SPEED_MULT < 0.75);
 
+  const colliders = createStaticColliders();
+  const makeBody = (): PlayerBodyState => ({
+    x: 0,
+    y: groundHeightAt(0, 24),
+    z: 24,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: true,
+    coyoteTimer: 0.1,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  });
+
+  const standBody = makeBody();
+  const crouchBody = makeBody();
+  let standStamina = 100;
+  let crouchStamina = 100;
+
+  for (let i = 0; i < 40; i++) {
+    standStamina = stepPlayerMovement(
+      standBody,
+      { forward: 1, strafe: 0, sprint: false, crouching: false, jumpJustPressed: false, jumpHeld: false, ascend: 0 },
+      1 / 60,
+      colliders,
+      standStamina
+    ).stamina;
+    crouchStamina = stepPlayerMovement(
+      crouchBody,
+      { forward: 1, strafe: 0, sprint: true, crouching: true, jumpJustPressed: false, jumpHeld: false, ascend: 0 },
+      1 / 60,
+      colliders,
+      crouchStamina
+    ).stamina;
+  }
+
+  assert.equal(standBody.isCrouching, false);
+  assert.equal(crouchBody.isCrouching, true);
+  assert.equal(crouchStamina, 100, 'Crouching must override sprint and not drain stamina');
+  assert.ok(
+    crouchBody.walkDistance < standBody.walkDistance * 0.7,
+    `Crouching walk distance (${crouchBody.walkDistance}) should be noticeably shorter than standing (${standBody.walkDistance})`
+  );
+});
+
+test('fauna stealth detection scares upright approaches at medium range while crouching prevents spooking and emits one-time hint', () => {
+  assert.equal(STEALTH_HINT_ANIMAL_SPECIES.has('owl'), true);
+  assert.equal(STEALTH_HINT_ANIMAL_SPECIES.has('squirrel'), true);
+  assert.equal(STEALTH_HINT_ANIMAL_SPECIES.has('deer'), true);
+
+  assert.ok(getFaunaDetectionRadius('owl', true, false) < 1.5);
+  assert.ok(getFaunaDetectionRadius('owl', false, false) >= 5.0);
+  assert.ok(getFaunaDetectionRadius('deer', false, true) > getFaunaDetectionRadius('deer', false, false));
+
+  const makeCritters = (): FaunaVocalTarget[] => [
+    {
+      id: 'owl-1',
+      kind: 'owl',
+      captured: false,
+      scaredTimer: 0,
+      soundCooldown: 0,
+      fleeDirX: 0,
+      fleeDirZ: 1,
+      interactable: { x: 0, y: 1, z: 3.5 },
+    },
+    {
+      id: 'deer-1',
+      kind: 'deer',
+      captured: false,
+      scaredTimer: 0,
+      soundCooldown: 0,
+      fleeDirX: 0,
+      fleeDirZ: 1,
+      interactable: { x: 8.5, y: 1, z: 0 },
+    },
+  ];
+
+  // Crouching at 3.5m from owl does NOT scare it, and detects nearbyHintSpecies
+  const crouchCritters = makeCritters();
+  const crouchRes = stepFaunaStealthDetection(crouchCritters, {
+    playerX: 0,
+    playerZ: 0,
+    isCrouching: true,
+    isSprinting: false,
+    isMounted: false,
+  });
+  assert.equal(crouchRes.startled.length, 0);
+  assert.equal(crouchCritters[0].scaredTimer, 0);
+  assert.equal(crouchRes.nearbyHintSpecies, 'owl');
+
+  // Standing upright at 3.5m from owl scares it with scareReason = 'approach'
+  const standCritters = makeCritters();
+  const standRes = stepFaunaStealthDetection(standCritters, {
+    playerX: 0,
+    playerZ: 0,
+    isCrouching: false,
+    isSprinting: false,
+    isMounted: false,
+  });
+  assert.equal(standRes.startled.length, 1);
+  assert.equal(standRes.startled[0].id, 'owl-1');
+  assert.ok(standCritters[0].scaredTimer > 0);
+  assert.equal(standCritters[0].scareReason, 'approach');
+
+  // Save serialization preserves stealthAnimalHintShown flag cleanly
+  const saved = sanitizeSerializableProgress({
+    day: 2,
+    stealthAnimalHintShown: true,
+  });
+  assert.equal(saved?.stealthAnimalHintShown, true);
+});
+
+test('delivering an order automatically replenishes the exact bulletin board slot and keeps all 3 slots stocked', () => {
+  const initial = createOrdersForDay(1, 1);
+  assert.equal(initial.length, 3);
+  const target = initial[1];
+  target.delivered = true;
+
+  const rep = replenishDeliveredOrderSlot(initial, target.id, 4, () => 0.6, 2);
+  assert.equal(rep.deliveries.length, 3);
+  assert.equal(rep.deliveries[0].id, initial[0].id);
+  assert.equal(rep.deliveries[2].id, initial[2].id);
+  assert.equal(rep.deliveries[1].id, rep.newOrder.id);
+  assert.equal(rep.deliveries[1].delivered, false);
+  assert.equal(rep.deliveries[1].orderNumber, 4);
+  assert.equal(rep.nextOrderSequence, 5);
+  assert.ok(TOWN_IDS.includes(rep.newOrder.townId));
+
+  // If multiple slots are missing or delivered, ensureOrderBoardSlotsFilled refills up to 3 open orders
+  const sparse = [initial[0]];
+  const filled = ensureOrderBoardSlotsFilled(sparse, 10, () => 0.25, 3);
+  assert.equal(filled.deliveries.length, 3);
+  assert.equal(filled.deliveries[0].id, initial[0].id);
+  assert.equal(filled.deliveries[1].delivered, false);
+  assert.equal(filled.deliveries[2].delivered, false);
+  assert.equal(filled.nextOrderSequence, 12);
+});
+
+test('frog vocal audio uses two-stage throat air inflation plus AM/FM resonant croak and syncs 3D vocal sac animation across all 3 phases', () => {
+  const frogCalm = buildAnimalSoundProfile('frog', { pitchJitter: 0.96, rand: () => 0.35 });
+  assert.ok(frogCalm.airInflations && frogCalm.airInflations.length >= 1, 'Frog has pre-croak throat inflation stage');
+  const preInf = frogCalm.airInflations[0];
+  assert.equal(preInf.offsetSec, 0);
+  assert.ok(preInf.endFreqHz > preInf.startFreqHz, 'Air inflation rises in pitch as throat sac fills');
+  assert.ok(preInf.filterEndHz > preInf.filterStartHz, 'Air inflation filter opens subtly with elastic membrane tension');
+
+  assert.ok(frogCalm.syllables.length >= 2, 'Calm frog emits double/triple croak');
+  const s0 = frogCalm.syllables[0];
+  assert.ok(s0.offsetSec > preInf.durationSec, 'Croak syllable begins after throat air inflation');
+  assert.ok(s0.pulseRateHz >= 25 && s0.pulseRateHz <= 45, 'Croak AM/FM modulation stays in 25–45 Hz band');
+  assert.ok((s0.bandpassCenterHz ?? 0) >= 300 && (s0.bandpassCenterHz ?? 0) <= 650, 'Resonant bandpass sits in 300–650 Hz');
+  assert.ok(s0.endFreqHz < s0.peakFreqHz, 'Each croak syllable drops downward in pitch ("cró-ac")');
+
+  const frogLow = buildAnimalSoundProfile('frog', { pitchJitter: 0.85, rand: () => 0.5 });
+  const frogHigh = buildAnimalSoundProfile('frog', { pitchJitter: 1.15, rand: () => 0.5 });
+  assert.ok(frogHigh.syllables[0].startFreqHz > frogLow.syllables[0].startFreqHz, 'Individuals vary naturally in vocal pitch');
+
+  // 3-phase 3D vocal sac sync evaluation
+  const timeline = buildFrogVocalSyncTimeline(frogCalm);
+  const atStart = evaluateFrogVocalSacScale(timeline, 0.01);
+  const atPeakInflate = evaluateFrogVocalSacScale(timeline, preInf.durationSec * 0.95);
+  assert.equal(atStart.active, true);
+  assert.equal(atPeakInflate.active, true);
+  assert.ok(atPeakInflate.y > atStart.y && atPeakInflate.z > atStart.z, 'Phase 1 expands vocal sac smoothly while throat fills with air');
+
+  const croakSamples: number[] = [];
+  for (let k = 0; k < 6; k++) {
+    const t = s0.offsetSec + s0.durationSec * (0.15 + k * 0.13);
+    croakSamples.push(evaluateFrogVocalSacScale(timeline, t).z);
+  }
+  const hasOscillation = Math.max(...croakSamples) - Math.min(...croakSamples) > 0.05;
+  assert.ok(hasOscillation, 'Phase 2 vibrates/pulses vocal sac synchronously during croak syllable');
+
+  const tailTime = timeline.totalDurationSec - 0.04;
+  const deflating = evaluateFrogVocalSacScale(timeline, tailTime);
+  assert.equal(deflating.active, true);
+  assert.ok(deflating.y < atPeakInflate.y, 'Phase 3 deflates smoothly toward resting throat size');
+
+  const finished = evaluateFrogVocalSacScale(timeline, timeline.totalDurationSec + 0.05);
+  assert.equal(finished.active, false);
+
+  const mockRig = { kind: 'frog' as const, vocalTimeline: null as ReturnType<typeof buildFrogVocalSyncTimeline> | null, vocalAnimElapsed: 5 };
+  triggerFrogVocalSacSync(mockRig, frogCalm);
+  assert.ok(mockRig.vocalTimeline !== null);
+  assert.equal(mockRig.vocalAnimElapsed, 0);
+
+  // Collecting any species safely invokes species-specific audio without throwing in Node
+  const audio = new GameAudio();
+  audio.setMuted(true);
+  assert.equal(audio.playAnimalCollectSound('owl', 1, 2, 3), false);
+  assert.equal(audio.playAnimalCollectSound('frog', 4, 0, 5), false);
+});
+
+test('botanical harvest audio distinguishes plant leaf+soil uprooting from berry bush/twig rustling with organic pitch/filter variation', () => {
+  const plantA = buildBotanicalHarvestSoundProfile('plant', { rand: () => 0.18 });
+  const plantB = buildBotanicalHarvestSoundProfile('plant', { rand: () => 0.82 });
+  assert.equal(plantA.kind, 'plant');
+  assert.ok(plantA.leafBrushes.length >= 2, 'Plant harvest includes green leaf/stem friction sweeps');
+  assert.ok(plantA.soilGrains.length >= 3, 'Plant harvest includes granular disturbed dirt bursts');
+  assert.ok(plantA.rootThud !== null, 'Plant harvest includes earthy root pull');
+  assert.notEqual(plantA.pitchJitter, plantB.pitchJitter, 'Plant pitch varies across harvests');
+  assert.notEqual(plantA.filterJitter, plantB.filterJitter, 'Plant filter resonance varies across harvests');
+
+  const berryA = buildBotanicalHarvestSoundProfile('berry', { rand: () => 0.2 });
+  const berryB = buildBotanicalHarvestSoundProfile('berry', { rand: () => 0.85 });
+  assert.equal(berryA.kind, 'berry');
+  assert.ok(berryA.leafBrushes.length >= 3, 'Berry harvest uses rapid multi-layered bush foliage rustles');
+  assert.ok(
+    berryA.leafBrushes.every((b) => (b.flutterHz ?? 0) > 12),
+    'Berry foliage layers vibrate rapidly as berries are plucked'
+  );
+  assert.ok(berryA.twigSnaps.length >= 2, 'Berry harvest includes light twig snaps');
+  assert.equal(berryA.soilGrains.length, 0, 'Berry harvest omits heavy uprooted dirt grains');
+  assert.equal(berryA.rootThud, null, 'Berry harvest omits heavy root-in-earth thud');
+  assert.notEqual(berryA.pitchJitter, berryB.pitchJitter, 'Berry pitch varies per harvest');
+  assert.notEqual(berryA.durationScale, berryB.durationScale, 'Berry duration varies subtly per harvest');
+
+  const audio = new GameAudio();
+  audio.setMuted(true);
+  assert.doesNotThrow(() => {
+    audio.playPlantHarvest();
+    audio.playBerryHarvest();
+    audio.playBerryCollect('swift');
+  });
+});
+
+test('frogs rest cleanly above sloped terrain and inflate vocal sac forward/sideways with upward lift', () => {
+  const flatGround = () => 2.5;
+  const flatY = resolveFrogSupportSurfaceY(10, 12, 1, flatGround);
+  assert.ok(
+    Math.abs(flatY - (2.5 + FROG_GROUND_CLEARANCE)) < 1e-6,
+    'On flat ground frog rests exact ground clearance above terrain'
+  );
+
+  // Sloped bank where one paw corner is higher than the center
+  const slopedBank = (x: number, z: number) => (x > 10.1 ? 3.2 : z < 11.9 ? 2.9 : 2.5);
+  const slopedY = resolveFrogSupportSurfaceY(10, 12, 1, slopedBank);
+  assert.ok(
+    slopedY >= 3.2 + FROG_GROUND_CLEARANCE - 1e-6,
+    'Sloped terrain raises frog pivot so no paw sinks below the highest footprint corner'
+  );
+
+  const frogVocal = buildAnimalSoundProfile('frog', { rand: () => 0.45 });
+  const preInfDur = frogVocal.airInflations?.[0]?.durationSec ?? 0.25;
+  const timeline = buildFrogVocalSyncTimeline(frogVocal);
+  const peak = evaluateFrogVocalSacScale(timeline, preInfDur * 0.96);
+  assert.equal(peak.active, true);
+  assert.ok(peak.bodyLiftY > 0.03, 'Vocal sac inflation lifts frog body slightly above ground');
+  assert.ok(peak.headPitchOffset < -0.05, 'Vocal sac inflation tilts head slightly upward');
+  assert.ok(
+    peak.z - 0.72 > peak.y - 0.48 && peak.x - 0.72 > peak.y - 0.48,
+    'Vocal sac expands primarily forward and sideways instead of downward into the floor'
+  );
+});
+
+test('daytime glowing fireflies appear around forest flowers by day and fade at deep night', () => {
+  assert.equal(computeDayFlowerFireflyVisibility(0, 0), 1);
+  assert.ok(computeDayFlowerFireflyVisibility(0.25, 0) > 0.9);
+  assert.equal(computeDayFlowerFireflyVisibility(1, 0), 0);
+  assert.ok(
+    computeDayFlowerFireflyVisibility(0, 0.9) < computeDayFlowerFireflyVisibility(0, 0),
+    'Heavy rain dims daytime flower fireflies without disappearing completely'
+  );
+
+  const particles = generateDayFlowerFireflyParticles({
+    flowerAnchors: [
+      { x: -16.5, z: 34.0, scale: 1.1 },
+      { x: 38.0, z: 112.0, scale: 1.0 },
+    ],
+    groundHeightAt: (x) => (x < 0 ? 1.5 : 2.2),
+    maxParticles: 24,
+    rand: () => 0.42,
+  });
+  assert.ok(particles.length >= 4);
+  for (const p of particles) {
+    const baseY = p.anchorX < 0 ? 1.5 : 2.2;
+    assert.ok(p.anchorY > baseY + 0.35, 'Particles hover visibly above flower blossoms');
+    assert.ok(p.orbitRadius > 0.15 && Math.abs(p.orbitSpeed) > 0.3, 'Particles orbit around flowers');
+  }
+});

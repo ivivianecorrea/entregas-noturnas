@@ -806,3 +806,76 @@ export function generateTerrestrialFloraLayout(params: {
     fruitTrees,
   };
 }
+
+export interface DayFlowerFireflyParticle {
+  anchorX: number;
+  anchorY: number;
+  anchorZ: number;
+  orbitRadius: number;
+  orbitSpeed: number;
+  bobAmp: number;
+  phase: number;
+  scale: number;
+  colorHex: number;
+  isSparkle: boolean;
+}
+
+export function computeDayFlowerFireflyVisibility(
+  nightFactor: number,
+  rainIntensity = 0
+): number {
+  const nf = Math.max(0, Math.min(1, nightFactor));
+  const rain = Math.max(0, Math.min(1, rainIntensity));
+  // Forte durante o dia e crepúsculo inicial; suaviza à noite (quando os vaga-lumes noturnos assumem)
+  const dayT = 1 - Math.max(0, Math.min(1, (nf - 0.25) / 0.5));
+  const rainAtten = 1 - rain * 0.55;
+  return Math.max(0, Math.min(1, dayT * rainAtten));
+}
+
+export function generateDayFlowerFireflyParticles(params: {
+  flowerAnchors: ReadonlyArray<{ x: number; z: number; scale?: number }>;
+  groundHeightAt: (x: number, z: number) => number;
+  maxParticles?: number;
+  rand?: () => number;
+}): DayFlowerFireflyParticle[] {
+  const rand = params.rand ?? Math.random;
+  const maxParticles = Math.max(12, params.maxParticles ?? 460);
+  const anchors = params.flowerAnchors;
+  if (anchors.length === 0) return [];
+
+  const particles: DayFlowerFireflyParticle[] = [];
+  const palette = [
+    0xffe95c, // Ouro solar luminoso
+    0xc8ff54, // Verde-limão brilhante
+    0xffca42, // Âmbar mel
+    0xa8ff8a, // Menta claro da mata
+  ];
+
+  // Seleciona flores espaçadas para cobrir toda a floresta sem amontoar
+  const stride = Math.max(1, Math.floor(anchors.length / Math.max(1, Math.floor(maxParticles / 3))));
+  for (let i = 0; i < anchors.length && particles.length < maxParticles; i += stride) {
+    const fl = anchors[i];
+    const gy = params.groundHeightAt(fl.x, fl.z);
+    const flowerHeight = (fl.scale ?? 1) * 0.36;
+    const perFlower = 2 + (rand() < 0.6 ? 1 : 0) + (rand() < 0.25 ? 1 : 0);
+
+    for (let k = 0; k < perFlower && particles.length < maxParticles; k++) {
+      const isSparkle = k >= 2;
+      const colorHex = palette[Math.floor(rand() * palette.length)];
+      particles.push({
+        anchorX: fl.x + (rand() - 0.5) * 0.28,
+        anchorY: gy + flowerHeight + (isSparkle ? 0.18 + rand() * 0.55 : 0.25 + rand() * 0.72),
+        anchorZ: fl.z + (rand() - 0.5) * 0.28,
+        orbitRadius: isSparkle ? 0.18 + rand() * 0.48 : 0.32 + rand() * 0.78,
+        orbitSpeed: (rand() > 0.5 ? 1 : -1) * (isSparkle ? 0.75 + rand() * 0.85 : 0.45 + rand() * 0.65),
+        bobAmp: isSparkle ? 0.14 + rand() * 0.22 : 0.12 + rand() * 0.24,
+        phase: rand() * Math.PI * 2,
+        scale: isSparkle ? 0.58 + rand() * 0.34 : 0.95 + rand() * 0.55,
+        colorHex,
+        isSparkle,
+      });
+    }
+  }
+
+  return particles;
+}

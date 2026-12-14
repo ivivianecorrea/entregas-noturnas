@@ -10,6 +10,7 @@ interface TouchControlsProps {
   onSecondaryAction: () => void;
   onJumpChange: (held: boolean) => void;
   onDescendChange: (held: boolean) => void;
+  onToggleCrouch: () => void;
   onToggleLantern: () => void;
   onUseHotTea: () => void;
   onUseWarmElixir: () => void;
@@ -35,6 +36,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onSecondaryAction,
   onJumpChange,
   onDescendChange,
+  onToggleCrouch,
   onToggleLantern,
   onUseHotTea,
   onUseWarmElixir,
@@ -474,7 +476,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         )}
 
         <div className="flex items-end gap-2.5">
-          {hud.isMounted && (
+          {hud.isMounted ? (
             <button
               type="button"
               tabIndex={-1}
@@ -509,7 +511,25 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             >
               {en ? 'Descend' : 'Descer'}
             </button>
-          )}
+          ) : hud.waterZone !== 'deep' ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-pressed={hud.isCrouching}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleCrouch();
+              }}
+              className={`font-pixel ps1-hud-text min-h-[50px] min-w-[82px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                hud.isCrouching
+                  ? 'border-[#d7f5b5] bg-[#2a4a16]/85 text-[#e6ffca]'
+                  : 'border-white/85 bg-black/45 text-white'
+              }`}
+            >
+              {en ? (hud.isCrouching ? 'Crouched' : 'Crouch') : hud.isCrouching ? 'Agachado' : 'Agachar'}
+            </button>
+          ) : null}
 
           <button
             type="button"
