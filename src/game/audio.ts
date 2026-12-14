@@ -7,7 +7,7 @@ import {
   isPointOnMirrorCityBridge,
   TOWN_HALF_EXTENT,
 } from './townLayout';
-import type { AudioVolumeSettings } from './types';
+import type { AudioVolumeSettings, FaunaSpecies } from './types';
 
 export type FootstepSurface = 'wood' | 'grass' | 'stone' | 'water';
 export type AudioCategory = 'sfx' | 'ambience' | 'voices';
@@ -692,6 +692,758 @@ export function computeDayNatureAudioProfile(
   };
 }
 
+// =========================================================================
+// [Sons de Suspense Noturno] Progressão orgânica -> psicológica sem monstros visíveis
+// =========================================================================
+
+export type NightSuspenseStage = 'early' | 'mid' | 'intense';
+
+export type NightSuspenseSoundKind =
+  | 'distant_footsteps'
+  | 'bush_rustle'
+  | 'twig_crunch'
+  | 'eerie_whistle'
+  | 'muffled_murmur'
+  | 'hollow_breath'
+  | 'unsettling_scrape';
+
+export const EARLY_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
+  'distant_footsteps',
+  'bush_rustle',
+  'twig_crunch',
+];
+
+export const MID_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
+  'distant_footsteps',
+  'bush_rustle',
+  'twig_crunch',
+  'hollow_breath',
+  'eerie_whistle',
+];
+
+export const INTENSE_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
+  'distant_footsteps',
+  'bush_rustle',
+  'eerie_whistle',
+  'muffled_murmur',
+  'hollow_breath',
+  'unsettling_scrape',
+];
+
+export interface NightSuspenseInput {
+  nightFactor: number;
+  escalation: number;
+  day: number;
+  completedDeliveriesCount: number;
+  inCabinSafeZone: boolean;
+  inCabin: boolean;
+  hasVisibleOrChasingMonster: boolean;
+}
+
+export interface NightSuspenseProfile {
+  active: boolean;
+  stage: NightSuspenseStage;
+  intensity: number;
+  intervalMinSec: number;
+  intervalMaxSec: number;
+  gainScale: number;
+  availableSounds: readonly NightSuspenseSoundKind[];
+}
+
+export interface NightSuspenseDirectorState {
+  cooldownSec: number;
+  lastKind: NightSuspenseSoundKind | null;
+  wasActive: boolean;
+}
+
+export interface NightSuspenseTrigger {
+  kind: NightSuspenseSoundKind;
+  stage: NightSuspenseStage;
+  intensity: number;
+  gainScale: number;
+  angleRad: number;
+  distance: number;
+  variationSeed: number;
+}
+
+export function computeNightSuspenseProfile(
+  input: NightSuspenseInput
+): NightSuspenseProfile {
+  const nf = clamp(Number.isFinite(input.nightFactor) ? input.nightFactor : 0, 0, 1);
+  const active =
+    !input.inCabinSafeZone &&
+    !input.inCabin &&
+    !input.hasVisibleOrChasingMonster &&
+    nf >= 0.22;
+
+  if (!active) {
+    return {
+      active: false,
+      stage: 'early',
+      intensity: 0,
+      intervalMinSec: 11.0,
+      intervalMaxSec: 19.5,
+      gainScale: 0,
+      availableSounds: EARLY_NIGHT_SUSPENSE_VARIANTS,
+    };
+  }
+
+  const nightProgress = clamp(((Number.isFinite(input.escalation) ? input.escalation : 0.12) - 0.12) / 0.95, 0, 1);
+  const dayProgress = clamp((Math.max(1, input.day || 1) - 1) / 2.5, 0, 1);
+  const deliveryProgress = clamp(Math.max(0, input.completedDeliveriesCount || 0) / 4, 0, 1);
+  const intensity = clamp(
+    nightProgress * 0.45 + Math.max(dayProgress, deliveryProgress * 0.85) * 0.55,
+    0,
+    1
+  );
+
+  if (intensity < 0.34) {
+    return {
+      active: true,
+      stage: 'early',
+      intensity,
+      intervalMinSec: 10.5,
+      intervalMaxSec: 19.5,
+      gainScale: 0.72 + intensity * 0.45,
+      availableSounds: EARLY_NIGHT_SUSPENSE_VARIANTS,
+    };
+  }
+
+  if (intensity < 0.62) {
+    return {
+      active: true,
+      stage: 'mid',
+      intensity,
+      intervalMinSec: 8.0,
+      intervalMaxSec: 15.5,
+      gainScale: 0.88 + (intensity - 0.34) * 0.52,
+      availableSounds: MID_NIGHT_SUSPENSE_VARIANTS,
+    };
+  }
+
+  return {
+    active: true,
+    stage: 'intense',
+    intensity,
+    intervalMinSec: 5.8,
+    intervalMaxSec: 12.2,
+    gainScale: 1.02 + (intensity - 0.62) * 0.45,
+    availableSounds: INTENSE_NIGHT_SUSPENSE_VARIANTS,
+  };
+}
+
+export function createNightSuspenseDirectorState(
+  initialCooldownSec = 4.2
+): NightSuspenseDirectorState {
+  return {
+    cooldownSec: initialCooldownSec,
+    lastKind: null,
+    wasActive: false,
+  };
+}
+
+export function stepNightSuspenseDirector(
+  state: NightSuspenseDirectorState,
+  input: NightSuspenseInput,
+  dt: number,
+  rand: () => number = Math.random
+): {
+  trigger: NightSuspenseTrigger | null;
+  profile: NightSuspenseProfile;
+  shouldStopImmediately: boolean;
+} {
+  const profile = computeNightSuspenseProfile(input);
+  if (!profile.active) {
+    const shouldStopImmediately = state.wasActive;
+    state.wasActive = false;
+    state.cooldownSec = Math.max(state.cooldownSec, 2.8 + rand() * 3.6);
+    return {
+      trigger: null,
+      profile,
+      shouldStopImmediately,
+    };
+  }
+
+  if (!state.wasActive) {
+    state.wasActive = true;
+    state.cooldownSec = Math.max(2.6, Math.min(state.cooldownSec, 6.2));
+  }
+
+  state.cooldownSec -= Math.max(0, dt);
+  if (state.cooldownSec > 0) {
+    return {
+      trigger: null,
+      profile,
+      shouldStopImmediately: false,
+    };
+  }
+
+  const kind = selectNextAmbientVariant(profile.availableSounds, state.lastKind, rand());
+  state.lastKind = kind;
+
+  const minDist = profile.stage === 'early' ? 12.5 : profile.stage === 'mid' ? 10.5 : 8.5;
+  const maxDist = profile.stage === 'early' ? 25.0 : profile.stage === 'mid' ? 23.0 : 21.0;
+  const distance = minDist + rand() * (maxDist - minDist);
+  const angleRad = rand() * Math.PI * 2;
+  const variationSeed = rand();
+
+  state.cooldownSec =
+    profile.intervalMinSec + rand() * (profile.intervalMaxSec - profile.intervalMinSec);
+
+  return {
+    trigger: {
+      kind,
+      stage: profile.stage,
+      intensity: profile.intensity,
+      gainScale: profile.gainScale,
+      angleRad,
+      distance,
+      variationSeed,
+    },
+    profile,
+    shouldStopImmediately: false,
+  };
+}
+
+// =========================================================================
+// [Sons dos Animais do Mundo] Funções puras de distância, contexto e cadência
+// =========================================================================
+
+export type WorldAnimalSoundSpecies = FaunaSpecies | 'bat' | 'night_creature';
+
+export interface AnimalSoundSpatialInput {
+  animalX: number;
+  animalY: number;
+  animalZ: number;
+  listenerX: number;
+  listenerY: number;
+  listenerZ: number;
+  listenerFwdX: number;
+  listenerFwdZ: number;
+  maxDistance: number;
+  indoors?: boolean;
+}
+
+export interface AnimalSoundSpatialParams {
+  audible: boolean;
+  distance: number;
+  gainScale: number;
+  stereoPan: number;
+  airLowpassHz: number;
+}
+
+export interface FaunaSoundIntervalInput {
+  species: FaunaSpecies | 'bat';
+  waterEdgeDist: number;
+  insideWater: boolean;
+  nightFactor: number;
+  isScared: boolean;
+}
+
+export function computeWorldAnimalMaxDistance(species: WorldAnimalSoundSpecies): number {
+  switch (species) {
+    case 'owl':
+      return 46;
+    case 'frog':
+      return 40;
+    case 'fox':
+    case 'boar':
+    case 'night_creature':
+      return 38;
+    case 'deer':
+    case 'bat':
+      return 36;
+    case 'squirrel':
+      return 30;
+    case 'rabbit':
+      return 28;
+    case 'beetle':
+    default:
+      return 24;
+  }
+}
+
+/**
+ * Calcula atenuação natural por distância, pan estéreo e filtro de absorção do ar.
+ * Sons fora de maxDistance retornam audible=false para evitar processamento desnecessário.
+ */
+export function computeAnimalSoundSpatialParams(
+  input: AnimalSoundSpatialInput
+): AnimalSoundSpatialParams {
+  const dx = input.animalX - input.listenerX;
+  const dy = input.animalY - input.listenerY;
+  const dz = input.animalZ - input.listenerZ;
+  const distance = Math.hypot(dx, dy, dz);
+  const fwdLen = Math.hypot(input.listenerFwdX, input.listenerFwdZ) || 1;
+  const nfX = input.listenerFwdX / fwdLen;
+  const nfZ = input.listenerFwdZ / fwdLen;
+  const rightX = -nfZ;
+  const rightZ = nfX;
+  const horizLen = Math.hypot(dx, dz) || 1;
+  const stereoPan = clamp((dx * rightX + dz * rightZ) / horizLen, -1, 1);
+
+  if (!Number.isFinite(distance) || distance >= input.maxDistance) {
+    return {
+      audible: false,
+      distance,
+      gainScale: 0,
+      stereoPan,
+      airLowpassHz: 750,
+    };
+  }
+
+  const refDist = 2.2;
+  const norm = clamp(1 - Math.max(0, distance - refDist) / Math.max(1, input.maxDistance - refDist), 0, 1);
+  const indoorScale = input.indoors ? 0.28 : 1.0;
+  const gainScale = Math.pow(norm, 1.5) * indoorScale;
+  const airLowpassHz = Math.round(920 + norm * 1880);
+
+  return {
+    audible: gainScale > 0.012,
+    distance,
+    gainScale,
+    stereoPan,
+    airLowpassHz,
+  };
+}
+
+/**
+ * Calcula o intervalo médio (em segundos) entre vocalizações conforme espécie,
+ * proximidade da água (principalmente sapos) e fase do ciclo dia/noite.
+ */
+export function computeFaunaVocalizationIntervalSec(input: FaunaSoundIntervalInput): number {
+  const nf = clamp(input.nightFactor, 0, 1);
+  const nearWater = input.insideWater || input.waterEdgeDist <= 5.5;
+
+  if (input.isScared) {
+    switch (input.species) {
+      case 'frog':
+        return 1.1;
+      case 'bat':
+        return 1.6;
+      case 'squirrel':
+      case 'rabbit':
+        return 1.3;
+      default:
+        return 1.8;
+    }
+  }
+
+  switch (input.species) {
+    case 'frog': {
+      // Sapos coacham com muito mais frequência perto da água e ao entardecer/noite
+      const base = 7.4;
+      const waterMult = nearWater ? 0.56 : 1.08;
+      const nightMult = 1 - nf * 0.48; // até ~0.52x à noite
+      return Math.max(1.85, base * waterMult * nightMult);
+    }
+    case 'owl':
+      // Corujas vocalizam principalmente ao anoitecer e de madrugada
+      return Math.max(6.8, 25.0 * (1 - nf * 0.72));
+    case 'bat':
+      // Morcegos voam e guincham apenas no crepúsculo/noite
+      if (nf < 0.2) return Infinity;
+      return Math.max(4.4, 9.2 - nf * 4.2);
+    case 'fox':
+      return Math.max(7.5, 15.0 * (1 - nf * 0.36));
+    case 'boar':
+      return Math.max(7.2, 13.0 * (1 - nf * 0.28));
+    case 'beetle':
+      return Math.max(6.2, 11.5 * (1 - nf * 0.25));
+    case 'deer':
+      return 14.5 * (1 + nf * 0.32);
+    case 'rabbit':
+      return 12.5 * (1 + nf * 0.42);
+    case 'squirrel':
+    default:
+      return 10.5 * (1 + nf * 0.65);
+  }
+}
+
+export interface AnimalSoundSyllableSpec {
+  offsetSec: number;
+  durationSec: number;
+  startFreqHz: number;
+  peakFreqHz: number;
+  endFreqHz: number;
+  formantLowHz: number;
+  formantHighHz: number;
+  pulseRateHz: number;
+  breathMix: number;
+  gain: number;
+}
+
+export interface AnimalSoundProfile {
+  species: WorldAnimalSoundSpecies;
+  pitchJitter: number;
+  syllables: AnimalSoundSyllableSpec[];
+  wingFlaps: Array<{ offsetSec: number; durationSec: number; centerHz: number; gain: number }>;
+  clicks: Array<{ offsetSec: number; durationSec: number; centerHz: number; q: number; gain: number }>;
+  cleanupMs: number;
+}
+
+export function buildAnimalSoundProfile(
+  species: WorldAnimalSoundSpecies,
+  options?: { scared?: boolean; pitchJitter?: number; rand?: () => number }
+): AnimalSoundProfile {
+  const rand = options?.rand ?? Math.random;
+  const scared = Boolean(options?.scared);
+  const jitter = clamp(options?.pitchJitter ?? 0.91 + rand() * 0.18, 0.78, 1.24);
+  const syllables: AnimalSoundSyllableSpec[] = [];
+  const wingFlaps: AnimalSoundProfile['wingFlaps'] = [];
+  const clicks: AnimalSoundProfile['clicks'] = [];
+
+  if (species === 'frog') {
+    // Sapo-do-Brejo: "rib-bit!" (2 ou 3 sílabas com pulsos glotais distintos + ressonância dupla de saco vocal)
+    const count = scared ? 1 : rand() < 0.28 ? 3 : 2;
+    const baseFreq = (96 + rand() * 34) * jitter;
+    let cursor = 0;
+    for (let i = 0; i < count; i++) {
+      const isLast = i === count - 1;
+      const dur = scared ? 0.115 : i === 0 ? 0.095 + rand() * 0.025 : isLast ? 0.16 + rand() * 0.045 : 0.11;
+      syllables.push({
+        offsetSec: cursor,
+        durationSec: dur,
+        startFreqHz: baseFreq * (i === 0 ? 0.94 : 1.03),
+        peakFreqHz: baseFreq * (isLast ? 1.18 : 1.12),
+        endFreqHz: baseFreq * (isLast ? 0.8 : 0.96),
+        formantLowHz: (310 + rand() * 60 + i * 25) * jitter,
+        formantHighHz: (940 + rand() * 210 + (isLast ? 140 : 0)) * jitter,
+        pulseRateHz: 24 + rand() * 11 + i * 4,
+        breathMix: 0.24,
+        gain: scared ? 0.046 : i === 0 ? 0.036 : 0.042,
+      });
+      clicks.push({
+        offsetSec: cursor,
+        durationSec: 0.018,
+        centerHz: (720 + rand() * 140) * jitter,
+        q: 2.0,
+        gain: 0.016,
+      });
+      cursor += dur + (i === 0 ? 0.055 + rand() * 0.045 : 0.08 + rand() * 0.05);
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 780 };
+  }
+
+  if (species === 'bat') {
+    // Morcego: bater macio de asas membranosas + estalos curtíssimos de ecolocalização
+    const flapCount = scared ? 4 : 3;
+    let fCursor = 0;
+    for (let i = 0; i < flapCount; i++) {
+      const step = 0.072 + rand() * 0.028;
+      wingFlaps.push({
+        offsetSec: fCursor,
+        durationSec: 0.068,
+        centerHz: (380 + (i % 2) * 95 + rand() * 70) * jitter,
+        gain: (scared ? 0.025 : 0.019) * (0.9 + rand() * 0.2),
+      });
+      fCursor += step;
+    }
+    const tickCount = scared ? 4 : 2 + Math.floor(rand() * 2);
+    let cCursor = 0.018;
+    for (let i = 0; i < tickCount; i++) {
+      const f0 = (2650 + rand() * 550) * jitter;
+      syllables.push({
+        offsetSec: cCursor,
+        durationSec: 0.014 + rand() * 0.005,
+        startFreqHz: f0,
+        peakFreqHz: f0 * 0.96,
+        endFreqHz: f0 * 0.56,
+        formantLowHz: 1900 * jitter,
+        formantHighHz: 2800 * jitter,
+        pulseRateHz: 0,
+        breathMix: 0.15,
+        gain: scared ? 0.014 : 0.011,
+      });
+      cCursor += 0.048 + rand() * 0.036;
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 650 };
+  }
+
+  if (species === 'owl') {
+    // Coruja-do-Bosque: pio quente e aerado "huu... hu-huuu" com leve subida de ataque e vibrato
+    const base = (375 + rand() * 52) * jitter;
+    if (scared) {
+      syllables.push({
+        offsetSec: 0,
+        durationSec: 0.21,
+        startFreqHz: base * 0.95,
+        peakFreqHz: base * 1.15,
+        endFreqHz: base * 0.84,
+        formantLowHz: base * 1.05,
+        formantHighHz: base * 2.0,
+        pulseRateHz: 5.4,
+        breathMix: 0.34,
+        gain: 0.026,
+      });
+      wingFlaps.push({
+        offsetSec: 0.04,
+        durationSec: 0.16,
+        centerHz: 340,
+        gain: 0.022,
+      });
+    } else {
+      const gap1 = 0.44 + rand() * 0.14;
+      const gap2 = 0.21 + rand() * 0.06;
+      syllables.push(
+        {
+          offsetSec: 0,
+          durationSec: 0.31 + rand() * 0.05,
+          startFreqHz: base * 0.88,
+          peakFreqHz: base * 1.01,
+          endFreqHz: base * 0.9,
+          formantLowHz: base,
+          formantHighHz: base * 1.9,
+          pulseRateHz: 4.8,
+          breathMix: 0.32,
+          gain: 0.022,
+        },
+        {
+          offsetSec: gap1,
+          durationSec: 0.16 + rand() * 0.03,
+          startFreqHz: base * 0.94,
+          peakFreqHz: base * 1.04,
+          endFreqHz: base * 0.97,
+          formantLowHz: base * 1.04,
+          formantHighHz: base * 1.95,
+          pulseRateHz: 5.0,
+          breathMix: 0.3,
+          gain: 0.02,
+        },
+        {
+          offsetSec: gap1 + gap2,
+          durationSec: 0.42 + rand() * 0.08,
+          startFreqHz: base * 0.91,
+          peakFreqHz: base * 0.98,
+          endFreqHz: base * 0.81,
+          formantLowHz: base * 0.95,
+          formantHighHz: base * 1.8,
+          pulseRateHz: 4.6,
+          breathMix: 0.36,
+          gain: 0.024,
+        }
+      );
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 1350 };
+  }
+
+  if (species === 'fox') {
+    // Raposa-Vermelha: latido curto e rouco ("yap-yap!") com formantes caninos e sopro áspero
+    const count = scared ? 3 : 2;
+    let cursor = 0;
+    const base = (410 + rand() * 65) * jitter;
+    for (let i = 0; i < count; i++) {
+      const dur = 0.125 + rand() * 0.035;
+      syllables.push({
+        offsetSec: cursor,
+        durationSec: dur,
+        startFreqHz: base * (1 - i * 0.05),
+        peakFreqHz: base * (1.36 - i * 0.04),
+        endFreqHz: base * 0.64,
+        formantLowHz: (670 + rand() * 70) * jitter,
+        formantHighHz: (1460 + rand() * 140) * jitter,
+        pulseRateHz: 0,
+        breathMix: 0.48,
+        gain: scared ? 0.031 : 0.026,
+      });
+      cursor += dur + (scared ? 0.095 : 0.14 + rand() * 0.06);
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 740 };
+  }
+
+  if (species === 'boar') {
+    // Javali: grunhido gutural duplo grave + bufo nasal áspero nas folhas
+    const count = scared ? 2 : rand() < 0.7 ? 2 : 1;
+    let cursor = 0;
+    const base = (76 + rand() * 18) * jitter;
+    for (let i = 0; i < count; i++) {
+      const dur = i === 0 ? 0.12 + rand() * 0.03 : 0.18 + rand() * 0.04;
+      syllables.push({
+        offsetSec: cursor,
+        durationSec: dur,
+        startFreqHz: base * (i === 0 ? 1.08 : 0.98),
+        peakFreqHz: base * 1.15,
+        endFreqHz: base * 0.68,
+        formantLowHz: (205 + rand() * 35) * jitter,
+        formantHighHz: (490 + rand() * 85) * jitter,
+        pulseRateHz: 31 + rand() * 8,
+        breathMix: 0.54,
+        gain: scared ? 0.036 : 0.03,
+      });
+      wingFlaps.push({
+        offsetSec: cursor + 0.015,
+        durationSec: dur * 0.85,
+        centerHz: (520 + rand() * 160) * jitter,
+        gain: 0.024,
+      });
+      cursor += dur + 0.065 + rand() * 0.045;
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 620 };
+  }
+
+  if (species === 'deer') {
+    // Cervo: chamado nasal suave (calmo) ou bufo/alarme brusco (assustado)
+    if (scared) {
+      wingFlaps.push({
+        offsetSec: 0,
+        durationSec: 0.18,
+        centerHz: (1180 + rand() * 220) * jitter,
+        gain: 0.032,
+      });
+      syllables.push({
+        offsetSec: 0.02,
+        durationSec: 0.16,
+        startFreqHz: (360 + rand() * 45) * jitter,
+        peakFreqHz: 390 * jitter,
+        endFreqHz: 215 * jitter,
+        formantLowHz: 560 * jitter,
+        formantHighHz: 1320 * jitter,
+        pulseRateHz: 0,
+        breathMix: 0.65,
+        gain: 0.024,
+      });
+    } else {
+      const base = (285 + rand() * 45) * jitter;
+      syllables.push({
+        offsetSec: 0,
+        durationSec: 0.29 + rand() * 0.07,
+        startFreqHz: base * 0.9,
+        peakFreqHz: base * 1.06,
+        endFreqHz: base * 0.78,
+        formantLowHz: (560 + rand() * 60) * jitter,
+        formantHighHz: (1190 + rand() * 110) * jitter,
+        pulseRateHz: 5.5,
+        breathMix: 0.4,
+        gain: 0.022,
+      });
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 560 };
+  }
+
+  if (species === 'squirrel') {
+    // Esquilo: estalos percussivos curtos de boca/garganta ("chk-chk-chk-chrr")
+    const notes = scared ? 5 : 3 + Math.floor(rand() * 2);
+    let cursor = 0;
+    const base = (1280 + rand() * 220) * jitter;
+    for (let i = 0; i < notes; i++) {
+      const dur = 0.026 + rand() * 0.008;
+      syllables.push({
+        offsetSec: cursor,
+        durationSec: dur,
+        startFreqHz: base * (1 - i * 0.045),
+        peakFreqHz: base * 1.05,
+        endFreqHz: base * 0.55,
+        formantLowHz: 1180 * jitter,
+        formantHighHz: 2150 * jitter,
+        pulseRateHz: 0,
+        breathMix: 0.55,
+        gain: scared ? 0.018 : 0.015,
+      });
+      clicks.push({
+        offsetSec: cursor,
+        durationSec: 0.015,
+        centerHz: (1920 + rand() * 320) * jitter,
+        q: 2.6,
+        gain: 0.018,
+      });
+      cursor += dur + 0.045 + rand() * 0.032;
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 620 };
+  }
+
+  if (species === 'rabbit') {
+    // Coelho: batida abafada de pata traseira na terra + leve farfalhar (ou guincho discreto se assustado)
+    const thumps = scared ? 2 : 1;
+    let cursor = 0;
+    for (let i = 0; i < thumps; i++) {
+      syllables.push({
+        offsetSec: cursor,
+        durationSec: 0.068,
+        startFreqHz: (94 + rand() * 14) * jitter,
+        peakFreqHz: 94 * jitter,
+        endFreqHz: 39,
+        formantLowHz: 120,
+        formantHighHz: 240,
+        pulseRateHz: 0,
+        breathMix: 0.6,
+        gain: 0.026,
+      });
+      wingFlaps.push({
+        offsetSec: cursor,
+        durationSec: 0.055,
+        centerHz: 210 + rand() * 60,
+        gain: 0.024,
+      });
+      cursor += 0.11 + rand() * 0.035;
+    }
+    if (scared) {
+      syllables.push({
+        offsetSec: 0.045,
+        durationSec: 0.075,
+        startFreqHz: 1080 * jitter,
+        peakFreqHz: 1140 * jitter,
+        endFreqHz: 790 * jitter,
+        formantLowHz: 1050 * jitter,
+        formantHighHz: 1550 * jitter,
+        pulseRateHz: 0,
+        breathMix: 0.28,
+        gain: 0.012,
+      });
+    }
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 420 };
+  }
+
+  if (species === 'beetle') {
+    // Besouro-Rinoceronte: estalos secos de carapaça (estridulação) + leve zumbido abafado de élitros
+    const clickCount = scared ? 4 : 3;
+    let cursor = 0;
+    for (let i = 0; i < clickCount; i++) {
+      clicks.push({
+        offsetSec: cursor,
+        durationSec: 0.014,
+        centerHz: (2250 + rand() * 550) * jitter,
+        q: 3.4,
+        gain: 0.015,
+      });
+      cursor += 0.036 + rand() * 0.022;
+    }
+    syllables.push({
+      offsetSec: 0.02,
+      durationSec: 0.145,
+      startFreqHz: (132 + rand() * 18) * jitter,
+      peakFreqHz: (152 + rand() * 16) * jitter,
+      endFreqHz: (126 + rand() * 14) * jitter,
+      formantLowHz: 390 * jitter,
+      formantHighHz: 680 * jitter,
+      pulseRateHz: 46,
+      breathMix: 0.58,
+      gain: 0.017,
+    });
+    return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 360 };
+  }
+
+  // Criatura da noite / presença da mata: sopro grave rouco + leve rosnado sub-harmônico distante
+  syllables.push({
+    offsetSec: 0,
+    durationSec: 0.48 + rand() * 0.18,
+    startFreqHz: (72 + rand() * 12) * jitter,
+    peakFreqHz: 64 * jitter,
+    endFreqHz: 48 * jitter,
+    formantLowHz: (170 + rand() * 40) * jitter,
+    formantHighHz: (290 + rand() * 55) * jitter,
+    pulseRateHz: 18,
+    breathMix: 0.82,
+    gain: 0.023,
+  });
+  wingFlaps.push({
+    offsetSec: 0.04,
+    durationSec: 0.46,
+    centerHz: (230 + rand() * 50) * jitter,
+    gain: 0.024,
+  });
+  return { species, pitchJitter: jitter, syllables, wingFlaps, clicks, cleanupMs: 760 };
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
@@ -705,6 +1457,7 @@ export class GameAudio {
   private masterBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private ambienceBus: GainNode | null = null;
+  private suspenseBus: GainNode | null = null;
   private voicesBus: GainNode | null = null;
 
   private droneGain: GainNode | null = null;
@@ -717,6 +1470,8 @@ export class GameAudio {
   private lastNightEventKind: NightForestSoundVariant | null = null;
   private dayNatureTimer = 1.6;
   private lastDayEventKind: DayNatureSoundVariant | null = null;
+  private suspenseDirector: NightSuspenseDirectorState = createNightSuspenseDirectorState();
+  private activeSuspenseNodes: Array<{ stop?: () => void; disconnect: () => void }> = [];
   private stepParity = 0;
 
   // Positional dragonfly airy wing-flutter audio nodes (noise-only, no tonal buzzers)
@@ -762,16 +1517,44 @@ export class GameAudio {
   private lastListenerFwd = { x: 0, y: 0, z: -1 };
   private nextWingBeatTime = 0;
   private wingBeatParity = 0;
+  // Controle anti-spam para os sons procedurais dos animais do mundo
+  private activeAnimalVoices = 0;
+  private lastAnimalSoundMs = 0;
+
+  /**
+   * Retorna o AudioContext apenas se já estiver ativo após interação do usuário,
+   * evitando avisos/erros de autoplay no console antes do jogador interagir.
+   */
+  private getRunningContext(): AudioContext | null {
+    if (this.muted || !this.ctx) return null;
+    if (this.ctx.state !== 'running') return null;
+    return this.ctx;
+  }
+
+  private tryReserveAnimalVoice(durationMs: number, minGapMs = 620): boolean {
+    const nowMs = Date.now();
+    if (this.activeAnimalVoices >= 3) return false;
+    if (nowMs - this.lastAnimalSoundMs < minGapMs) return false;
+    this.activeAnimalVoices += 1;
+    this.lastAnimalSoundMs = nowMs;
+    setTimeout(() => {
+      this.activeAnimalVoices = Math.max(0, this.activeAnimalVoices - 1);
+    }, Math.max(250, durationMs));
+    return true;
+  }
 
   private ensureBuses(ctx: AudioContext) {
     if (!this.masterBus) {
       const masterBus = ctx.createGain();
       const sfxBus = ctx.createGain();
       const ambienceBus = ctx.createGain();
+      const suspenseBus = ctx.createGain();
       const voicesBus = ctx.createGain();
 
       sfxBus.connect(masterBus);
       ambienceBus.connect(masterBus);
+      suspenseBus.gain.value = 1;
+      suspenseBus.connect(ambienceBus);
       voicesBus.connect(masterBus);
 
       if (typeof ctx.createDynamicsCompressor === 'function') {
@@ -791,6 +1574,7 @@ export class GameAudio {
       this.masterBus = masterBus;
       this.sfxBus = sfxBus;
       this.ambienceBus = ambienceBus;
+      this.suspenseBus = suspenseBus;
       this.voicesBus = voicesBus;
       this.applyBusGains(ctx);
     }
@@ -861,6 +1645,7 @@ export class GameAudio {
     }
     if (muted) {
       this.stopJumpscareScreamCry();
+      this.stopNightSuspenseAudio();
     }
     if (muted && this.ctx) {
       this.nextWingBeatTime = 0;
@@ -1330,19 +2115,11 @@ export class GameAudio {
       if (this.nightAmbientTimer <= 0) {
         this.nightAmbientTimer = outdoors ? 2.8 + Math.random() * 3.8 : 4.5 + Math.random() * 5.0;
         if (outdoors) {
-          const candidates =
-            nf > 0.34
-              ? NIGHT_FOREST_SOUND_VARIANTS
-              : NIGHT_FOREST_SOUND_VARIANTS.filter((k) => k !== 'owl_hoot');
-          const chosen = selectNextAmbientVariant(candidates, this.lastNightEventKind);
+          const naturalCandidates: readonly NightForestSoundVariant[] =
+            nf > 0.34 ? ['owl_hoot', 'leaf_rustle', 'twig_snap'] : ['leaf_rustle', 'twig_snap'];
+          const chosen = selectNextAmbientVariant(naturalCandidates, this.lastNightEventKind);
           this.lastNightEventKind = chosen;
           switch (chosen) {
-            case 'whisper_distant':
-              this.playNightDistantWhisper();
-              break;
-            case 'ghostly_sigh':
-              this.playNightGhostlySigh();
-              break;
             case 'owl_hoot':
               this.playNightOwlHoot();
               break;
@@ -1586,6 +2363,42 @@ export class GameAudio {
     }
   }
 
+  public resetDayAmbienceState() {
+    this.stopJumpscareScreamCry();
+    this.stopNightSuspenseAudio();
+    this.suspenseDirector = createNightSuspenseDirectorState();
+    this.silenceDragonflyFlightAudio();
+    this.creakTimer = 4.5;
+    this.nightAmbientTimer = 2.2;
+    this.dayNatureTimer = 0.6;
+    this.lastNightEventKind = null;
+    this.lastDayEventKind = null;
+    this.hearthCrackleTimer = 0.8;
+    this.forestCampfireCrackleTimer = 0.5;
+    this.lastAnimalSoundMs = 0;
+    this.updateRainAudio(0, false, false);
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const dayProfile = computeNightAmbienceProfile(0, false);
+    if (this.droneGain) {
+      this.droneGain.gain.cancelScheduledValues(now);
+      this.droneGain.gain.setValueAtTime(this.muted ? 0 : dayProfile.droneGain * 0.55, now);
+    }
+    if (this.windGain) {
+      this.windGain.gain.cancelScheduledValues(now);
+      this.windGain.gain.setValueAtTime(this.muted ? 0 : dayProfile.windGain, now);
+    }
+    if (this.rainLightGain) {
+      this.rainLightGain.gain.cancelScheduledValues(now);
+      this.rainLightGain.gain.setValueAtTime(0, now);
+    }
+    if (this.rainHeavyGain) {
+      this.rainHeavyGain.gain.cancelScheduledValues(now);
+      this.rainHeavyGain.gain.setValueAtTime(0, now);
+    }
+    this.updateAmbience(0.016, 0, false, true, false);
+  }
+
   public updateRainAudio(rainIntensity: number, outdoors: boolean, active = true) {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -1624,10 +2437,11 @@ export class GameAudio {
     rolloffFactor: number,
     fallbackPan: number,
     fallbackGainScale = 1,
-    category: AudioCategory = 'sfx'
+    category: AudioCategory = 'sfx',
+    customBus?: AudioNode | null
   ): AudioNode {
     const now = ctx.currentTime;
-    const bus = this.getBus(ctx, category);
+    const bus = customBus ?? this.getBus(ctx, category);
     if (typeof ctx.createPanner === 'function') {
       const panner = ctx.createPanner();
       try {
@@ -1971,37 +2785,64 @@ export class GameAudio {
       0.7,
       'ambience'
     );
-    const basePitch = 405 + Math.random() * 65;
+    const basePitch = 380 + Math.random() * 62;
 
-    // Two-part low-poly nocturnal hoot: "hoo... hoo-hooo"
+    // Pio noturno quente e aerado: "huu... hu-huuu" com sopro suave e vibrato natural
     const notes: Array<{ offset: number; dur: number; freq: number; endFreq: number; peak: number }> = [
-      { offset: 0, dur: 0.34, freq: basePitch, endFreq: basePitch * 0.91, peak: 0.022 },
+      { offset: 0, dur: 0.34, freq: basePitch, endFreq: basePitch * 0.9, peak: 0.022 },
       { offset: 0.56, dur: 0.18, freq: basePitch * 1.03, endFreq: basePitch * 0.97, peak: 0.019 },
-      { offset: 0.8, dur: 0.48, freq: basePitch * 0.96, endFreq: basePitch * 0.82, peak: 0.024 },
+      { offset: 0.8, dur: 0.48, freq: basePitch * 0.96, endFreq: basePitch * 0.81, peak: 0.024 },
     ];
 
     for (const n of notes) {
       const start = now + n.offset;
       const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(n.freq, start);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq * 0.88, start);
+      osc.frequency.exponentialRampToValueAtTime(n.freq, start + 0.045);
       osc.frequency.exponentialRampToValueAtTime(n.endFreq, start + n.dur);
+
+      const harmonic = ctx.createOscillator();
+      harmonic.type = 'triangle';
+      harmonic.frequency.setValueAtTime(n.freq * 1.76, start);
+      harmonic.frequency.exponentialRampToValueAtTime(n.endFreq * 2, start + n.dur);
+      const harmGain = ctx.createGain();
+      harmGain.gain.setValueAtTime(0.14, start);
+
+      const breathSrc = ctx.createBufferSource();
+      breathSrc.buffer = this.createPinkNoiseBuffer(ctx, n.dur + 0.05);
+      const breathBp = ctx.createBiquadFilter();
+      breathBp.type = 'bandpass';
+      breathBp.frequency.setValueAtTime(n.freq * 1.15, start);
+      breathBp.Q.value = 2.6;
+      const breathGain = ctx.createGain();
+      breathGain.gain.setValueAtTime(0.45, start);
 
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(720, start);
-      lp.Q.value = 1.2;
+      lp.frequency.setValueAtTime(780, start);
+      lp.Q.value = 1.1;
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0005, start);
-      gain.gain.linearRampToValueAtTime(n.peak, start + 0.06);
+      gain.gain.linearRampToValueAtTime(n.peak, start + 0.065);
       gain.gain.exponentialRampToValueAtTime(0.0005, start + n.dur);
 
       osc.connect(lp);
+      harmonic.connect(harmGain);
+      harmGain.connect(lp);
+      breathSrc.connect(breathBp);
+      breathBp.connect(breathGain);
+      breathGain.connect(lp);
       lp.connect(gain);
       gain.connect(out);
+
       osc.start(start);
+      harmonic.start(start);
+      breathSrc.start(start);
       osc.stop(start + n.dur + 0.03);
+      harmonic.stop(start + n.dur + 0.03);
+      breathSrc.stop(start + n.dur + 0.03);
     }
 
     this.scheduleDisconnect(out, 1550);
@@ -2257,6 +3098,390 @@ export class GameAudio {
     }
 
     this.scheduleDisconnect(out, 450);
+  }
+
+  private registerSuspenseNode(node: { stop?: () => void; disconnect: () => void }) {
+    this.activeSuspenseNodes.push(node);
+  }
+
+  public stopNightSuspenseAudio() {
+    if (this.ctx && this.suspenseBus) {
+      const now = this.ctx.currentTime;
+      this.suspenseBus.gain.cancelScheduledValues(now);
+      this.suspenseBus.gain.setTargetAtTime(0, now, 0.035);
+    }
+    for (const node of this.activeSuspenseNodes) {
+      try {
+        node.stop?.();
+      } catch {
+        // ignore already stopped sources
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeSuspenseNodes = [];
+  }
+
+  public updateNightSuspenseAudio(dt: number, input: NightSuspenseInput) {
+    const step = stepNightSuspenseDirector(this.suspenseDirector, input, dt);
+    if (step.shouldStopImmediately || !step.profile.active) {
+      this.stopNightSuspenseAudio();
+      return;
+    }
+    if (step.trigger) {
+      this.playNightSuspenseSound3D(step.trigger);
+    }
+  }
+
+  public playNightSuspenseSound3D(trigger: NightSuspenseTrigger): boolean {
+    const ctx = this.getRunningContext();
+    if (!ctx) return false;
+    this.ensureBuses(ctx);
+    const now = ctx.currentTime;
+    if (this.suspenseBus) {
+      this.suspenseBus.gain.cancelScheduledValues(now);
+      this.suspenseBus.gain.setValueAtTime(1, now);
+    }
+
+    const isGroundSound =
+      trigger.kind === 'distant_footsteps' ||
+      trigger.kind === 'bush_rustle' ||
+      trigger.kind === 'twig_crunch';
+    const yOffset = isGroundSound ? -0.6 + trigger.variationSeed * 0.5 : 0.4 + trigger.variationSeed * 2.2;
+    const pos = computeScatteredNaturePosition(
+      this.lastListenerPos.x,
+      this.lastListenerPos.y,
+      this.lastListenerPos.z,
+      Math.max(8, trigger.distance * 0.92),
+      Math.max(10, trigger.distance * 1.08),
+      trigger.angleRad,
+      yOffset,
+      0.5,
+      this.lastListenerFwd.x,
+      this.lastListenerFwd.z
+    );
+
+    const atten = clamp(1 - (pos.distance - 8) / 30, 0.28, 0.92) * clamp(trigger.gainScale, 0.65, 1.35);
+    const out = this.createSpatialOutput3D(
+      ctx,
+      pos.x,
+      pos.y,
+      pos.z,
+      7.5,
+      44,
+      0.95,
+      pos.stereoPan,
+      atten,
+      'ambience',
+      this.suspenseBus
+    );
+    this.registerSuspenseNode(out);
+
+    const gScale = clamp(trigger.gainScale, 0.65, 1.32);
+    let totalDurationMs = 1500;
+
+    if (trigger.kind === 'distant_footsteps') {
+      const steps = 3 + Math.floor(trigger.variationSeed * 3);
+      let cursor = now;
+      for (let i = 0; i < steps; i++) {
+        const stepDur = 0.08 + Math.random() * 0.03;
+        const approachBoost = 0.85 + (i / Math.max(1, steps - 1)) * 0.25;
+
+        const thumpOsc = ctx.createOscillator();
+        thumpOsc.type = 'sine';
+        thumpOsc.frequency.setValueAtTime(102 + Math.random() * 24, cursor);
+        thumpOsc.frequency.exponentialRampToValueAtTime(44, cursor + 0.055);
+        const thumpGain = ctx.createGain();
+        thumpGain.gain.setValueAtTime(0.0004, cursor);
+        thumpGain.gain.linearRampToValueAtTime(0.03 * gScale * approachBoost, cursor + 0.008);
+        thumpGain.gain.exponentialRampToValueAtTime(0.0004, cursor + 0.065);
+        thumpOsc.connect(thumpGain);
+        thumpGain.connect(out);
+        thumpOsc.start(cursor);
+        thumpOsc.stop(cursor + 0.075);
+        this.registerSuspenseNode(thumpOsc);
+
+        const crunchSrc = ctx.createBufferSource();
+        crunchSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.14);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(940 + Math.random() * 440, cursor);
+        bp.Q.value = 1.6;
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.0004, cursor);
+        cGain.gain.linearRampToValueAtTime(0.022 * gScale * approachBoost, cursor + 0.012);
+        cGain.gain.exponentialRampToValueAtTime(0.0004, cursor + stepDur);
+        crunchSrc.connect(bp);
+        bp.connect(cGain);
+        cGain.connect(out);
+        crunchSrc.start(cursor);
+        crunchSrc.stop(cursor + stepDur + 0.02);
+        this.registerSuspenseNode(crunchSrc);
+
+        cursor += 0.44 + Math.random() * 0.24;
+      }
+      totalDurationMs = Math.round((cursor - now + 0.35) * 1000);
+    } else if (trigger.kind === 'bush_rustle') {
+      const swells = 2;
+      let cursor = now;
+      for (let i = 0; i < swells; i++) {
+        const dur = 0.28 + Math.random() * 0.22;
+        const src = ctx.createBufferSource();
+        src.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.1);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(520 + Math.random() * 260, cursor);
+        bp.frequency.exponentialRampToValueAtTime(1180 + Math.random() * 240, cursor + dur * 0.45);
+        bp.frequency.exponentialRampToValueAtTime(480, cursor + dur);
+        bp.Q.value = 1.3;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0004, cursor);
+        g.gain.linearRampToValueAtTime(0.034 * gScale, cursor + dur * 0.32);
+        g.gain.exponentialRampToValueAtTime(0.0004, cursor + dur);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        src.start(cursor);
+        src.stop(cursor + dur + 0.03);
+        this.registerSuspenseNode(src);
+        cursor += dur * 0.65 + 0.12;
+      }
+      totalDurationMs = Math.round((cursor - now + 0.3) * 1000);
+    } else if (trigger.kind === 'twig_crunch') {
+      const snapSrc = ctx.createBufferSource();
+      snapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.14);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1180 + Math.random() * 420, now);
+      bp.Q.value = 2.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0004, now);
+      g.gain.linearRampToValueAtTime(0.036 * gScale, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0004, now + 0.07);
+      snapSrc.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      snapSrc.start(now);
+      snapSrc.stop(now + 0.085);
+      this.registerSuspenseNode(snapSrc);
+
+      const woodOsc = ctx.createOscillator();
+      woodOsc.type = 'triangle';
+      woodOsc.frequency.setValueAtTime(295, now);
+      woodOsc.frequency.exponentialRampToValueAtTime(112, now + 0.055);
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.0004, now);
+      wg.gain.linearRampToValueAtTime(0.025 * gScale, now + 0.004);
+      wg.gain.exponentialRampToValueAtTime(0.0004, now + 0.06);
+      woodOsc.connect(wg);
+      wg.connect(out);
+      woodOsc.start(now);
+      woodOsc.stop(now + 0.07);
+      this.registerSuspenseNode(woodOsc);
+      totalDurationMs = 520;
+    } else if (trigger.kind === 'eerie_whistle') {
+      // Distant haunting breathy whistle drifting through dark woods
+      const notes = trigger.variationSeed > 0.45 ? 2 : 1;
+      let cursor = now;
+      const baseHz = 560 + Math.random() * 190;
+      for (let i = 0; i < notes; i++) {
+        const dur = i === 0 ? 0.72 + Math.random() * 0.28 : 0.95 + Math.random() * 0.35;
+        const startHz = baseHz * (i === 0 ? 1 : 0.86);
+        const endHz = startHz * (i === 0 ? 0.84 : 0.72);
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(startHz * 0.96, cursor);
+        osc.frequency.linearRampToValueAtTime(startHz, cursor + 0.14);
+        osc.frequency.exponentialRampToValueAtTime(endHz, cursor + dur);
+
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(4.1 + Math.random() * 0.9, cursor);
+        const lfoDepth = ctx.createGain();
+        lfoDepth.gain.setValueAtTime(7.5, cursor);
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(osc.frequency);
+
+        const breathSrc = ctx.createBufferSource();
+        breathSrc.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.12);
+        const breathBp = ctx.createBiquadFilter();
+        breathBp.type = 'bandpass';
+        breathBp.frequency.setValueAtTime(startHz, cursor);
+        breathBp.frequency.exponentialRampToValueAtTime(endHz, cursor + dur);
+        breathBp.Q.value = 5.5;
+        const breathGain = ctx.createGain();
+        breathGain.gain.setValueAtTime(0.32, cursor);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1420, cursor);
+        lp.Q.value = 0.8;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0004, cursor);
+        env.gain.linearRampToValueAtTime(0.021 * gScale, cursor + dur * 0.25);
+        env.gain.exponentialRampToValueAtTime(0.0004, cursor + dur);
+
+        osc.connect(lp);
+        breathSrc.connect(breathBp);
+        breathBp.connect(breathGain);
+        breathGain.connect(lp);
+        lp.connect(env);
+        env.connect(out);
+
+        osc.start(cursor);
+        lfo.start(cursor);
+        breathSrc.start(cursor);
+        osc.stop(cursor + dur + 0.03);
+        lfo.stop(cursor + dur + 0.03);
+        breathSrc.stop(cursor + dur + 0.03);
+        this.registerSuspenseNode(osc);
+        this.registerSuspenseNode(lfo);
+        this.registerSuspenseNode(breathSrc);
+
+        cursor += dur + 0.24 + Math.random() * 0.16;
+      }
+      totalDurationMs = Math.round((cursor - now + 0.35) * 1000);
+    } else if (trigger.kind === 'muffled_murmur') {
+      // Muffled unintelligible voices murmuring in the dark
+      const sylCount = 3 + Math.floor(Math.random() * 3);
+      let cursor = now;
+      const basePitch = 118 + Math.random() * 38;
+      for (let i = 0; i < sylCount; i++) {
+        const sylDur = 0.21 + Math.random() * 0.2;
+        const gap = 0.08 + Math.random() * 0.13;
+
+        const glottal = ctx.createOscillator();
+        glottal.type = 'sawtooth';
+        glottal.frequency.setValueAtTime(basePitch * (0.94 + Math.random() * 0.14), cursor);
+        glottal.frequency.linearRampToValueAtTime(basePitch * (0.82 + Math.random() * 0.1), cursor + sylDur);
+        const gMix = ctx.createGain();
+        gMix.gain.setValueAtTime(0.24, cursor);
+
+        const breathSrc = ctx.createBufferSource();
+        breathSrc.buffer = this.createPinkNoiseBuffer(ctx, sylDur + 0.08);
+        const bMix = ctx.createGain();
+        bMix.gain.setValueAtTime(0.76, cursor);
+
+        const f1 = ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.frequency.setValueAtTime(360 + Math.random() * 190, cursor);
+        f1.frequency.linearRampToValueAtTime(310 + Math.random() * 150, cursor + sylDur);
+        f1.Q.value = 3.2;
+
+        const f2 = ctx.createBiquadFilter();
+        f2.type = 'bandpass';
+        f2.frequency.setValueAtTime(920 + Math.random() * 340, cursor);
+        f2.frequency.linearRampToValueAtTime(780 + Math.random() * 260, cursor + sylDur);
+        f2.Q.value = 3.6;
+
+        const muffleLp = ctx.createBiquadFilter();
+        muffleLp.type = 'lowpass';
+        muffleLp.frequency.value = 1320;
+        muffleLp.Q.value = 0.9;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0004, cursor);
+        env.gain.linearRampToValueAtTime((0.025 + Math.random() * 0.01) * gScale, cursor + sylDur * 0.34);
+        env.gain.exponentialRampToValueAtTime(0.0004, cursor + sylDur);
+
+        glottal.connect(gMix);
+        breathSrc.connect(bMix);
+        gMix.connect(f1);
+        gMix.connect(f2);
+        bMix.connect(f1);
+        bMix.connect(f2);
+        f1.connect(muffleLp);
+        f2.connect(muffleLp);
+        muffleLp.connect(env);
+        env.connect(out);
+
+        glottal.start(cursor);
+        breathSrc.start(cursor);
+        glottal.stop(cursor + sylDur + 0.03);
+        breathSrc.stop(cursor + sylDur + 0.03);
+        this.registerSuspenseNode(glottal);
+        this.registerSuspenseNode(breathSrc);
+
+        cursor += sylDur + gap;
+      }
+      totalDurationMs = Math.round((cursor - now + 0.3) * 1000);
+    } else if (trigger.kind === 'hollow_breath') {
+      const dur = 1.15 + Math.random() * 0.55;
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.12);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420 + Math.random() * 140, now);
+      bp.frequency.exponentialRampToValueAtTime(215, now + dur);
+      bp.Q.value = 3.1;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0004, now);
+      g.gain.linearRampToValueAtTime(0.029 * gScale, now + dur * 0.38);
+      g.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now);
+      src.stop(now + dur + 0.04);
+      this.registerSuspenseNode(src);
+      totalDurationMs = Math.round((dur + 0.25) * 1000);
+    } else {
+      // unsettling_scrape: slow creepy bark/wood drag
+      const dur = 0.68 + Math.random() * 0.36;
+      const groan = ctx.createOscillator();
+      groan.type = 'sawtooth';
+      groan.frequency.setValueAtTime(165 + Math.random() * 45, now);
+      groan.frequency.exponentialRampToValueAtTime(84, now + dur);
+
+      const mod = ctx.createOscillator();
+      mod.type = 'sine';
+      mod.frequency.setValueAtTime(19 + Math.random() * 7, now);
+      const modGain = ctx.createGain();
+      modGain.gain.setValueAtTime(18, now);
+      mod.connect(modGain);
+      modGain.connect(groan.frequency);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(620 + Math.random() * 240, now);
+      bp.frequency.exponentialRampToValueAtTime(320, now + dur);
+      bp.Q.value = 3.8;
+
+      const gritSrc = ctx.createBufferSource();
+      gritSrc.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.1);
+      const gritGain = ctx.createGain();
+      gritGain.gain.setValueAtTime(0.45, now);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0004, now);
+      env.gain.linearRampToValueAtTime(0.026 * gScale, now + dur * 0.28);
+      env.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+
+      groan.connect(bp);
+      gritSrc.connect(gritGain);
+      gritGain.connect(bp);
+      bp.connect(env);
+      env.connect(out);
+
+      groan.start(now);
+      mod.start(now);
+      gritSrc.start(now);
+      groan.stop(now + dur + 0.04);
+      mod.stop(now + dur + 0.04);
+      gritSrc.stop(now + dur + 0.04);
+      this.registerSuspenseNode(groan);
+      this.registerSuspenseNode(mod);
+      this.registerSuspenseNode(gritSrc);
+      totalDurationMs = Math.round((dur + 0.25) * 1000);
+    }
+
+    this.scheduleDisconnect(out, totalDurationMs);
+    return true;
   }
 
   /**
@@ -2556,6 +3781,255 @@ export class GameAudio {
     src.stop(now + dur + 0.03);
 
     this.scheduleDisconnect(out, Math.round((dur + 0.2) * 1000));
+  }
+
+  // =========================================================================
+  // [Sons dos Animais do Mundo] Síntese procedimental Web Audio (sapos, morcegos, fauna)
+  // =========================================================================
+
+  /**
+   * Coachar procedimental dos sapos ("rib-bit!" com textura de saco vocal + formante).
+   * Respeita distância 3D, pan estéreo, estado de mudo/volume e limite anti-spam.
+   */
+  public playFrogCroak3D(
+    x: number,
+    y: number,
+    z: number,
+    options?: { scared?: boolean; indoors?: boolean; pitchJitter?: number }
+  ): boolean {
+    return this.playAnimalSound3D('frog', x, y, z, options);
+  }
+
+  /**
+   * Toca som procedimental 3D adequado para cada espécie animal do mundo e criaturas noturnas.
+   * Nunca inicializa AudioContext antes da interação do jogador para evitar erros de console.
+   */
+  public playAnimalSound3D(
+    species: WorldAnimalSoundSpecies,
+    x: number,
+    y: number,
+    z: number,
+    options?: {
+      scared?: boolean;
+      indoors?: boolean;
+      pitchJitter?: number;
+    }
+  ): boolean {
+    const ctx = this.getRunningContext();
+    if (!ctx) return false;
+
+    const maxDist = computeWorldAnimalMaxDistance(species);
+    const spatial = computeAnimalSoundSpatialParams({
+      animalX: x,
+      animalY: y,
+      animalZ: z,
+      listenerX: this.lastListenerPos.x,
+      listenerY: this.lastListenerPos.y,
+      listenerZ: this.lastListenerPos.z,
+      listenerFwdX: this.lastListenerFwd.x,
+      listenerFwdZ: this.lastListenerFwd.z,
+      maxDistance: maxDist,
+      indoors: options?.indoors,
+    });
+    if (!spatial.audible) return false;
+
+    const scared = options?.scared ?? false;
+    const minGapMs = scared ? 260 : 680;
+    const voiceHoldMs = species === 'owl' ? 1250 : species === 'frog' ? 760 : 620;
+    if (!this.tryReserveAnimalVoice(voiceHoldMs, minGapMs)) return false;
+
+    const now = ctx.currentTime;
+    const profile = buildAnimalSoundProfile(species, {
+      scared,
+      pitchJitter: options?.pitchJitter,
+    });
+    const busCategory: AudioCategory = scared ? 'sfx' : 'ambience';
+    const out = this.createSpatialOutput3D(
+      ctx,
+      x,
+      y,
+      z,
+      2.6,
+      maxDist,
+      1.15,
+      spatial.stereoPan,
+      spatial.gainScale,
+      busCategory
+    );
+
+    const airLp = ctx.createBiquadFilter();
+    airLp.type = 'lowpass';
+    airLp.frequency.setValueAtTime(spatial.airLowpassHz, now);
+    airLp.Q.value = 0.7;
+    airLp.connect(out);
+
+    const distScale = clamp(spatial.gainScale * 1.15, 0.22, 1);
+
+    // 1. Camada de asas / farfalhar / bufo nasal em ruído rosa filtrado
+    for (const wf of profile.wingFlaps) {
+      const start = now + wf.offsetSec;
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, Math.max(0.08, wf.durationSec + 0.04));
+      const bp = ctx.createBiquadFilter();
+      bp.type = species === 'rabbit' ? 'lowpass' : 'bandpass';
+      bp.frequency.setValueAtTime(wf.centerHz, start);
+      if (species === 'deer' && scared) {
+        bp.frequency.exponentialRampToValueAtTime(Math.max(320, wf.centerHz * 0.44), start + wf.durationSec);
+      }
+      bp.Q.value = species === 'bat' ? 1.25 : 1.75;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0004, start);
+      g.gain.linearRampToValueAtTime(wf.gain * distScale, start + Math.min(0.02, wf.durationSec * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0004, start + wf.durationSec);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(airLp);
+      src.start(start);
+      src.stop(start + wf.durationSec + 0.03);
+    }
+
+    // 2. Estalos percussivos curtos (garganta de sapo, carapaça de besouro, dentes de esquilo)
+    for (const ck of profile.clicks) {
+      const start = now + ck.offsetSec;
+      const src = ctx.createBufferSource();
+      src.buffer = this.createPinkNoiseBuffer(ctx, 0.06);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(ck.centerHz, start);
+      bp.Q.value = ck.q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0004, start);
+      g.gain.linearRampToValueAtTime(ck.gain * distScale, start + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0004, start + ck.durationSec);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(airLp);
+      src.start(start);
+      src.stop(start + ck.durationSec + 0.02);
+    }
+
+    // 3. Sílabas vocais com formantes duplos, vibrato/pulsação glotal e camada de ar natural
+    for (const syl of profile.syllables) {
+      const start = now + syl.offsetSec;
+      const dur = syl.durationSec;
+      const envGain = ctx.createGain();
+      const attack = Math.min(0.045, Math.max(0.004, dur * 0.16));
+      envGain.gain.setValueAtTime(0.0004, start);
+      envGain.gain.linearRampToValueAtTime(syl.gain * distScale, start + attack);
+      envGain.gain.exponentialRampToValueAtTime(0.0004, start + dur);
+      envGain.connect(airLp);
+
+      // Núcleo harmônico da espécie
+      const osc = ctx.createOscillator();
+      osc.type =
+        species === 'owl' || species === 'rabbit'
+          ? 'sine'
+          : species === 'bat' || species === 'squirrel' || species === 'beetle'
+          ? 'triangle'
+          : 'sawtooth';
+      osc.frequency.setValueAtTime(Math.max(30, syl.startFreqHz), start);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, syl.peakFreqHz), start + dur * 0.38);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(28, syl.endFreqHz), start + dur);
+
+      // Sub-harmônico / calor corporal para evitar timbre fino de sintetizador
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(
+        Math.max(28, syl.startFreqHz * (species === 'owl' ? 2 : 0.5)),
+        start
+      );
+      subOsc.frequency.exponentialRampToValueAtTime(
+        Math.max(28, syl.endFreqHz * (species === 'owl' ? 2 : 0.5)),
+        start + dur
+      );
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(species === 'owl' ? 0.14 : 0.28, start);
+
+      // Formantes duplos (garganta + cavidade nasal/bucal)
+      const f1 = ctx.createBiquadFilter();
+      f1.type = species === 'owl' || species === 'rabbit' ? 'lowpass' : 'bandpass';
+      f1.frequency.setValueAtTime(Math.max(80, syl.formantLowHz), start);
+      if (species === 'frog') {
+        f1.frequency.exponentialRampToValueAtTime(syl.formantLowHz * 1.28, start + dur * 0.5);
+        f1.frequency.exponentialRampToValueAtTime(syl.formantLowHz * 0.9, start + dur);
+      }
+      f1.Q.value = species === 'frog' ? 3.1 : species === 'owl' ? 1.1 : 2.1;
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass';
+      f2.frequency.setValueAtTime(Math.max(120, syl.formantHighHz), start);
+      if (species === 'frog') {
+        f2.frequency.exponentialRampToValueAtTime(syl.formantHighHz * 1.22, start + dur * 0.45);
+        f2.frequency.exponentialRampToValueAtTime(syl.formantHighHz * 0.85, start + dur);
+      }
+      f2.Q.value = species === 'frog' ? 2.5 : 2.0;
+
+      const f2Gain = ctx.createGain();
+      f2Gain.gain.setValueAtTime(species === 'owl' ? 0.25 : 0.65, start);
+
+      const modTarget =
+        syl.pulseRateHz > 0 && species !== 'owl' && species !== 'deer'
+          ? ctx.createGain()
+          : envGain;
+      if (modTarget !== envGain) {
+        modTarget.gain.setValueAtTime(0.68, start);
+        modTarget.connect(envGain);
+      }
+
+      osc.connect(f1);
+      subOsc.connect(subGain);
+      subGain.connect(f1);
+      f1.connect(modTarget);
+
+      if (species !== 'rabbit') {
+        osc.connect(f2);
+        f2.connect(f2Gain);
+        f2Gain.connect(modTarget);
+      }
+
+      // Modulação glotal / vibrato orgânico
+      if (syl.pulseRateHz > 0) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(syl.pulseRateHz, start);
+        const lfoGain = ctx.createGain();
+        if (species === 'owl' || species === 'deer') {
+          lfoGain.gain.setValueAtTime(Math.max(2.5, syl.peakFreqHz * 0.015), start);
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+        } else {
+          lfoGain.gain.setValueAtTime(0.32, start);
+          lfo.connect(lfoGain);
+          lfoGain.connect(modTarget.gain);
+        }
+        lfo.start(start);
+        lfo.stop(start + dur + 0.025);
+      }
+
+      // Camada de ar / respiração filtrada pelos mesmos formantes
+      if (syl.breathMix > 0.02) {
+        const bSrc = ctx.createBufferSource();
+        bSrc.buffer = this.createPinkNoiseBuffer(ctx, Math.max(0.08, dur + 0.04));
+        const bGain = ctx.createGain();
+        bGain.gain.setValueAtTime(syl.breathMix, start);
+        bSrc.connect(bGain);
+        bGain.connect(f1);
+        if (species !== 'rabbit') {
+          bGain.connect(f2);
+        }
+        bSrc.start(start);
+        bSrc.stop(start + dur + 0.025);
+      }
+
+      osc.start(start);
+      subOsc.start(start);
+      osc.stop(start + dur + 0.025);
+      subOsc.stop(start + dur + 0.025);
+    }
+
+    this.scheduleDisconnect(airLp, profile.cleanupMs);
+    this.scheduleDisconnect(out, profile.cleanupMs + 80);
+    return true;
   }
 
   public playCabinWoodCreak() {
@@ -4254,6 +5728,10 @@ export class GameAudio {
     this.stopAndDisconnect(this.hearthFallbackStereoPanner);
     this.hearthFallbackStereoPanner = null;
 
+    this.stopJumpscareScreamCry();
+    this.stopNightSuspenseAudio();
+    this.stopAndDisconnect(this.suspenseBus);
+    this.suspenseBus = null;
     this.stopAndDisconnect(this.sfxBus);
     this.sfxBus = null;
     this.stopAndDisconnect(this.ambienceBus);

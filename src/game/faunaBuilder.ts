@@ -9,6 +9,11 @@ import {
   NARROW_BRIDGES,
   sampleRoutePoint,
 } from './routes';
+import {
+  computeAnimalSoundSpatialParams,
+  computeFaunaVocalizationIntervalSec,
+  computeWorldAnimalMaxDistance,
+} from './audio';
 import type { FaunaSpecies, IngredientId, InteractableInfo, PlantIngredientId, TownId } from './types';
 
 export type { FaunaSpecies };
@@ -360,6 +365,7 @@ export interface ForestCritterRig {
   cooldown: number;
   captured: boolean;
   scaredTimer: number;
+  soundCooldown: number;
   fleeOffsetX: number;
   fleeOffsetZ: number;
   fleeDirX: number;
@@ -1756,6 +1762,7 @@ export function buildForestFauna(
       cooldown: 0,
       captured: false,
       scaredTimer: 0,
+      soundCooldown: 1.4 + ((rigs.length * 1.63) % 6.2),
       fleeOffsetX: 0,
       fleeOffsetZ: 0,
       fleeDirX: 0,
@@ -1993,6 +2000,133 @@ export function scareFaunaOnSneeze(
     }
   }
   return scaredCount;
+}
+
+export interface FaunaVocalTarget {
+  id: string;
+  kind: FaunaSpecies;
+  captured: boolean;
+  scaredTimer: number;
+  soundCooldown: number;
+  fleeDirX: number;
+  fleeDirZ: number;
+  interactable: { x: number; y: number; z: number };
+}
+
+export interface FaunaSoundTriggerEvent {
+  id: string;
+  species: FaunaSpecies;
+  x: number;
+  y: number;
+  z: number;
+  scared: boolean;
+  waterNear: boolean;
+}
+
+/**
+ * [Sons dos Animais do Mundo] Assusta fauna próxima quando o jogador corre usando Shift,
+ * retornando os animais recém-assustados para disparar vocalização imediata sem spam.
+ */
+export function scareFaunaOnSprint(
+  critters: FaunaVocalTarget[],
+  originX: number,
+  originZ: number,
+  radius = 6.2
+): FaunaVocalTarget[] {
+  const startled: FaunaVocalTarget[] = [];
+  for (const c of critters) {
+    if (c.captured || c.scaredTimer > 0.8) continue;
+    const dx = c.interactable.x - originX;
+    const dz = c.interactable.z - originZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= radius) {
+      const invLen = dist > 0.001 ? 1 / dist : 0;
+      c.fleeDirX = dist > 0.001 ? dx * invLen : 1;
+      c.fleeDirZ = dist > 0.001 ? dz * invLen : 0;
+      c.scaredTimer = c.kind === 'owl' ? 3.4 : 4.8;
+      if (c.soundCooldown <= 0.65) {
+        c.soundCooldown = 2.4;
+        startled.push(c);
+      }
+    }
+  }
+  return startled;
+}
+
+/**
+ * [Sons dos Animais do Mundo] Seleciona no máximo 1 vocalização natural por tick respeitando
+ * proximidade 3D do jogador, proximidade da água (sapos) e ciclo dia/noite (sem spam sonoro).
+ */
+export function stepForestFaunaSounds(
+  critters: FaunaVocalTarget[],
+  params: {
+    playerX: number;
+    playerY: number;
+    playerZ: number;
+    fwdX: number;
+    fwdZ: number;
+    nightFactor: number;
+    indoors: boolean;
+    dt: number;
+    rand?: () => number;
+  }
+): FaunaSoundTriggerEvent | null {
+  const rand = params.rand ?? Math.random;
+  let bestCandidate: {
+    critter: FaunaVocalTarget;
+    dist: number;
+    waterNear: boolean;
+    interval: number;
+  } | null = null;
+
+  for (const c of critters) {
+    if (c.captured) continue;
+    c.soundCooldown = Math.max(0, c.soundCooldown - params.dt);
+
+    const maxDist = computeWorldAnimalMaxDistance(c.kind);
+    const spatial = computeAnimalSoundSpatialParams({
+      animalX: c.interactable.x,
+      animalY: c.interactable.y,
+      animalZ: c.interactable.z,
+      listenerX: params.playerX,
+      listenerY: params.playerY,
+      listenerZ: params.playerZ,
+      listenerFwdX: params.fwdX,
+      listenerFwdZ: params.fwdZ,
+      maxDistance: maxDist,
+      indoors: params.indoors,
+    });
+    if (!spatial.audible || c.soundCooldown > 0) continue;
+
+    const water = getWaterProximity(c.interactable.x, c.interactable.z);
+    const waterNear = water.insideWater || water.edgeDist <= 5.5;
+    const interval = computeFaunaVocalizationIntervalSec({
+      species: c.kind,
+      waterEdgeDist: water.edgeDist,
+      insideWater: water.insideWater,
+      nightFactor: params.nightFactor,
+      isScared: c.scaredTimer > 0,
+    });
+    if (!Number.isFinite(interval)) continue;
+
+    if (!bestCandidate || spatial.distance < bestCandidate.dist) {
+      bestCandidate = { critter: c, dist: spatial.distance, waterNear, interval };
+    }
+  }
+
+  if (!bestCandidate) return null;
+
+  const { critter, waterNear, interval } = bestCandidate;
+  critter.soundCooldown = interval * (0.78 + rand() * 0.44);
+  return {
+    id: critter.id,
+    species: critter.kind,
+    x: critter.interactable.x,
+    y: critter.interactable.y,
+    z: critter.interactable.z,
+    scared: critter.scaredTimer > 0,
+    waterNear,
+  };
 }
 
 export function updateForestFaunaAnimations(

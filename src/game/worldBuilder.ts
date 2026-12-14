@@ -132,7 +132,11 @@ export interface CrossroadsSignpost {
   id: string;
   x: number;
   z: number;
+  rotY: number;
   lines: string[];
+  backLines: string[];
+  outboundHint: string;
+  returnHint: string;
   inFogZone: boolean;
   revealProgress: number;
   interactable: InteractableInfo;
@@ -3089,7 +3093,41 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   commonShrubsInstanced.computeBoundingSphere();
   root.add(commonShrubsInstanced);
 
-  // [Mais Matos & Grama Alta] Tufos instanciados de capim/mato com lâminas variadas e balanço no vento
+  // [Mais Arbustos nas Florestas] Variante instanciada de arbusto largo/baixo para variedade visual no sub-bosque
+  const broadParts: THREE.BufferGeometry[] = [];
+  const bCore = new THREE.OctahedronGeometry(0.62, 1);
+  bCore.scale(1.18, 0.58, 1.12);
+  bCore.translate(0, 0.34, 0);
+  broadParts.push(bCore);
+  for (let s = 0; s < 3; s++) {
+    const ang = (s / 3) * Math.PI * 2 + 0.4;
+    const lobe = new THREE.DodecahedronGeometry(0.38, 0);
+    lobe.scale(1.12, 0.65, 1.05);
+    lobe.translate(Math.cos(ang) * 0.44, 0.25 + (s % 2) * 0.06, Math.sin(ang) * 0.44);
+    broadParts.push(lobe);
+  }
+  const broadShrubGeo = trackGeo(mergeCompatibleGeometries(broadParts));
+  broadParts.forEach((g) => g.dispose());
+
+  const forestBroadShrubsInstanced = new THREE.InstancedMesh(
+    broadShrubGeo,
+    mats.shrubMat,
+    Math.max(1, floraLayout.forestBroadShrubs.length)
+  );
+  floraLayout.forestBroadShrubs.forEach((sh, idx) => {
+    const gy = groundHeightAt(sh.x, sh.z);
+    dummy.position.set(sh.x, gy - 0.05, sh.z);
+    dummy.rotation.set(0, sh.rotY, 0);
+    dummy.scale.set(sh.scaleX, sh.scaleY, sh.scaleZ);
+    dummy.updateMatrix();
+    forestBroadShrubsInstanced.setMatrixAt(idx, dummy.matrix);
+    tintColor.setHex(sh.tintHex);
+    forestBroadShrubsInstanced.setColorAt(idx, tintColor);
+  });
+  forestBroadShrubsInstanced.computeBoundingSphere();
+  root.add(forestBroadShrubsInstanced);
+
+  // [Mais Matos & Grama Alta] Tufos instanciados de capim/mato com lâminas variadas
   const tuftBlades: THREE.BufferGeometry[] = [];
   for (let b = 0; b < 5; b++) {
     const bAng = (b / 5) * Math.PI * 2 + (b % 2) * 0.28;
@@ -3122,6 +3160,40 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   });
   grassTuftsInstanced.computeBoundingSphere();
   root.add(grassTuftsInstanced);
+
+  // [Mais Matos nas Florestas] Moitas altas de capim silvestre de 7 lâminas (1 único draw call)
+  const tallBlades: THREE.BufferGeometry[] = [];
+  for (let b = 0; b < 7; b++) {
+    const bAng = (b / 7) * Math.PI * 2 + (b % 2) * 0.22;
+    const bLean = 0.18 + (b % 4) * 0.09;
+    const bH = 0.62 + (b % 3) * 0.15;
+    const blade = new THREE.ConeGeometry(0.078, bH, 3);
+    blade.translate(0, bH * 0.5, 0);
+    blade.rotateX(bLean);
+    blade.rotateY(bAng);
+    blade.translate(Math.sin(bAng) * 0.12, 0, Math.cos(bAng) * 0.12);
+    tallBlades.push(blade);
+  }
+  const tallGrassGeo = trackGeo(mergeCompatibleGeometries(tallBlades));
+  tallBlades.forEach((g) => g.dispose());
+
+  const forestTallGrassInstanced = new THREE.InstancedMesh(
+    tallGrassGeo,
+    mats.shrubMat,
+    Math.max(1, floraLayout.forestTallGrass.length)
+  );
+  floraLayout.forestTallGrass.forEach((gt, idx) => {
+    const gy = groundHeightAt(gt.x, gt.z);
+    dummy.position.set(gt.x, gy - 0.03, gt.z);
+    dummy.rotation.set(0, gt.rotY, 0);
+    dummy.scale.set(gt.scaleX, gt.scaleY, gt.scaleZ);
+    dummy.updateMatrix();
+    forestTallGrassInstanced.setMatrixAt(idx, dummy.matrix);
+    tintColor.setHex(gt.tintHex);
+    forestTallGrassInstanced.setColorAt(idx, tintColor);
+  });
+  forestTallGrassInstanced.computeBoundingSphere();
+  root.add(forestTallGrassInstanced);
 
   // Arbustos com frutinhas interativos (folhagem + cachos instanciados)
   const berryBushFoliage = new THREE.InstancedMesh(
@@ -3689,40 +3761,48 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     signCap.position.y = CROSSROADS_SIGNPOST_LAYOUT.capY;
     sg.add(signBacking, signCap);
 
-    const signCanvas = document.createElement('canvas');
-    signCanvas.width = 256;
-    signCanvas.height = 144;
-    const sCtx = signCanvas.getContext('2d')!;
-    sCtx.imageSmoothingEnabled = false;
-    const signTex = new THREE.CanvasTexture(signCanvas);
-    signTex.minFilter = THREE.NearestFilter;
-    signTex.magFilter = THREE.NearestFilter;
-    signTex.generateMipmaps = false;
-    signTex.colorSpace = THREE.SRGBColorSpace;
-    textures.push(signTex);
+    const createSignFaceSurface = () => {
+      const signCanvas = document.createElement('canvas');
+      signCanvas.width = 256;
+      signCanvas.height = 144;
+      const sCtx = signCanvas.getContext('2d')!;
+      sCtx.imageSmoothingEnabled = false;
+      const signTex = new THREE.CanvasTexture(signCanvas);
+      signTex.minFilter = THREE.NearestFilter;
+      signTex.magFilter = THREE.NearestFilter;
+      signTex.generateMipmaps = false;
+      signTex.colorSpace = THREE.SRGBColorSpace;
+      textures.push(signTex);
 
-    const signFaceMat = mats.makeMat(
-      {
-        map: signTex,
-        emissive: 0x3c3428,
-        emissiveMap: signTex,
-        emissiveIntensity: 0.42,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      },
-      { affineScale: 0.25 }
-    );
+      const signFaceMat = mats.makeMat(
+        {
+          map: signTex,
+          emissive: 0x3c3428,
+          emissiveMap: signTex,
+          emissiveIntensity: 0.42,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        },
+        { affineScale: 0.25 }
+      );
+      return { sCtx, signTex, signFaceMat };
+    };
+
+    // Outbound face (-Z in local space -> faces cabin / pier, read while leaving cabin toward +Z)
+    const outboundFace = createSignFaceSurface();
+    // Return face (+Z in local space -> faces forest / fork, read while returning toward cabin)
+    const returnFace = createSignFaceSurface();
 
     // Offset text planes 8mm in front of both backing faces with renderOrder=1 so lettering stays crisp and unobstructed
-    const signFrontPlane = new THREE.Mesh(signpostFaceGeo, signFaceMat);
+    const signFrontPlane = new THREE.Mesh(signpostFaceGeo, returnFace.signFaceMat);
     signFrontPlane.position.set(
       0,
       CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
       CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ
     );
     signFrontPlane.renderOrder = 1;
-    const signBackPlane = new THREE.Mesh(signpostFaceGeo, signFaceMat);
+    const signBackPlane = new THREE.Mesh(signpostFaceGeo, outboundFace.signFaceMat);
     signBackPlane.position.set(
       0,
       CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
@@ -3752,26 +3832,14 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     };
     interactables.push(info);
 
-    let lastRenderedKey = '';
-    const refreshSign = (
-      fogActive: boolean,
-      tick: number,
-      revealProgress = 0,
-      lang: GameLanguage = 'pt-BR'
+    const paintSignFace = (
+      face: ReturnType<typeof createSignFaceSurface>,
+      displayLines: string[],
+      t: number,
+      effectiveTick: number,
+      seedOffset: number
     ) => {
-      const baseLines = getSignpostLines(cfg.id, lang, cfg.lines);
-      const reveal = fogActive ? Math.max(0, Math.min(1, revealProgress)) : 1;
-      const quantReveal = Math.round(reveal * 20);
-      const effectiveTick = reveal >= 0.99 ? 0 : tick;
-      const displayLines =
-        reveal >= 0.99
-          ? baseLines
-          : baseLines.map((l, idx) => scrambleSignText(l, effectiveTick + idx, reveal));
-      const key = `${lang}:${quantReveal}:${displayLines.join('|')}`;
-      if (key === lastRenderedKey) return;
-      lastRenderedKey = key;
-
-      const t = reveal;
+      const { sCtx, signTex, signFaceMat } = face;
       // High-contrast dark oak plaque when unscrambled vs eerie mist-slate when scrambled
       sCtx.fillStyle = mixHex(0x222034, 0x2c1b0e, t);
       sCtx.fillRect(0, 0, 256, 144);
@@ -3781,8 +3849,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         const noiseCount = Math.round((1 - t) * 58);
         sCtx.fillStyle = mixHex(0x495484, 0x6b4b2a, t);
         for (let n = 0; n < noiseCount; n++) {
-          const rx = ((n * 53 + effectiveTick * 19 + cfg.x * 7) & 63) * 4;
-          const ry = ((n * 37 + effectiveTick * 11 + cfg.z * 5) & 31) * 4 + 8;
+          const rx = ((n * 53 + effectiveTick * 19 + cfg.x * 7 + seedOffset) & 63) * 4;
+          const ry = ((n * 37 + effectiveTick * 11 + cfg.z * 5 + seedOffset) & 31) * 4 + 8;
           sCtx.fillRect(rx, ry, 4, 2);
         }
       }
@@ -3812,29 +3880,68 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
       signFaceMat.emissiveIntensity = 0.36 + t * 0.44;
       signTex.needsUpdate = true;
+    };
+
+    let lastRenderedKey = '';
+    const signpostRecord: CrossroadsSignpost = {
+      id: cfg.id,
+      x: cfg.x,
+      z: cfg.z,
+      rotY: cfg.rotY,
+      lines: cfg.lines,
+      backLines: cfg.backLines,
+      outboundHint: cfg.lines.join(' · '),
+      returnHint: cfg.backLines.join(' · '),
+      inFogZone: isInCrossroadsFog(cfg.x, cfg.z),
+      revealProgress: 0,
+      interactable: info,
+      refreshSign: () => {},
+    };
+
+    const refreshSign = (
+      fogActive: boolean,
+      tick: number,
+      revealProgress = 0,
+      lang: GameLanguage = 'pt-BR'
+    ) => {
+      const outboundBase = getSignpostLines(cfg.id, lang, cfg.lines, 'outbound');
+      const returnBase = getSignpostLines(cfg.id, lang, cfg.backLines, 'return');
+      const reveal = fogActive ? Math.max(0, Math.min(1, revealProgress)) : 1;
+      const quantReveal = Math.round(reveal * 20);
+      const effectiveTick = reveal >= 0.99 ? 0 : tick;
+      const outboundDisplay =
+        reveal >= 0.99
+          ? outboundBase
+          : outboundBase.map((l, idx) => scrambleSignText(l, effectiveTick + idx, reveal));
+      const returnDisplay =
+        reveal >= 0.99
+          ? returnBase
+          : returnBase.map((l, idx) => scrambleSignText(l, effectiveTick + idx + 7, reveal));
+      const key = `${lang}:${quantReveal}:${outboundDisplay.join('|')}::${returnDisplay.join('|')}`;
+      if (key === lastRenderedKey) return;
+      lastRenderedKey = key;
+
+      paintSignFace(outboundFace, outboundDisplay, reveal, effectiveTick, 0);
+      paintSignFace(returnFace, returnDisplay, reveal, effectiveTick, 17);
+
       if (reveal >= 0.85) {
         info.label = lang === 'en' ? 'Trail Signpost' : 'Placa de Direção';
-        info.hint = baseLines.join(' · ');
+        signpostRecord.outboundHint = outboundBase.join(' · ');
+        signpostRecord.returnHint = returnBase.join(' · ');
       } else {
         info.label =
           lang === 'en'
             ? 'Mist-Veiled Signpost (Approach with Lantern)'
             : 'Placa na Névoa (Aproxime com o Lampião)';
-        info.hint = displayLines.join(' · ');
+        signpostRecord.outboundHint = outboundDisplay.join(' · ');
+        signpostRecord.returnHint = returnDisplay.join(' · ');
       }
+      info.hint = signpostRecord.outboundHint;
     };
+    signpostRecord.refreshSign = refreshSign;
     refreshSign(isInCrossroadsFog(cfg.x, cfg.z), 0, 0, 'pt-BR');
 
-    signposts.push({
-      id: cfg.id,
-      x: cfg.x,
-      z: cfg.z,
-      lines: cfg.lines,
-      inFogZone: isInCrossroadsFog(cfg.x, cfg.z),
-      revealProgress: 0,
-      interactable: info,
-      refreshSign,
-    });
+    signposts.push(signpostRecord);
   }
 
   // 11. Nocturnal Encounter Pool (1 reusable rig per archetype, activated by progression & route director)

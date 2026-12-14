@@ -87,7 +87,7 @@ import {
   POTION_SPRITES,
   RECIPE_RESULT_SPRITES,
 } from './ingredientSprites';
-import type { CarriedParcel, IngredientId, RecipeId } from './types';
+import type { CarriedParcel, IngredientId, PotionId, RecipeId } from './types';
 import {
   advanceGardenBedNight,
   createInitialGardenBeds,
@@ -97,6 +97,7 @@ import {
   harvestGardenBed,
   interactWateringCanSpot,
   plantSeedInBed,
+  regenerateEmptySignatureGardenBeds,
   waterGardenBed,
 } from './garden';
 import {
@@ -209,6 +210,8 @@ import {
   distanceToAnyRoad,
   getRouteLength,
   NARROW_BRIDGES,
+  resolveCrossroadsSignSideForViewer,
+  ROUTE_CROSSROADS,
   TOWN_ROUTES,
   TRUNK_PATH,
 } from './routes';
@@ -220,22 +223,29 @@ import {
   generateForestFaunaPlacements,
   getWaterProximity,
   scareFaunaOnSneeze,
+  scareFaunaOnSprint,
   stepFaunaRespawns,
+  stepForestFaunaSounds,
   type FaunaSneezeTarget,
   type FaunaSpecies,
+  type FaunaVocalTarget,
 } from './faunaBuilder';
 import {
+  buildAnimalSoundProfile,
   CABIN_HEARTH_POS,
+  computeAnimalSoundSpatialParams,
   computeAudioBusGains,
   computeCabinHearthAudioProfile,
   computeDayNatureAudioProfile,
   computeDragonflyFlightAudioParams,
   computeDragonflyWingBeatParams,
+  computeFaunaVocalizationIntervalSec,
   computeNightAmbienceProfile,
   computePlushSqueezeAudioParams,
   computeRainAudioProfile,
   computeScatteredNaturePosition,
   computeThunder3DAudioParams,
+  computeWorldAnimalMaxDistance,
   DAY_NATURE_SOUND_VARIANTS,
   detectFootstepSurface,
   GameAudio,
@@ -259,6 +269,7 @@ import {
   waterSurfaceHeightAt,
 } from './lakes';
 import {
+  CABIN_FLORA_PROTECTED_RADIUS,
   fbmNoise2D,
   generateTerrestrialFloraLayout,
   isCabinPerimeterSafe,
@@ -316,11 +327,14 @@ import {
   getBadgeCopy,
   getBestiaryCategoryCopy,
   getBestiaryEntryCopy,
+  getConfirmActionCopy,
   getLocalizedInteractablePrompt,
   getShopCopy,
   getShopOfferCopy,
+  getSignpostLines,
   getStalkerJumpscarePhrases,
   getStalkerPrimaryPhrase,
+  hasStoredLanguage,
   isValidGameLanguage,
   LANGUAGE_STORAGE_KEY,
   loadStoredLanguage,
@@ -3001,7 +3015,7 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
   assert.equal(s11Sleep.stepNumber, 11);
   assert.equal(s11Sleep.totalSteps, 11);
   assert.equal(s11Sleep.id, 'sleep_finish_day');
-  assert.equal(s11Sleep.instruction, 'Durma na Cama [E] para encerrar o dia.');
+  assert.equal(s11Sleep.instruction, 'Durma na Cama para encerrar o dia.');
   assert.equal(TUTORIAL_COMPLETION_COIN_REWARD, 20);
 
   // After sleeping and completing tutorial -> tutorial disappears
@@ -6543,7 +6557,26 @@ test('language preference validates, persists across sessions via storage and sa
     },
   };
   try {
+    // First visit / clean storage defaults to English ('en')
+    assert.equal(hasStoredLanguage(), false);
+    assert.equal(loadStoredLanguage(), 'en');
+
+    // Switching to Portuguese saves immediately and persists across subsequent reads/reloads
+    saveStoredLanguage('pt-BR');
+    assert.equal(hasStoredLanguage(), true);
+    assert.equal(mem.get(LANGUAGE_STORAGE_KEY), 'pt-BR');
     assert.equal(loadStoredLanguage(), 'pt-BR');
+
+    // Legacy/unspecified settings in saveData fall back to stored language
+    const savedFallback = sanitizeSerializableProgress({
+      day: 2,
+      hourFloat: START_HOUR,
+      score: 50,
+      bestScore: 50,
+    });
+    assert.equal(savedFallback?.settings?.language, 'pt-BR');
+
+    // Switching back to English updates stored language cleanly
     saveStoredLanguage('en');
     assert.equal(mem.get(LANGUAGE_STORAGE_KEY), 'en');
     assert.equal(loadStoredLanguage(), 'en');
@@ -7653,3 +7686,560 @@ test('world signposts keep posts clear of text faces and stay lowered to comfort
     );
   }
 });
+
+test('world animal sounds respect 3D proximity, water/night context (frogs & bats), Shift startle, and anti-spam guards', () => {
+  // 1. Spatial attenuation & stereo panning
+  const frogMax = computeWorldAnimalMaxDistance('frog');
+  const nearFrog = computeAnimalSoundSpatialParams({
+    animalX: 4,
+    animalY: 0,
+    animalZ: 0,
+    listenerX: 0,
+    listenerY: 0,
+    listenerZ: 0,
+    listenerFwdX: 0,
+    listenerFwdZ: -1,
+    maxDistance: frogMax,
+    indoors: false,
+  });
+  const farFrog = computeAnimalSoundSpatialParams({
+    animalX: 28,
+    animalY: 0,
+    animalZ: 0,
+    listenerX: 0,
+    listenerY: 0,
+    listenerZ: 0,
+    listenerFwdX: 0,
+    listenerFwdZ: -1,
+    maxDistance: frogMax,
+    indoors: false,
+  });
+  const outOfRangeFrog = computeAnimalSoundSpatialParams({
+    animalX: frogMax + 5,
+    animalY: 0,
+    animalZ: 0,
+    listenerX: 0,
+    listenerY: 0,
+    listenerZ: 0,
+    listenerFwdX: 0,
+    listenerFwdZ: -1,
+    maxDistance: frogMax,
+    indoors: false,
+  });
+  const indoorFrog = computeAnimalSoundSpatialParams({
+    animalX: 4,
+    animalY: 0,
+    animalZ: 0,
+    listenerX: 0,
+    listenerY: 0,
+    listenerZ: 0,
+    listenerFwdX: 0,
+    listenerFwdZ: -1,
+    maxDistance: frogMax,
+    indoors: true,
+  });
+  assert.equal(nearFrog.audible, true);
+  assert.equal(farFrog.audible, true);
+  assert.ok(nearFrog.gainScale > farFrog.gainScale);
+  assert.ok(nearFrog.stereoPan > 0.9);
+  assert.equal(outOfRangeFrog.audible, false);
+  assert.equal(outOfRangeFrog.gainScale, 0);
+  assert.ok(indoorFrog.gainScale < nearFrog.gainScale * 0.35);
+
+  // 2. Context-driven vocalization cadence: frogs croak faster near water & at dusk/night
+  const dryDayFrog = computeFaunaVocalizationIntervalSec({
+    species: 'frog',
+    waterEdgeDist: 16,
+    insideWater: false,
+    nightFactor: 0,
+    isScared: false,
+  });
+  const pondNightFrog = computeFaunaVocalizationIntervalSec({
+    species: 'frog',
+    waterEdgeDist: 1.5,
+    insideWater: false,
+    nightFactor: 0.9,
+    isScared: false,
+  });
+  assert.ok(pondNightFrog < dryDayFrog * 0.45);
+
+  // Bats stay silent in bright midday and become active at dusk/night
+  assert.equal(
+    computeFaunaVocalizationIntervalSec({
+      species: 'bat',
+      waterEdgeDist: 10,
+      insideWater: false,
+      nightFactor: 0,
+      isScared: false,
+    }),
+    Infinity
+  );
+  assert.ok(
+    Number.isFinite(
+      computeFaunaVocalizationIntervalSec({
+        species: 'bat',
+        waterEdgeDist: 10,
+        insideWater: false,
+        nightFactor: 0.85,
+        isScared: false,
+      })
+    )
+  );
+
+  // 3. Scheduler emits at most 1 vocalization per tick, sets cooldown, and Shift sprint startles nearby wildlife safely
+  const lakeFrog: FaunaVocalTarget = {
+    id: 'frog-pond-1',
+    kind: 'frog',
+    captured: false,
+    scaredTimer: 0,
+    soundCooldown: 0,
+    fleeDirX: 0,
+    fleeDirZ: 0,
+    interactable: { x: FOREST_LAKES[0].x + FOREST_LAKES[0].radius + 1.2, y: 0.2, z: FOREST_LAKES[0].z },
+  };
+  const distantOwl: FaunaVocalTarget = {
+    id: 'owl-far',
+    kind: 'owl',
+    captured: false,
+    scaredTimer: 0,
+    soundCooldown: 0,
+    fleeDirX: 0,
+    fleeDirZ: 0,
+    interactable: { x: 400, y: 3, z: 400 },
+  };
+  const ev = stepForestFaunaSounds([lakeFrog, distantOwl], {
+    playerX: lakeFrog.interactable.x - 3,
+    playerY: 1.6,
+    playerZ: lakeFrog.interactable.z,
+    fwdX: 1,
+    fwdZ: 0,
+    nightFactor: 0.9,
+    indoors: false,
+    dt: 0.1,
+    rand: () => 0.5,
+  });
+  assert.ok(ev !== null);
+  assert.equal(ev?.id, 'frog-pond-1');
+  assert.equal(ev?.waterNear, true);
+  assert.ok(lakeFrog.soundCooldown >= 1.8);
+
+  // Immediate next frame stays silent (anti-spam)
+  const evNext = stepForestFaunaSounds([lakeFrog, distantOwl], {
+    playerX: lakeFrog.interactable.x - 3,
+    playerY: 1.6,
+    playerZ: lakeFrog.interactable.z,
+    fwdX: 1,
+    fwdZ: 0,
+    nightFactor: 0.9,
+    indoors: false,
+    dt: 0.016,
+  });
+  assert.equal(evNext, null);
+
+  // Shift sprint startle affects close wildlife once without re-triggering while scared
+  lakeFrog.soundCooldown = 0;
+  const startled = scareFaunaOnSprint([lakeFrog, distantOwl], lakeFrog.interactable.x - 2, lakeFrog.interactable.z, 6.2);
+  assert.equal(startled.length, 1);
+  assert.equal(startled[0].id, 'frog-pond-1');
+  assert.equal(
+    scareFaunaOnSprint([lakeFrog], lakeFrog.interactable.x - 2, lakeFrog.interactable.z, 6.2).length,
+    0
+  );
+
+  // 4. GameAudio safely no-ops before user interaction (zero errors when uninitialized/muted)
+  const audio = new GameAudio();
+  assert.equal(audio.playFrogCroak3D(0, 0, 0), false);
+  assert.equal(audio.playAnimalSound3D('bat', 2, 3, 2), false);
+  audio.dispose();
+});
+
+test('expanded forest shrubs and tall grass greatly enrich forests while keeping cabin perimeter vegetation strictly untouched', () => {
+  const forest = generateFullMapForestLayout();
+  const pineRots = forest.treeCoords.map((_, idx) => (idx * 1.37) % (Math.PI * 2));
+  const flora = generateTerrestrialFloraLayout({
+    treeCoords: forest.treeCoords,
+    pineRots,
+    twistedCoords: forest.twistedCoords,
+    twistedLocalCanopies: [],
+  });
+
+  // Forest-wide shrub, tuft, and tall-grass expansion
+  assert.ok(flora.commonShrubs.length >= 3600, `Expected dense forest commonShrubs, got ${flora.commonShrubs.length}`);
+  assert.ok(flora.forestBroadShrubs.length >= 2000, `Expected forestBroadShrubs, got ${flora.forestBroadShrubs.length}`);
+  assert.ok(flora.grassTufts.length >= 6500, `Expected dense forest grassTufts, got ${flora.grassTufts.length}`);
+  assert.ok(flora.forestTallGrass.length >= 3000, `Expected forestTallGrass, got ${flora.forestTallGrass.length}`);
+  assert.ok(forest.fernCoords.length >= 4500, `Expected expanded forest ferns, got ${forest.fernCoords.length}`);
+
+  // Cabin perimeter (< CABIN_FLORA_PROTECTED_RADIUS) must remain strictly untouched
+  const distFromCabin = (x: number, z: number) => Math.hypot(x - CABIN_CENTER.x, z - CABIN_CENTER.z);
+  const cabinCommonShrubs = flora.commonShrubs.filter((s) => distFromCabin(s.x, s.z) < CABIN_FLORA_PROTECTED_RADIUS);
+  const cabinBroadShrubs = flora.forestBroadShrubs.filter((s) => distFromCabin(s.x, s.z) < CABIN_FLORA_PROTECTED_RADIUS);
+  const cabinGrassTufts = flora.grassTufts.filter((g) => distFromCabin(g.x, g.z) < CABIN_FLORA_PROTECTED_RADIUS);
+  const cabinTallGrass = flora.forestTallGrass.filter((g) => distFromCabin(g.x, g.z) < CABIN_FLORA_PROTECTED_RADIUS);
+  const cabinFerns = forest.fernCoords.filter((f) => distFromCabin(f.x, f.z) < CABIN_FLORA_PROTECTED_RADIUS);
+
+  assert.equal(cabinBroadShrubs.length, 0, 'No forestBroadShrubs may enter cabin protected radius');
+  assert.equal(cabinTallGrass.length, 0, 'No forestTallGrass may enter cabin protected radius');
+  assert.ok(cabinCommonShrubs.length <= 120, `Cabin shrubs should remain bounded, got ${cabinCommonShrubs.length}`);
+  assert.ok(cabinGrassTufts.length <= 360, `Cabin grass tufts should remain bounded, got ${cabinGrassTufts.length}`);
+  assert.ok(cabinFerns.length <= 210, `Cabin ferns should remain bounded, got ${cabinFerns.length}`);
+});
+
+test('cabin crossroads signpost matches real 3D town directions, differentiates front vs back faces, and updates PT/EN cleanly', () => {
+  const cabinSign = ROUTE_CROSSROADS.find((s) => s.id === 'sign-crossroads');
+  assert.ok(cabinSign, 'Expected sign-crossroads in ROUTE_CROSSROADS');
+
+  // Player leaving cabin along +Z (pier at 0, 14) reads outbound (-Z local) face;
+  // player returning toward cabin along -Z (fork at 0, 46) reads return (+Z local) face.
+  assert.equal(resolveCrossroadsSignSideForViewer(cabinSign, 0, 14), 'outbound');
+  assert.equal(resolveCrossroadsSignSideForViewer(cabinSign, 0, 46), 'return');
+
+  // Verify 3D basis vectors for viewer reading the outbound face (looking along +sin(rotY), +cos(rotY))
+  const outForward = { x: Math.sin(cabinSign.rotY), z: Math.cos(cabinSign.rotY) };
+  const outRight = { x: -Math.cos(cabinSign.rotY), z: Math.sin(cabinSign.rotY) };
+  const outLeft = { x: Math.cos(cabinSign.rotY), z: -Math.sin(cabinSign.rotY) };
+
+  const toA = { x: TOWN_A.x - cabinSign.x, z: TOWN_A.z - cabinSign.z }; // Claraboia (-340, 360)
+  const toB = { x: TOWN_B.x - cabinSign.x, z: TOWN_B.z - cabinSign.z }; // Espelho (+355, 375)
+  const toC = { x: TOWN_C.x - cabinSign.x, z: TOWN_C.z - cabinSign.z }; // Salgueiro (+12, 485)
+  const dot = (a: { x: number; z: number }, b: { x: number; z: number }) => a.x * b.x + a.z * b.z;
+
+  assert.ok(dot(toB, outLeft) > 0, 'Mirrorwater Bridge (+X) must lie to the LEFT (<-) when leaving cabin');
+  assert.ok(dot(toA, outRight) > 0, 'Mushroom Skylight (-X) must lie to the RIGHT (->) when leaving cabin');
+  assert.ok(dot(toC, outForward) > 400, 'Willow Root (+Z) must lie AHEAD (^) when leaving cabin');
+
+  const ptOut = getSignpostLines(cabinSign.id, 'pt-BR', cabinSign.lines, 'outbound');
+  const enOut = getSignpostLines(cabinSign.id, 'en', cabinSign.lines, 'outbound');
+  const ptRet = getSignpostLines(cabinSign.id, 'pt-BR', cabinSign.backLines, 'return');
+  const enRet = getSignpostLines(cabinSign.id, 'en', cabinSign.backLines, 'return');
+
+  // Front (leaving cabin) arrows match true 3D town directions in both PT and EN
+  assert.ok(ptOut.some((l) => l.startsWith('<-') && l.includes('ESPELHO')));
+  assert.ok(ptOut.some((l) => l.startsWith('^') && l.includes('SALGUEIRO')));
+  assert.ok(ptOut.some((l) => l.startsWith('->') && l.includes('CLARABOIA')));
+
+  assert.ok(enOut.some((l) => l.startsWith('<-') && l.includes('MIRROR')));
+  assert.ok(enOut.some((l) => l.startsWith('^') && l.includes('WILLOW')));
+  assert.ok(enOut.some((l) => l.startsWith('->') && l.includes('MUSHROOM')));
+
+  // Back (returning to cabin) points ahead (^) toward Cabin & Pier, references trail behind (v), and does NOT repeat front lines
+  const retForward = { x: -Math.sin(cabinSign.rotY), z: -Math.cos(cabinSign.rotY) };
+  const toCabin = { x: CABIN_CENTER.x - cabinSign.x, z: CABIN_CENTER.z - cabinSign.z };
+  assert.ok(dot(toCabin, retForward) > 20, 'Return face forward axis must point directly toward Cabin');
+
+  assert.ok(ptRet[0].startsWith('^') && ptRet[0].includes('CABANA'));
+  assert.ok(enRet[0].startsWith('^') && enRet[0].includes('CABIN'));
+  assert.notDeepEqual(ptRet, ptOut);
+  assert.notDeepEqual(enRet, enOut);
+  assert.notDeepEqual(enOut, ptOut);
+  assert.notDeepEqual(enRet, ptRet);
+
+  // All crossroads signs have distinct front vs back in both PT and EN
+  for (const cr of ROUTE_CROSSROADS) {
+    const pOut = getSignpostLines(cr.id, 'pt-BR', cr.lines, 'outbound');
+    const pRet = getSignpostLines(cr.id, 'pt-BR', cr.backLines, 'return');
+    const eOut = getSignpostLines(cr.id, 'en', cr.lines, 'outbound');
+    const eRet = getSignpostLines(cr.id, 'en', cr.backLines, 'return');
+    assert.notDeepEqual(pRet, pOut, `${cr.id} PT return face must differ from outbound face`);
+    assert.notDeepEqual(eRet, eOut, `${cr.id} EN return face must differ from outbound face`);
+    assert.notDeepEqual(eOut, pOut, `${cr.id} EN outbound must differ from PT`);
+    assert.notDeepEqual(eRet, pRet, `${cr.id} EN return must differ from PT`);
+  }
+});
+
+test('morning reset regenerates empty signature yard beds while keeping planted seedlings intact', () => {
+  const beds = createInitialGardenBeds();
+  // Harvest bed-orvalho and bed-cinza so they become empty, and plant a seedling in bed-vidro
+  assert.equal(harvestGardenBed(beds[0]).ok, true);
+  assert.equal(harvestGardenBed(beds[1]).ok, true);
+  assert.equal(harvestGardenBed(beds[2]).ok, true);
+  assert.equal(plantSeedInBed(beds[1], 'flor_orvalho').ok, true);
+
+  const regenCount = regenerateEmptySignatureGardenBeds(beds);
+  assert.equal(regenCount, 2);
+
+  assert.equal(beds[0].stage, 'ready');
+  assert.equal(beds[0].ingredientId, 'flor_orvalho');
+  assert.equal(beds[2].stage, 'ready');
+  assert.equal(beds[2].ingredientId, 'folha_cinza');
+  // Planted seedling bed remains untouched for normal multi-day growth
+  assert.equal(beds[1].stage, 'planted_dry');
+  assert.equal(beds[1].ingredientId, 'flor_orvalho');
+  // Free extra bed stays empty when unplanted
+  assert.equal(beds[3].stage, 'empty');
+  assert.equal(beds[3].ingredientId, null);
+});
+
+test('morning reset defaults ensure closed cabin door collider, open morning windows, morning audio profile, and unequipped raincoat', () => {
+  // Cabin door starts closed with solid collider active
+  const doorPhys = createCabinDoorAndKeychainPhysics(false);
+  const doorCollider = createCabinDoorCollider();
+  syncCabinDoorCollider(doorCollider, doorPhys.openProgress);
+  assert.equal(doorPhys.isOpen, false);
+  assert.equal(doorPhys.openProgress, 0);
+  assert.ok(doorCollider.maxY > 2.0, 'Closed cabin door must maintain solid collider height');
+
+  // Windows at START_HOUR with 0 rain have daytime bounce light and beam enabled when open
+  const morningWin = computeCabinWindowAppearance(START_HOUR, 0, true, 0);
+  const nightWin = computeCabinWindowAppearance(23.5, 0.8, false, 0);
+  assert.ok(morningWin.bounceIntensity > nightWin.bounceIntensity);
+  assert.ok(morningWin.beamOpacity > 0.05);
+
+  // Morning atmosphere has clear daylight and zero night fog factor
+  const morningAtmo = computeAtmosphere(START_HOUR);
+  assert.equal(computeNightBlueFogFactor(START_HOUR), 0);
+  assert.ok(morningAtmo.sunIntensity > 0.7);
+  assert.equal(morningAtmo.starAlpha, 0);
+
+  // Day nature audio profile is active at START_HOUR, night ambience is off
+  const dayAudio = computeDayNatureAudioProfile(0, true);
+  const nightAmbience = computeNightAmbienceProfile(0, true);
+  assert.equal(dayAudio.active, true);
+  assert.equal(nightAmbience.nightEventRate, 0);
+
+  // GameAudio.resetDayAmbienceState safely runs without throwing when uninitialized
+  const audio = new GameAudio();
+  audio.resetDayAmbienceState();
+  audio.dispose();
+
+  // Raincoat persists owned state while unequipped (HUD [V] badge hides when wearingRaincoat === false)
+  const mem = new Map<string, string>();
+  const storage: StorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+  };
+  savePersistedRaincoatState(true, false, storage);
+  assert.deepEqual(loadPersistedRaincoatState(storage), {
+    hasRaincoat: true,
+    wearingRaincoat: false,
+  });
+});
+
+test('confirmation dialog copy clearly distinguishes Restart Day and New Shift in PT-BR and EN', () => {
+  const ptRestart = getConfirmActionCopy('restart_day', 'pt-BR', 3);
+  const enRestart = getConfirmActionCopy('restart_day', 'en', 3);
+  const ptNew = getConfirmActionCopy('new_shift', 'pt-BR', 4);
+  const enNew = getConfirmActionCopy('new_shift', 'en', 4);
+
+  assert.match(ptRestart.title, /Reiniciar Dia/);
+  assert.match(ptRestart.message, /Dia 3/);
+  assert.match(enRestart.title, /Restart Day/);
+  assert.match(enRestart.message, /Day 3/);
+
+  assert.match(ptNew.title, /Novo Turno/);
+  assert.match(ptNew.message, /Dia 4/);
+  assert.match(enNew.title, /New Shift/);
+  assert.match(enNew.message, /Day 4/);
+
+  assert.notEqual(ptRestart.message, ptNew.message);
+  assert.notEqual(enRestart.message, enNew.message);
+});
+
+test('tutorial steps never include explicit [E] key prompts in Portuguese or English', () => {
+  const deliveries = createOrdersForDay(1, 1);
+  const order = deliveries[0];
+  const baseHud = {
+    completedDeliveriesCount: 0,
+    deliveries,
+    activeContractOrderId: null as string | null,
+    hourFloat: 13.5,
+    hasBestiaryKit: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    cauldronIngredients: [] as IngredientId[],
+    packingBenchPotionId: null as PotionId | null,
+    equippedIngredientId: null as IngredientId | null,
+    equippedPotionId: null as PotionId | null,
+    holdingEmptyFlask: false,
+    packedBoxes: createEmptyPackedBoxes(),
+    isCarryingBox: false,
+    isMounted: false,
+    playerX: 0,
+    playerZ: 0,
+  };
+
+  const states = [
+    { ...baseHud, hasBestiaryKit: false },
+    { ...baseHud },
+    { ...baseHud, ingredients: { ...createEmptyIngredients(), flor_orvalho: 1, cogumelo_vidro: 1 } },
+    { ...baseHud, hourFloat: 19.2 },
+    { ...baseHud, hourFloat: 19.2, activeContractOrderId: order.id },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      ingredients: { ...createEmptyIngredients(), flor_orvalho: 1, cogumelo_vidro: 1 },
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      ingredients: { ...createEmptyIngredients(), flor_orvalho: 1, cogumelo_vidro: 1 },
+      equippedIngredientId: 'flor_orvalho' as IngredientId,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      cauldronIngredients: ['flor_orvalho', 'folha_cinza'] as IngredientId[],
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      cauldronIngredients: ['flor_orvalho', 'cogumelo_vidro'] as IngredientId[],
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      cauldronIngredients: ['flor_orvalho', 'cogumelo_vidro'] as IngredientId[],
+      holdingEmptyFlask: true,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      shelfPotions: { ...createEmptyPotions(), elixir_orvalho: 1 },
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      craftedPotions: { ...createEmptyPotions(), elixir_orvalho: 1 },
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      craftedPotions: { ...createEmptyPotions(), elixir_orvalho: 1 },
+      equippedPotionId: 'elixir_orvalho' as PotionId,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packingBenchPotionId: 'elixir_orvalho' as PotionId,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+      hasRaincoat: true,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+      hasRaincoat: true,
+      wearingRaincoat: true,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+      hasRaincoat: true,
+      wearingRaincoat: true,
+      isCarryingBox: true,
+    },
+    {
+      ...baseHud,
+      hourFloat: 19.2,
+      activeContractOrderId: order.id,
+      packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+      hasRaincoat: true,
+      wearingRaincoat: true,
+      isCarryingBox: true,
+      isMounted: true,
+    },
+    { ...baseHud, completedDeliveriesCount: 1, hourFloat: 20.0, playerX: -80, playerZ: 15 },
+    { ...baseHud, completedDeliveriesCount: 1, hourFloat: 20.0, playerX: 0, playerZ: 0 },
+  ];
+
+  for (const lang of ['pt-BR', 'en'] as const) {
+    for (const st of states) {
+      const step = getFirstDeliveryTutorialStep(st, lang);
+      assert.ok(step, `Expected tutorial step in ${lang}`);
+      assert.equal(step.heading.includes('[E]'), false, `Unexpected [E] in heading: ${step.heading}`);
+      assert.equal(
+        step.instruction.includes('[E]'),
+        false,
+        `Unexpected [E] in ${lang} step ${step.stepNumber} (${step.id}): ${step.instruction}`
+      );
+      assert.equal(
+        step.tip.includes('[E]'),
+        false,
+        `Unexpected [E] in ${lang} step ${step.stepNumber} (${step.id}) tip: ${step.tip}`
+      );
+    }
+  }
+});
+
+test('buildAnimalSoundProfile generates species-distinct natural vocalizations with pitch/rhythm variation', () => {
+  const allSpecies = [
+    'frog',
+    'bat',
+    'owl',
+    'fox',
+    'boar',
+    'deer',
+    'squirrel',
+    'rabbit',
+    'beetle',
+    'night_creature',
+  ] as const;
+
+  for (const sp of allSpecies) {
+    const p1 = buildAnimalSoundProfile(sp, { rand: () => 0.15 });
+    const p2 = buildAnimalSoundProfile(sp, { rand: () => 0.85 });
+    assert.equal(p1.species, sp);
+    assert.notEqual(
+      p1.pitchJitter,
+      p2.pitchJitter,
+      `${sp} must vary pitch/timbre between calls`
+    );
+    const totalEvents = p1.syllables.length + p1.wingFlaps.length + p1.clicks.length;
+    assert.ok(totalEvents > 0, `${sp} must emit at least one vocal/wing/click event`);
+    for (const s of p1.syllables) {
+      assert.ok(s.formantLowHz > 0 && s.formantHighHz > s.formantLowHz);
+      assert.ok(s.durationSec > 0 && s.gain > 0);
+    }
+  }
+
+  // Species-characteristic shapes:
+  const frog = buildAnimalSoundProfile('frog', { rand: () => 0.2 });
+  assert.ok(frog.syllables.length >= 2 && frog.syllables[0].startFreqHz < 160, 'Frog croaks in low register with multi-syllable rib-bit');
+  assert.ok(frog.syllables[0].pulseRateHz >= 20, 'Frog croak includes glottal pulse modulation');
+
+  const batScared = buildAnimalSoundProfile('bat', { scared: true, rand: () => 0.4 });
+  assert.ok(batScared.wingFlaps.length >= 3, 'Scared bat produces multiple wing-flap rustles');
+  assert.ok(batScared.syllables.every((s) => s.startFreqHz > 1800), 'Bat chirps stay in high ultrasonic/squeak band');
+
+  const owl = buildAnimalSoundProfile('owl', { rand: () => 0.3 });
+  assert.ok(owl.syllables.length >= 2, 'Owl hoot has multi-note cadence');
+  assert.ok(owl.syllables[0].breathMix > 0.3, 'Owl hoot includes soft breathy air mix');
+
+  const boar = buildAnimalSoundProfile('boar', { scared: true, rand: () => 0.5 });
+  assert.ok(boar.syllables[0].startFreqHz < 130 && boar.syllables[0].breathMix >= 0.4, 'Boar grunts stay guttural and nasal');
+
+  const beetle = buildAnimalSoundProfile('beetle', { rand: () => 0.5 });
+  const beetleScared = buildAnimalSoundProfile('beetle', { scared: true, rand: () => 0.5 });
+  assert.ok(beetle.clicks.length >= 3, 'Beetle produces rapid chitinous clicks');
+  assert.ok(beetleScared.clicks.length >= 4, 'Scared beetle produces extra chitinous clicks');
+});
+
+

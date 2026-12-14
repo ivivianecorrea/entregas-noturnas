@@ -123,10 +123,16 @@ export interface TerrestrialFloraLayout {
   forestBells: FlowerInstanceData[];
   forestOrchids: FlowerInstanceData[];
   commonShrubs: ShrubInstanceData[];
+  // [Mais Matos & Arbustos nas Florestas] Variantes extras exclusivas da floresta (sem alterar o redor da cabana)
+  forestBroadShrubs: ShrubInstanceData[];
   grassTufts: ShrubInstanceData[];
+  forestTallGrass: ShrubInstanceData[];
   berryBushes: BerryBushNode[];
   fruitTrees: FruitTreeNode[];
 }
+
+// Raio de proteção ao redor da cabana: impede aumento de densidade perto da cabana
+export const CABIN_FLORA_PROTECTED_RADIUS = 20.5;
 
 const TOWN_CENTERS = [TOWN_A, TOWN_B, TOWN_C];
 const CABIN_GARDEN_BED_POSITIONS: ReadonlyArray<[number, number]> = [
@@ -346,12 +352,41 @@ export function generateTerrestrialFloraLayout(params: {
   }
 
   // -----------------------------------------------------------------------
-  // 3. [Maior Densidade de Vegetação] Arbustos Comuns Decorativos (floresta + entorno da cabana)
+  // 3. Arbustos Comuns Decorativos (entorno da cabana intacto + florestas bem densas)
   // -----------------------------------------------------------------------
   const commonShrubs: ShrubInstanceData[] = [];
+  const forestBroadShrubs: ShrubInstanceData[] = [];
   const shrubTints = [0x6fa863, 0x5d9458, 0x7cb56b, 0x4f8252, 0x84bd6e, 0x437349];
+  const broadShrubTints = [0x4c8249, 0x5f9653, 0x3e6f45, 0x6ca65c, 0x53884e, 0x76b061];
 
-  // 3A. Grupos orgânicos de arbustos ao redor da cabana e clareira inicial (respeitando porta, trilhas e canteiros)
+  // Spatial hash O(1) para evitar sobreposição excessiva entre arbustos vizinhos nas florestas
+  const SHRUB_CELL = 4;
+  const shrubGrid = new Map<string, Array<{ x: number; z: number }>>();
+  const isTooCloseToShrub = (x: number, z: number, minSep: number): boolean => {
+    const cx = Math.floor(x / SHRUB_CELL);
+    const cz = Math.floor(z / SHRUB_CELL);
+    const minSq = minSep * minSep;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = shrubGrid.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const p of list) {
+          const ddx = p.x - x;
+          const ddz = p.z - z;
+          if (ddx * ddx + ddz * ddz < minSq) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const registerShrubPos = (x: number, z: number) => {
+    const k = `${Math.floor(x / SHRUB_CELL)},${Math.floor(z / SHRUB_CELL)}`;
+    const list = shrubGrid.get(k);
+    if (list) list.push({ x, z });
+    else shrubGrid.set(k, [{ x, z }]);
+  };
+
+  // 3A. Grupos orgânicos de arbustos ao redor da cabana (MANTIDO INTACTO conforme regra da cabana)
   let cabinShrubClusters = 0;
   for (let attempt = 0; attempt < 260 && cabinShrubClusters < 22; attempt++) {
     const ang = rand() * Math.PI * 2;
@@ -381,51 +416,18 @@ export function generateTerrestrialFloraLayout(params: {
         rotY: rand() * Math.PI * 2,
         tintHex: shrubTints[Math.floor(rand() * shrubTints.length)],
       });
-    }
-  }
-
-  // 3B. Arbustos densos em aglomerados orgânicos por toda a floresta
-  for (let attempt = 0; attempt < 2400 && commonShrubs.length < 1280; attempt++) {
-    const ang = rand() * Math.PI * 2;
-    const dist = 12 + Math.sqrt(rand()) * (WORLD_RADIUS - 26);
-    const cx = Math.cos(ang) * dist;
-    const cz = Math.sin(ang) * dist;
-    if (!isFloraPointSafe(cx, cz, 2.7, 1.35)) continue;
-
-    const patchNoise = fbmNoise2D(cx * 0.055 - 8.0, cz * 0.055 + 6.0, 509);
-    if (patchNoise < 0.34) continue;
-    if (countNearbyTrees(cx, cz, 2.2).minDist < 1.35) continue;
-
-    const clusterTint = shrubTints[Math.floor(rand() * shrubTints.length)];
-    const clusterCount = 2 + Math.floor(rand() * 3);
-    for (let k = 0; k < clusterCount && commonShrubs.length < 1280; k++) {
-      const subA = rand() * Math.PI * 2;
-      const subR = k === 0 ? 0 : 0.75 + rand() * 1.9;
-      const sx = cx + Math.cos(subA) * subR;
-      const sz = cz + Math.sin(subA) * subR;
-      if (!isFloraPointSafe(sx, sz, 2.55, 1.2)) continue;
-      if (countNearbyTrees(sx, sz, 1.9).minDist < 1.25) continue;
-
-      const baseS = 0.65 + rand() * 0.74;
-      commonShrubs.push({
-        x: sx,
-        z: sz,
-        scaleX: baseS * (0.88 + rand() * 0.34),
-        scaleY: baseS * (0.74 + rand() * 0.36),
-        scaleZ: baseS * (0.88 + rand() * 0.34),
-        rotY: rand() * Math.PI * 2,
-        tintHex: k === 0 ? clusterTint : shrubTints[Math.floor(rand() * shrubTints.length)],
-      });
+      registerShrubPos(sx, sz);
     }
   }
 
   // -----------------------------------------------------------------------
-  // 3C. [Mais Matos & Grama Alta] Tufos de capim/mato ao redor da cabana e nas matas
+  // 3C-Cabana. Tufos de capim/mato ao redor da cabana (MANTIDO INTACTO)
   // -----------------------------------------------------------------------
   const grassTufts: ShrubInstanceData[] = [];
+  const forestTallGrass: ShrubInstanceData[] = [];
   const grassTints = [0x6da859, 0x5c964e, 0x7fba64, 0x4f8447, 0x8cc46e, 0x679e61];
+  const tallGrassTints = [0x589149, 0x6da657, 0x4b7d45, 0x7db35e, 0x8ec269, 0x619457];
 
-  // Tufos de mato orgânicos contornando a cabana e os cantos da clareira
   let cabinGrassClusters = 0;
   for (let attempt = 0; attempt < 360 && cabinGrassClusters < 58; attempt++) {
     const ang = rand() * Math.PI * 2;
@@ -456,34 +458,175 @@ export function generateTerrestrialFloraLayout(params: {
     }
   }
 
-  // Tufos de mato orgânicos espalhados pela floresta e clareiras
-  for (let attempt = 0; attempt < 1800 && grassTufts.length < 2100; attempt++) {
-    const ang = rand() * Math.PI * 2;
-    const dist = 10 + Math.sqrt(rand()) * (WORLD_RADIUS - 24);
+  // PRNG separado apenas para o adensamento de matos e arbustos nas florestas do mapa inteiro,
+  // mantendo a distribuição ao redor da cabana e dos frutos totalmente intacta.
+  let forestDensitySeed = ((seed ^ 0x9e3779b9) >>> 0) || 13579;
+  const fRand = () => {
+    forestDensitySeed = (forestDensitySeed * 1664525 + 1013904223) >>> 0;
+    return forestDensitySeed / 4294967296;
+  };
+  const isOutsideCabinZone = (x: number, z: number): boolean =>
+    Math.hypot(x - CABIN_CENTER.x, z - CABIN_CENTER.z) >= CABIN_FLORA_PROTECTED_RADIUS;
+
+  // 3B. [Mais Arbustos nas Florestas] Aumento expressivo de arbustos comuns por todas as florestas
+  const FOREST_COMMON_SHRUB_TARGET = 4200;
+  for (let attempt = 0; attempt < 9500 && commonShrubs.length < FOREST_COMMON_SHRUB_TARGET; attempt++) {
+    const ang = fRand() * Math.PI * 2;
+    const dist =
+      CABIN_FLORA_PROTECTED_RADIUS +
+      Math.sqrt(fRand()) * (WORLD_RADIUS - 18 - CABIN_FLORA_PROTECTED_RADIUS);
     const cx = Math.cos(ang) * dist;
     const cz = Math.sin(ang) * dist;
-    if (!isFloraPointSafe(cx, cz, 2.25, 0.9)) continue;
-    const tuftNoise = fbmNoise2D(cx * 0.062 + 3.2, cz * 0.062 - 4.7, 613);
-    if (tuftNoise < 0.32) continue;
+    if (!isOutsideCabinZone(cx, cz)) continue;
+    if (!isFloraPointSafe(cx, cz, 2.75, 1.35)) continue;
 
-    const clusterSize = 2 + Math.floor(rand() * 4);
-    for (let k = 0; k < clusterSize && grassTufts.length < 2100; k++) {
-      const subA = rand() * Math.PI * 2;
-      const subR = k === 0 ? 0 : 0.4 + rand() * 1.45;
+    const patchNoise = fbmNoise2D(cx * 0.046 - 8.0, cz * 0.046 + 6.0, 509);
+    if (patchNoise < 0.28) continue;
+    if (countNearbyTrees(cx, cz, 2.2).minDist < 1.35) continue;
+
+    const clusterTint = shrubTints[Math.floor(fRand() * shrubTints.length)];
+    const clusterCount = 3 + Math.floor(fRand() * 3);
+    for (let k = 0; k < clusterCount && commonShrubs.length < FOREST_COMMON_SHRUB_TARGET; k++) {
+      const subA = fRand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.9 + fRand() * 2.4;
+      const sx = cx + Math.cos(subA) * subR;
+      const sz = cz + Math.sin(subA) * subR;
+      if (!isOutsideCabinZone(sx, sz)) continue;
+      if (!isFloraPointSafe(sx, sz, 2.6, 1.2)) continue;
+      if (countNearbyTrees(sx, sz, 1.9).minDist < 1.3) continue;
+      if (isTooCloseToShrub(sx, sz, 0.88)) continue;
+
+      const baseS = 0.68 + fRand() * 0.78;
+      commonShrubs.push({
+        x: sx,
+        z: sz,
+        scaleX: baseS * (0.88 + fRand() * 0.36),
+        scaleY: baseS * (0.72 + fRand() * 0.38),
+        scaleZ: baseS * (0.88 + fRand() * 0.36),
+        rotY: fRand() * Math.PI * 2,
+        tintHex: k === 0 ? clusterTint : shrubTints[Math.floor(fRand() * shrubTints.length)],
+      });
+      registerShrubPos(sx, sz);
+    }
+  }
+
+  // 3B-2. [Mais Arbustos nas Florestas] Arbustos largos de sub-bosque (silhueta variada)
+  const FOREST_BROAD_SHRUB_TARGET = 2500;
+  for (
+    let attempt = 0;
+    attempt < 7500 && forestBroadShrubs.length < FOREST_BROAD_SHRUB_TARGET;
+    attempt++
+  ) {
+    const ang = fRand() * Math.PI * 2;
+    const dist =
+      CABIN_FLORA_PROTECTED_RADIUS +
+      Math.sqrt(fRand()) * (WORLD_RADIUS - 18 - CABIN_FLORA_PROTECTED_RADIUS);
+    const cx = Math.cos(ang) * dist;
+    const cz = Math.sin(ang) * dist;
+    if (!isOutsideCabinZone(cx, cz)) continue;
+    if (!isFloraPointSafe(cx, cz, 2.8, 1.35)) continue;
+
+    const treeInfo = countNearbyTrees(cx, cz, 8.5);
+    if (treeInfo.minDist < 1.45) continue;
+    const woodsBias = treeInfo.count >= 1 ? 0.12 : -0.06;
+    const noiseVal = fbmNoise2D(cx * 0.042 + 12.1, cz * 0.042 - 9.4, 523);
+    if (noiseVal + woodsBias < 0.36) continue;
+
+    const clusterSize = 2 + Math.floor(fRand() * 3);
+    for (let k = 0; k < clusterSize && forestBroadShrubs.length < FOREST_BROAD_SHRUB_TARGET; k++) {
+      const subA = fRand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 1.05 + fRand() * 2.5;
+      const sx = cx + Math.cos(subA) * subR;
+      const sz = cz + Math.sin(subA) * subR;
+      if (!isOutsideCabinZone(sx, sz)) continue;
+      if (!isFloraPointSafe(sx, sz, 2.65, 1.25)) continue;
+      if (countNearbyTrees(sx, sz, 2.0).minDist < 1.4) continue;
+      if (isTooCloseToShrub(sx, sz, 0.92)) continue;
+
+      const baseS = 0.72 + fRand() * 0.76;
+      forestBroadShrubs.push({
+        x: sx,
+        z: sz,
+        scaleX: baseS * (1.02 + fRand() * 0.35),
+        scaleY: baseS * (0.66 + fRand() * 0.34),
+        scaleZ: baseS * (1.02 + fRand() * 0.35),
+        rotY: fRand() * Math.PI * 2,
+        tintHex: broadShrubTints[Math.floor(fRand() * broadShrubTints.length)],
+      });
+      registerShrubPos(sx, sz);
+    }
+  }
+
+  // 3C-Floresta. [Mais Matos nas Florestas] Tufos densos de mato por toda a mata do mapa (fora da cabana)
+  const FOREST_GRASS_TUFT_TARGET = 7600;
+  for (let attempt = 0; attempt < 9500 && grassTufts.length < FOREST_GRASS_TUFT_TARGET; attempt++) {
+    const ang = fRand() * Math.PI * 2;
+    const dist =
+      CABIN_FLORA_PROTECTED_RADIUS +
+      Math.sqrt(fRand()) * (WORLD_RADIUS - 17 - CABIN_FLORA_PROTECTED_RADIUS);
+    const cx = Math.cos(ang) * dist;
+    const cz = Math.sin(ang) * dist;
+    if (!isOutsideCabinZone(cx, cz)) continue;
+    if (!isFloraPointSafe(cx, cz, 2.35, 0.95)) continue;
+    const tuftNoise = fbmNoise2D(cx * 0.052 + 3.2, cz * 0.052 - 4.7, 613);
+    if (tuftNoise < 0.24) continue;
+
+    const clusterSize = 3 + Math.floor(fRand() * 4);
+    for (let k = 0; k < clusterSize && grassTufts.length < FOREST_GRASS_TUFT_TARGET; k++) {
+      const subA = fRand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.45 + fRand() * 1.9;
       const gx = cx + Math.cos(subA) * subR;
       const gz = cz + Math.sin(subA) * subR;
-      if (!isFloraPointSafe(gx, gz, 2.15, 0.8)) continue;
-      if (countNearbyTrees(gx, gz, 1.5).minDist < 0.9) continue;
+      if (!isOutsideCabinZone(gx, gz)) continue;
+      if (!isFloraPointSafe(gx, gz, 2.2, 0.85)) continue;
+      if (countNearbyTrees(gx, gz, 1.5).minDist < 0.95) continue;
 
-      const s = 0.75 + rand() * 0.78;
+      const s = 0.78 + fRand() * 0.85;
       grassTufts.push({
         x: gx,
         z: gz,
-        scaleX: s * (0.85 + rand() * 0.35),
-        scaleY: s * (0.75 + rand() * 0.6),
-        scaleZ: s * (0.85 + rand() * 0.35),
-        rotY: rand() * Math.PI * 2,
-        tintHex: grassTints[Math.floor(rand() * grassTints.length)],
+        scaleX: s * (0.88 + fRand() * 0.36),
+        scaleY: s * (0.76 + fRand() * 0.62),
+        scaleZ: s * (0.88 + fRand() * 0.36),
+        rotY: fRand() * Math.PI * 2,
+        tintHex: grassTints[Math.floor(fRand() * grassTints.length)],
+      });
+    }
+  }
+
+  // 3D. [Mais Matos nas Florestas] Moitas altas de capim silvestre nas florestas e clareiras
+  const FOREST_TALL_GRASS_TARGET = 3800;
+  for (let attempt = 0; attempt < 6800 && forestTallGrass.length < FOREST_TALL_GRASS_TARGET; attempt++) {
+    const ang = fRand() * Math.PI * 2;
+    const dist =
+      CABIN_FLORA_PROTECTED_RADIUS +
+      Math.sqrt(fRand()) * (WORLD_RADIUS - 17 - CABIN_FLORA_PROTECTED_RADIUS);
+    const cx = Math.cos(ang) * dist;
+    const cz = Math.sin(ang) * dist;
+    if (!isOutsideCabinZone(cx, cz)) continue;
+    if (!isFloraPointSafe(cx, cz, 2.4, 1.0)) continue;
+    const reedNoise = fbmNoise2D(cx * 0.049 - 6.4, cz * 0.049 + 2.8, 641);
+    if (reedNoise < 0.32) continue;
+
+    const clusterSize = 2 + Math.floor(fRand() * 4);
+    for (let k = 0; k < clusterSize && forestTallGrass.length < FOREST_TALL_GRASS_TARGET; k++) {
+      const subA = fRand() * Math.PI * 2;
+      const subR = k === 0 ? 0 : 0.55 + fRand() * 2.1;
+      const gx = cx + Math.cos(subA) * subR;
+      const gz = cz + Math.sin(subA) * subR;
+      if (!isOutsideCabinZone(gx, gz)) continue;
+      if (!isFloraPointSafe(gx, gz, 2.25, 0.9)) continue;
+      if (countNearbyTrees(gx, gz, 1.6).minDist < 1.05) continue;
+
+      const s = 0.88 + fRand() * 0.82;
+      forestTallGrass.push({
+        x: gx,
+        z: gz,
+        scaleX: s * (0.86 + fRand() * 0.34),
+        scaleY: s * (0.95 + fRand() * 0.58),
+        scaleZ: s * (0.86 + fRand() * 0.34),
+        rotY: fRand() * Math.PI * 2,
+        tintHex: tallGrassTints[Math.floor(fRand() * tallGrassTints.length)],
       });
     }
   }
@@ -656,7 +799,9 @@ export function generateTerrestrialFloraLayout(params: {
     forestBells,
     forestOrchids,
     commonShrubs,
+    forestBroadShrubs,
     grassTufts,
+    forestTallGrass,
     berryBushes,
     fruitTrees,
   };

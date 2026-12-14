@@ -73,7 +73,12 @@ import {
   syncTownVillagerOrders,
   updateTownVillagerRoutines,
 } from './townBuilder';
-import { scareFaunaOnSneeze, updateForestFaunaAnimations } from './faunaBuilder';
+import {
+  scareFaunaOnSneeze,
+  scareFaunaOnSprint,
+  stepForestFaunaSounds,
+  updateForestFaunaAnimations,
+} from './faunaBuilder';
 import {
   CAMPFIRE_COUNT,
   CAMPFIRE_INTERACT_IMMUNITY_DURATION,
@@ -86,6 +91,7 @@ import {
   harvestGardenBed,
   interactWateringCanSpot,
   plantSeedInBed,
+  regenerateEmptySignatureGardenBeds,
   waterGardenBed,
 } from './garden';
 import {
@@ -138,6 +144,7 @@ import {
   isPointInMirrorPuddle,
   MIRROR_PUDDLES,
   nearestRoadPoint,
+  resolveCrossroadsSignSideForViewer,
   sampleRoutePoint,
   SHORTCUT_TRAIL_POINTS,
 } from './routes';
@@ -278,6 +285,7 @@ import {
   getShopCopy,
   getTownName,
   getTownShortBoxName,
+  hasStoredLanguage,
   isValidGameLanguage,
   loadStoredLanguage,
   saveStoredLanguage,
@@ -517,6 +525,10 @@ export class VesperaEngine {
   private submergedEye = false;
   private berryCooldowns = new Map<number, number>();
   private fruitTreeCooldowns = new Map<number, number>();
+  // [Sons dos Animais do Mundo] Cooldowns para evitar spam sonoro de morcegos/Shift/criaturas noturnas
+  private batAmbienceCooldown = 6.5;
+  private sprintStartleCooldown = 0;
+  private nightCreatureAudioCooldown = 8.0;
   private activeCampfireIndices: number[] = pickCampfireIndicesForNight();
   private campfirePositions: Array<{ x: number; y: number; z: number }> = [];
   private nearCampfireWarmth = false;
@@ -981,6 +993,7 @@ export class VesperaEngine {
       this.jumpscareTimer = 0;
       this.jumpscarePendingDeath = false;
       this.audio.stopJumpscareScreamCry();
+      this.audio.stopNightSuspenseAudio();
       this.activeStation = 'none';
       this.activeBedId = null;
       this.activeOrderBoardOrderId = null;
@@ -1100,6 +1113,7 @@ export class VesperaEngine {
     const coldTransition = resolveDayTransitionCold(this.coldState);
     this.sneezeCooldown = coldTransition.hasCold ? rollNextSneezeDelay() : 0;
     this.sneezeAnimTimer = 0;
+    this.wearingRaincoat = false;
     this.persistColdState();
     this.persistRaincoatState();
     this.resetForNewDay(true, true);
@@ -1194,7 +1208,7 @@ export class VesperaEngine {
     this.bestiaryLastSpread = clampBestiarySpread(snap.bestiaryLastSpread ?? 0);
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = Boolean(snap.hasRaincoat);
-    this.wearingRaincoat = Boolean(snap.wearingRaincoat) && this.hasRaincoat;
+    this.wearingRaincoat = false;
     this.soakedIntensity = 0;
     this.coldState = snap.coldState
       ? { ...snap.coldState }
@@ -1338,7 +1352,18 @@ export class VesperaEngine {
     this.activeDialogue = null;
     this.activeOverlay = 'none';
     this.activeGalleryPinId = null;
+    this.activeInteractable = null;
+    this.activePrompt = null;
+    this.toastMessage = null;
+    this.toastTimer = 0;
     this.snapCloseBackpack3D();
+    this.cabinLampOn = true;
+    this.cabinLampBrightness = 1;
+    this.world.cabinDecor.resetMorningDefaults();
+    syncCabinDoorCollider(this.cabinDoorCollider, 0);
+    this.wearingRaincoat = false;
+    this.persistRaincoatState();
+    this.syncBackpackContents();
     this.hourFloat = START_HOUR;
     this._fogInitialized = false;
     this.maxHealth = getMaxHealthForUpgrade(this.upgrades);
@@ -1365,6 +1390,9 @@ export class VesperaEngine {
     this.lanternOil = this.maxLanternOil;
     this.lanternMode = 'off';
     this.emberAnnounced = false;
+    this.playerLanternLight.intensity = 0;
+    this.playerLanternLight.distance = 1.5;
+    this.viewmodel.uniforms.uLanternIntensity.value = 0.08;
     this.oilFlasks = Math.min(this.maxOilFlasks, Math.max(2, this.oilFlasks));
     this.potionsCarried = Math.min(this.maxPotions, Math.max(1, this.potionsCarried));
     this.highlightedShelfSlot = null;
@@ -1439,6 +1467,14 @@ export class VesperaEngine {
       this.nextOrderSequence =
         Math.max(4, this.deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0) + 1);
     }
+    if (advanceNightGrowth && this.packingBenchPotions.length > 0 && !this.getPackingBenchMatchingOrder()) {
+      for (const pid of this.packingBenchPotions) {
+        this.craftedPotions[pid] += 1;
+      }
+      this.packingBenchPotions = [];
+      this.packingBenchPotionId = null;
+      this.syncPackingCrateVisual(false);
+    }
     this.syncOrderBoardVisual();
     this.world.shortcutMarkersGroup.visible = this.upgrades.mapShortcutsUnlocked;
     this.syncActiveParcelVisual();
@@ -1446,10 +1482,16 @@ export class VesperaEngine {
     this.pendingThunder = [];
     this.lightningTimer = 0;
     this.activeLightningFlash = 0;
+    this.lightningKind = 'distant';
+    this.rainGeo.setDrawRange(0, 0);
+    this.boltGeo.setDrawRange(0, 0);
     this.rainLines.visible = false;
     this.boltLines.visible = false;
     this.soakedIntensity = 0;
     this.raincoatReminderCooldown = 0;
+    this.batAmbienceCooldown = 6.5;
+    this.sprintStartleCooldown = 0;
+    this.nightCreatureAudioCooldown = 8.0;
     this.audio.updateRainAudio(0, false, false);
 
     this.maturedBedsToastCount = 0;
@@ -1459,6 +1501,7 @@ export class VesperaEngine {
           this.maturedBedsToastCount += 1;
         }
       }
+      regenerateEmptySignatureGardenBeds(this.gardenBeds);
     }
     this.syncAllGardenVisuals();
 
@@ -1472,6 +1515,8 @@ export class VesperaEngine {
     this.world.critters.forEach((c) => {
       c.cooldown = 0;
       c.captured = false;
+      c.scaredTimer = 0;
+      c.soundCooldown = 0;
       c.group.visible = true;
     });
     this.world.signposts.forEach((sp) => {
@@ -1528,6 +1573,8 @@ export class VesperaEngine {
     );
     this.relocateCampfiresForNight();
     this.prevNightPeriodForCampfires = isNightPeriod(this.hourFloat);
+    this.audio.resetDayAmbienceState();
+    this.updateAtmosphere(0.016);
   }
 
   private syncCampfireWorldPositions() {
@@ -2852,7 +2899,21 @@ export class VesperaEngine {
     this.sneezeAnimId += 1;
     this.trauma = Math.min(1, this.trauma + 0.16);
     this.audio.playSneeze();
-    scareFaunaOnSneeze(this.world.critters, this.body.x, this.body.z, 12.5);
+    const startledBySneeze = scareFaunaOnSneeze(this.world.critters, this.body.x, this.body.z, 12.5);
+    if (startledBySneeze > 0) {
+      const closestScared = this.world.critters.find(
+        (c) => !c.captured && c.scaredTimer > 0 && Math.hypot(c.interactable.x - this.body.x, c.interactable.z - this.body.z) <= 12.5
+      );
+      if (closestScared) {
+        this.audio.playAnimalSound3D(
+          closestScared.kind,
+          closestScared.interactable.x,
+          closestScared.interactable.y,
+          closestScared.interactable.z,
+          { scared: true }
+        );
+      }
+    }
     this.persistColdState();
     this.emitHud();
   }
@@ -3633,8 +3694,17 @@ export class VesperaEngine {
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = snap.cabinOilCharges;
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
-    this.settings = { ...snap.settings };
-    saveStoredLanguage(this.settings.language);
+    const storedLangExplicit = hasStoredLanguage();
+    const resolvedLanguage = storedLangExplicit
+      ? loadStoredLanguage()
+      : snap.settings.language;
+    this.settings = {
+      ...snap.settings,
+      language: resolvedLanguage,
+    };
+    if (!storedLangExplicit) {
+      saveStoredLanguage(resolvedLanguage);
+    }
     if (typeof document !== 'undefined') {
       document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
     }
@@ -3653,8 +3723,12 @@ export class VesperaEngine {
 
     this.resetForNewDay(false, true);
 
-    // Restore exact saved hour, deliveries, and active contracts without overwriting them
+    // Restore exact saved hour, raincoat wear, deliveries, and active contracts without overwriting them
     this.hourFloat = snap.hourFloat;
+    this._fogInitialized = false;
+    this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
+    this.persistRaincoatState();
+    this.syncBackpackContents();
     this.deliveries = snap.deliveries.map((d) => ({ ...d }));
     this.activeContractOrderIds = snap.activeContractOrderIds
       ? [...snap.activeContractOrderIds]
@@ -3673,6 +3747,7 @@ export class VesperaEngine {
     this.syncActiveParcelVisual();
     this.syncOrderBoardVisual();
     this.syncPackingCrateVisual(false);
+    this.updateAtmosphere(0.016);
     this.captureDayStartSnapshot();
 
     if (options?.enterGame) {
@@ -3850,7 +3925,9 @@ export class VesperaEngine {
         title: badgeCopy.title,
       };
     }
-    this.notifyProgressChanged(false);
+    if (this.mode !== 'title') {
+      this.notifyProgressChanged(true);
+    }
     this.emitHud();
   }
 
@@ -6060,6 +6137,7 @@ export class VesperaEngine {
       this._v1.z
     );
     this.audio.updateAmbience(dt, 0, false, true, false);
+    this.audio.stopNightSuspenseAudio();
     this.audio.silenceDragonflyFlightAudio();
 
     this.wakeCutsceneHud = {
@@ -6564,7 +6642,15 @@ export class VesperaEngine {
         for (const bed of this.gardenBeds) {
           advanceGardenBedNight(bed);
         }
+        regenerateEmptySignatureGardenBeds(this.gardenBeds);
         this.syncAllGardenVisuals();
+        this.berryCooldowns.clear();
+        this.fruitTreeCooldowns.clear();
+        this.world.resetNatureInteractables();
+        this.world.wildPlants.forEach((wp) => {
+          wp.harvested = false;
+          wp.group.visible = true;
+        });
         const rolled = createOrdersPreservingActiveContracts(
           this.day,
           this.completedDeliveriesCount,
@@ -6579,6 +6665,7 @@ export class VesperaEngine {
         this.recentlyDeliveredScale.clear();
         this.syncDeliveryVisuals();
         syncTownVillagerOrders(this.world.townResidents, this.deliveries);
+        this.syncOrderBoardVisual();
         this.showToast(
           coldTransition.becameCold
             ? getColdWakeupToast(this.settings.language)
@@ -7072,6 +7159,22 @@ export class VesperaEngine {
       listenerY: this.camera.position.y,
       listenerZ: this.camera.position.z,
     });
+    this.updateWorldAnimalAudio(dt, nightFactor, inCabin, inTownSanctuary, sprint);
+    const hasVisibleOrChasingMonster =
+      this.isBeingDragged ||
+      this.activeEncounter !== null ||
+      this.world.monsters.some(
+        (m) => m.group.visible || (m.sim.state !== 'idle' && m.sim.state !== 'passing')
+      );
+    this.audio.updateNightSuspenseAudio(dt, {
+      nightFactor: isNightPeriod(this.hourFloat) ? nightFactor : 0,
+      escalation: computeNightEscalation(this.hourFloat, this.day),
+      day: this.day,
+      completedDeliveriesCount: this.completedDeliveriesCount,
+      inCabinSafeZone,
+      inCabin,
+      hasVisibleOrChasingMonster,
+    });
 
     const sinY = Math.sin(this.body.yaw);
     const cosY = Math.cos(this.body.yaw);
@@ -7158,6 +7261,104 @@ export class VesperaEngine {
     if (this.hudEmitTimer >= hudInterval || (wasPickingUpStudyKit && !pickingUpStudyKit)) {
       this.hudEmitTimer = 0;
       this.emitHud();
+    }
+  }
+
+  /**
+   * [Sons dos Animais do Mundo] Atualiza vocalizações espaciais de sapos (coachar próximo à água/noite),
+   * fauna da floresta, morcegos crepusculares e sustos ao correr com Shift.
+   */
+  private updateWorldAnimalAudio(
+    dt: number,
+    nightFactor: number,
+    inCabin: boolean,
+    inTownSanctuary: boolean,
+    sprint: boolean
+  ) {
+    this.sprintStartleCooldown = Math.max(0, this.sprintStartleCooldown - dt);
+    this.batAmbienceCooldown = Math.max(0, this.batAmbienceCooldown - dt);
+    this.nightCreatureAudioCooldown = Math.max(0, this.nightCreatureAudioCooldown - dt);
+
+    const outdoors = !inCabin && !inTownSanctuary;
+    const isMovingFast = sprint && Math.hypot(this.body.vx, this.body.vz) > 4.2;
+
+    if (isMovingFast && !this.body.isMounted && this.sprintStartleCooldown <= 0) {
+      const startled = scareFaunaOnSprint(this.world.critters, this.body.x, this.body.z, 6.2);
+      if (startled.length > 0) {
+        this.sprintStartleCooldown = 2.6;
+        const first = startled[0];
+        this.audio.playAnimalSound3D(
+          first.kind,
+          first.interactable.x,
+          first.interactable.y,
+          first.interactable.z,
+          { scared: true, indoors: inCabin }
+        );
+      } else if (outdoors && nightFactor >= 0.25 && this.batAmbienceCooldown <= 0) {
+        // Morcegos crepusculares se assustam na copa quando o jogador corre com Shift à noite
+        this.sprintStartleCooldown = 3.2;
+        this.batAmbienceCooldown = 9.5 + Math.random() * 6.5;
+        const ang = Math.random() * Math.PI * 2;
+        const r = 7 + Math.random() * 8;
+        this.audio.playAnimalSound3D(
+          'bat',
+          this.body.x + Math.cos(ang) * r,
+          this.body.y + 4.2 + Math.random() * 3.5,
+          this.body.z + Math.sin(ang) * r,
+          { scared: true, indoors: false }
+        );
+      }
+    }
+
+    // Vocalizações naturais da fauna do mapa (começando pelo coachar dos sapos perto da água/noite)
+    const soundEv = stepForestFaunaSounds(this.world.critters, {
+      playerX: this.camera.position.x,
+      playerY: this.camera.position.y,
+      playerZ: this.camera.position.z,
+      fwdX: this._forward.x,
+      fwdZ: this._forward.z,
+      nightFactor,
+      indoors: inCabin,
+      dt,
+    });
+    if (soundEv) {
+      this.audio.playAnimalSound3D(soundEv.species, soundEv.x, soundEv.y, soundEv.z, {
+        scared: soundEv.scared,
+        indoors: inCabin,
+      });
+    }
+
+    // Morcegos noturnos sobrevoando a floresta ao entardecer e à noite
+    if (outdoors && nightFactor >= 0.3 && this.batAmbienceCooldown <= 0) {
+      this.batAmbienceCooldown = Math.max(5.5, 13.5 - nightFactor * 5.2) + Math.random() * 6.0;
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 10 + Math.random() * 14;
+      this.audio.playAnimalSound3D(
+        'bat',
+        this.camera.position.x + Math.cos(ang) * dist,
+        this.camera.position.y + 4.5 + Math.random() * 4.5,
+        this.camera.position.z + Math.sin(ang) * dist,
+        { scared: false, indoors: false }
+      );
+    }
+
+    // Som espacial discreto de criatura noturna quando houver encontro ativo próximo
+    if (
+      outdoors &&
+      nightFactor >= 0.25 &&
+      this.activeEncounter &&
+      this.nightCreatureAudioCooldown <= 0
+    ) {
+      const m = this.world.monsters[this.activeEncounter.monsterIdx];
+      if (m) {
+        const d = Math.hypot(m.sim.x - this.body.x, m.sim.z - this.body.z);
+        if (d <= 34) {
+          this.nightCreatureAudioCooldown = 9.0 + Math.random() * 6.5;
+          this.audio.playAnimalSound3D('night_creature', m.sim.x, groundHeightAt(m.sim.x, m.sim.z) + 1.2, m.sim.z, {
+            indoors: false,
+          });
+        }
+      }
     }
   }
 
@@ -9131,6 +9332,14 @@ export class VesperaEngine {
         };
         return;
       }
+      if (best.kind === 'signpost') {
+        this.activePrompt = {
+          label: locPrompt.label,
+          hint: this.getSignpostHintForCurrentViewer(best, locPrompt.hint),
+          available: true,
+        };
+        return;
+      }
       this.activePrompt = {
         label: locPrompt.label,
         hint: locPrompt.hint,
@@ -9139,6 +9348,13 @@ export class VesperaEngine {
     } else {
       this.activePrompt = null;
     }
+  }
+
+  private getSignpostHintForCurrentViewer(item: InteractableInfo, fallbackHint: string): string {
+    const sp = this.world.signposts.find((s) => s.id === item.id);
+    if (!sp) return fallbackHint;
+    const side = resolveCrossroadsSignSideForViewer(sp, this.body.x, this.body.z);
+    return side === 'return' ? sp.returnHint : sp.outboundHint;
   }
 
   private canReturnWateringCanAtSpot(): boolean {
@@ -10016,7 +10232,8 @@ export class VesperaEngine {
       case 'signpost': {
         this.audio.playInteract();
         const locSign = getLocalizedInteractablePrompt(item, lang);
-        this.showToast(`${locSign.label}: ${locSign.hint}`);
+        const sideHint = this.getSignpostHintForCurrentViewer(item, locSign.hint);
+        this.showToast(`${locSign.label}: ${sideHint}`);
         break;
       }
       case 'dropped_parcel': {

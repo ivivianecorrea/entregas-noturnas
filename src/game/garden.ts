@@ -153,6 +153,28 @@ export function advanceGardenBedNight(bed: GardenBedStatus): boolean {
   return false;
 }
 
+const DEFAULT_SIGNATURE_BED_PLANTS: Readonly<Record<string, PlantIngredientId>> = {
+  'bed-orvalho': 'flor_orvalho',
+  'bed-vidro': 'cogumelo_vidro',
+  'bed-cinza': 'folha_cinza',
+};
+
+export function regenerateEmptySignatureGardenBeds(beds: GardenBedStatus[]): number {
+  let regenerated = 0;
+  for (const bed of beds) {
+    const defaultPlant = DEFAULT_SIGNATURE_BED_PLANTS[bed.id];
+    if (!defaultPlant) continue;
+    if (bed.stage === 'empty') {
+      bed.stage = 'ready';
+      bed.ingredientId = defaultPlant;
+      bed.watered = false;
+      bed.nightsRemaining = 0;
+      regenerated += 1;
+    }
+  }
+  return regenerated;
+}
+
 export function interactWateringCanSpot(
   hasWateringCan: boolean,
   lang: GameLanguage = 'pt-BR'

@@ -246,28 +246,34 @@ export function generateFullMapForestLayout(seedInit = 42): FullMapForestLayout 
     fernCoords.push({ x: fx, z: fz, s: 0.65 + rand() * 0.6, rot: rand() * Math.PI });
   }
 
-  for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as TownId[]) {
-    for (let i = 0; i < 160; i++) {
+  // [Mais Matos nas Florestas] Samambaias e tufos adicionais nas margens das trilhas e por toda a floresta
+  // (mantendo o anel ao redor da cabana acima 100% intacto)
+  for (let i = 0; i < 310; i++) {
+    for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as TownId[]) {
       const t = rand();
       const pt = sampleRoutePoint(townId, t);
       const side = rand() > 0.5 ? 1 : -1;
-      const perp = 2.6 + rand() * 14;
+      const perp = 2.6 + rand() * 18;
       const fx = pt.x + -pt.tz * side * perp;
       const fz = pt.z + pt.tx * side * perp;
-      if (!isForestPointClearOfLandmarks(fx, fz, 2.3)) continue;
-      fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.72, rot: rand() * Math.PI });
+      if (Math.hypot(fx - CABIN_CENTER.x, fz - CABIN_CENTER.z) < 20.5) continue;
+      if (!isForestPointClearOfLandmarks(fx, fz, 2.35)) continue;
+      if (isTooCloseToTree(fx, fz, 1.05)) continue;
+      fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.76, rot: rand() * Math.PI });
     }
   }
 
-  for (let i = 0; i < 2150; i++) {
+  for (let i = 0; i < 5600; i++) {
     const angle = rand() * Math.PI * 2;
-    const dist = 14 + Math.sqrt(rand()) * (WORLD_RADIUS - 28);
+    const dist = 20.5 + Math.sqrt(rand()) * (WORLD_RADIUS - 36);
     const fx = Math.cos(angle) * dist;
     const fz = Math.sin(angle) * dist;
+    if (Math.hypot(fx - CABIN_CENTER.x, fz - CABIN_CENTER.z) < 20.5) continue;
     if (!isForestPointClearOfLandmarks(fx, fz, 2.45)) continue;
+    if (isTooCloseToTree(fx, fz, 1.05)) continue;
     const water = getWaterProximity(fx, fz);
     if (water.insideWater || water.edgeDist < 1.3) continue;
-    fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.78, rot: rand() * Math.PI });
+    fernCoords.push({ x: fx, z: fz, s: 0.72 + rand() * 0.84, rot: rand() * Math.PI });
   }
 
   return {

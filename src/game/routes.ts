@@ -28,6 +28,7 @@ export interface CrossroadsDef {
   fogRadius: number;
   rotY: number;
   lines: string[];
+  backLines: string[];
   inFog: boolean;
 }
 
@@ -140,7 +141,10 @@ export const ROUTE_CROSSROADS: CrossroadsDef[] = [
     z: 30.2,
     fogRadius: 13.5,
     rotY: 0.28,
-    lines: ['<- CLARABOIA COGUM.', "-> ESPELHO D'AGUA", '^ RAIZ SALGUEIRO'],
+    // Outbound face (seen when exiting cabin toward +Z): +X is left (<-), +Z is ahead (^), -X is right (->)
+    lines: ["<- ESPELHO D'AGUA", '^ RAIZ SALGUEIRO', '-> CLARABOIA COGUM.'],
+    // Return face (seen when walking back toward cabin along -Z): cabin ahead (^), cities behind (v), inverted L/R
+    backLines: ['^ CABANA & CAIS', 'v TRILHA P/ 3 CIDADES', '<- CLARAB. | ESPELHO ->'],
     inFog: true,
   },
   {
@@ -150,6 +154,7 @@ export const ROUTE_CROSSROADS: CrossroadsDef[] = [
     fogRadius: 11.5,
     rotY: -0.45,
     lines: ['^ CLARABOIA (NOROESTE)', 'v CABANA / ENCRUZ.', 'PONTE DE MADEIRA ADIANTE'],
+    backLines: ['^ CABANA / ENCRUZ.', 'v CLARABOIA COGUM.', 'TRILHA PRINCIPAL SUL'],
     inFog: true,
   },
   {
@@ -159,6 +164,7 @@ export const ROUTE_CROSSROADS: CrossroadsDef[] = [
     fogRadius: 11.5,
     rotY: 0.45,
     lines: ["^ ESPELHO D'AGUA", 'v CABANA / ENCRUZ.', 'COPA FECHADA ADIANTE'],
+    backLines: ['^ CABANA / ENCRUZ.', "v ESPELHO D'AGUA", 'TRILHA DE RETORNO'],
     inFog: true,
   },
   {
@@ -168,9 +174,27 @@ export const ROUTE_CROSSROADS: CrossroadsDef[] = [
     fogRadius: 11.5,
     rotY: 0.2,
     lines: ['^ RAIZ DO SALGUEIRO', 'v ENCRUZILHADA SUL', 'CUIDADO: NEVOA DENSA'],
+    backLines: ['^ CABANA / ENCRUZ.', 'v RAIZ DO SALGUEIRO', 'RETORNO PELA TRILHA'],
     inFog: true,
   },
 ];
+
+/**
+ * Determines which face of a double-sided crossroads signpost a viewer at (viewerX, viewerZ) is looking at.
+ * In worldBuilder.ts, the local +Z face (signFrontPlane) faces away from the cabin (+Z, seen when returning),
+ * while the local -Z face (signBackPlane) faces toward the cabin (-Z, seen when leaving the cabin).
+ */
+export function resolveCrossroadsSignSideForViewer(
+  sign: Pick<CrossroadsDef, 'x' | 'z' | 'rotY'>,
+  viewerX: number,
+  viewerZ: number
+): 'outbound' | 'return' {
+  const dx = viewerX - sign.x;
+  const dz = viewerZ - sign.z;
+  const frontNormalX = Math.sin(sign.rotY);
+  const frontNormalZ = Math.cos(sign.rotY);
+  return dx * frontNormalX + dz * frontNormalZ > 0 ? 'return' : 'outbound';
+}
 
 // Closed-canopy sections & mist crossroads where the dragonfly must land so the player walks with the lantern
 export const CANOPY_LANDING_ZONES: CanopyZoneDef[] = [

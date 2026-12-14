@@ -18,20 +18,30 @@ import type {
 export type GameLanguage = 'pt-BR' | 'en';
 
 export const LANGUAGE_STORAGE_KEY = 'vespera_language_v1';
+export const DEFAULT_GAME_LANGUAGE: GameLanguage = 'en';
 
 export function isValidGameLanguage(val: unknown): val is GameLanguage {
   return val === 'pt-BR' || val === 'en';
 }
 
+export function hasStoredLanguage(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return isValidGameLanguage(window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function loadStoredLanguage(): GameLanguage {
-  if (typeof window === 'undefined' || !window.localStorage) return 'pt-BR';
+  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_GAME_LANGUAGE;
   try {
     const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
     if (isValidGameLanguage(raw)) return raw;
   } catch {
     // ignore storage errors
   }
-  return 'pt-BR';
+  return DEFAULT_GAME_LANGUAGE;
 }
 
 export function saveStoredLanguage(lang: GameLanguage): void {
@@ -44,8 +54,8 @@ export function saveStoredLanguage(lang: GameLanguage): void {
 }
 
 export const LANGUAGE_OPTIONS: Array<{ id: GameLanguage; label: string; short: string }> = [
-  { id: 'pt-BR', label: 'Português (BR)', short: 'PT-BR' },
   { id: 'en', label: 'English', short: 'EN' },
+  { id: 'pt-BR', label: 'Português (BR)', short: 'PT-BR' },
 ];
 
 // =========================================================================
@@ -794,36 +804,61 @@ export function getMonsterDisplayName(archetype: MonsterArchetype, lang: GameLan
 }
 
 const SIGNPOST_LINES_EN: Record<string, string[]> = {
-  sign_cabin_fork: [
-    'CABIN <- NORTH',
-    'SKYLIGHT <- NORTHWEST',
-    'WILLOW <- SOUTH',
+  'sign-crossroads': [
+    '<- MIRROR BRIDGE',
+    '^ WILLOW ROOT',
+    '-> MUSHROOM SKYLIGHT',
   ],
-  sign_crossroads_main: [
-    'SKYLIGHT <- NW',
-    'MIRROR -> NE',
-    'WILLOW v SOUTH',
+  'sign-west-mid': [
+    '^ SKYLIGHT (NORTHWEST)',
+    'v CABIN / CROSSROADS',
+    'WOODEN BRIDGE AHEAD',
   ],
-  sign_mushroom_entry: [
-    'MUSHROOM SKYLIGHT',
-    'GLOWING TRAIL ->',
+  'sign-east-mid': [
+    '^ MIRRORWATER BRIDGE',
+    'v CABIN / CROSSROADS',
+    'DENSE CANOPY AHEAD',
   ],
-  sign_mirror_entry: [
-    'MIRRORWATER BRIDGE',
-    'STONE CANAL ->',
+  'sign-north-mid': [
+    '^ WILLOW HOLLOW ROOT',
+    'v SOUTH CROSSROADS',
+    'DANGER: THICK MIST',
   ],
-  sign_willow_entry: [
-    'WILLOW HOLLOW ROOT',
-    'HANGING VINES v',
+};
+
+const SIGNPOST_BACK_LINES_EN: Record<string, string[]> = {
+  'sign-crossroads': [
+    '^ CABIN & PIER',
+    'v TRAIL TO 3 TOWNS',
+    '<- SKYLIGHT | MIRROR ->',
+  ],
+  'sign-west-mid': [
+    '^ CABIN / CROSSROADS',
+    'v MUSHROOM SKYLIGHT',
+    'SOUTH MAIN TRAIL',
+  ],
+  'sign-east-mid': [
+    '^ CABIN / CROSSROADS',
+    'v MIRRORWATER BRIDGE',
+    'RETURN TRAIL AHEAD',
+  ],
+  'sign-north-mid': [
+    '^ CABIN / CROSSROADS',
+    'v WILLOW HOLLOW ROOT',
+    'FOLLOW TRAIL SOUTH',
   ],
 };
 
 export function getSignpostLines(
   id: string,
   lang: GameLanguage,
-  fallbackPt: string[]
+  fallbackPt: string[],
+  side: 'outbound' | 'return' = 'outbound'
 ): string[] {
-  if (lang === 'en') return SIGNPOST_LINES_EN[id] ?? fallbackPt;
+  if (lang === 'en') {
+    const table = side === 'return' ? SIGNPOST_BACK_LINES_EN : SIGNPOST_LINES_EN;
+    return table[id] ?? fallbackPt;
+  }
   return fallbackPt;
 }
 
@@ -1457,4 +1492,43 @@ export function getLocalizedInteractablePrompt(
       return { label: item.label, hint: item.hint };
   }
 }
+
+export type ConfirmDialogAction = 'restart_day' | 'new_shift';
+
+export interface ConfirmActionCopy {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+}
+
+export function getConfirmActionCopy(
+  action: ConfirmDialogAction,
+  language: GameLanguage,
+  day?: number | null
+): ConfirmActionCopy {
+  const en = language === 'en';
+  const resolvedDay = typeof day === 'number' && day > 0 ? day : 1;
+
+  if (action === 'restart_day') {
+    return {
+      title: en ? 'Restart Day' : 'Reiniciar Dia',
+      message: en
+        ? `Are you sure you want to restart Day ${resolvedDay}? All progress made since this morning will be lost.`
+        : `Tem certeza que deseja reiniciar o Dia ${resolvedDay}? Todo o progresso feito desde a manhã de hoje será perdido.`,
+      confirmLabel: en ? 'Yes, Restart Day' : 'Sim, Reiniciar',
+      cancelLabel: en ? 'Cancel' : 'Cancelar',
+    };
+  }
+
+  return {
+    title: en ? 'Start New Shift' : 'Novo Turno',
+    message: en
+      ? `Are you sure you want to start a New Shift? Your current saved progress (Day ${resolvedDay}) will be erased and replaced by a fresh run.`
+      : `Tem certeza que deseja iniciar um Novo Turno? Seu progresso salvo atual (Dia ${resolvedDay}) será apagado e substituído por um novo jogo.`,
+    confirmLabel: en ? 'Yes, New Shift' : 'Sim, Novo Turno',
+    cancelLabel: en ? 'Cancel' : 'Cancelar',
+  };
+}
+
 

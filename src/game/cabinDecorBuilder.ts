@@ -245,6 +245,7 @@ export interface CabinDecorRefs {
   toggleDoor: () => boolean;
   isDoorOpen: () => boolean;
   setDoorOpenImmediate: (open: boolean) => void;
+  resetMorningDefaults: () => void;
   getDoorOpenProgress: () => number;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncPhotoGalleryBoard: (
@@ -2794,6 +2795,22 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     keychainPivot.rotation.set(0, 0, 0);
   };
 
+  const resetMorningDefaults = () => {
+    setDoorOpenImmediate(false);
+    Object.assign(lampPhysics, createCabinLampPullPhysics());
+    centerLampGroup.rotation.set(0, 0, 0);
+    lampCordPivot.rotation.set(0, 0, 0);
+    cordSlideGroup.position.y = 0;
+    windowControllers.forEach((ctrl) => {
+      ctrl.isOpen = true;
+      ctrl.curtainProgress = 0;
+      ctrl.leftCurtain.scale.x = 0.36;
+      ctrl.leftCurtain.position.x = -0.44;
+      ctrl.rightCurtain.scale.x = 0.36;
+      ctrl.rightCurtain.position.x = 0.44;
+    });
+  };
+
   const getDoorOpenProgress = (): number => doorPhys.openProgress;
 
   const updateCabinAtmosphere = (params: {
@@ -3067,6 +3084,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     toggleDoor,
     isDoorOpen,
     setDoorOpenImmediate,
+    resetMorningDefaults,
     getDoorOpenProgress,
     syncStudyDeskKit,
     syncPhotoGalleryBoard,

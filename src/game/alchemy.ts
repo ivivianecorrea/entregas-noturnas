@@ -437,7 +437,7 @@ export function getFirstDeliveryTutorialStep(
         totalSteps: TOTAL_STEPS,
         id: 'sleep_finish_day',
         heading: en ? 'End the Day' : 'Finalizar o Dia',
-        instruction: en ? 'Sleep in the Bed [E] to finish the day.' : 'Durma na Cama [E] para encerrar o dia.',
+        instruction: en ? 'Sleep in the Bed to finish the day.' : 'Durma na Cama para encerrar o dia.',
         tip: en
           ? `Sleep bonus: +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins!`
           : `Bônus ao dormir: +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca!`,
@@ -451,8 +451,8 @@ export function getFirstDeliveryTutorialStep(
       heading: en ? 'Return to Cabin' : 'Voltar à Cabana',
       instruction: en ? 'Return safely to the cabin.' : 'Volte em segurança para a cabana.',
       tip: en
-        ? 'Ride the Dragonfly [E] or follow the forest trail.'
-        : 'Monte na Libélula [E] ou siga a trilha.',
+        ? 'Ride the Dragonfly or follow the forest trail.'
+        : 'Monte na Libélula ou siga a trilha.',
     };
   }
 
@@ -469,8 +469,8 @@ export function getFirstDeliveryTutorialStep(
         id: 'collect_study_kit',
         heading: en ? 'Study Desk' : 'Mesa de Estudos',
         instruction: en
-          ? 'Pick up the Camera and Bestiary from the desk [E].'
-          : 'Pegue a Câmera e o Bestiário na mesa [E].',
+          ? 'Pick up the Camera and Bestiary from the desk.'
+          : 'Pegue a Câmera e o Bestiário na mesa.',
         tip: en
           ? 'Press [X] to take photos and [Z] to open the book.'
           : 'Use [X] para fotografar e [Z] para abrir o livro.',
@@ -490,16 +490,16 @@ export function getFirstDeliveryTutorialStep(
         instruction:
           totalPlants < 2
             ? en
-              ? 'Gather 2 plants outside the cabin [E].'
-              : 'Colha 2 plantas fora da cabana [E].'
+              ? 'Gather 2 plants outside the cabin.'
+              : 'Colha 2 plantas fora da cabana.'
             : en
-            ? 'Sleep in the cabin Bed [E] until dusk.'
-            : 'Durma na Cama da cabana [E] para anoitecer.',
+            ? 'Sleep in the cabin Bed until dusk.'
+            : 'Durma na Cama da cabana para anoitecer.',
         tip:
           totalPlants < 2
             ? en
-              ? 'Then sleep in the Bed [E] until dusk.'
-              : 'Depois durma na Cama [E] para anoitecer.'
+              ? 'Then sleep in the Bed until dusk.'
+              : 'Depois durma na Cama para anoitecer.'
             : en
             ? 'Delivery orders open at night.'
             : 'Os pedidos abrem à noite.',
@@ -512,8 +512,8 @@ export function getFirstDeliveryTutorialStep(
       id: 'pick_order',
       heading: en ? 'Accept 1st Order' : 'Aceitar 1º Pedido',
       instruction: en
-        ? 'Look at a slip on the Order Board and read [E].'
-        : 'Olhe uma folha no Mural e leia [E].',
+        ? 'Look at a slip on the Order Board and read it.'
+        : 'Olhe uma folha no Mural e leia o pedido.',
       tip: en ? 'Pick any town to get started.' : 'Escolha qualquer cidade para começar.',
     };
   }
@@ -529,8 +529,8 @@ export function getFirstDeliveryTutorialStep(
         id: 'deliver_order',
         heading: en ? 'Deliver in Town' : 'Entregar na Cidade',
         instruction: en
-          ? `Fly to ${townDisp} toward the beacon (or [3] Map). Land and deliver [E].`
-          : `Voe até ${townDisp} pelo feixe (ou [3] Mapa). Pouse e entregue [E].`,
+          ? `Fly to ${townDisp} toward the beacon (or [3] Map). Land and deliver.`
+          : `Voe até ${townDisp} pelo feixe (ou [3] Mapa). Pouse e entregue.`,
         tip: en
           ? 'Lantern (Right-click):\n1st click: on (strong beam)\n2nd click: dim beam (saves oil)\n3rd click: off'
           : 'Lampião (Botão Direito):\n1º clique: liga (luz forte)\n2º clique: reduz a luz (economiza óleo)\n3º clique: desliga',
@@ -547,8 +547,8 @@ export function getFirstDeliveryTutorialStep(
             ? 'Open Backpack [1] and put on the raincoat.'
             : 'Abra a Mochila [1] e vista a capa de chuva.'
           : en
-          ? 'Grab the raincoat from the coat rack [E], open Backpack [1], and put it on.'
-          : 'Pegue a capa de chuva do cabideiro [E], abra a Mochila [1] e vista ela.',
+          ? 'Grab the raincoat from the coat rack, open Backpack [1], and put it on.'
+          : 'Pegue a capa de chuva do cabideiro, abra a Mochila [1] e vista ela.',
         tip: hud.hasRaincoat
           ? en
             ? 'Select the raincoat inside your backpack to equip it.'
@@ -565,11 +565,11 @@ export function getFirstDeliveryTutorialStep(
       heading: en ? 'Mount Dragonfly' : 'Subir na Libélula',
       instruction: hud.isCarryingBox
         ? en
-          ? 'Head to the pier and mount the Dragonfly [E].'
-          : 'Vá ao píer e monte na Libélula [E].'
+          ? 'Head to the pier and mount the Dragonfly.'
+          : 'Vá ao píer e monte na Libélula.'
         : en
-        ? 'Hold the box [5], head to the pier and mount [E].'
-        : 'Segure a caixa [5], vá ao píer e monte na Libélula [E].',
+        ? 'Hold the box [5], head to the pier and mount the Dragonfly.'
+        : 'Segure a caixa [5], vá ao píer e monte na Libélula.',
       tip: '',
     };
   }
@@ -581,8 +581,8 @@ export function getFirstDeliveryTutorialStep(
       id: 'pack_potion',
       heading: en ? 'Seal Box' : 'Lacrar Caixa',
       instruction: en
-        ? `Press [E] at the Workbench to seal ${potionDisp}.`
-        : `Aperte [E] na Bancada para lacrar ${potionDisp}.`,
+        ? `Interact with the Workbench to seal ${potionDisp}.`
+        : `Interaja com a Bancada para lacrar ${potionDisp}.`,
       tip: en
         ? 'The parcel goes straight into your hands [5].'
         : 'A caixa vai direto para suas mãos [5].',
@@ -598,11 +598,11 @@ export function getFirstDeliveryTutorialStep(
       instruction:
         hud.equippedPotionId === activeContract.potionId
           ? en
-            ? 'Place the potion on the Packing Workbench [E].'
-            : 'Ponha a poção na Bancada de Embalagem [E].'
+            ? 'Place the potion on the Packing Workbench.'
+            : 'Ponha a poção na Bancada de Embalagem.'
           : en
-          ? `Take ${potionDisp} from Backpack [1] and place on Workbench [E].`
-          : `Pegue ${potionDisp} na Mochila [1] e ponha na Bancada [E].`,
+          ? `Take ${potionDisp} from Backpack [1] and place it on the Workbench.`
+          : `Pegue ${potionDisp} na Mochila [1] e ponha na Bancada.`,
       tip: en
         ? 'The packing bench sits to the right of the board.'
         : 'A bancada fica à direita do mural.',
@@ -616,9 +616,9 @@ export function getFirstDeliveryTutorialStep(
       id: 'pack_potion',
       heading: en ? 'Pack Potion' : 'Embalar Poção',
       instruction: en
-        ? `Grab ${potionDisp} from the Shelf [E] and place on Workbench [E].`
-        : `Pegue ${potionDisp} na Estante [E] e ponha na Bancada [E].`,
-      tip: en ? 'Then press [E] again to seal it.' : 'Depois aperte [E] de novo para lacrar.',
+        ? `Grab ${potionDisp} from the Shelf and place it on the Workbench.`
+        : `Pegue ${potionDisp} na Estante e ponha na Bancada.`,
+      tip: en ? 'Then interact again to seal it.' : 'Depois interaja de novo para lacrar.',
     };
   }
 
@@ -630,8 +630,8 @@ export function getFirstDeliveryTutorialStep(
       id: 'brew_ingredients',
       heading: en ? 'Clean Cauldron' : 'Limpar Caldeirão',
       instruction: en
-        ? 'Wrong mix! Press [F] or [E] on the Cauldron to empty it.'
-        : 'Mistura errada! Aperte [F] ou [E] no Caldeirão para esvaziar.',
+        ? 'Wrong mix! Press [F] or interact with the Cauldron to empty it.'
+        : 'Mistura errada! Aperte [F] ou interaja com o Caldeirão para esvaziar.',
       tip: en
         ? 'Mix only the 2 ingredients required by the order.'
         : 'Misture só os 2 ingredientes do pedido.',
@@ -649,11 +649,11 @@ export function getFirstDeliveryTutorialStep(
       heading: en ? 'Bottle Potion' : 'Engarrafar Poção',
       instruction: hud.holdingEmptyFlask
         ? en
-          ? `Bottle ${potionDisp} from the Cauldron [E].`
-          : `Engarrafe ${potionDisp} no Caldeirão [E].`
+          ? `Bottle ${potionDisp} from the Cauldron.`
+          : `Engarrafe ${potionDisp} no Caldeirão.`
         : en
-        ? 'Grab 1 Empty Flask from the Basket [E] and use on Cauldron [E].'
-        : 'Pegue 1 Frasco Vazio no Cesto [E] e use no Caldeirão [E].',
+        ? 'Grab 1 Empty Flask from the Basket and use it on the Cauldron.'
+        : 'Pegue 1 Frasco Vazio no Cesto e use no Caldeirão.',
       tip: en
         ? 'The flask basket sits right beside the cauldron.'
         : 'O cesto fica ao lado do caldeirão.',
@@ -675,8 +675,8 @@ export function getFirstDeliveryTutorialStep(
       id: 'gather_ingredients',
       heading: en ? 'Gather Herbs' : 'Colher Ingredientes',
       instruction: en
-        ? `Harvest ${missing.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' & ')} [E] near the cabin.`
-        : `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} [E] perto da cabana.`,
+        ? `Harvest ${missing.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' & ')} near the cabin.`
+        : `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} perto da cabana.`,
       tip: en ? `Recipe: ${recipeText}.` : `Receita: ${recipeText}.`,
     };
   }
@@ -694,11 +694,11 @@ export function getFirstDeliveryTutorialStep(
     instruction:
       holdingRequired && hud.equippedIngredientId
         ? en
-          ? `Drop ${getIngredientName(hud.equippedIngredientId, lang, INGREDIENT_NAMES[hud.equippedIngredientId])} into the Cauldron [E].`
-          : `Jogue ${INGREDIENT_NAMES[hud.equippedIngredientId]} no Caldeirão [E].`
+          ? `Drop ${getIngredientName(hud.equippedIngredientId, lang, INGREDIENT_NAMES[hud.equippedIngredientId])} into the Cauldron.`
+          : `Jogue ${INGREDIENT_NAMES[hud.equippedIngredientId]} no Caldeirão.`
         : en
-        ? `Open Backpack [1], grab ${nextNeededDisp} and drop in Cauldron [E].`
-        : `Abra a Mochila [1], pegue ${nextNeededDisp} e ponha no Caldeirão [E].`,
+        ? `Open Backpack [1], grab ${nextNeededDisp} and drop it in the Cauldron.`
+        : `Abra a Mochila [1], pegue ${nextNeededDisp} e ponha no Caldeirão.`,
     tip: `${en ? 'Needed' : 'Falta'}: ${remainingNeeded.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' + ')}.`,
   };
 }

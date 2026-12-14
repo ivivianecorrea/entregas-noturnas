@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AchievementsModal } from './components/AchievementsModal';
 import { AuthModal } from './components/AuthModal';
 import { CabinStationModal } from './components/CabinStationModal';
+import {
+  ConfirmActionModal,
+  type ConfirmDialogAction,
+} from './components/ConfirmActionModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
@@ -235,6 +239,7 @@ export default function App() {
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
   const [soundSettingsOpen, setSoundSettingsOpen] = useState(false);
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<ConfirmDialogAction | null>(null);
   const [savedProgress, setSavedProgress] = useState<SerializableGameProgress | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
@@ -292,13 +297,26 @@ export default function App() {
     if (hud.mode === 'gameover' || hud.mode === 'playing') {
       setSoundSettingsOpen(false);
     }
+    if (hud.mode === 'playing') {
+      setConfirmAction(null);
+    }
   }, [hud.mode]);
 
   useEffect(() => {
     engineRef.current?.setUiModalBlocked(
-      authModalOpen || achievementsModalOpen || titleSettingsOpen || soundSettingsOpen
+      authModalOpen ||
+        achievementsModalOpen ||
+        titleSettingsOpen ||
+        soundSettingsOpen ||
+        confirmAction !== null
     );
-  }, [authModalOpen, achievementsModalOpen, titleSettingsOpen, soundSettingsOpen]);
+  }, [
+    authModalOpen,
+    achievementsModalOpen,
+    titleSettingsOpen,
+    soundSettingsOpen,
+    confirmAction,
+  ]);
 
   useEffect(() => {
     const lang = hud.settings.language;
@@ -570,7 +588,13 @@ export default function App() {
             onChangeDifficulty={(difficulty) => engineRef.current?.setDifficulty(difficulty)}
             onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
             onContinueSaved={savedProgress ? handleContinueSaved : undefined}
-            onStart={() => engineRef.current?.startNewGame()}
+            onStart={() => {
+              if (savedProgress) {
+                setConfirmAction('new_shift');
+              } else {
+                engineRef.current?.startNewGame();
+              }
+            }}
             onOpenSettings={() => setTitleSettingsOpen(true)}
             onOpenAuth={handleOpenAuthModal}
             onLogout={handleLogout}
@@ -684,7 +708,7 @@ export default function App() {
             onOpenAchievements={handleOpenAchievements}
             onOpenSoundSettings={() => setSoundSettingsOpen(true)}
             onResume={() => engineRef.current?.resumeGame()}
-            onRestartDay={() => engineRef.current?.restartCurrentDay()}
+            onRestartDay={() => setConfirmAction('restart_day')}
             onNextDay={() => engineRef.current?.startNextDay()}
             onReturnTitle={() => engineRef.current?.returnToTitle()}
             onToggleHeadBob={() => engineRef.current?.toggleHeadBob()}
@@ -754,6 +778,22 @@ export default function App() {
             setAccount(acc);
           }}
           onPlayAsGuest={() => setAuthModalOpen(false)}
+        />
+
+        <ConfirmActionModal
+          action={confirmAction}
+          language={hud.settings.language}
+          day={confirmAction === 'new_shift' ? (savedProgress?.day ?? hud.day) : hud.day}
+          onCancel={() => setConfirmAction(null)}
+          onConfirm={() => {
+            const action = confirmAction;
+            setConfirmAction(null);
+            if (action === 'restart_day') {
+              engineRef.current?.restartCurrentDay();
+            } else if (action === 'new_shift') {
+              engineRef.current?.startNewGame();
+            }
+          }}
         />
       </main>
     </ErrorBoundary>
