@@ -3769,6 +3769,32 @@ export class GameAudio {
     setTimeout(() => this.playTone(587.33, 0.14, 'sine', 0.035, 'sfx'), 420);
   }
 
+  public playPolaroidEquip(raising: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+
+    const clothSrc = ctx.createBufferSource();
+    clothSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.2);
+    const clothBp = ctx.createBiquadFilter();
+    clothBp.type = 'bandpass';
+    clothBp.frequency.setValueAtTime(raising ? 640 : 980, now);
+    clothBp.frequency.exponentialRampToValueAtTime(raising ? 1120 : 520, now + 0.18);
+    clothBp.Q.value = 1.6;
+    const clothGain = ctx.createGain();
+    clothGain.gain.setValueAtTime(0.0008, now);
+    clothGain.gain.linearRampToValueAtTime(0.042, now + 0.04);
+    clothGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
+    clothSrc.connect(clothBp);
+    clothBp.connect(clothGain);
+    clothGain.connect(this.getBus(ctx, 'sfx'));
+    clothSrc.start(now);
+    clothSrc.stop(now + 0.21);
+    this.scheduleDisconnect(clothGain, 260);
+
+    this.playTone(raising ? 540 : 340, 0.045, 'triangle', 0.04, 'sfx');
+  }
+
   public playPolaroidShutter() {
     const ctx = this.ensureContext();
     if (!ctx || this.muted) return;

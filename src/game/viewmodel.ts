@@ -169,6 +169,60 @@ export function evaluateStudyPickupChoreography(
   };
 }
 
+export interface PolaroidRaisePose {
+  camPos: [number, number, number];
+  camRot: [number, number, number];
+  strapScale: [number, number, number];
+  strapRotX: number;
+}
+
+/**
+ * Animação de equipar/desequipar a Câmera Polaroid a partir do pescoço até os olhos:
+ * - progress = 0: câmera repousando pendurada pela alça no peito/pescoço (mesma pose final de coleta)
+ * - progress = 1: ocular traseira alinhada aos olhos do jogador, pronta para transição ao visor
+ * A alça contínua acompanha o trajeto de subida e descida mantendo as pontas presas ao corpo da câmera.
+ */
+export function evaluatePolaroidRaiseChoreography(progress: number): PolaroidRaisePose {
+  const p = Math.max(0, Math.min(1, progress));
+  const smooth = (t: number) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const su = smooth(p);
+  const handArc = Math.sin(su * Math.PI);
+
+  // Fase 1 (0..0.38): mãos erguem a câmera do peito para frente; Fase 2 (0.38..1): ocular encaixa no olho (x=0.044 compensa offset -0.044 da ocular)
+  const liftT = smooth(Math.min(1, p / 0.38));
+  const aimT = smooth(Math.max(0, (p - 0.25) / 0.75));
+
+  const camPos: [number, number, number] = [
+    lerp(0.0, 0.044, aimT) + handArc * 0.012,
+    lerp(-0.64, -0.09, su),
+    lerp(-0.31, -0.34, liftT) * (1 - aimT) + -0.145 * aimT,
+  ];
+  const camRot: [number, number, number] = [
+    lerp(-0.58, 0.01, su),
+    handArc * 0.05,
+    -handArc * 0.04,
+  ];
+
+  // Alça contínua abre lateralmente para contornar o rosto e relaxa atrás da nuca conforme a câmera sobe do peito até os olhos
+  const strapScale: [number, number, number] = [
+    lerp(1.16, 1.44, su),
+    lerp(2.24, 1.32, su),
+    lerp(1.32, 1.12, su),
+  ];
+  const strapRotX = lerp(1.48, 1.76, su);
+
+  return {
+    camPos,
+    camRot,
+    strapScale,
+    strapRotX,
+  };
+}
+
 export type BestiaryRayHit =
   | { kind: 'cover' }
   | { kind: 'left_page' }
@@ -231,7 +285,8 @@ export interface ViewmodelRig {
     bestiaryFlipProgress?: number,
     bestiaryFlipDirection?: number,
     polaroidDevelopProgress?: number,
-    studyPickupProgress?: number
+    studyPickupProgress?: number,
+    polaroidRaiseProgress?: number
   ) => void;
   dispose: () => void;
 }
@@ -734,6 +789,16 @@ export function createViewmodelRig(): ViewmodelRig {
     pcStrapTetherR,
     pickupStrapGroup
   );
+  // Detalhe clássico da faixa arco-íris Polaroid visível no corpo ao erguer a câmera até o rosto
+  const pickupRainbowColors = [0xe03e2d, 0xeb8c26, 0xe8c630, 0x4ea658, 0x3a78c2];
+  pickupRainbowColors.forEach((col, i) => {
+    const stripe = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.007, 0.022, 0.006)),
+      trackMat({ color: col, emissive: col, emissiveIntensity: 0.28 })
+    );
+    stripe.position.set(-0.044 + i * 0.008, 0.024, 0.062);
+    pickupCamGroup.add(stripe);
+  });
   studyPickupGroup.add(pickupCamGroup);
   scene.add(studyPickupGroup);
 
@@ -1151,7 +1216,8 @@ export function createViewmodelRig(): ViewmodelRig {
     bestiaryFlipProgress = 0,
     bestiaryFlipDirection = 1,
     polaroidDevelopProgress = 0,
-    studyPickupProgress = 0
+    studyPickupProgress = 0,
+    polaroidRaiseProgress = 0
   ) => {
     const rawDt = lastElapsed < 0 ? 0.016 : elapsed - lastElapsed;
     lastElapsed = elapsed;
@@ -1162,13 +1228,16 @@ export function createViewmodelRig(): ViewmodelRig {
     uniforms.uPs1Jitter.value = ps1JitterEnabled && !readingBookActive ? 1.0 : 0.0;
 
     const showStudyPickup = studyPickupProgress > 0.001 && studyPickupProgress < 0.999;
-    const showPolaroid = !showStudyPickup && polaroidDevelopProgress > 0.001 && polaroidDevelopProgress < 0.999;
-    const showBestiary = !showStudyPickup && !showPolaroid && holdingBestiary && (!isMounted || readingBookActive);
-    const showBox = !showStudyPickup && !showPolaroid && !showBestiary && isCarryingBox && !isMounted;
-    const showPotion = !showStudyPickup && !showPolaroid && !showBestiary && !showBox && !isMounted && equippedPotionId !== null;
-    const showEmptyFlask = !showStudyPickup && !showPolaroid && !showBestiary && !showBox && !showPotion && !isMounted && holdingEmptyFlask;
+    const showPolaroidRaise =
+      !showStudyPickup && polaroidRaiseProgress > 0.001 && polaroidRaiseProgress < 0.999;
+    const showPolaroid = !showStudyPickup && !showPolaroidRaise && polaroidDevelopProgress > 0.001 && polaroidDevelopProgress < 0.999;
+    const showBestiary = !showStudyPickup && !showPolaroidRaise && !showPolaroid && holdingBestiary && (!isMounted || readingBookActive);
+    const showBox = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && isCarryingBox && !isMounted;
+    const showPotion = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && !showBox && !isMounted && equippedPotionId !== null;
+    const showEmptyFlask = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && !showBox && !showPotion && !isMounted && holdingEmptyFlask;
     const showIngredient =
       !showStudyPickup &&
+      !showPolaroidRaise &&
       !showPolaroid &&
       !showBestiary &&
       !showBox &&
@@ -1178,6 +1247,7 @@ export function createViewmodelRig(): ViewmodelRig {
       equippedIngredientId !== null;
     const showWateringCan =
       !showStudyPickup &&
+      !showPolaroidRaise &&
       !showPolaroid &&
       !showBestiary &&
       !showBox &&
@@ -1187,7 +1257,7 @@ export function createViewmodelRig(): ViewmodelRig {
       !isMounted &&
       holdingWateringCan;
 
-    studyPickupGroup.visible = showStudyPickup;
+    studyPickupGroup.visible = showStudyPickup || showPolaroidRaise;
     polaroidCamGroup.visible = showPolaroid;
     bestiaryGroup.visible = showBestiary;
     parcelBoxGroup.visible = showBox;
@@ -1234,7 +1304,7 @@ export function createViewmodelRig(): ViewmodelRig {
       raincoatGroup.rotation.x = sneezePitch * 0.45;
     }
 
-    // 1) Study Kit Pickup Choreography (4 stages across 1.6s)
+    // 1) Study Kit Pickup Choreography (4 stages across 1.6s) OR Polaroid Neck-to-Eye Equip/Unequip
     if (showStudyPickup) {
       const pose = evaluateStudyPickupChoreography(studyPickupProgress);
       pickupBookGroup.visible = pose.bookVisible;
@@ -1245,6 +1315,28 @@ export function createViewmodelRig(): ViewmodelRig {
 
       pickupCamGroup.visible = pose.camVisible;
       pickupCamGroup.position.set(pose.camPos[0], pose.camPos[1], pose.camPos[2]);
+      pickupCamGroup.rotation.set(pose.camRot[0], pose.camRot[1], pose.camRot[2]);
+      pickupStrapGroup.scale.set(pose.strapScale[0], pose.strapScale[1], pose.strapScale[2]);
+      pickupStrapGroup.rotation.x = pose.strapRotX;
+      const lugBaseX = 0.078;
+      const strapRootX = 0.078 * pose.strapScale[0];
+      const tetherSpan = Math.abs(strapRootX - lugBaseX) + 0.014;
+      const tetherMidX = (lugBaseX + strapRootX) * 0.5;
+      pcStrapTetherL.scale.set(tetherSpan, 1, 1);
+      pcStrapTetherL.position.set(-tetherMidX, 0.052, 0.008);
+      pcStrapTetherR.scale.set(tetherSpan, 1, 1);
+      pcStrapTetherR.position.set(tetherMidX, 0.052, 0.008);
+    } else if (showPolaroidRaise) {
+      // Animação de equipar/desequipar: câmera sobe do pescoço até os olhos com alça contínua
+      const pose = evaluatePolaroidRaiseChoreography(polaroidRaiseProgress);
+      const bobBlend = 1 - polaroidRaiseProgress;
+      pickupBookGroup.visible = false;
+      pickupCamGroup.visible = true;
+      pickupCamGroup.position.set(
+        pose.camPos[0] + bobX * 0.25 * bobBlend,
+        pose.camPos[1] - bobY * 0.25 * bobBlend,
+        pose.camPos[2]
+      );
       pickupCamGroup.rotation.set(pose.camRot[0], pose.camRot[1], pose.camRot[2]);
       pickupStrapGroup.scale.set(pose.strapScale[0], pose.strapScale[1], pose.strapScale[2]);
       pickupStrapGroup.rotation.x = pose.strapRotX;

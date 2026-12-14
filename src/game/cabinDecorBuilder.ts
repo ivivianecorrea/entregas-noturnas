@@ -5,6 +5,7 @@ import {
   PHOTO_GALLERY_CANVAS_HEIGHT,
   PHOTO_GALLERY_CANVAS_WIDTH,
   type BestiaryEntryId,
+  type PolaroidMemoMeta,
   type ScenicPolaroidPhoto,
 } from './bestiary';
 import type { Ps1MaterialSet } from './ps1Materials';
@@ -242,8 +243,10 @@ export interface CabinDecorRefs {
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
     scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>,
-    lang?: GameLanguage
+    lang?: GameLanguage,
+    photoMemos?: Readonly<Record<string, PolaroidMemoMeta>>
   ) => void;
+  getPhotoGalleryCanvasPointFromWorld: (worldPoint: THREE.Vector3) => { x: number; y: number } | null;
   updateCabinAtmosphere: (params: {
     dt: number;
     elapsed: number;
@@ -2026,8 +2029,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   // 10. POLAROID PHOTO GALLERY BOARD (Mural de Fotos Acima da Cama - Parede Oeste)
   // =========================================================================
   const galleryCanvas = document.createElement('canvas');
-  galleryCanvas.width = PHOTO_GALLERY_CANVAS_WIDTH;
-  galleryCanvas.height = PHOTO_GALLERY_CANVAS_HEIGHT;
+  galleryCanvas.width = PHOTO_GALLERY_CANVAS_WIDTH * 2;
+  galleryCanvas.height = PHOTO_GALLERY_CANVAS_HEIGHT * 2;
 
   const galleryTex = new THREE.CanvasTexture(galleryCanvas);
   galleryTex.minFilter = THREE.NearestFilter;
@@ -2200,31 +2203,63 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   let lastGalleryPhotos: Partial<Record<BestiaryEntryId, CanvasImageSource>> = {};
   let lastGalleryScenic: ReadonlyArray<ScenicPolaroidPhoto> = [];
   let lastGalleryLang: GameLanguage = 'pt-BR';
+  let lastGalleryMemos: Readonly<Record<string, PolaroidMemoMeta>> = {};
 
   const syncPhotoGalleryBoard = (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
     scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
-    lang: GameLanguage = lastGalleryLang
+    lang: GameLanguage = lastGalleryLang,
+    photoMemos: Readonly<Record<string, PolaroidMemoMeta>> = lastGalleryMemos
   ) => {
     lastGalleryDiscovered = [...discoveredIds];
     lastGalleryPhotos = photoImages;
     lastGalleryScenic = scenicPhotos;
     lastGalleryLang = lang;
+    lastGalleryMemos = photoMemos;
     drawCabinPhotoGalleryCanvas(
       galleryCanvas,
       discoveredIds,
       photoImages,
       scenicPhotos,
-      lang
+      lang,
+      photoMemos
     );
     galleryTex.needsUpdate = true;
   };
 
-  syncPhotoGalleryBoard([], {}, [], 'pt-BR');
+  const galleryLocalTmp = new THREE.Vector3();
+  const getPhotoGalleryCanvasPointFromWorld = (
+    worldPoint: THREE.Vector3
+  ): { x: number; y: number } | null => {
+    photoGalleryGroup.updateMatrixWorld(true);
+    galleryLocalTmp.copy(worldPoint);
+    photoGalleryGroup.worldToLocal(galleryLocalTmp);
+    const canvasX = (galleryLocalTmp.x / 2.04 + 0.5) * PHOTO_GALLERY_CANVAS_WIDTH;
+    const canvasY = (0.5 - galleryLocalTmp.y / 1.4) * PHOTO_GALLERY_CANVAS_HEIGHT;
+    if (
+      !Number.isFinite(canvasX) ||
+      !Number.isFinite(canvasY) ||
+      canvasX < -20 ||
+      canvasX > PHOTO_GALLERY_CANVAS_WIDTH + 20 ||
+      canvasY < -20 ||
+      canvasY > PHOTO_GALLERY_CANVAS_HEIGHT + 20
+    ) {
+      return null;
+    }
+    return { x: canvasX, y: canvasY };
+  };
+
+  syncPhotoGalleryBoard([], {}, [], 'pt-BR', {});
   void ensureBestiaryPixelFontLoaded().then((loaded) => {
     if (loaded) {
-      syncPhotoGalleryBoard(lastGalleryDiscovered, lastGalleryPhotos, lastGalleryScenic, lastGalleryLang);
+      syncPhotoGalleryBoard(
+        lastGalleryDiscovered,
+        lastGalleryPhotos,
+        lastGalleryScenic,
+        lastGalleryLang,
+        lastGalleryMemos
+      );
     }
   });
 
@@ -2447,6 +2482,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     getDoorOpenProgress,
     syncStudyDeskKit,
     syncPhotoGalleryBoard,
+    getPhotoGalleryCanvasPointFromWorld,
     updateCabinAtmosphere,
   };
 }

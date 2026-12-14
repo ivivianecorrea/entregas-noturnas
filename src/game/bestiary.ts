@@ -1044,13 +1044,108 @@ export function saveBestiaryPhotosCache(
 
 export const SCENIC_POLAROID_STORAGE_KEY = 'vespera_scenic_photos_v1';
 export const MAX_SCENIC_POLAROID_PHOTOS = 6;
+export const POLAROID_MEMOS_STORAGE_KEY = 'vespera_polaroid_memos_v1';
+export const POLAROID_MEMO_MAX_LENGTH = 48;
+export const POLAROID_DATE_STAMP_MAX_LENGTH = 24;
+export const MAX_SAVED_POLAROID_MEMOS = 64;
+
+export interface PolaroidMemoMeta {
+  memo: string;
+  dateStamp: string;
+}
 
 export interface ScenicPolaroidPhoto {
   id: string;
   label: string;
   day: number;
+  clockText?: string;
+  dateStamp?: string;
+  customMemo?: string;
   dataUrl: string;
   image?: CanvasImageSource | null;
+}
+
+export function sanitizePolaroidMemoText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\r\n\t]+/g, ' ').trimStart().slice(0, POLAROID_MEMO_MAX_LENGTH).trimEnd();
+}
+
+export function sanitizePolaroidDateStampText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\r\n\t]+/g, ' ').trimStart().slice(0, POLAROID_DATE_STAMP_MAX_LENGTH).trimEnd();
+}
+
+export function sanitizePolaroidMemoMeta(raw: unknown): PolaroidMemoMeta {
+  if (!raw || typeof raw !== 'object') {
+    return { memo: '', dateStamp: '' };
+  }
+  const obj = raw as Partial<PolaroidMemoMeta>;
+  return {
+    memo: sanitizePolaroidMemoText(obj.memo),
+    dateStamp: sanitizePolaroidDateStampText(obj.dateStamp),
+  };
+}
+
+export function sanitizePolaroidMemosMap(raw: unknown): Record<string, PolaroidMemoMeta> {
+  const out: Record<string, PolaroidMemoMeta> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_SAVED_POLAROID_MEMOS) break;
+    if (typeof key !== 'string' || !key || key.length > 64) continue;
+    const isAllowedKey = isValidBestiaryEntryId(key) || key.startsWith('scenic_');
+    if (!isAllowedKey) continue;
+    const clean = sanitizePolaroidMemoMeta(value);
+    if (!clean.memo && !clean.dateStamp) continue;
+    out[key] = clean;
+    count += 1;
+  }
+  return out;
+}
+
+export function formatDefaultPolaroidDateStamp(
+  day: number,
+  clockText?: string,
+  lang: GameLanguage = 'pt-BR'
+): string {
+  const safeDay = Math.max(1, Math.round(Number.isFinite(day) ? day : 1));
+  const prefix = lang === 'en' ? `Day ${safeDay}` : `Dia ${safeDay}`;
+  const cleanClock = typeof clockText === 'string' ? clockText.trim() : '';
+  const combined = cleanClock ? `${prefix} · ${cleanClock}` : prefix;
+  return combined.slice(0, POLAROID_DATE_STAMP_MAX_LENGTH);
+}
+
+export function formatRealCalendarDateStamp(
+  date: Date = new Date(),
+  lang: GameLanguage = 'pt-BR'
+): string {
+  const d = String(date.getDate()).padStart(2, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const y = String(date.getFullYear());
+  return lang === 'en' ? `${m}/${d}/${y}` : `${d}/${m}/${y}`;
+}
+
+export function loadPolaroidMemosCache(): Record<string, PolaroidMemoMeta> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(POLAROID_MEMOS_STORAGE_KEY);
+    if (!raw) return {};
+    return sanitizePolaroidMemosMap(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function savePolaroidMemosCache(memos: Readonly<Record<string, PolaroidMemoMeta>>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const clean = sanitizePolaroidMemosMap(memos);
+    window.localStorage.setItem(POLAROID_MEMOS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage quota errors gracefully
+  }
 }
 
 export function loadScenicPolaroidsCache(): ScenicPolaroidPhoto[] {
@@ -1075,6 +1170,9 @@ export function loadScenicPolaroidsCache(): ScenicPolaroidPhoto[] {
           id: p.id,
           label: p.label.slice(0, 26),
           day: Number.isFinite(p.day) ? Math.max(1, Math.round(p.day)) : 1,
+          clockText: typeof p.clockText === 'string' ? p.clockText.slice(0, 10) : undefined,
+          dateStamp: p.dateStamp ? sanitizePolaroidDateStampText(p.dateStamp) : undefined,
+          customMemo: p.customMemo ? sanitizePolaroidMemoText(p.customMemo) : undefined,
           dataUrl: p.dataUrl,
         });
       }
@@ -1095,6 +1193,9 @@ export function saveScenicPolaroidsCache(photos: ReadonlyArray<ScenicPolaroidPho
         id: p.id,
         label: p.label,
         day: p.day,
+        ...(p.clockText ? { clockText: p.clockText } : {}),
+        ...(p.dateStamp ? { dateStamp: p.dateStamp } : {}),
+        ...(p.customMemo ? { customMemo: p.customMemo } : {}),
         dataUrl: p.dataUrl,
       }));
     window.localStorage.setItem(SCENIC_POLAROID_STORAGE_KEY, JSON.stringify(serializable));
@@ -1571,12 +1672,13 @@ function wrapLines(
 export const BESTIARY_PAGE_CANVAS_WIDTH = 1024;
 export const BESTIARY_PAGE_CANVAS_HEIGHT = 1280;
 export const BESTIARY_PIXEL_FONT_FAMILY = '"Silkscreen", "Press Start 2P", monospace';
+export const POLAROID_HANDWRITING_FONT_FAMILY = '"Caveat", "IM Fell English", Georgia, cursive';
 
 let bestiaryFontReadyPromise: Promise<boolean> | null = null;
 
 /**
- * Awaits Google Fonts (`Silkscreen` 400/700 and `Press Start 2P`) before rendering
- * 3D Bestiary canvas pages so bitmap/pixel strokes match the HUD font cleanly.
+ * Awaits Google Fonts (`Silkscreen`, `Press Start 2P`, and `Caveat` handwriting)
+ * before rendering 3D Bestiary and cabin Polaroid gallery canvases.
  */
 export function ensureBestiaryPixelFontLoaded(): Promise<boolean> {
   if (typeof document === 'undefined' || !('fonts' in document) || !document.fonts) {
@@ -1591,13 +1693,16 @@ export function ensureBestiaryPixelFontLoaded(): Promise<boolean> {
     fontSet.load('400 36px "Silkscreen"'),
     fontSet.load('700 36px "Silkscreen"'),
     fontSet.load('400 32px "Press Start 2P"'),
+    fontSet.load('500 24px "Caveat"'),
+    fontSet.load('700 28px "Caveat"'),
   ])
     .then(() => {
       try {
         return (
           fontSet.check('400 36px "Silkscreen"') ||
           fontSet.check('700 36px "Silkscreen"') ||
-          fontSet.check('400 32px "Press Start 2P"')
+          fontSet.check('400 32px "Press Start 2P"') ||
+          fontSet.check('700 28px "Caveat"')
         );
       } catch {
         return true;
@@ -2205,6 +2310,10 @@ export interface PhotoGalleryPinEntry {
   kind: 'bestiary' | 'scenic';
   id: string;
   caption: string;
+  defaultCaption: string;
+  customMemo: string;
+  dateStamp: string;
+  isCustomMemo: boolean;
   badge: string;
   accentHex: string;
   pinColorHex: string;
@@ -2228,7 +2337,8 @@ export function buildPhotoGalleryPinEntries(
   discoveredIds: ReadonlyArray<string>,
   photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
   scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
-  lang: GameLanguage = 'pt-BR'
+  lang: GameLanguage = 'pt-BR',
+  photoMemos: Readonly<Record<string, PolaroidMemoMeta>> = {}
 ): PhotoGalleryPinEntry[] {
   const discoveredSet = new Set(discoveredIds);
   const pins: PhotoGalleryPinEntry[] = [];
@@ -2239,10 +2349,17 @@ export function buildPhotoGalleryPinEntries(
     const catMeta =
       BESTIARY_CATEGORIES.find((c) => c.id === entry.category) ?? BESTIARY_CATEGORIES[0];
     const entryCopy = getBestiaryEntryCopy(entry.id, lang, entry);
+    const meta = photoMemos[entry.id];
+    const customMemo = sanitizePolaroidMemoText(meta?.memo ?? '');
+    const dateStamp = sanitizePolaroidDateStampText(meta?.dateStamp ?? '');
     pins.push({
       kind: 'bestiary',
       id: entry.id,
-      caption: entryCopy.name,
+      caption: customMemo || entryCopy.name,
+      defaultCaption: entryCopy.name,
+      customMemo,
+      dateStamp,
+      isCustomMemo: customMemo.length > 0,
       badge: `#${String(entry.number).padStart(2, '0')}`,
       accentHex: catMeta.accentHex,
       pinColorHex: pinPalette[(entry.number - 1) % pinPalette.length],
@@ -2254,10 +2371,20 @@ export function buildPhotoGalleryPinEntries(
   const remainingSlots = Math.max(0, PHOTO_GALLERY_MAX_SLOTS - pins.length);
   const scenicSlice = scenicPhotos.slice(-remainingSlots);
   scenicSlice.forEach((scenic, idx) => {
+    const meta = photoMemos[scenic.id];
+    const customMemo = sanitizePolaroidMemoText(meta?.memo ?? scenic.customMemo ?? '');
+    const fallbackStamp = formatDefaultPolaroidDateStamp(scenic.day, scenic.clockText, lang);
+    const dateStamp = sanitizePolaroidDateStampText(
+      meta?.dateStamp ?? scenic.dateStamp ?? fallbackStamp
+    );
     pins.push({
       kind: 'scenic',
       id: scenic.id,
-      caption: scenic.label,
+      caption: customMemo || scenic.label,
+      defaultCaption: scenic.label,
+      customMemo,
+      dateStamp,
+      isCustomMemo: customMemo.length > 0,
       badge: `D${scenic.day}`,
       accentHex: '#3d6b4b',
       pinColorHex: pinPalette[(pins.length + idx) % pinPalette.length],
@@ -2310,18 +2437,54 @@ export function computePhotoGallerySlotLayouts(
   return slots;
 }
 
+export function findPhotoGalleryPinIndexAtPoint(
+  canvasX: number,
+  canvasY: number,
+  pinCount: number,
+  width = PHOTO_GALLERY_CANVAS_WIDTH,
+  height = PHOTO_GALLERY_CANVAS_HEIGHT
+): number | null {
+  if (!Number.isFinite(canvasX) || !Number.isFinite(canvasY) || pinCount <= 0) {
+    return null;
+  }
+  const slots = computePhotoGallerySlotLayouts(width, height);
+  const limit = Math.min(pinCount, slots.length);
+  let bestIdx: number | null = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < limit; i++) {
+    const slot = slots[i];
+    const dx = canvasX - slot.centerX;
+    const dy = canvasY - slot.centerY;
+    if (Math.abs(dx) <= slot.cardW * 0.56 && Math.abs(dy) <= slot.cardH * 0.56) {
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+  }
+  return bestIdx;
+}
+
 export function drawCabinPhotoGalleryCanvas(
   canvas: HTMLCanvasElement,
   discoveredIds: ReadonlyArray<string>,
   photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
   scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
-  lang: GameLanguage = 'pt-BR'
+  lang: GameLanguage = 'pt-BR',
+  photoMemos: Readonly<Record<string, PolaroidMemoMeta>> = {}
 ): { totalPinned: number; creatureCount: number; scenicCount: number } {
   const en = lang === 'en';
   const w = canvas.width;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
-  const pins = buildPhotoGalleryPinEntries(discoveredIds, photoImages, scenicPhotos, lang);
+  const pins = buildPhotoGalleryPinEntries(
+    discoveredIds,
+    photoImages,
+    scenicPhotos,
+    lang,
+    photoMemos
+  );
   const creatureCount = pins.filter((p) => p.kind === 'bestiary').length;
   const scenicCount = pins.filter((p) => p.kind === 'scenic').length;
 
@@ -2393,7 +2556,7 @@ export function drawCabinPhotoGalleryCanvas(
       : `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} REGISTRADAS`;
   ctx.fillText(countLabel, hdrX + hdrW - Math.round(34 * sx), hdrY + Math.round(36 * sy));
 
-  // 3. Horizontal twine strings across all 4 cork rows
+  // 3. Horizontal twine strings across all cork rows
   const slots = computePhotoGallerySlotLayouts(w, h);
   for (let row = 0; row < PHOTO_GALLERY_ROWS; row++) {
     const firstSlot = slots[row * PHOTO_GALLERY_COLS];
@@ -2425,7 +2588,7 @@ export function drawCabinPhotoGalleryCanvas(
     }
   }
 
-  // 4. Empty-board note card if no photos developed yet, plus empty faint cork pin dots
+  // 4. Empty-board note card if no photos developed yet
   if (pins.length === 0) {
     const noteW = Math.round(470 * sx);
     const noteH = Math.round(190 * sy);
@@ -2471,7 +2634,7 @@ export function drawCabinPhotoGalleryCanvas(
     return { totalPinned: 0, creatureCount: 0, scenicCount: 0 };
   }
 
-  // 5. Render each developed Polaroid pinned onto the corkboard
+  // 5. Render each developed Polaroid pinned onto the corkboard with handwritten memo & date stamp
   for (let i = 0; i < pins.length && i < slots.length; i++) {
     const pin = pins[i];
     const slot = slots[i];
@@ -2496,10 +2659,11 @@ export function drawCabinPhotoGalleryCanvas(
     ctx.lineWidth = Math.max(1, Math.round(2.5 * s));
     ctx.strokeRect(x0, y0, cw, ch);
 
-    // Inner photo well
-    const pad = Math.round(8 * s);
+    // Inner photo well sized to leave a generous lower white border for handwriting + date stamp
+    const pad = Math.round(7 * s);
+    const chinH = Math.round(31 * s);
     const photoW = cw - pad * 2;
-    const photoH = Math.round(ch - pad * 2 - 24 * s);
+    const photoH = Math.max(Math.round(cw * 0.64), ch - pad * 2 - chinH);
     const px0 = x0 + pad;
     const py0 = y0 + pad + Math.round(2 * s);
 
@@ -2520,7 +2684,7 @@ export function drawCabinPhotoGalleryCanvas(
         pin.entry.silhouetteKind,
         px0 + photoW / 2,
         py0 + photoH * 0.54,
-        0.78 * s,
+        0.74 * s,
         '#070709'
       );
       ctx.fillStyle = hi;
@@ -2532,15 +2696,56 @@ export function drawCabinPhotoGalleryCanvas(
     ctx.lineWidth = Math.max(1, Math.round(2 * s));
     ctx.strokeRect(px0, py0, photoW, photoH);
 
-    // Tiny category/type accent stamp dot + concise caption below photo
-    ctx.fillStyle = pin.accentHex;
-    ctx.fillRect(px0, ch / 2 - Math.round(16 * s), Math.round(8 * s), Math.round(8 * s));
+    // Handwritten memo caption in the Polaroid bottom margin
+    const chinTop = py0 + photoH;
+    const chinBottom = ch / 2 - Math.round(3 * s);
+    const memoX = px0 + Math.round(10 * s);
+    const memoMaxW = Math.max(20, photoW - Math.round(10 * s));
 
+    // Tiny colored category wax dot next to the memo
+    ctx.fillStyle = pin.accentHex;
+    ctx.fillRect(px0, chinTop + Math.round(4.5 * s), Math.max(3, Math.round(6 * s)), Math.max(3, Math.round(6 * s)));
+
+    ctx.save();
+    applyCrispLetterSpacing(ctx, '0px');
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#180d05';
-    ctx.font = `700 ${Math.max(8, Math.round(10.5 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
-    const shortName = pin.caption.length > 13 ? `${pin.caption.slice(0, 12)}…` : pin.caption;
-    ctx.fillText(shortName, px0 + Math.round(12 * s), ch / 2 - Math.round(8 * s));
+    ctx.fillStyle = pin.isCustomMemo ? '#1b2b4c' : '#24170c';
+    ctx.font = `700 ${Math.max(10, Math.round(13.5 * s))}px ${POLAROID_HANDWRITING_FONT_FAMILY}`;
+
+    const rawCaption = pin.caption.trim();
+    const wrappedMemo = wrapLines(ctx, rawCaption, memoMaxW);
+    const linesToDraw = wrappedMemo.slice(0, 2);
+    if (wrappedMemo.length > 2 && linesToDraw[1]) {
+      linesToDraw[1] = `${linesToDraw[1].slice(0, Math.max(1, linesToDraw[1].length - 1))}…`;
+    }
+    if (linesToDraw.length === 1 && ctx.measureText(linesToDraw[0]).width > memoMaxW) {
+      let clipped = linesToDraw[0];
+      while (clipped.length > 2 && ctx.measureText(`${clipped}…`).width > memoMaxW) {
+        clipped = clipped.slice(0, -1);
+      }
+      linesToDraw[0] = `${clipped}…`;
+    }
+    const memoBaseY = chinTop + Math.round(11.5 * s);
+    const memoStepY = Math.round(9.5 * s);
+    linesToDraw.forEach((ln, lineIdx) => {
+      ctx.fillText(ln, memoX, memoBaseY + lineIdx * memoStepY);
+    });
+    ctx.restore();
+
+    // Rubber/thermal date stamp anchored on lower-right edge of Polaroid chin
+    const stampText =
+      pin.dateStamp || (pin.kind === 'bestiary' ? pin.badge : en ? `Day ?` : `Dia ?`);
+    if (stampText) {
+      ctx.save();
+      applyCrispLetterSpacing(ctx, `${Math.max(0.4, 0.5 * s)}px`);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#8b2f1c';
+      ctx.font = `700 ${Math.max(6, Math.round(7.2 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
+      const stampClipped =
+        stampText.length > 16 ? `${stampText.slice(0, 15)}…` : stampText;
+      ctx.fillText(stampClipped, px0 + photoW, chinBottom - Math.round(1 * s));
+      ctx.restore();
+    }
 
     // Top-center colored pushpin tack
     const pinYLocal = y0 + Math.round(4 * s);

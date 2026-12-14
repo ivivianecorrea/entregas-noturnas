@@ -17,6 +17,7 @@ export interface AtmosphereState {
   sunElevationRad: number;
   isDragonflyReady: boolean;
   canSleep: boolean;
+  nightBlueFogFactor: number;
 }
 
 export const START_HOUR = 13.5; // 13:30 - Inicio da Tarde
@@ -100,6 +101,26 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * c;
 }
 
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Fator [0..1] da neblina azulada noturna controlada exclusivamente pelo ciclo dia/noite:
+ * - Dia e Tarde (07:30–17:00): 0 (completamente desativada, preservando atmosfera normal)
+ * - Anoitecer (17:00–18:00): transição suave até 1 (inclui dormir na cama com [E] para 17:45)
+ * - Noite (18:00–04:30): 1 (neblina azulada ativa em toda a floresta)
+ * - Amanhecer (04:30–07:30): dissipação suave de volta para 0
+ */
+export function computeNightBlueFogFactor(hourFloat: number): number {
+  const h = normalizeHour(hourFloat);
+  if (h >= 7.5 && h < 17.0) return 0;
+  if (h >= 17.0 && h < 18.0) return smoothstep01(h - 17.0);
+  if (h >= 18.0 || h < 4.5) return 1;
+  return 1 - smoothstep01((h - 4.5) / 3.0);
+}
+
 interface PhasePalette {
   skyHex: number;
   fogHex: number;
@@ -115,7 +136,7 @@ interface PhasePalette {
   starAlpha: number;
 }
 
-// Golden late-afternoon warmth contrasting into deep blue, purple, and moss-green night
+// Paletas do ciclo dia/noite: dia/tarde limpos e dourados; anoitecer/noite/madrugada assumem a neblina azulada automática na floresta
 const TARDE_PALETTE: PhasePalette = {
   skyHex: 0x695443,
   fogHex: 0x735b46,
@@ -132,11 +153,11 @@ const TARDE_PALETTE: PhasePalette = {
 };
 
 const ANOITECER_PALETTE: PhasePalette = {
-  skyHex: 0x0e0c1f,
-  fogHex: 0x101126,
-  fogDensity: 0.052,
-  fogNear: 5.5,
-  fogFar: 26,
+  skyHex: 0x131730,
+  fogHex: 0x202745,
+  fogDensity: 0.058,
+  fogNear: 4.5,
+  fogFar: 22.5,
   sunColorHex: 0x995343,
   sunIntensity: 0.24,
   hemiSkyHex: 0x2a2247,
@@ -147,11 +168,11 @@ const ANOITECER_PALETTE: PhasePalette = {
 };
 
 const NOITE_PALETTE: PhasePalette = {
-  skyHex: 0x02040a,
-  fogHex: 0x050814,
-  fogDensity: 0.088,
-  fogNear: 2.2,
-  fogFar: 17.5,
+  skyHex: 0x111730,
+  fogHex: 0x222947,
+  fogDensity: 0.082,
+  fogNear: 3.4,
+  fogFar: 19.0,
   sunColorHex: 0x1a2440,
   sunIntensity: 0.04,
   hemiSkyHex: 0x0a0f21,
@@ -162,11 +183,11 @@ const NOITE_PALETTE: PhasePalette = {
 };
 
 const MADRUGADA_PALETTE: PhasePalette = {
-  skyHex: 0x080d1c,
-  fogHex: 0x0b1124,
-  fogDensity: 0.07,
-  fogNear: 3.5,
-  fogFar: 22,
+  skyHex: 0x151c38,
+  fogHex: 0x202847,
+  fogDensity: 0.072,
+  fogNear: 3.8,
+  fogFar: 21.5,
   sunColorHex: 0x3b4d78,
   sunIntensity: 0.14,
   hemiSkyHex: 0x182342,
@@ -197,19 +218,21 @@ export function computeAtmosphere(hourFloat: number): AtmosphereState {
   const h = normalizeHour(hourFloat);
   const phase = getTimePhase(h);
 
+  const nightBlueFogFactor = computeNightBlueFogFactor(h);
+
   let pal: PhasePalette;
-  if (h >= 12.0 && h < 17.0) {
+  if (h >= 7.5 && h < 17.0) {
     pal = TARDE_PALETTE;
   } else if (h >= 17.0 && h < 18.5) {
-    pal = blendPalette(TARDE_PALETTE, ANOITECER_PALETTE, (h - 17.0) / 1.5);
+    pal = blendPalette(TARDE_PALETTE, ANOITECER_PALETTE, smoothstep01((h - 17.0) / 1.5));
   } else if (h >= 18.5 && h < 20.5) {
-    pal = blendPalette(ANOITECER_PALETTE, NOITE_PALETTE, (h - 18.5) / 2.0);
+    pal = blendPalette(ANOITECER_PALETTE, NOITE_PALETTE, smoothstep01((h - 18.5) / 2.0));
   } else if (h >= 20.5 || h < 2.5) {
     pal = NOITE_PALETTE;
   } else if (h >= 2.5 && h < 5.5) {
-    pal = blendPalette(NOITE_PALETTE, MADRUGADA_PALETTE, (h - 2.5) / 3.0);
+    pal = blendPalette(NOITE_PALETTE, MADRUGADA_PALETTE, smoothstep01((h - 2.5) / 3.0));
   } else {
-    pal = blendPalette(MADRUGADA_PALETTE, TARDE_PALETTE, (h - 5.5) / 6.5);
+    pal = blendPalette(MADRUGADA_PALETTE, TARDE_PALETTE, smoothstep01((h - 5.5) / 2.0));
   }
 
   // Sun/moon elevation angle across 24h cycle
@@ -221,6 +244,7 @@ export function computeAtmosphere(hourFloat: number): AtmosphereState {
     sunElevationRad,
     isDragonflyReady: isDragonflyFlightWindow(h),
     canSleep: canPlayerSleep(h),
+    nightBlueFogFactor,
   };
 }
 

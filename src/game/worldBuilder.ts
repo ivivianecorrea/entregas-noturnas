@@ -1,14 +1,12 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BestiaryEntryId, ScenicPolaroidPhoto } from './bestiary';
+import type { BestiaryEntryId, PolaroidMemoMeta, ScenicPolaroidPhoto } from './bestiary';
 import {
   buildCanopyArchSide,
   buildCrossedFoliageGeoAt,
   buildTwistedTreeGeometries,
+  mergeCompatibleGeometries,
 } from './treeBuilder';
 import {
-  CROSSROADS_FOG_CENTER,
-  CROSSROADS_FOG_RADIUS,
   FLIGHT_HAZARD_ZONES,
   isInCrossroadsFog,
   scrambleSignText,
@@ -146,8 +144,10 @@ export interface WorldRefs {
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
     scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>,
-    lang?: GameLanguage
+    lang?: GameLanguage,
+    photoMemos?: Readonly<Record<string, PolaroidMemoMeta>>
   ) => void;
+  getPhotoGalleryCanvasPointFromWorld: (worldPoint: THREE.Vector3) => { x: number; y: number } | null;
   critters: ForestCritterRig[];
   deliveryVisuals: Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>;
   npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }>;
@@ -196,7 +196,6 @@ export interface WorldRefs {
   droppedParcelGroup: THREE.Group;
   droppedParcelInteractable: InteractableInfo;
   signposts: CrossroadsSignpost[];
-  crossroadsMistMesh: THREE.Mesh;
   cauldronBrew: THREE.Mesh;
   syncCauldronVisual: (
     brewHex: number,
@@ -2175,7 +2174,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const lotusCore = new THREE.DodecahedronGeometry(0.055, 0);
   lotusCore.translate(0, 0.085, 0);
   lotusParts.push(ensureColorGeo(lotusCore, 1.0, 0.85, 0.28));
-  const lotusGeo = trackGeo(mergeGeometries(lotusParts, false));
+  const lotusGeo = trackGeo(mergeCompatibleGeometries(lotusParts));
   lotusParts.forEach((p) => p.dispose());
 
   const aquaticFlowersInstanced = new THREE.InstancedMesh(
@@ -2859,7 +2858,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const dCore = new THREE.DodecahedronGeometry(0.038, 0);
   dCore.translate(0, 0.27, 0);
   daisyParts.push(ensureColorGeo(dCore, 1.0, 0.85, 0.25));
-  const daisyGeo = trackGeo(mergeGeometries(daisyParts, false));
+  const daisyGeo = trackGeo(mergeCompatibleGeometries(daisyParts));
   daisyParts.forEach((g) => g.dispose());
 
   const spikeParts: THREE.BufferGeometry[] = [];
@@ -2871,7 +2870,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     bud.translate(((b % 2) - 0.5) * 0.035, 0.25 + b * 0.055, (((b + 1) % 2) - 0.5) * 0.03);
     spikeParts.push(ensureColorGeo(bud, 1, 1, 1));
   }
-  const spikeGeo = trackGeo(mergeGeometries(spikeParts, false));
+  const spikeGeo = trackGeo(mergeCompatibleGeometries(spikeParts));
   spikeParts.forEach((g) => g.dispose());
 
   const bellParts: THREE.BufferGeometry[] = [];
@@ -2883,7 +2882,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   bCap.rotateX(Math.PI);
   bCap.translate(-0.06, 0.31, 0);
   bellParts.push(ensureColorGeo(bCap, 1, 1, 1));
-  const bellGeo = trackGeo(mergeGeometries(bellParts, false));
+  const bellGeo = trackGeo(mergeCompatibleGeometries(bellParts));
   bellParts.forEach((g) => g.dispose());
 
   const orchidParts: THREE.BufferGeometry[] = [];
@@ -2897,7 +2896,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wing.rotateY((p / 3) * Math.PI * 2);
     orchidParts.push(ensureColorGeo(wing, 1, 1, 1));
   }
-  const orchidGeo = trackGeo(mergeGeometries(orchidParts, false));
+  const orchidGeo = trackGeo(mergeCompatibleGeometries(orchidParts));
   orchidParts.forEach((g) => g.dispose());
 
   const buildInstancedFlowers = (
@@ -2933,7 +2932,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   shrubLobeB.translate(0.35, 0.3, 0.14);
   const shrubLobeC = new THREE.DodecahedronGeometry(0.38, 0);
   shrubLobeC.translate(-0.32, 0.28, -0.18);
-  const shrubGeo = trackGeo(mergeGeometries([shrubLobeA, shrubLobeB, shrubLobeC], false));
+  const shrubGeo = trackGeo(mergeCompatibleGeometries([shrubLobeA, shrubLobeB, shrubLobeC]));
   shrubLobeA.dispose();
   shrubLobeB.dispose();
   shrubLobeC.dispose();
@@ -2977,7 +2976,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     orb.translate(bx, by, bz);
     berryClusterParts.push(orb);
   }
-  const berryClusterGeo = trackGeo(mergeGeometries(berryClusterParts, false));
+  const berryClusterGeo = trackGeo(mergeCompatibleGeometries(berryClusterParts));
   berryClusterParts.forEach((g) => g.dispose());
 
   const berryClustersInstanced = new THREE.InstancedMesh(
@@ -3040,7 +3039,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const fruitOrbGeo = new THREE.DodecahedronGeometry(0.24, 0);
   const fruitStemGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.14, 4);
   fruitStemGeo.translate(0, 0.24, 0);
-  const treeFruitGeo = trackGeo(mergeGeometries([fruitOrbGeo, fruitStemGeo], false));
+  const treeFruitGeo = trackGeo(mergeCompatibleGeometries([fruitOrbGeo, fruitStemGeo]));
   fruitOrbGeo.dispose();
   fruitStemGeo.dispose();
 
@@ -3450,38 +3449,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   }
 
-  // 10. Névoa das Encruzilhadas & Placas de Direção
-  const mistMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x2c375e,
-      transparent: true,
-      opacity: 0.22,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
-  const crossroadsMistMesh = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(CROSSROADS_FOG_RADIUS, 20)),
-    mistMat
-  );
-  crossroadsMistMesh.rotation.x = -Math.PI / 2;
-  crossroadsMistMesh.position.set(
-    CROSSROADS_FOG_CENTER.x,
-    groundHeightAt(CROSSROADS_FOG_CENTER.x, CROSSROADS_FOG_CENTER.z) + 0.55,
-    CROSSROADS_FOG_CENTER.z
-  );
-  root.add(crossroadsMistMesh);
-
-  for (const cr of ROUTE_CROSSROADS) {
-    if (cr.id === 'sign-crossroads') continue;
-    const subMist = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(cr.fogRadius, 18)),
-      mistMat
-    );
-    subMist.rotation.x = -Math.PI / 2;
-    subMist.position.set(cr.x, groundHeightAt(cr.x, cr.z) + 0.55, cr.z);
-    root.add(subMist);
-  }
+  // 10. Placas de Direção das Encruzilhadas
+  // (Removido o antigo círculo azul semitransparente no chão em frente à cabana e nos cruzamentos:
+  //  a neblina azulada da floresta agora é aplicada automaticamente na cena durante a noite pelo ciclo dia/noite.)
 
   const signposts: CrossroadsSignpost[] = [];
   const mixHex = (a: number, b: number, t: number): string => {
@@ -4257,7 +4227,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     droppedParcelGroup,
     droppedParcelInteractable,
     signposts,
-    crossroadsMistMesh,
     cauldronBrew,
     syncCauldronVisual,
     spawnCauldronSplash,
@@ -4280,6 +4249,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinDecor,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncPhotoGalleryBoard: cabinDecor.syncPhotoGalleryBoard,
+    getPhotoGalleryCanvasPointFromWorld: cabinDecor.getPhotoGalleryCanvasPointFromWorld,
     firefliesPoints,
     firefliesUniforms,
     ambientLights,

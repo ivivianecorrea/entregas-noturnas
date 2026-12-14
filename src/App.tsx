@@ -5,6 +5,7 @@ import { CabinStationModal } from './components/CabinStationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
+import { PhotoGalleryModal } from './components/PhotoGalleryModal';
 import { RetroOverlayModal } from './components/RetroOverlayModal';
 import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -116,6 +117,8 @@ const INITIAL_HUD: HudSnapshot = {
   holdingWateringCan: false,
   holdingBestiary: false,
   polaroidViewfinderActive: false,
+  polaroidEquipPhase: 'stored',
+  polaroidShotsCount: 0,
   polaroidZoom: 1,
   polaroidMinZoom: 1,
   polaroidMaxZoom: 2.2,
@@ -131,6 +134,8 @@ const INITIAL_HUD: HudSnapshot = {
   bestiaryFlipping: false,
   bestiaryCurrentPhotoDataUrl: null,
   bestiaryAlertText: null,
+  photoGalleryItems: [],
+  photoGallerySelectedId: null,
   backpackOpen: false,
   backpackEmpty: true,
   backpackHoveredItem: null,
@@ -629,6 +634,18 @@ export default function App() {
             hud={hud}
             onClose={() => engineRef.current?.closeOverlay()}
             onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
+          />
+        )}
+
+        {hud.mode === 'playing' && (
+          <PhotoGalleryModal
+            hud={hud}
+            onSelectPhoto={(id) => engineRef.current?.selectPhotoGalleryItem(id)}
+            onSaveMemo={(id, memo, dateStamp) =>
+              engineRef.current?.updatePolaroidMemo(id, memo, dateStamp)
+            }
+            onResetMemo={(id) => engineRef.current?.resetPolaroidMemo(id)}
+            onClose={() => engineRef.current?.closeOverlay(false)}
           />
         )}
 

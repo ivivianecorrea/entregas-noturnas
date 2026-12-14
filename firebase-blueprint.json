@@ -81,7 +81,7 @@
         },
         "snapshot": {
           "type": "object",
-          "description": "Full structured game state map (inventory, beds, orders, cauldron, cold exposure, settings)."
+          "description": "Full structured game state map (inventory, beds, orders, cauldron, cold exposure, settings, bestiary, and Polaroid memo captions/date stamps)."
         },
         "createdAt": {
           "type": "string",

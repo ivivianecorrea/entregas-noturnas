@@ -92,6 +92,7 @@ import {
 import {
   buildCanopyArchSide,
   buildTwistedTreeGeometries,
+  mergeCompatibleGeometries,
 } from './treeBuilder';
 import { computePs1InternalSize } from './ps1Config';
 import {
@@ -102,6 +103,7 @@ import {
   computeCabinLightingProfile,
   computeCabinWindowAppearance,
   computeCelestialSkyPositions,
+  computeNightBlueFogFactor,
   formatClock,
   getTimePhase,
   isDragonflyFlightWindow,
@@ -357,12 +359,23 @@ import {
   RECIPIENT_BESTIARY_ID_BY_NAME,
   registerBestiaryPhotoSubjects,
   resolveIndexCategoryClick,
+  sanitizePolaroidMemosMap,
+  sanitizePolaroidMemoMeta,
   selectBestiaryCaptureTargets,
   SHOPKEEPER_BESTIARY_ID_BY_SHOP,
   stepCameraZoom,
   TOWN_BESTIARY_ID_BY_TOWN,
+  findPhotoGalleryPinIndexAtPoint,
+  formatDefaultPolaroidDateStamp,
+  formatRealCalendarDateStamp,
+  POLAROID_DATE_STAMP_MAX_LENGTH,
+  POLAROID_HANDWRITING_FONT_FAMILY,
+  POLAROID_MEMO_MAX_LENGTH,
 } from './bestiary';
-import { evaluateStudyPickupChoreography } from './viewmodel';
+import {
+  evaluatePolaroidRaiseChoreography,
+  evaluateStudyPickupChoreography,
+} from './viewmodel';
 
 test('time cycle transitions across all 4 phases (Tarde, Anoitecer, Noite, Madrugada)', () => {
   assert.equal(getTimePhase(13.5), 'Tarde');
@@ -7061,6 +7074,275 @@ test('aquatic and terrestrial procedural flora populate lakes, biome flower clus
     assert.equal(isPointNearAnyRoadOrBridge(bb.x, bb.z, 2.0), false);
   }
 });
+
+test('mergeCompatibleGeometries merges mixed indexed cones/cylinders and non-indexed polyhedra without returning null', () => {
+  const addColor = (geo: THREE.BufferGeometry, r: number, g: number, b: number) => {
+    const count = geo.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = r;
+      cols[i * 3 + 1] = g;
+      cols[i * 3 + 2] = b;
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    return geo;
+  };
+
+  // 1. Exact reproduction of 12-part lotus geometry (11 indexed cones + non-indexed Dodecahedron at index 11)
+  const lotusParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 11; i++) {
+    lotusParts.push(addColor(new THREE.ConeGeometry(0.08, 0.2, 4), 1, 1, 1));
+  }
+  lotusParts.push(addColor(new THREE.DodecahedronGeometry(0.055, 0), 1, 0.85, 0.28));
+
+  const lotusGeo = mergeCompatibleGeometries(lotusParts);
+  lotusParts.forEach((p) => p.dispose());
+  assert.ok(lotusGeo);
+  assert.ok(lotusGeo.boundingSphere !== null);
+  assert.ok(lotusGeo.attributes.position.count > 0);
+  assert.ok(lotusGeo.attributes.color.count === lotusGeo.attributes.position.count);
+
+  const lotusMesh = new THREE.InstancedMesh(lotusGeo, new THREE.MeshBasicMaterial(), 4);
+  lotusMesh.computeBoundingSphere();
+  assert.ok(lotusMesh.boundingSphere !== null);
+  lotusGeo.dispose();
+  (lotusMesh.material as THREE.Material).dispose();
+
+  // 2. Flower spike mix (indexed Cylinder + non-indexed Octahedra) and hanging fruit mix (Dodecahedron + Cylinder)
+  const spikeParts = [
+    addColor(new THREE.CylinderGeometry(0.018, 0.025, 0.42, 4), 0.4, 0.64, 0.38),
+    addColor(new THREE.OctahedronGeometry(0.055, 0), 1, 1, 1),
+  ];
+  const spikeGeo = mergeCompatibleGeometries(spikeParts);
+  spikeParts.forEach((p) => p.dispose());
+  assert.ok(spikeGeo.boundingSphere !== null && spikeGeo.attributes.position.count > 0);
+  spikeGeo.dispose();
+
+  const orb = new THREE.DodecahedronGeometry(0.24, 0);
+  const stem = new THREE.CylinderGeometry(0.03, 0.04, 0.14, 4);
+  const fruitGeo = mergeCompatibleGeometries([orb, stem]);
+  orb.dispose();
+  stem.dispose();
+  assert.ok(fruitGeo.boundingSphere !== null && fruitGeo.attributes.position.count > 0);
+  const fruitMesh = new THREE.InstancedMesh(fruitGeo, new THREE.MeshBasicMaterial(), 2);
+  fruitMesh.computeBoundingSphere();
+  assert.ok(fruitMesh.boundingSphere !== null);
+  fruitGeo.dispose();
+  (fruitMesh.material as THREE.Material).dispose();
+});
+
+test('Polaroid gallery memos & date stamps sanitize, render handwritten on the 3D corkboard, hit-test slots, and round-trip in saveData', () => {
+  // 1. Default date stamp formatting (pt-BR & en)
+  assert.equal(formatDefaultPolaroidDateStamp(3, '21:45', 'pt-BR'), 'Dia 3 · 21:45');
+  assert.equal(formatDefaultPolaroidDateStamp(3, '21:45', 'en'), 'Day 3 · 21:45');
+  assert.equal(
+    formatRealCalendarDateStamp(new Date(2026, 11, 14), 'pt-BR'),
+    '14/12/2026'
+  );
+  assert.equal(
+    formatRealCalendarDateStamp(new Date(2026, 11, 14), 'en'),
+    '12/14/2026'
+  );
+
+  // 2. Sanitization clamps lengths, strips newlines, and rejects unknown keys
+  const meta = sanitizePolaroidMemoMeta({
+    memo: '  Visto\nperto do riacho '.padEnd(POLAROID_MEMO_MAX_LENGTH + 15, 'x'),
+    dateStamp: 'Dia\t12 · 23:55 extra extra extra',
+  });
+  assert.ok(meta.memo.length <= POLAROID_MEMO_MAX_LENGTH);
+  assert.ok(!meta.memo.includes('\n'));
+  assert.ok(meta.dateStamp.length <= POLAROID_DATE_STAMP_MAX_LENGTH);
+
+  const sanitizedMap = sanitizePolaroidMemosMap({
+    shadow_puller: { memo: 'Atrás do pinheiro torto', dateStamp: 'Dia 2 · 22:10' },
+    scenic_2_100: { memo: 'Névoa dourada', dateStamp: 'Dia 2 · 18:15' },
+    invalid_random_key: { memo: 'Should be ignored', dateStamp: 'Dia 1' },
+    fox: { memo: '', dateStamp: '' },
+  });
+  assert.deepEqual(Object.keys(sanitizedMap).sort(), ['scenic_2_100', 'shadow_puller']);
+
+  // 3. Pin entry resolution & fallback language localization
+  const scenic = [
+    {
+      id: 'scenic_2_100',
+      label: 'Floresta · Dia 2',
+      day: 2,
+      clockText: '18:15',
+      dateStamp: 'Dia 2 · 18:15',
+      dataUrl: 'data:image/png;base64,AAA',
+    },
+  ];
+  const pins = buildPhotoGalleryPinEntries(
+    ['shadow_puller', 'fox'],
+    {},
+    scenic,
+    'pt-BR',
+    sanitizedMap
+  );
+  assert.equal(pins.length, 3);
+  const shadowPin = pins.find((p) => p.id === 'shadow_puller')!;
+  const foxPin = pins.find((p) => p.id === 'fox')!;
+  const scenicPin = pins.find((p) => p.id === 'scenic_2_100')!;
+  assert.equal(shadowPin.caption, 'Atrás do pinheiro torto');
+  assert.equal(shadowPin.isCustomMemo, true);
+  assert.equal(shadowPin.dateStamp, 'Dia 2 · 22:10');
+  assert.equal(foxPin.isCustomMemo, false);
+  assert.equal(foxPin.caption, foxPin.defaultCaption);
+  assert.equal(scenicPin.caption, 'Névoa dourada');
+
+  // 4. Canvas drawing outputs handwritten Caveat font, memo caption, and date stamp
+  const texts: string[] = [];
+  const fontsUsed: string[] = [];
+  const spyCtx = {
+    imageSmoothingEnabled: true,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    letterSpacing: '0px',
+    fillRect: () => {},
+    strokeRect: () => {},
+    beginPath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    arc: () => {},
+    fill: () => {},
+    stroke: () => {},
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    fillText: (txt: string) => {
+      texts.push(txt);
+      fontsUsed.push(String(spyCtx.font));
+    },
+    measureText: (txt: string) => ({ width: txt.length * 6 }),
+    drawImage: () => {},
+  };
+  const spyCanvas = {
+    width: PHOTO_GALLERY_CANVAS_WIDTH * 2,
+    height: PHOTO_GALLERY_CANVAS_HEIGHT * 2,
+    getContext: () => spyCtx,
+  } as unknown as HTMLCanvasElement;
+
+  const stats = drawCabinPhotoGalleryCanvas(
+    spyCanvas,
+    ['shadow_puller', 'fox'],
+    {},
+    scenic,
+    'pt-BR',
+    sanitizedMap
+  );
+  assert.equal(stats.totalPinned, 3);
+  assert.ok(texts.some((t) => t.includes('Atrás do pinheiro')));
+  assert.ok(texts.includes('Dia 2 · 22:10'));
+  assert.ok(texts.some((t) => t.includes('Névoa dourada')));
+  assert.ok(fontsUsed.some((f) => f.includes(POLAROID_HANDWRITING_FONT_FAMILY)));
+
+  // 5. Slot hit detection maps coordinates of slot #1 directly to index 1
+  const layouts = computePhotoGallerySlotLayouts(
+    PHOTO_GALLERY_CANVAS_WIDTH,
+    PHOTO_GALLERY_CANVAS_HEIGHT
+  );
+  assert.equal(
+    findPhotoGalleryPinIndexAtPoint(layouts[1].centerX, layouts[1].centerY, 3),
+    1
+  );
+  assert.equal(
+    findPhotoGalleryPinIndexAtPoint(layouts[10].centerX, layouts[10].centerY, 3),
+    null
+  );
+
+  // 6. Save data persists photoMemos inside bestiary without exceeding Firestore <=40 top-level snapshot keys
+  const saved = sanitizeSerializableProgress({
+    day: 2,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: ['shadow_puller'],
+      lastPage: 1,
+      photoMemos: {
+        shadow_puller: { memo: 'Cuidado na ponte!', dateStamp: 'Dia 2 · 23:05' },
+        bad_key: { memo: 'nope', dateStamp: 'nope' },
+      },
+    },
+  });
+  assert.ok(saved !== null);
+  assert.ok(Object.keys(saved).length <= 40);
+  assert.deepEqual(saved.bestiary?.photoMemos, {
+    shadow_puller: { memo: 'Cuidado na ponte!', dateStamp: 'Dia 2 · 23:05' },
+  });
+});
+
+test('bluish forest fog activates automatically at night/dusk and stays disabled during day/afternoon', () => {
+  // Daytime & afternoon stay completely free of bluish night fog
+  for (const dayHour of [7.5, 9.0, 12.0, START_HOUR, 16.5]) {
+    const atmo = computeAtmosphere(dayHour);
+    assert.equal(computeNightBlueFogFactor(dayHour), 0);
+    assert.equal(atmo.nightBlueFogFactor, 0);
+    assert.equal(atmo.fogHex, 0x735b46);
+    assert.equal(atmo.fogNear, 15);
+    assert.equal(atmo.fogFar, 62);
+  }
+
+  // Smooth dusk onset (including resting in cabin bed [E] to REST_TO_DUSK_HOUR = 17.75)
+  const duskStart = computeAtmosphere(17.25);
+  const bedRestDusk = computeAtmosphere(REST_TO_DUSK_HOUR);
+  assert.ok(duskStart.nightBlueFogFactor > 0 && duskStart.nightBlueFogFactor < 0.5);
+  assert.ok(bedRestDusk.nightBlueFogFactor > 0.7 && bedRestDusk.nightBlueFogFactor < 1.0);
+  assert.ok(bedRestDusk.fogFar < duskStart.fogFar);
+
+  // Full night across the forest uses bluish mist (0x222947)
+  for (const nightHour of [20.5, 23.0, 23.5, 2.0]) {
+    const atmo = computeAtmosphere(nightHour);
+    assert.equal(atmo.nightBlueFogFactor, 1);
+    assert.equal(atmo.fogHex, 0x222947);
+    assert.ok(atmo.fogNear <= 3.5);
+    assert.ok(atmo.fogFar <= 20);
+  }
+
+  // Smooth fade-out at dawn until full daylight at 07:30
+  const dawnEarly = computeAtmosphere(5.0);
+  const dawnMid = computeAtmosphere(6.25);
+  const morningClear = computeAtmosphere(7.5);
+  assert.ok(dawnEarly.nightBlueFogFactor > dawnMid.nightBlueFogFactor);
+  assert.ok(dawnMid.nightBlueFogFactor > morningClear.nightBlueFogFactor);
+  assert.equal(morningClear.nightBlueFogFactor, 0);
+  assert.equal(morningClear.fogHex, 0x735b46);
+});
+
+test('Polaroid raise choreography smoothly lifts camera from neck chest rest to eye level with continuous strap', () => {
+  const pickupEnd = evaluateStudyPickupChoreography(1.0);
+  const chestRest = evaluatePolaroidRaiseChoreography(0);
+  const midLift = evaluatePolaroidRaiseChoreography(0.45);
+  const atEye = evaluatePolaroidRaiseChoreography(1.0);
+
+  // Starts seamlessly from the chest/neck resting pose at the end of pickup
+  assert.ok(Math.abs(chestRest.camPos[1] - pickupEnd.camPos[1]) < 0.001);
+  assert.ok(Math.abs(chestRest.camPos[2] - pickupEnd.camPos[2]) < 0.001);
+  assert.ok(Math.abs(chestRest.camRot[0] - pickupEnd.camRot[0]) < 0.001);
+
+  // Monotonically rises upward toward eye level and centers rear eyepiece (+0.044 offset -> eye x=0, y=0)
+  assert.ok(midLift.camPos[1] > chestRest.camPos[1]);
+  assert.ok(atEye.camPos[1] > midLift.camPos[1]);
+  assert.ok(Math.abs(atEye.camPos[0] - 0.044) < 0.005);
+  assert.ok(Math.abs(atEye.camPos[1] - -0.09) < 0.005);
+  assert.ok(atEye.camPos[2] > midLift.camPos[2]);
+
+  // Continuous strap loop always keeps its crown behind the neck (world Z > 0) and widens around face at eye level
+  const strapCrownZ = (pose: ReturnType<typeof evaluatePolaroidRaiseChoreography>) =>
+    pose.camPos[2] + Math.sin(pose.strapRotX) * 0.242 * pose.strapScale[1];
+  assert.ok(strapCrownZ(chestRest) > 0.12);
+  assert.ok(strapCrownZ(midLift) > 0.08);
+  assert.ok(strapCrownZ(atEye) > 0.1);
+  assert.ok(atEye.strapScale[0] >= chestRest.strapScale[0]);
+});
+
+
+
+
 
 
 

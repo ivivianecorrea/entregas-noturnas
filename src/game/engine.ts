@@ -33,28 +33,38 @@ import {
 } from './alchemy';
 import { detectFootstepSurface, GameAudio } from './audio';
 import {
+  BESTIARY_CATEGORIES,
   BESTIARY_ENTRY_BY_ID,
   BESTIARY_TOTAL_ENTRIES,
   BESTIARY_TOTAL_SPREADS,
   buildFallbackBestiaryPortraitDataUrl,
+  buildPhotoGalleryPinEntries,
   clampBestiarySpread,
   clampCameraZoom,
   ensureBestiaryPixelFontLoaded,
   evaluateCameraShotTargets,
+  findPhotoGalleryPinIndexAtPoint,
+  formatDefaultPolaroidDateStamp,
   getBestiaryEntryForSpread,
   getCameraFovForZoom,
   getCameraZoomBounds,
   isValidBestiaryEntryId,
   loadBestiaryPhotosCache,
+  loadPolaroidMemosCache,
   loadScenicPolaroidsCache,
   MAX_SCENIC_POLAROID_PHOTOS,
   registerBestiaryPhotoSubjects,
+  sanitizePolaroidDateStampText,
+  sanitizePolaroidMemosMap,
+  sanitizePolaroidMemoText,
   saveBestiaryPhotosCache,
+  savePolaroidMemosCache,
   saveScenicPolaroidsCache,
   selectBestiaryCaptureTargets,
   stepCameraZoom,
   type BestiaryEntryId,
   type CameraSubjectCandidate,
+  type PolaroidMemoMeta,
   type ScenicPolaroidPhoto,
 } from './bestiary';
 import {
@@ -203,6 +213,7 @@ import type {
   PackedBoxInventory,
   PlantIngredientId,
   PlantSeedInventory,
+  PolaroidGalleryItem,
   PotionId,
   RecipeId,
   ShopId,
@@ -254,6 +265,7 @@ import {
 } from './achievements';
 import {
   getBadgeCopy,
+  getBestiaryCategoryCopy,
   getFaunaCopy,
   getHouseLabel,
   getIngredientName,
@@ -291,6 +303,8 @@ const SNEEZE_ANIM_DURATION = 0.58;
 const BACKPACK_OPEN_DURATION = 0.40;
 const BACKPACK_CLOSE_DURATION = 0.36;
 const STUDY_PICKUP_ANIM_DURATION = 1.6;
+const POLAROID_RAISE_DURATION = 0.28;
+const POLAROID_LOWER_DURATION = 0.24;
 const POLAROID_DEVELOP_ANIM_DURATION = 2.4;
 const BESTIARY_COVER_OPEN_DURATION = 0.34;
 const BESTIARY_COVER_CLOSE_DURATION = 0.28;
@@ -395,6 +409,13 @@ export class VesperaEngine {
   private activeLightningFlash = 0;
   private readonly lightningDir = new THREE.Vector3(0.4, 0.65, -0.6);
   private readonly _flashColor = new THREE.Color();
+  private readonly _targetFogColor = new THREE.Color(0x735b46);
+  private readonly _targetSkyColor = new THREE.Color(0x695443);
+  private readonly _baseFogColor = new THREE.Color(0x735b46);
+  private readonly _baseSkyColor = new THREE.Color(0x695443);
+  private _baseFogNear = 15;
+  private _baseFogFar = 62;
+  private _fogInitialized = false;
   private pendingThunder: Array<{
     delay: number;
     kind: 'distant' | 'near';
@@ -522,6 +543,8 @@ export class VesperaEngine {
   private bestiaryFlipProgress = 0;
   private bestiaryFlipDirection = 1;
   private polaroidViewfinderActive = false;
+  private polaroidEquipPhase: 'stored' | 'raising' | 'ready' | 'lowering' = 'stored';
+  private polaroidRaiseProgress = 0;
   private polaroidZoom = 1.0;
   private polaroidFlashAlpha = 0;
   private polaroidDevelopTimer = 0;
@@ -535,6 +558,9 @@ export class VesperaEngine {
     {};
   private bestiaryPageBounds: BestiarySpreadScreenBounds | null = null;
   private scenicPolaroidPhotos: ScenicPolaroidPhoto[] = [];
+  private polaroidMemos: Record<string, PolaroidMemoMeta> = {};
+  private activeGalleryPinId: string | null = null;
+  private aimedGalleryPinId: string | null = null;
   private photoCaptureRT: THREE.WebGLRenderTarget;
   private photoCapturePixels = new Uint8Array(112 * 96 * 4);
   private hasRaincoat = false;
@@ -824,6 +850,7 @@ export class VesperaEngine {
     });
     this.bestiaryPhotos = loadBestiaryPhotosCache();
     this.scenicPolaroidPhotos = loadScenicPolaroidsCache();
+    this.polaroidMemos = loadPolaroidMemosCache();
     this.hydrateBestiaryPhotoImages();
     this.viewmodel.setLanguage(this.settings.language);
     if (typeof document !== 'undefined') {
@@ -962,7 +989,7 @@ export class VesperaEngine {
       this.orderBoardZoomProgress = 0;
       this.activeDialogue = null;
       this.activeOverlay = 'none';
-      this.closePolaroidViewfinder(false);
+      this.closePolaroidViewfinder(false, true);
       this.snapCloseBackpack3D();
       this.keysHeld.clear();
       this.resetTouchInputs();
@@ -1016,12 +1043,18 @@ export class VesperaEngine {
     this.bestiaryPendingCloseUnequip = false;
     this.bestiaryFlipProgress = 0;
     this.polaroidViewfinderActive = false;
+    this.polaroidEquipPhase = 'stored';
+    this.polaroidRaiseProgress = 0;
     this.polaroidZoom = 1.0;
     this.polaroidFlashAlpha = 0;
     this.polaroidDevelopTimer = 0;
     this.pendingGalleryPinSync = false;
     this.scenicPolaroidPhotos = [];
+    this.polaroidMemos = {};
+    this.activeGalleryPinId = null;
+    this.aimedGalleryPinId = null;
     saveScenicPolaroidsCache(this.scenicPolaroidPhotos);
+    savePolaroidMemosCache(this.polaroidMemos);
     this.studyPickupAnimTimer = 0;
     this.bestiaryAlertText = null;
     this.bestiaryAlertTimer = 0;
@@ -1302,8 +1335,10 @@ export class VesperaEngine {
     this.orderBoardZoomProgress = 0;
     this.activeDialogue = null;
     this.activeOverlay = 'none';
+    this.activeGalleryPinId = null;
     this.snapCloseBackpack3D();
     this.hourFloat = START_HOUR;
+    this._fogInitialized = false;
     this.maxHealth = getMaxHealthForUpgrade(this.upgrades);
     this.health = this.maxHealth;
     this.stamina = this.maxStamina;
@@ -1338,6 +1373,8 @@ export class VesperaEngine {
     this.equippedIngredientId = null;
     this.emptyFlasks = 0;
     this.polaroidViewfinderActive = false;
+    this.polaroidEquipPhase = 'stored';
+    this.polaroidRaiseProgress = 0;
     this.polaroidZoom = 1.0;
     this.polaroidFlashAlpha = 0;
     this.polaroidDevelopTimer = 0;
@@ -3521,6 +3558,7 @@ export class VesperaEngine {
         unlocked: this.hasBestiaryKit,
         discoveredIds: [...this.bestiaryDiscoveredIds],
         lastPage: this.bestiaryLastSpread,
+        photoMemos: sanitizePolaroidMemosMap(this.polaroidMemos),
       },
     };
   }
@@ -3551,6 +3589,11 @@ export class VesperaEngine {
     this.hasBestiaryKit = Boolean(snap.bestiary?.unlocked);
     this.bestiaryDiscoveredIds = snap.bestiary ? [...snap.bestiary.discoveredIds] : [];
     this.bestiaryLastSpread = snap.bestiary ? clampBestiarySpread(snap.bestiary.lastPage) : 0;
+    this.polaroidMemos = snap.bestiary?.photoMemos
+      ? sanitizePolaroidMemosMap(snap.bestiary.photoMemos)
+      : {};
+    savePolaroidMemosCache(this.polaroidMemos);
+    this.activeGalleryPinId = null;
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = snap.hasRaincoat;
     this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
@@ -4136,30 +4179,160 @@ export class VesperaEngine {
       this.bestiaryDiscoveredIds,
       this.bestiaryPhotoImages,
       this.scenicPolaroidPhotos,
-      this.settings.language
+      this.settings.language,
+      this.polaroidMemos
     );
   }
 
-  private inspectPhotoGalleryBoard() {
-    const creatures = this.bestiaryDiscoveredIds.length;
-    const scenic = this.scenicPolaroidPhotos.length;
-    this.audio.playTone(480, 0.045, 'triangle', 0.04);
-    if (creatures === 0 && scenic === 0) {
-      this.showToast(
-        this.t(
-          'Mural de Fotos: nenhuma Polaroid revelada ainda. Use a Câmera [X] na floresta!',
-          'Photo Board: no Polaroids developed yet. Use your Camera [X] in the forest!'
-        )
-      );
+  private resolveGalleryPinIdAtWorldPoint(worldPoint: THREE.Vector3): string | null {
+    const pt = this.world.getPhotoGalleryCanvasPointFromWorld(worldPoint);
+    if (!pt) return null;
+    const pins = buildPhotoGalleryPinEntries(
+      this.bestiaryDiscoveredIds,
+      this.bestiaryPhotoImages,
+      this.scenicPolaroidPhotos,
+      this.settings.language,
+      this.polaroidMemos
+    );
+    const hitIdx = findPhotoGalleryPinIndexAtPoint(pt.x, pt.y, pins.length);
+    return hitIdx !== null ? pins[hitIdx]?.id ?? null : null;
+  }
+
+  private buildHudPhotoGalleryItems(): PolaroidGalleryItem[] {
+    const lang = this.settings.language;
+    const pins = buildPhotoGalleryPinEntries(
+      this.bestiaryDiscoveredIds,
+      this.bestiaryPhotoImages,
+      this.scenicPolaroidPhotos,
+      lang,
+      this.polaroidMemos
+    );
+    const fallbackClockStamp = formatDefaultPolaroidDateStamp(
+      this.day,
+      formatClock(this.hourFloat),
+      lang
+    );
+    return pins.map((pin) => {
+      let dataUrl: string | null = null;
+      let categoryLabel = this.t('Paisagem', 'Scenic');
+      let defaultDateStamp = fallbackClockStamp;
+      if (pin.kind === 'bestiary' && pin.entry) {
+        const rawCat =
+          BESTIARY_CATEGORIES.find((c) => c.id === pin.entry!.category) ?? BESTIARY_CATEGORIES[0];
+        categoryLabel = getBestiaryCategoryCopy(pin.entry.category, lang, rawCat).shortTitle;
+        dataUrl = this.bestiaryPhotos[pin.entry.id] ?? null;
+        if (!dataUrl) {
+          let cached = this.bestiaryFallbackPhotoUrls[pin.entry.id];
+          if (!cached) {
+            cached = buildFallbackBestiaryPortraitDataUrl(pin.entry);
+            if (cached) {
+              this.bestiaryFallbackPhotoUrls[pin.entry.id] = cached;
+            }
+          }
+          dataUrl = cached || null;
+        }
+      } else {
+        const scenic = this.scenicPolaroidPhotos.find((s) => s.id === pin.id);
+        dataUrl = scenic?.dataUrl ?? null;
+        if (scenic) {
+          defaultDateStamp = formatDefaultPolaroidDateStamp(scenic.day, scenic.clockText, lang);
+        }
+      }
+      return {
+        id: pin.id,
+        kind: pin.kind,
+        categoryLabel,
+        badge: pin.badge,
+        accentHex: pin.accentHex,
+        pinColorHex: pin.pinColorHex,
+        defaultCaption: pin.defaultCaption,
+        customMemo: pin.customMemo,
+        caption: pin.caption,
+        dateStamp: pin.dateStamp,
+        defaultDateStamp,
+        dataUrl,
+      };
+    });
+  }
+
+  private inspectPhotoGalleryBoard(targetPinId?: string | null) {
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.activeStation !== 'none' ||
+      this.activeDialogue !== null
+    ) {
       return;
     }
-    const scenicPart = scenic > 0 ? this.t(` e ${scenic} foto(s) da floresta`, ` and ${scenic} forest photo(s)`) : '';
-    this.showToast(
-      this.t(
-        `Mural de Fotos: ${creatures}/${BESTIARY_TOTAL_ENTRIES} seres${scenicPart} fixados na parede!`,
-        `Photo Board: ${creatures}/${BESTIARY_TOTAL_ENTRIES} entries${scenicPart} pinned to the wall!`
-      )
-    );
+    if (this.backpackPhase !== 'closed') {
+      this.snapCloseBackpack3D();
+    }
+    if (this.polaroidViewfinderActive) {
+      this.closePolaroidViewfinder(true);
+    }
+    const items = this.buildHudPhotoGalleryItems();
+    const chosenId =
+      targetPinId && items.some((it) => it.id === targetPinId)
+        ? targetPinId
+        : items[0]?.id ?? null;
+
+    this.activeGalleryPinId = chosenId;
+    this.activeOverlay = 'gallery';
+    this.keysHeld.clear();
+    this.isDraggingLook = false;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.audio.playTone(460, 0.05, 'triangle', 0.045);
+    this.emitHud();
+  }
+
+  public selectPhotoGalleryItem(id: string | null) {
+    this.activeGalleryPinId = id;
+    this.emitHud();
+  }
+
+  public updatePolaroidMemo(id: string, memo: string, dateStamp: string) {
+    if (!id) return;
+    const cleanMemo = sanitizePolaroidMemoText(memo);
+    const cleanDate = sanitizePolaroidDateStampText(dateStamp);
+    const nextMemos = { ...this.polaroidMemos };
+    if (!cleanMemo && !cleanDate) {
+      delete nextMemos[id];
+    } else {
+      nextMemos[id] = { memo: cleanMemo, dateStamp: cleanDate };
+    }
+    this.polaroidMemos = sanitizePolaroidMemosMap(nextMemos);
+    savePolaroidMemosCache(this.polaroidMemos);
+
+    let scenicChanged = false;
+    this.scenicPolaroidPhotos = this.scenicPolaroidPhotos.map((s) => {
+      if (s.id !== id) return s;
+      scenicChanged = true;
+      return {
+        ...s,
+        customMemo: cleanMemo || undefined,
+        dateStamp: cleanDate || s.dateStamp,
+      };
+    });
+    if (scenicChanged) {
+      saveScenicPolaroidsCache(this.scenicPolaroidPhotos);
+    }
+
+    this.activeGalleryPinId = id;
+    this.syncPhotoGalleryBoard();
+    this.audio.playInteract();
+    this.notifyProgressChanged(false);
+    this.emitHud();
+  }
+
+  public resetPolaroidMemo(id: string) {
+    if (!id) return;
+    const scenic = this.scenicPolaroidPhotos.find((s) => s.id === id);
+    const defaultDate = scenic
+      ? formatDefaultPolaroidDateStamp(scenic.day, scenic.clockText, this.settings.language)
+      : '';
+    this.updatePolaroidMemo(id, '', defaultDate);
   }
 
   public equipBestiaryInHand() {
@@ -4328,7 +4501,7 @@ export class VesperaEngine {
       );
       return;
     }
-    if (this.polaroidViewfinderActive) {
+    if (this.polaroidEquipPhase === 'ready' || this.polaroidEquipPhase === 'raising') {
       this.closePolaroidViewfinder(true);
       return;
     }
@@ -4340,20 +4513,34 @@ export class VesperaEngine {
       this.upgrades.cameraLensLevel,
       this.upgrades.cameraWideAngleLevel
     );
-    this.polaroidViewfinderActive = true;
-    this.camera.fov = getCameraFovForZoom(this.polaroidZoom);
-    this.camera.updateProjectionMatrix();
-    this.audio.playTone(540, 0.045, 'triangle', 0.05);
+    // Inicia ou retoma a subida suave da câmera do peito/pescoço até a altura dos olhos
+    this.polaroidViewfinderActive = false;
+    this.polaroidEquipPhase = 'raising';
+    this.audio.playPolaroidEquip(true);
     this.emitHud();
   }
 
-  public closePolaroidViewfinder(playSound = false) {
-    if (!this.polaroidViewfinderActive && this.camera.fov === 70) return;
+  public closePolaroidViewfinder(playSound = false, immediate = false) {
+    if (
+      !this.polaroidViewfinderActive &&
+      this.polaroidEquipPhase === 'stored' &&
+      this.polaroidRaiseProgress <= 0 &&
+      this.camera.fov === 70
+    ) {
+      return;
+    }
     this.polaroidViewfinderActive = false;
-    this.camera.fov = 70;
-    this.camera.updateProjectionMatrix();
+    if (immediate || this.polaroidRaiseProgress <= 0.01) {
+      this.polaroidEquipPhase = 'stored';
+      this.polaroidRaiseProgress = 0;
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
+    } else {
+      // Desce a câmera suavemente dos olhos de volta para a alça no pescoço
+      this.polaroidEquipPhase = 'lowering';
+    }
     if (playSound) {
-      this.audio.playTone(340, 0.045, 'triangle', 0.045);
+      this.audio.playPolaroidEquip(false);
     }
     this.emitHud();
   }
@@ -4521,6 +4708,13 @@ export class VesperaEngine {
 
     this.viewmodel.setPolaroidCapturedImage(snapCanvas);
 
+    const captureClockText = formatClock(this.hourFloat);
+    const defaultDateStamp = formatDefaultPolaroidDateStamp(
+      this.day,
+      captureClockText,
+      this.settings.language
+    );
+
     const capturedIds = selectBestiaryCaptureTargets(shotEval);
     if (capturedIds.length > 0) {
       const reg = registerBestiaryPhotoSubjects(
@@ -4529,13 +4723,21 @@ export class VesperaEngine {
         this.settings.language
       );
       this.bestiaryDiscoveredIds = reg.nextIds;
+      const nextMemos = { ...this.polaroidMemos };
       for (const id of reg.updatedPhotoIds) {
         this.bestiaryPhotoImages[id] = snapCanvas;
         if (dataUrl) {
           this.bestiaryPhotos[id] = dataUrl;
         }
+        const existingMemo = nextMemos[id];
+        nextMemos[id] = {
+          memo: existingMemo?.memo ?? '',
+          dateStamp: existingMemo?.dateStamp || defaultDateStamp,
+        };
       }
+      this.polaroidMemos = sanitizePolaroidMemosMap(nextMemos);
       saveBestiaryPhotosCache(this.bestiaryPhotos);
+      savePolaroidMemosCache(this.polaroidMemos);
       this.refreshBestiaryView();
       this.bestiaryAlertText =
         reg.alertMessage ?? this.t('Foto adicionada ao Bestiário', 'Photo added to Bestiary');
@@ -4545,20 +4747,38 @@ export class VesperaEngine {
       const locLabel = this.isCameraInsideCabin()
         ? this.t(`Cabana · Dia ${this.day}`, `Cabin · Day ${this.day}`)
         : this.t(`Floresta · Dia ${this.day}`, `Forest · Day ${this.day}`);
-      this.scenicPolaroidPhotos = [
+      const scenicId = `scenic_${this.day}_${Date.now()}`;
+      const nextScenic = [
         ...this.scenicPolaroidPhotos,
         {
-          id: `scenic_${this.day}_${Date.now()}`,
+          id: scenicId,
           label: locLabel,
           day: this.day,
+          clockText: captureClockText,
+          dateStamp: defaultDateStamp,
           dataUrl,
           image: snapCanvas,
         },
-      ].slice(-MAX_SCENIC_POLAROID_PHOTOS);
+      ];
+      const keptScenic = nextScenic.slice(-MAX_SCENIC_POLAROID_PHOTOS);
+      const keptScenicIds = new Set(keptScenic.map((s) => s.id));
+      const nextMemos = { ...this.polaroidMemos };
+      for (const key of Object.keys(nextMemos)) {
+        if (key.startsWith('scenic_') && !keptScenicIds.has(key)) {
+          delete nextMemos[key];
+        }
+      }
+      nextMemos[scenicId] = { memo: '', dateStamp: defaultDateStamp };
+      this.scenicPolaroidPhotos = keptScenic;
+      this.polaroidMemos = sanitizePolaroidMemosMap(nextMemos);
       saveScenicPolaroidsCache(this.scenicPolaroidPhotos);
+      savePolaroidMemosCache(this.polaroidMemos);
+      this.notifyProgressChanged(false);
     }
 
     this.polaroidViewfinderActive = false;
+    this.polaroidEquipPhase = 'stored';
+    this.polaroidRaiseProgress = 0;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
     this.polaroidFlashAlpha = 1.0;
@@ -5323,6 +5543,8 @@ export class VesperaEngine {
       !readingOpenBestiary &&
       !this.polaroidViewfinderActive &&
       (this.studyPickupAnimTimer > 0 ||
+        this.polaroidEquipPhase === 'raising' ||
+        this.polaroidEquipPhase === 'lowering' ||
         this.polaroidDevelopTimer > 0 ||
         this.wearingRaincoat ||
         (!this.body.isMounted &&
@@ -5380,25 +5602,45 @@ export class VesperaEngine {
   }
 
   private updateAtmosphere(dt: number) {
+    // Neblina azulada automática controlada pelo ciclo dia/noite (desativada durante dia/tarde; sem gatilho de círculo no chão)
     const atmo = computeAtmosphere(this.hourFloat);
-    const inFog = this.mode === 'playing' && isInCrossroadsFog(this.body.x, this.body.z);
     const stormDarken = this.mode === 'playing' ? this.weatherState.rainIntensity * 0.25 : 0;
     const flash = this.mode === 'playing' ? this.activeLightningFlash : 0;
     const isNearFlash = this.lightningKind === 'near';
 
-    this.fog.color.setHex(inFog ? 0x222947 : atmo.fogHex);
+    this._targetFogColor.setHex(atmo.fogHex);
     if (stormDarken > 0.01) {
       this._flashColor.setHex(0x060a16);
-      this.fog.color.lerp(this._flashColor, stormDarken);
+      this._targetFogColor.lerp(this._flashColor, stormDarken);
     }
-    this.fog.near = inFog ? 3.5 : Math.max(1.8, atmo.fogNear - stormDarken * 0.6);
-    this.fog.far = (inFog ? 19.0 : Math.max(14.5, atmo.fogFar - stormDarken * 4.5)) + flash * (isNearFlash ? 28 : 11);
+    const targetFogNear = Math.max(1.8, atmo.fogNear - stormDarken * 0.6);
+    const targetFogFar = Math.max(14.5, atmo.fogFar - stormDarken * 4.5);
 
-    (this.scene.background as THREE.Color).setHex(atmo.skyHex);
+    this._targetSkyColor.setHex(atmo.skyHex);
     if (stormDarken > 0.01) {
       this._flashColor.setHex(0x040712);
-      (this.scene.background as THREE.Color).lerp(this._flashColor, stormDarken);
+      this._targetSkyColor.lerp(this._flashColor, stormDarken);
     }
+
+    // Transição suave (inclusive ao dormir na cama [E] para anoitecer e no amanhecer natural)
+    if (!this._fogInitialized) {
+      this._baseFogColor.copy(this._targetFogColor);
+      this._baseSkyColor.copy(this._targetSkyColor);
+      this._baseFogNear = targetFogNear;
+      this._baseFogFar = targetFogFar;
+      this._fogInitialized = true;
+    } else {
+      const fogBlend = 1 - Math.exp(-3.2 * Math.min(0.1, Math.max(0.001, dt)));
+      this._baseFogColor.lerp(this._targetFogColor, fogBlend);
+      this._baseSkyColor.lerp(this._targetSkyColor, fogBlend);
+      this._baseFogNear += (targetFogNear - this._baseFogNear) * fogBlend;
+      this._baseFogFar += (targetFogFar - this._baseFogFar) * fogBlend;
+    }
+
+    this.fog.color.copy(this._baseFogColor);
+    this.fog.near = this._baseFogNear;
+    this.fog.far = this._baseFogFar + flash * (isNearFlash ? 28 : 11);
+    (this.scene.background as THREE.Color).copy(this._baseSkyColor);
 
     if (flash > 0.005) {
       this._flashColor.setHex(isNearFlash ? 0xd9edff : 0x8aa8f0);
@@ -5546,7 +5788,7 @@ export class VesperaEngine {
         : { targetReveal: 0, revealSpeed: 3.2 };
       sp.revealProgress = stepSignRevealProgress(sp.revealProgress, targetReveal, dt, revealSpeed);
       sp.refreshSign(
-        sp.inFogZone || inFog,
+        atmo.nightBlueFogFactor > 0.2 && sp.inFogZone,
         signTick,
         sp.revealProgress,
         this.settings.language
@@ -6150,6 +6392,47 @@ export class VesperaEngine {
       this.studyPickupAnimTimer = Math.max(0, this.studyPickupAnimTimer - dt);
     }
     const pickingUpStudyKit = this.studyPickupAnimTimer > 0;
+    // Atualiza trajetória de subir/descer a Polaroid entre o pescoço e o visor nos olhos
+    if (this.polaroidEquipPhase === 'raising') {
+      this.polaroidRaiseProgress = Math.min(
+        1,
+        this.polaroidRaiseProgress + dt / POLAROID_RAISE_DURATION
+      );
+      const targetFov = getCameraFovForZoom(this.polaroidZoom);
+      const fovT = Math.max(0, (this.polaroidRaiseProgress - 0.35) / 0.65);
+      const fovSmooth = fovT * fovT * (3 - 2 * fovT);
+      const nextFov = THREE.MathUtils.lerp(70, targetFov, fovSmooth);
+      if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.polaroidRaiseProgress >= 1) {
+        this.polaroidEquipPhase = 'ready';
+        this.polaroidViewfinderActive = true;
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+        this.emitHud();
+      }
+    } else if (this.polaroidEquipPhase === 'lowering') {
+      this.polaroidRaiseProgress = Math.max(
+        0,
+        this.polaroidRaiseProgress - dt / POLAROID_LOWER_DURATION
+      );
+      const targetFov = getCameraFovForZoom(this.polaroidZoom);
+      const fovT = Math.max(0, (this.polaroidRaiseProgress - 0.25) / 0.75);
+      const fovSmooth = fovT * fovT * (3 - 2 * fovT);
+      const nextFov = THREE.MathUtils.lerp(70, targetFov, fovSmooth);
+      if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.polaroidRaiseProgress <= 0) {
+        this.polaroidEquipPhase = 'stored';
+        this.camera.fov = 70;
+        this.camera.updateProjectionMatrix();
+        this.emitHud();
+      }
+    }
     if (this.bestiaryAlertTimer > 0) {
       this.bestiaryAlertTimer = Math.max(0, this.bestiaryAlertTimer - dt);
       if (this.bestiaryAlertTimer <= 0) {
@@ -6837,12 +7120,17 @@ export class VesperaEngine {
       this.wearingRaincoat,
       strafe,
       sneezeProgress,
-      this.leftHandItem === 'bestiary' && !this.polaroidViewfinderActive,
+      this.leftHandItem === 'bestiary' &&
+        !this.polaroidViewfinderActive &&
+        this.polaroidEquipPhase === 'stored',
       this.bestiaryBookOpenProgress,
       this.bestiaryFlipProgress,
       this.bestiaryFlipDirection,
       polaroidDevelopProgress,
-      studyPickupProgress
+      studyPickupProgress,
+      this.polaroidEquipPhase === 'raising' || this.polaroidEquipPhase === 'lowering'
+        ? this.polaroidRaiseProgress
+        : 0
     );
     this.syncBestiaryPageBounds(true);
 
@@ -8166,8 +8454,15 @@ export class VesperaEngine {
           : 1.4;
       if (hit.distance <= candidate.radius + hitReachBonus) {
         best = candidate;
+        this.aimedGalleryPinId =
+          candidate.id === 'photo_gallery_board'
+            ? this.resolveGalleryPinIdAtWorldPoint(hit.point)
+            : null;
         break;
       }
+    }
+    if (!best || best.id !== 'photo_gallery_board') {
+      this.aimedGalleryPinId = null;
     }
 
     if (nextHighlightedSlot !== this.highlightedShelfSlot) {
@@ -8458,7 +8753,7 @@ export class VesperaEngine {
       }
       if (best.kind === 'photo_gallery') {
         const totalPinned = Math.min(
-          24,
+          48,
           this.bestiaryDiscoveredIds.length + this.scenicPolaroidPhotos.length
         );
         this.activePrompt = {
@@ -8466,10 +8761,10 @@ export class VesperaEngine {
           hint:
             totalPinned > 0
               ? this.t(
-                  `${totalPinned} Polaroid(s) fixada(s) · [E] Ver Resumo`,
-                  `${totalPinned} Polaroid(s) pinned · [E] View Summary`
+                  `${totalPinned} Polaroid(s) · [E] Abrir Mural (Notas e Datas)`,
+                  `${totalPinned} Polaroid(s) · [E] Open Board (Memos & Dates)`
                 )
-              : this.t('[E] Ver Mural (fotografe com [X])', '[E] View Board (snap photos with [X])'),
+              : this.t('[E] Abrir Mural (fotografe com [X])', '[E] Open Board (snap photos with [X])'),
           available: true,
         };
         return;
@@ -9182,7 +9477,8 @@ export class VesperaEngine {
         return;
       }
       if (id === 'photo_gallery_board' && hit.distance <= 3.1) {
-        this.inspectPhotoGalleryBoard();
+        const targetPinId = this.resolveGalleryPinIdAtWorldPoint(hit.point);
+        this.inspectPhotoGalleryBoard(targetPinId);
         return;
       }
       if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
@@ -9365,7 +9661,7 @@ export class VesperaEngine {
         break;
       }
       case 'photo_gallery': {
-        this.inspectPhotoGalleryBoard();
+        this.inspectPhotoGalleryBoard(this.aimedGalleryPinId);
         break;
       }
       case 'coat_rack': {
@@ -9812,7 +10108,8 @@ export class VesperaEngine {
   private emitHud() {
     const atmo = computeAtmosphere(this.hourFloat);
     const escalation = computeNightEscalation(this.hourFloat, this.day);
-    const inCrossroadsFog = isInCrossroadsFog(this.body.x, this.body.z);
+    const inCrossroadsFog =
+      atmo.nightBlueFogFactor > 0.2 && isInCrossroadsFog(this.body.x, this.body.z);
     const nextOrder = this.deliveries.find((d) => !d.delivered) ?? this.deliveries[0];
     let backpackHoveredItem: HudSnapshot['backpackHoveredItem'] = null;
     if (this.backpackPhase === 'open' && this.backpackHoveredEntry) {
@@ -9920,6 +10217,8 @@ export class VesperaEngine {
       holdingWateringCan: this.isHoldingWateringCan(),
       holdingBestiary: this.hasBestiaryKit && this.leftHandItem === 'bestiary',
       polaroidViewfinderActive: this.polaroidViewfinderActive,
+      polaroidEquipPhase: this.polaroidEquipPhase,
+      polaroidShotsCount: this.bestiaryDiscoveredIds.length + this.scenicPolaroidPhotos.length,
       polaroidZoom: Number(this.polaroidZoom.toFixed(2)),
       polaroidMinZoom: getCameraZoomBounds(
         this.upgrades.cameraLensLevel,
@@ -9941,6 +10240,10 @@ export class VesperaEngine {
       bestiaryFlipping: this.bestiaryFlipProgress > 0,
       bestiaryCurrentPhotoDataUrl,
       bestiaryAlertText: this.bestiaryAlertText,
+      photoGalleryItems:
+        this.activeOverlay === 'gallery' ? this.buildHudPhotoGalleryItems() : [],
+      photoGallerySelectedId:
+        this.activeOverlay === 'gallery' ? this.activeGalleryPinId : null,
       backpackOpen: this.backpackPhase === 'opening' || this.backpackPhase === 'open',
       backpackEmpty: this.backpackEmpty,
       backpackHoveredItem,

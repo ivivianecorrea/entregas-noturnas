@@ -42,6 +42,76 @@ export interface CanopyArchSideBuildResult {
 }
 
 /**
+ * Merges multiple BufferGeometries safely even when parts mix indexed primitives
+ * (Cylinder/Cone/Plane) and non-indexed polyhedra (Dodecahedron/Octahedron),
+ * or omit optional attributes like uv/normal/color.
+ */
+export function mergeCompatibleGeometries(
+  parts: ReadonlyArray<THREE.BufferGeometry>
+): THREE.BufferGeometry {
+  const validParts = parts.filter((g) => Boolean(g.attributes.position && g.attributes.position.count > 0));
+  if (validParts.length === 0) {
+    const empty = new THREE.BufferGeometry();
+    empty.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+    empty.computeBoundingBox();
+    empty.computeBoundingSphere();
+    return empty;
+  }
+
+  const hasIndexed = validParts.some((g) => g.index !== null);
+  const hasNonIndexed = validParts.some((g) => g.index === null);
+  const mustDeindex = hasIndexed && hasNonIndexed;
+
+  const anyHasNormal = validParts.some((g) => Boolean(g.attributes.normal));
+  const anyHasUv = validParts.some((g) => Boolean(g.attributes.uv));
+  const anyHasColor = validParts.some((g) => Boolean(g.attributes.color));
+
+  const normalized: THREE.BufferGeometry[] = validParts.map((raw) => {
+    const g = mustDeindex && raw.index ? raw.toNonIndexed() : raw.clone();
+    const vertCount = g.attributes.position.count;
+
+    // Strip non-standard attributes not shared across mixed procedural primitives
+    const allowed = new Set<string>(['position']);
+    if (anyHasNormal) allowed.add('normal');
+    if (anyHasUv) allowed.add('uv');
+    if (anyHasColor) allowed.add('color');
+
+    for (const key of Object.keys(g.attributes)) {
+      if (!allowed.has(key)) {
+        g.deleteAttribute(key);
+      }
+    }
+
+    if (anyHasNormal && !g.attributes.normal) {
+      g.computeVertexNormals();
+    }
+    if (anyHasUv && !g.attributes.uv) {
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vertCount * 2), 2));
+    }
+    if (anyHasColor && !g.attributes.color) {
+      const white = new Float32Array(vertCount * 3);
+      white.fill(1);
+      g.setAttribute('color', new THREE.Float32BufferAttribute(white, 3));
+    }
+
+    return g;
+  });
+
+  const merged = mergeGeometries(normalized, false);
+  for (const temp of normalized) {
+    temp.dispose();
+  }
+
+  if (!merged) {
+    throw new Error('mergeCompatibleGeometries failed to merge normalized geometries');
+  }
+
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
  * Creates a low-poly cylinder segment whose base pivot sits exactly at `start`
  * and extends along rotated +Y to `tip`.
  */
@@ -213,7 +283,7 @@ export function buildTwistedTreeGeometries(): TwistedTreeBuildResult {
     limbR.geometry,
     limbBack.geometry,
   ];
-  const trunkGeometry = mergeGeometries(trunkParts, false);
+  const trunkGeometry = mergeCompatibleGeometries(trunkParts);
 
   const canopies: CanopyAnchorSpec[] = [
     {
@@ -243,7 +313,7 @@ export function buildTwistedTreeGeometries(): TwistedTreeBuildResult {
   ];
 
   const foliageParts = canopies.map((c) => buildCrossedFoliageGeoAt(c.width, c.height, c.center));
-  const foliageGeometry = mergeGeometries(foliageParts, false);
+  const foliageGeometry = mergeCompatibleGeometries(foliageParts);
   foliageParts.forEach((f) => f.dispose());
 
   return {

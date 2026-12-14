@@ -12,7 +12,7 @@ export type LeftHandItem =
   | 'watering_can'
   | 'bestiary';
 
-export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack';
+export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'gallery';
 
 export type LanternMode = 'strong' | 'low' | 'off';
 
@@ -289,6 +289,21 @@ export interface BestiarySpreadScreenBounds {
   right: BestiaryPageScreenRect;
 }
 
+export interface PolaroidGalleryItem {
+  id: string;
+  kind: 'bestiary' | 'scenic';
+  categoryLabel: string;
+  badge: string;
+  accentHex: string;
+  pinColorHex: string;
+  defaultCaption: string;
+  customMemo: string;
+  caption: string;
+  dateStamp: string;
+  defaultDateStamp: string;
+  dataUrl: string | null;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   outcome: GameOutcome;
@@ -348,6 +363,8 @@ export interface HudSnapshot {
   holdingWateringCan: boolean;
   holdingBestiary: boolean;
   polaroidViewfinderActive: boolean;
+  polaroidEquipPhase: 'stored' | 'raising' | 'ready' | 'lowering';
+  polaroidShotsCount: number;
   polaroidZoom: number;
   polaroidMinZoom: number;
   polaroidMaxZoom: number;
@@ -363,6 +380,8 @@ export interface HudSnapshot {
   bestiaryFlipping: boolean;
   bestiaryCurrentPhotoDataUrl: string | null;
   bestiaryAlertText: string | null;
+  photoGalleryItems: PolaroidGalleryItem[];
+  photoGallerySelectedId: string | null;
   backpackOpen: boolean;
   backpackEmpty: boolean;
   backpackHoveredItem: {

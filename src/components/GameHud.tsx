@@ -545,89 +545,188 @@ export const GameHud: React.FC<GameHudProps> = ({
           aria-hidden="true"
         />
       )}
-      {hud.polaroidViewfinderActive && !modalOpen && (
-        <div
-          className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between p-4 sm:p-8"
-          aria-label={en ? 'Polaroid Camera Viewfinder' : 'Visor da Câmera Polaroid'}
-        >
-          {/* Vintage dark aperture veil + framed Polaroid viewfinder window */}
-          <div className="pointer-events-none fixed inset-0 bg-black/30" aria-hidden="true" />
-          <div className="relative z-10 mt-14 flex flex-wrap items-center justify-center gap-3 text-xs font-bold uppercase tracking-wider text-white sm:text-sm">
-            <span className="ps1-hud-text border border-white/75 bg-black/60 px-2.5 py-1">
-              {lensName}
-            </span>
-            <span className="ps1-hud-text border border-white/75 bg-black/60 px-2.5 py-1">
-              ZOOM x{hud.polaroidZoom.toFixed(1)} ({hud.polaroidMinZoom.toFixed(1)}x–{hud.polaroidMaxZoom.toFixed(1)}x)
-            </span>
-          </div>
-
-          {/* Center framing rectangle + '+' reticle */}
+      {/* Nova interface clássica do Visor Óptico Polaroid (alinhada à estética pixel/PS1 do jogo) */}
+      {hud.polaroidViewfinderActive && !modalOpen && (() => {
+        const packCapacity = 10;
+        const filmRemaining = packCapacity - (hud.polaroidShotsCount % packCapacity);
+        const flashReady = !hud.polaroidDeveloping;
+        return (
           <div
-            className="pointer-events-none relative z-10 flex h-[56vh] w-[min(78vw,66vh)] items-center justify-center border-2 border-white/80 shadow-[0_0_0_200vmax_rgba(8,6,4,0.36)]"
-            aria-hidden="true"
+            className="ps1-polaroid-viewfinder-enter pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between p-4 sm:p-8"
+            aria-label={en ? 'Polaroid Camera Viewfinder' : 'Visor da Câmera Polaroid'}
           >
-            {/* Corner ticks */}
-            <span className="absolute -left-1 -top-1 h-5 w-5 border-l-4 border-t-4 border-white" />
-            <span className="absolute -right-1 -top-1 h-5 w-5 border-r-4 border-t-4 border-white" />
-            <span className="absolute -bottom-1 -left-1 h-5 w-5 border-b-4 border-l-4 border-white" />
-            <span className="absolute -bottom-1 -right-1 h-5 w-5 border-b-4 border-r-4 border-white" />
+            {/* Vinheta óptica retrô nas bordas sem blur sobre o WebGL */}
+            <div
+              className="polaroid-viewfinder-vignette pointer-events-none fixed inset-0"
+              aria-hidden="true"
+            />
 
-            {/* '+' Center Reticle */}
-            <div className="relative flex items-center justify-center">
-              <span className="h-0.5 w-6 bg-white shadow-[1px_1px_0px_#000000]" />
-              <span className="absolute h-6 w-0.5 bg-white shadow-[1px_1px_0px_#000000]" />
+            {/* Barra superior do visor: Status do Flash, Lente/Zoom e Contador de Poses */}
+            <div className="ps1-hud-text relative z-10 mt-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-2 border-[#e6dcc6]/85 bg-[#191512]/90 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#f5ecd8] shadow-[2px_2px_0px_#000000] sm:mt-14 sm:text-sm">
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  flashReady ? 'text-[#68e884]' : 'text-[#ffd166]'
+                }`}
+              >
+                <svg
+                  width="12"
+                  height="14"
+                  viewBox="0 0 12 14"
+                  shapeRendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  <rect x="6" y="0" width="4" height="2" fill="currentColor" />
+                  <rect x="4" y="2" width="4" height="2" fill="currentColor" />
+                  <rect x="2" y="4" width="6" height="2" fill="currentColor" />
+                  <rect x="1" y="6" width="9" height="2" fill="currentColor" />
+                  <rect x="5" y="8" width="4" height="2" fill="currentColor" />
+                  <rect x="3" y="10" width="4" height="2" fill="currentColor" />
+                  <rect x="2" y="12" width="3" height="2" fill="currentColor" />
+                </svg>
+                <span>
+                  {flashReady
+                    ? en
+                      ? 'FLASH READY'
+                      : 'FLASH PRONTO'
+                    : en
+                    ? 'CHARGING'
+                    : 'RECARREGANDO'}
+                </span>
+              </span>
+
+              <span aria-hidden="true" className="text-[#f5ecd8]/50">
+                ·
+              </span>
+
+              <span className="text-[#ffe885]">
+                {lensName} · x{hud.polaroidZoom.toFixed(1)}
+              </span>
+
+              <span aria-hidden="true" className="text-[#f5ecd8]/50">
+                ·
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 text-[#f5ecd8]">
+                <svg
+                  width="14"
+                  height="12"
+                  viewBox="0 0 14 12"
+                  shapeRendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  <rect x="0" y="0" width="14" height="12" fill="#e6dcc6" />
+                  <rect x="2" y="2" width="10" height="6" fill="#202a2e" />
+                  <rect x="2" y="9" width="10" height="2" fill="#c9bea6" />
+                </svg>
+                <span>
+                  {en ? 'FILM' : 'POSES'} {String(filmRemaining).padStart(2, '0')}/10
+                </span>
+              </span>
+            </div>
+
+            {/* Janela central do visor óptico Polaroid com marcas de corte, faixa arco-íris e retículo de foco */}
+            <div
+              className="pointer-events-none relative z-10 flex h-[54vh] w-[min(78vw,66vh)] items-center justify-center border-2 border-[#e6dcc6]/85 shadow-[inset_0_0_0_2px_rgba(12,10,8,0.85),0_0_0_200vmax_rgba(8,6,4,0.44)]"
+              aria-hidden="true"
+            >
+              {/* Marcas de enquadramento (crop marks) reforçadas nos 4 cantos */}
+              <span className="absolute -left-1 -top-1 h-6 w-6 border-l-4 border-t-4 border-[#fff6e0]" />
+              <span className="absolute -right-1 -top-1 h-6 w-6 border-r-4 border-t-4 border-[#fff6e0]" />
+              <span className="absolute -bottom-1 -left-1 h-6 w-6 border-b-4 border-l-4 border-[#fff6e0]" />
+              <span className="absolute -bottom-1 -right-1 h-6 w-6 border-b-4 border-r-4 border-[#fff6e0]" />
+
+              {/* Guias discretas de enquadramento nas bordas médias */}
+              <span className="absolute left-1/2 top-1 h-2 w-0.5 -translate-x-1/2 bg-[#fff6e0]/70" />
+              <span className="absolute bottom-1 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-[#fff6e0]/70" />
+              <span className="absolute left-1 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-[#fff6e0]/70" />
+              <span className="absolute right-1 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-[#fff6e0]/70" />
+
+              {/* Clássica faixa arco-íris minimalista Polaroid no canto inferior esquerdo da moldura */}
+              <div className="absolute bottom-2 left-2.5 flex items-center gap-1 border border-[#14110e] bg-[#191512]/90 px-1.5 py-1 shadow-[2px_2px_0px_#000000]">
+                <span className="flex h-3 overflow-hidden border border-[#14110e]">
+                  <span className="w-1 bg-[#e03e2d]" />
+                  <span className="w-1 bg-[#eb8c26]" />
+                  <span className="w-1 bg-[#e8c630]" />
+                  <span className="w-1 bg-[#4ea658]" />
+                  <span className="w-1 bg-[#3a78c2]" />
+                </span>
+                <span className="font-pixel text-[10px] font-bold leading-none tracking-wider text-[#f5ecd8]">
+                  INSTANT
+                </span>
+              </div>
+
+              {/* Zoom range discreto no canto inferior direito */}
+              <div className="font-pixel ps1-hud-text absolute bottom-2 right-2.5 text-[11px] font-bold tracking-wider text-[#f5ecd8]/90">
+                {hud.polaroidMinZoom.toFixed(1)}x–{hud.polaroidMaxZoom.toFixed(1)}x
+              </div>
+
+              {/* Retículo central de foco retrô (anel quadriculado discreto + mira '+') */}
+              <div className="relative flex items-center justify-center">
+                <span className="absolute -left-5 -top-5 h-2.5 w-2.5 border-l-2 border-t-2 border-[#ffe885]/85 shadow-[1px_1px_0px_#000000]" />
+                <span className="absolute -right-5 -top-5 h-2.5 w-2.5 border-r-2 border-t-2 border-[#ffe885]/85 shadow-[1px_1px_0px_#000000]" />
+                <span className="absolute -bottom-5 -left-5 h-2.5 w-2.5 border-b-2 border-l-2 border-[#ffe885]/85 shadow-[1px_1px_0px_#000000]" />
+                <span className="absolute -bottom-5 -right-5 h-2.5 w-2.5 border-b-2 border-r-2 border-[#ffe885]/85 shadow-[1px_1px_0px_#000000]" />
+                <span className="h-0.5 w-5 bg-[#fff6e0] shadow-[1px_1px_0px_#000000]" />
+                <span className="absolute h-5 w-0.5 bg-[#fff6e0] shadow-[1px_1px_0px_#000000]" />
+              </div>
+            </div>
+
+            {/* Barra de disparo, zoom e saída do visor */}
+            <div className="pointer-events-auto relative z-10 mb-20 flex flex-wrap items-center justify-center gap-2 sm:mb-16">
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={hud.polaroidZoom <= hud.polaroidMinZoom + 0.01}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAdjustPolaroidZoom(-1);
+                }}
+                className="ps1-hud-btn cursor-pointer border-2 border-[#e6dcc6]/90 bg-[#191512]/85 px-2.5 py-1 text-sm font-bold text-[#f5ecd8] shadow-[2px_2px_0px_#000000] disabled:opacity-45"
+              >
+                - Zoom
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={hud.polaroidZoom >= hud.polaroidMaxZoom - 0.01}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAdjustPolaroidZoom(1);
+                }}
+                className="ps1-hud-btn cursor-pointer border-2 border-[#e6dcc6]/90 bg-[#191512]/85 px-2.5 py-1 text-sm font-bold text-[#f5ecd8] shadow-[2px_2px_0px_#000000] disabled:opacity-45"
+              >
+                + Zoom
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onShootPolaroid();
+                }}
+                className="ps1-hud-btn cursor-pointer border-2 border-[#ffe885] bg-[#241b13]/95 px-3.5 py-1 text-sm font-bold text-[#ffe885] shadow-[2px_2px_0px_#000000]"
+              >
+                {isTouch
+                  ? en
+                    ? 'Snap'
+                    : 'Fotografar'
+                  : en
+                  ? '[Click] Snap'
+                  : '[Clique] Fotografar'}
+              </button>
+              <span className="ps1-hud-text px-2 text-xs font-bold text-[#f5ecd8] sm:text-sm">
+                {isTouch
+                  ? en
+                    ? 'Tap Camera to put away'
+                    : 'Toque em Câmera para guardar'
+                  : en
+                  ? '[Scroll] Zoom · [X] Put Away'
+                  : '[Scroll] Zoom · [X] Guardar'}
+              </span>
             </div>
           </div>
-
-          {/* Zoom & shutter controls bar */}
-          <div className="pointer-events-auto relative z-10 mb-20 flex flex-wrap items-center justify-center gap-2 sm:mb-16">
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.polaroidZoom <= hud.polaroidMinZoom + 0.01}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAdjustPolaroidZoom(-1);
-              }}
-              className="ps1-hud-btn cursor-pointer border-2 border-white/85 bg-black/60 px-2.5 py-1 text-sm font-bold text-white disabled:opacity-45"
-            >
-              - Zoom
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.polaroidZoom >= hud.polaroidMaxZoom - 0.01}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAdjustPolaroidZoom(1);
-              }}
-              className="ps1-hud-btn cursor-pointer border-2 border-white/85 bg-black/60 px-2.5 py-1 text-sm font-bold text-white disabled:opacity-45"
-            >
-              + Zoom
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onShootPolaroid();
-              }}
-              className="ps1-hud-btn cursor-pointer border-2 border-[#ffe885] bg-black/75 px-3 py-1 text-sm font-bold text-[#ffe885]"
-            >
-              {isTouch ? (en ? 'Snap' : 'Fotografar') : en ? '[Click] Snap' : '[Clique] Fotografar'}
-            </button>
-            <span className="ps1-hud-text px-2 text-xs font-bold text-white/95 sm:text-sm">
-              {isTouch
-                ? en
-                  ? 'Tap Camera to put away'
-                  : 'Toque em Câmera para guardar'
-                : en
-                ? '[Scroll] Zoom · [X] Put Away'
-                : '[Scroll] Zoom · [X] Guardar'}
-            </span>
-          </div>
-        </div>
-      )}
+        );
+      })()}
       {hud.healAnimActive && <PixelHealingFlaskFpp key={hud.healAnimId} />}
       {hud.sneezeAnimActive && (
         <div
@@ -1066,7 +1165,10 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* CENTER RETICLE & INTERACTION PROMPT (Transparent, White Text + Hard Shadow) */}
-      {!hud.backpackOpen && !hud.polaroidViewfinderActive && !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') && (
+      {!hud.backpackOpen &&
+        !hud.polaroidViewfinderActive &&
+        hud.polaroidEquipPhase === 'stored' &&
+        !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') && (
         <div className="pointer-events-none fixed left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
           <div
             className={`bg-white shadow-[2px_2px_0px_#000000] transition-transform duration-150 ${
@@ -1364,12 +1466,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                       onTogglePolaroid();
                     }}
                     className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
-                      hud.polaroidViewfinderActive
+                      hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising'
                         ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
                         : ''
                     } ${isTouch ? 'py-1' : ''}`}
                   >
-                    {hud.polaroidViewfinderActive ? '> ' : ''}
+                    {hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising' ? '> ' : ''}
                     {keyTag('[X]')}
                     {en ? 'Camera' : 'Câmera'}
                   </button>

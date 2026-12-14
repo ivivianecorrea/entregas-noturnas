@@ -11,7 +11,9 @@ import { isValidDifficultyId } from './difficulty';
 import {
   clampBestiarySpread,
   isValidBestiaryEntryId,
+  sanitizePolaroidMemosMap,
   type BestiaryEntryId,
+  type PolaroidMemoMeta,
 } from './bestiary';
 import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
@@ -65,6 +67,7 @@ export interface SerializableBestiaryProgress {
   unlocked: boolean;
   discoveredIds: BestiaryEntryId[];
   lastPage: number;
+  photoMemos?: Record<string, PolaroidMemoMeta>;
 }
 
 export interface SerializableGameProgress {
@@ -440,6 +443,7 @@ export function sanitizeSerializableProgress(
           ).slice(0, 64)
         : [],
       lastPage: clampBestiarySpread(src.bestiary?.lastPage ?? 0),
+      photoMemos: sanitizePolaroidMemosMap(src.bestiary?.photoMemos),
     },
   };
 }

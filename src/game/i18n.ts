@@ -1331,7 +1331,7 @@ export function getLocalizedInteractablePrompt(
     case 'photo_gallery':
       return {
         label: 'Polaroid Photo Board',
-        hint: '[E] View Photo Board',
+        hint: '[E] Open Photo Board (Memos & Dates)',
       };
     case 'window_curtain':
       return {
