@@ -297,6 +297,7 @@ export interface FirstDeliveryTutorialStep {
     | 'brew_ingredients'
     | 'bottle_potion'
     | 'pack_potion'
+    | 'equip_raincoat'
     | 'mount_dragonfly'
     | 'deliver_order'
     | 'return_cabin'
@@ -328,6 +329,8 @@ export function getFirstDeliveryTutorialStep(
     playerX?: number;
     playerZ?: number;
     hasBestiaryKit?: boolean;
+    hasRaincoat?: boolean;
+    wearingRaincoat?: boolean;
     tutorialCompleted?: boolean;
     tutorialReturnedToCabin?: boolean;
   },
@@ -338,7 +341,7 @@ export function getFirstDeliveryTutorialStep(
   }
 
   const en = lang === 'en';
-  const TOTAL_STEPS = 10;
+  const TOTAL_STEPS = 11;
   const hasCompletedFirstDelivery =
     hud.completedDeliveriesCount > 0 || hud.deliveries.some((d) => d.delivered);
 
@@ -351,7 +354,7 @@ export function getFirstDeliveryTutorialStep(
 
     if (isAtCabinSafely) {
       return {
-        stepNumber: 10,
+        stepNumber: 11,
         totalSteps: TOTAL_STEPS,
         id: 'sleep_finish_day',
         heading: en ? 'End the Day' : 'Finalizar o Dia',
@@ -363,7 +366,7 @@ export function getFirstDeliveryTutorialStep(
     }
 
     return {
-      stepNumber: 9,
+      stepNumber: 10,
       totalSteps: TOTAL_STEPS,
       id: 'return_cabin',
       heading: en ? 'Return to Cabin' : 'Voltar à Cabana',
@@ -442,7 +445,7 @@ export function getFirstDeliveryTutorialStep(
   if ((hud.packedBoxes[activeContract.townId] ?? 0) > 0) {
     if (hud.isMounted) {
       return {
-        stepNumber: 8,
+        stepNumber: 9,
         totalSteps: TOTAL_STEPS,
         id: 'deliver_order',
         heading: en ? 'Deliver in Town' : 'Entregar na Cidade',
@@ -454,8 +457,30 @@ export function getFirstDeliveryTutorialStep(
           : 'Lampião (Botão Direito):\n1º clique: liga (luz forte)\n2º clique: reduz a luz (economiza óleo)\n3º clique: desliga',
       };
     }
+    if (!hud.wearingRaincoat) {
+      return {
+        stepNumber: 7,
+        totalSteps: TOTAL_STEPS,
+        id: 'equip_raincoat',
+        heading: en ? 'Raincoat' : 'Capa de Chuva',
+        instruction: hud.hasRaincoat
+          ? en
+            ? 'Open Backpack [1] and put on the raincoat.'
+            : 'Abra a Mochila [1] e vista a capa de chuva.'
+          : en
+          ? 'Grab the raincoat from the coat rack [E], open Backpack [1], and put it on.'
+          : 'Pegue a capa de chuva do cabideiro [E], abra a Mochila [1] e vista ela.',
+        tip: hud.hasRaincoat
+          ? en
+            ? 'Select the raincoat inside your backpack to equip it.'
+            : 'Selecione a capa dentro da mochila para vesti-la.'
+          : en
+          ? 'The coat rack is beside the cabin door.'
+          : 'O cabideiro fica ao lado da porta da cabana.',
+      };
+    }
     return {
-      stepNumber: 7,
+      stepNumber: 8,
       totalSteps: TOTAL_STEPS,
       id: 'mount_dragonfly',
       heading: en ? 'Mount Dragonfly' : 'Subir na Libélula',
@@ -466,9 +491,7 @@ export function getFirstDeliveryTutorialStep(
         : en
         ? 'Hold the box [5], head to the pier and mount [E].'
         : 'Segure a caixa [5], vá ao píer e monte na Libélula [E].',
-      tip: en
-        ? 'Air: [Space] ascends · [Ctrl] descends.\nBackpack [1]: use Heal or put on Raincoat.'
-        : 'Ar: [Espaço] sobe · [Ctrl] desce.\nMochila [1]: use Cura ou vista a Capa.',
+      tip: '',
     };
   }
 

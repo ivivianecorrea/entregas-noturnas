@@ -486,6 +486,14 @@ export class VesperaEngine {
   private consumables = createInitialConsumables();
   private sprintBoostTimer = 0;
   private coldImmunityTimer = 0;
+  // Efeitos temporários de frutinhas, estado aquático nos lagos e recarga da flora
+  private berrySpeedTimer = 0;
+  private berryRegenTimer = 0;
+  private berryJumpTimer = 0;
+  private waterZone: 'dry' | 'shallow' | 'deep' = 'dry';
+  private submergedEye = false;
+  private berryCooldowns = new Map<number, number>();
+  private fruitTreeCooldowns = new Map<number, number>();
   private activeCampfireIndices: number[] = pickCampfireIndicesForNight();
   private campfirePositions: Array<{ x: number; y: number; z: number }> = [];
   private nearCampfireWarmth = false;
@@ -1041,6 +1049,7 @@ export class VesperaEngine {
     this.resetForNewDay(false, false);
     this.placeBodyBesideBed();
     this.captureDayStartSnapshot();
+    this.wakeCutsceneToastOverride = null;
     this.startWakeCutscene();
     this.setMode('playing');
     this.audio.startAmbience();
@@ -1196,7 +1205,9 @@ export class VesperaEngine {
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
     this.resetForNewDay(false, this.activeContractOrderIds.length > 0);
 
-    const playCutscene = Boolean(options?.playWakeCutscene || options?.deathRespawn);
+    const playCutscene = Boolean(
+      options?.playWakeCutscene || options?.deathRespawn || this.day === 1
+    );
     this.placeBodyBesideBed();
     if (playCutscene) {
       this.wakeCutsceneToastOverride = options?.deathRespawn
@@ -1204,6 +1215,8 @@ export class VesperaEngine {
             `Você caiu na escuridão e acordou na cama — Dia ${this.day} reiniciado!`,
             `You fell in the darkness and woke back in bed — Day ${this.day} restarted!`
           )
+        : this.day === 1
+        ? null
         : this.t(
             `Dia ${this.day} reiniciado — recupere o fôlego na cabana!`,
             `Day ${this.day} restarted — catch your breath at the cabin!`
@@ -1297,6 +1310,14 @@ export class VesperaEngine {
     this.body.staminaExhausted = false;
     this.sprintBoostTimer = 0;
     this.coldImmunityTimer = 0;
+    this.berrySpeedTimer = 0;
+    this.berryRegenTimer = 0;
+    this.berryJumpTimer = 0;
+    this.waterZone = 'dry';
+    this.submergedEye = false;
+    this.berryCooldowns.clear();
+    this.fruitTreeCooldowns.clear();
+    this.world.resetNatureInteractables();
     this.pendingThunder = [];
     this.healAnimTimer = 0;
     this.wateringAnimTimer = 0;
@@ -1332,6 +1353,7 @@ export class VesperaEngine {
     this.syncRecipePoster();
     this.refreshBestiaryView();
     this.syncPhotoGalleryBoard();
+    this.world.syncStudyDeskKit(!this.hasBestiaryKit);
     this.syncPackingCrateVisual(false);
     this.world.oilLevelMesh.scale.y = Math.max(0.06, this.cabinOilCharges / MAX_CABIN_OIL_CHARGES);
     this.world.dragonflyOilBarrelGroup.visible = this.carryingPurchasedOilBarrel;
@@ -1590,6 +1612,7 @@ export class VesperaEngine {
     if (
       this.mode !== 'playing' ||
       this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null
     )
@@ -1724,6 +1747,7 @@ export class VesperaEngine {
     if (
       this.mode !== 'playing' ||
       this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null
     )
@@ -3849,7 +3873,7 @@ export class VesperaEngine {
   }
 
   public triggerPrimaryAction() {
-    if (this.mode !== 'playing' || this.jumpscareTimer > 0) return;
+    if (this.mode !== 'playing' || this.jumpscareTimer > 0 || this.studyPickupAnimTimer > 0) return;
     if (this.wakeCutscene.active) {
       this.skipWakeCutscene();
       return;
@@ -3862,7 +3886,7 @@ export class VesperaEngine {
   }
 
   public triggerSecondaryEmptyAction() {
-    if (this.mode !== 'playing' || this.wakeCutscene.active) return;
+    if (this.mode !== 'playing' || this.wakeCutscene.active || this.studyPickupAnimTimer > 0) return;
     if (
       !this.body.isMounted &&
       this.activeInteractable?.kind === 'cauldron' &&
@@ -3922,6 +3946,7 @@ export class VesperaEngine {
   }
 
   public equipLeftHand(item: LeftHandItem) {
+    if (this.studyPickupAnimTimer > 0) return;
     if (item === 'none') {
       this.leftHandItem = 'none';
       this.equippedPotionId = null;
@@ -4167,7 +4192,7 @@ export class VesperaEngine {
   }
 
   public toggleBestiaryInHand(directOpen = true) {
-    if (this.mode !== 'playing' || this.wakeCutscene.active) return;
+    if (this.mode !== 'playing' || this.wakeCutscene.active || this.studyPickupAnimTimer > 0) return;
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
       this.showToast(
@@ -4274,6 +4299,7 @@ export class VesperaEngine {
     if (
       this.mode !== 'playing' ||
       this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
       this.jumpscareTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
@@ -4929,6 +4955,7 @@ export class VesperaEngine {
     this.notifyControlActivity('touch');
     if (
       this.mode !== 'playing' ||
+      this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none'
@@ -5040,6 +5067,7 @@ export class VesperaEngine {
     if (
       this.mode !== 'playing' ||
       this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none' ||
@@ -5067,6 +5095,7 @@ export class VesperaEngine {
     this.notifyControlActivity('pc');
     if (
       this.mode !== 'playing' ||
+      this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none'
@@ -5573,6 +5602,8 @@ export class VesperaEngine {
       this.elapsed,
       Math.min(1, Math.max(0, atmoForCampfires.starAlpha))
     );
+    // Anima vitórias-régias, queda das frutas e partículas da flora
+    this.world.updateFloraEffects(dt, this.elapsed);
     if (this.packingSealedFlashTimer > 0) {
       this.packingSealedFlashTimer = Math.max(0, this.packingSealedFlashTimer - dt);
       if (this.packingSealedFlashTimer === 0) {
@@ -6114,9 +6145,11 @@ export class VesperaEngine {
         this.syncPhotoGalleryBoard();
       }
     }
+    const wasPickingUpStudyKit = this.studyPickupAnimTimer > 0;
     if (this.studyPickupAnimTimer > 0) {
       this.studyPickupAnimTimer = Math.max(0, this.studyPickupAnimTimer - dt);
     }
+    const pickingUpStudyKit = this.studyPickupAnimTimer > 0;
     if (this.bestiaryAlertTimer > 0) {
       this.bestiaryAlertTimer = Math.max(0, this.bestiaryAlertTimer - dt);
       if (this.bestiaryAlertTimer <= 0) {
@@ -6280,26 +6313,46 @@ export class VesperaEngine {
 
     let yawDelta = this.pendingYawDelta;
     this.pendingYawDelta = 0;
-    const pitchDelta = this.pendingPitchDelta;
+    let pitchDelta = this.pendingPitchDelta;
     this.pendingPitchDelta = 0;
 
     if (this.keysHeld.has('ArrowLeft')) yawDelta += 1.9 * dt;
     if (this.keysHeld.has('ArrowRight')) yawDelta -= 1.9 * dt;
 
-    this.body.yaw += yawDelta;
-    this.body.pitch = THREE.MathUtils.clamp(this.body.pitch + pitchDelta, -1.25, 1.25);
+    if (pickingUpStudyKit) {
+      yawDelta = 0;
+      pitchDelta = 0;
+      this.body.pitch += (-0.04 - this.body.pitch) * (1 - Math.exp(-3.2 * dt));
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.struggleJustPressed = false;
+      this.useOilFlaskJustPressed = false;
+      this.useSoundFlaskJustPressed = false;
+      this.useSweetJustPressed = false;
+      this.useSprintTonicJustPressed = false;
+      this.useHotTeaJustPressed = false;
+      this.useWarmElixirJustPressed = false;
+    } else {
+      this.body.yaw += yawDelta;
+      this.body.pitch = THREE.MathUtils.clamp(this.body.pitch + pitchDelta, -1.25, 1.25);
+    }
 
     const kbForward =
       (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
       (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0);
     const kbStrafe =
       (this.keysHeld.has('KeyD') ? 1 : 0) - (this.keysHeld.has('KeyA') ? 1 : 0);
-    const forward = Math.max(-1, Math.min(1, kbForward + this.touchMoveForward));
-    const strafe = Math.max(-1, Math.min(1, kbStrafe + this.touchMoveStrafe));
+    const forward = pickingUpStudyKit
+      ? 0
+      : Math.max(-1, Math.min(1, kbForward + this.touchMoveForward));
+    const strafe = pickingUpStudyKit
+      ? 0
+      : Math.max(-1, Math.min(1, kbStrafe + this.touchMoveStrafe));
     const sprint =
-      this.keysHeld.has('ShiftLeft') ||
-      this.keysHeld.has('ShiftRight') ||
-      this.touchSprintActive;
+      !pickingUpStudyKit &&
+      (this.keysHeld.has('ShiftLeft') ||
+        this.keysHeld.has('ShiftRight') ||
+        this.touchSprintActive);
     const kbAscend =
       (this.keysHeld.has('Space') ? 1 : 0) -
       (this.keysHeld.has('ControlLeft') ||
@@ -6308,10 +6361,20 @@ export class VesperaEngine {
         ? 1
         : 0);
     const touchAscend = (this.touchJumpHeld ? 1 : 0) - (this.touchDescendHeld ? 1 : 0);
-    const ascend = Math.max(-1, Math.min(1, kbAscend + touchAscend));
+    const ascend = pickingUpStudyKit ? 0 : Math.max(-1, Math.min(1, kbAscend + touchAscend));
 
     this.sprintBoostTimer = Math.max(0, this.sprintBoostTimer - dt);
     this.coldImmunityTimer = Math.max(0, this.coldImmunityTimer - dt);
+    this.berrySpeedTimer = Math.max(0, this.berrySpeedTimer - dt);
+    this.berryRegenTimer = Math.max(0, this.berryRegenTimer - dt);
+    this.berryJumpTimer = Math.max(0, this.berryJumpTimer - dt);
+    if (this.berryRegenTimer > 0) {
+      this.health = Math.min(this.maxHealth, this.health + 4 * dt);
+      this.stamina = Math.min(this.maxStamina, this.stamina + 18 * dt);
+      if (this.stamina >= 15) {
+        this.body.staminaExhausted = false;
+      }
+    }
     this.campfireToastCooldown = Math.max(0, this.campfireToastCooldown - dt);
     this.takeoffGraceTimer = Math.max(0, this.takeoffGraceTimer - dt);
     this.fragileBreakCooldown = Math.max(0, this.fragileBreakCooldown - dt);
@@ -6321,6 +6384,7 @@ export class VesperaEngine {
     const struggleInput = this.struggleJustPressed || this.jumpJustPressed;
     this.struggleJustPressed = false;
     const preStepVy = this.body.vy;
+    const prevWaterZone = this.waterZone;
     const inCabinBefore =
       Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) < 4.5;
     const rainExposurePre = computeRainExposureModifiers(
@@ -6346,7 +6410,10 @@ export class VesperaEngine {
         dragonflyAgilityMult: flightMods.agilityMult,
         dragonflyMaxAltitude: flightMods.maxAltitude,
         walkSpeedMult:
-          rainExposurePre.walkSpeedMult * (this.coldState.hasCold ? COLD_WALK_SPEED_MULT : 1),
+          rainExposurePre.walkSpeedMult *
+          (this.coldState.hasCold ? COLD_WALK_SPEED_MULT : 1) *
+          (this.berrySpeedTimer > 0 ? 1.22 : 1),
+        jumpVelocityMult: this.berryJumpTimer > 0 ? 1.22 : 1,
         staminaRegenMult:
           (this.coldState.hasCold ? COLD_STAMINA_REGEN_MULT : 1) *
           (this.nearCampfireWarmth ? 1.35 : 1),
@@ -6356,6 +6423,12 @@ export class VesperaEngine {
       this.stamina
     );
     this.stamina = moveRes.stamina;
+    this.waterZone = moveRes.waterZone;
+    this.submergedEye = moveRes.submergedEye;
+    if (prevWaterZone === 'dry' && moveRes.waterZone !== 'dry' && !this.body.isMounted) {
+      this.audio.playFootstep('water', 1.15);
+    }
+    this.updateNatureCooldownsAndWalkCollect(dt);
     this.jumpJustPressed = false;
 
     if (moveRes.hitCeiling) {
@@ -6654,10 +6727,15 @@ export class VesperaEngine {
       this.world.dragonflyReinsGroup.visible = false;
     }
 
-    this.updateGazeInteractables();
-    if (this.interactJustPressed) {
+    if (pickingUpStudyKit) {
+      this.activePrompt = null;
       this.interactJustPressed = false;
-      this.handleInteract();
+    } else {
+      this.updateGazeInteractables();
+      if (this.interactJustPressed) {
+        this.interactJustPressed = false;
+        this.handleInteract();
+      }
     }
 
     const uiModalOpened =
@@ -6773,7 +6851,7 @@ export class VesperaEngine {
 
     this.hudEmitTimer += dt;
     const hudInterval = this.isBeingDragged ? 0.045 : 0.12;
-    if (this.hudEmitTimer >= hudInterval) {
+    if (this.hudEmitTimer >= hudInterval || (wasPickingUpStudyKit && !pickingUpStudyKit)) {
       this.hudEmitTimer = 0;
       this.emitHud();
     }
@@ -8794,6 +8872,149 @@ export class VesperaEngine {
     this.emitHud();
   }
 
+  // Efeitos de coleta de arbustos com frutinhas, árvores frutíferas e frutas caídas
+  private collectBerryBush(bushIndex: number) {
+    const bush = this.world.berryBushes[bushIndex];
+    if (!bush || this.berryCooldowns.has(bushIndex)) return;
+    this.berryCooldowns.set(bushIndex, 45);
+    this.world.syncBerryBushVisual(bushIndex, 0);
+    this.health = Math.min(this.maxHealth, this.health + 6);
+
+    const gy = groundHeightAt(bush.x, bush.z);
+    this.world.spawnNatureBurst(bush.x, gy + 0.6, bush.z, bush.berryColorHex);
+    this.audio.playBerryCollect(bush.berryType);
+
+    if (bush.berryType === 'swift') {
+      this.berrySpeedTimer = 8;
+      this.showToast(
+        this.t(
+          'Frutinha Veloz consumida! +22% Velocidade por 8s (+6 Vida).',
+          'Swift Berry eaten! +22% Move Speed for 8s (+6 Health).'
+        )
+      );
+    } else if (bush.berryType === 'vitality') {
+      this.berryRegenTimer = 6;
+      this.showToast(
+        this.t(
+          'Frutinha Rubi consumida! Regeneração rápida de Vida e Energia por 6s.',
+          'Ruby Berry eaten! Rapid Health & Stamina regeneration for 6s.'
+        )
+      );
+    } else {
+      this.berryJumpTimer = 10;
+      this.showToast(
+        this.t(
+          'Frutinha Salto consumida! +22% Pulo aprimorado por 10s (+6 Vida).',
+          'Spring Berry eaten! +22% Boosted Jump for 10s (+6 Health).'
+        )
+      );
+    }
+    this.emitHud();
+  }
+
+  private shakeFruitTree(treeIndex: number) {
+    const tree = this.world.fruitTrees[treeIndex];
+    if (!tree || this.fruitTreeCooldowns.has(treeIndex)) return;
+    this.fruitTreeCooldowns.set(treeIndex, 90);
+    this.world.syncFruitTreeVisual(treeIndex, 0);
+    this.world.spawnFallenFruits(treeIndex, 3);
+    this.audio.playTreeShakeFruit();
+    this.trauma = Math.min(1, this.trauma + 0.08);
+    this.showToast(
+      this.t(
+        'Você sacudiu a árvore e derrubou frutas silvestres no chão!',
+        'You shook the tree and knocked down wild fruits onto the ground!'
+      )
+    );
+    this.emitHud();
+  }
+
+  private pickupFallenFruit(slotId: string) {
+    const collected = this.world.collectFallenFruit(slotId);
+    if (!collected) return;
+    const prevHp = this.health;
+    const prevStam = this.stamina;
+    this.health = Math.min(this.maxHealth, this.health + 12);
+    this.stamina = Math.min(this.maxStamina, this.stamina + 25);
+    if (this.stamina >= 15) {
+      this.body.staminaExhausted = false;
+    }
+    this.barkCoins += 2;
+    const burstColor =
+      collected.fruitType === 'apple'
+        ? 0xe84343
+        : collected.fruitType === 'plum'
+        ? 0x9c59d1
+        : 0xf5c842;
+    this.world.spawnNatureBurst(collected.x, collected.y + 0.2, collected.z, burstColor);
+    this.audio.playItemCollect('herb');
+    const hpGain = Math.max(0, Math.round(this.health - prevHp));
+    const stamGain = Math.max(0, Math.round(this.stamina - prevStam));
+    this.showToast(
+      this.t(
+        `Fruta coletada! +${hpGain} Vida, +${stamGain} Energia e +2 Moedas.`,
+        `Fruit collected! +${hpGain} Health, +${stamGain} Stamina, and +2 Coins.`
+      )
+    );
+    this.emitHud();
+  }
+
+  private updateNatureCooldownsAndWalkCollect(dt: number) {
+    // Recarga gradual das frutinhas nos arbustos (45s) e frutos nas copas (90s)
+    if (this.berryCooldowns.size > 0) {
+      for (const [idx, rem] of this.berryCooldowns) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.berryCooldowns.delete(idx);
+          this.world.syncBerryBushVisual(idx, 1);
+        } else {
+          this.berryCooldowns.set(idx, next);
+          if (next < 4) {
+            this.world.syncBerryBushVisual(idx, 1 - next / 4);
+          }
+        }
+      }
+    }
+    if (this.fruitTreeCooldowns.size > 0) {
+      for (const [idx, rem] of this.fruitTreeCooldowns) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.fruitTreeCooldowns.delete(idx);
+          this.world.syncFruitTreeVisual(idx, 1);
+        } else {
+          this.fruitTreeCooldowns.set(idx, next);
+          if (next < 6) {
+            this.world.syncFruitTreeVisual(idx, 1 - next / 6);
+          }
+        }
+      }
+    }
+
+    // Coleta automática ao passar por arbustos maduros ou frutas caídas a pé
+    if (!this.body.isMounted && !this.wakeCutscene.active) {
+      for (let i = 0; i < this.world.berryBushes.length; i++) {
+        if (this.berryCooldowns.has(i)) continue;
+        const bb = this.world.berryBushes[i];
+        const dx = this.body.x - bb.x;
+        const dz = this.body.z - bb.z;
+        if (dx * dx + dz * dz < 0.95 * 0.95) {
+          this.collectBerryBush(i);
+          break;
+        }
+      }
+      for (let i = 0; i < this.world.fallenFruitSlots.length; i++) {
+        const slot = this.world.fallenFruitSlots[i];
+        if (!slot.active) continue;
+        const dx = this.body.x - slot.x;
+        const dz = this.body.z - slot.z;
+        if (dx * dx + dz * dz < 1.05 * 1.05 && Math.abs(this.body.y - slot.y) < 1.5) {
+          this.pickupFallenFruit(slot.id);
+          break;
+        }
+      }
+    }
+  }
+
   private isInteractableSkipped(item: InteractableInfo): boolean {
     if (item.kind === 'delivery_box') {
       const order = this.getOrderForDeliveryInteractable(item.id);
@@ -8806,6 +9027,19 @@ export class VesperaEngine {
     if (item.kind === 'critter') {
       const crit = this.world.critters.find((c) => c.id === item.id);
       if (!crit || crit.captured || crit.cooldown > 0) return true;
+    }
+    if (item.kind === 'berry_bush') {
+      const idx = this.world.berryBushes.findIndex((b) => b.id === item.id);
+      if (idx < 0 || this.berryCooldowns.has(idx)) return true;
+    }
+    if (item.kind === 'fruit_tree') {
+      if (this.body.isMounted) return true;
+      const idx = this.world.fruitTrees.findIndex((t) => t.id === item.id);
+      if (idx < 0 || this.fruitTreeCooldowns.has(idx)) return true;
+    }
+    if (item.kind === 'fallen_fruit') {
+      const slot = this.world.fallenFruitSlots.find((s) => s.id === item.id);
+      if (!slot || !slot.active) return true;
     }
     if (item.kind === 'dragonfly' && this.body.isMounted) return true;
     if (item.kind === 'dragonfly_plush' && this.body.isMounted) return true;
@@ -9320,6 +9554,24 @@ export class VesperaEngine {
         this.emitHud();
         break;
       }
+      case 'berry_bush': {
+        const bushIdx = this.world.berryBushes.findIndex((b) => b.id === item.id);
+        if (bushIdx >= 0) {
+          this.collectBerryBush(bushIdx);
+        }
+        return;
+      }
+      case 'fruit_tree': {
+        const treeIdx = this.world.fruitTrees.findIndex((t) => t.id === item.id);
+        if (treeIdx >= 0) {
+          this.shakeFruitTree(treeIdx);
+        }
+        return;
+      }
+      case 'fallen_fruit': {
+        this.pickupFallenFruit(item.id);
+        return;
+      }
       case 'order_board': {
         return;
       }
@@ -9638,6 +9890,11 @@ export class VesperaEngine {
       upgrades: { ...this.upgrades },
       consumables: { ...this.consumables },
       sprintBoostTimer: Math.ceil(this.sprintBoostTimer),
+      berrySpeedTimer: Math.ceil(this.berrySpeedTimer),
+      berryRegenTimer: Math.ceil(this.berryRegenTimer),
+      berryJumpTimer: Math.ceil(this.berryJumpTimer),
+      waterZone: this.waterZone,
+      submergedEye: this.submergedEye,
       ingredients: { ...this.ingredients },
       seeds: { ...this.seeds },
       craftedPotions: { ...this.craftedPotions },

@@ -1,11 +1,21 @@
 import { createOrdersForDay, TOWN_A, TOWN_B, TOWN_C } from './alchemy';
 import {
+  generateLakeAquaticFlora,
+  sampleLakeBathymetryElevation,
+  sampleLakeStateAt,
+  SHALLOW_WATER_MAX_DEPTH,
+  walkableLilyPadHeightAt,
+  waterSurfaceHeightAt,
+} from './lakes';
+import {
   bridgeApproachFlatnessAt,
   bridgeDeckHeightAt,
   bridgeRavineOffsetAt,
 } from './routes';
 import { addTownStaticColliders } from './townLayout';
 import type { AabbCollider, DeliveryOrder } from './types';
+
+export const LAKE_AQUATIC_FLORA = generateLakeAquaticFlora(2026);
 
 export { TOWN_A, TOWN_B, TOWN_C };
 export const WORLD_RADIUS = 640;
@@ -41,7 +51,8 @@ export interface MountedDragonflyPose {
 }
 
 export function canSafelyDismount(x: number, y: number, z: number): boolean {
-  return y - floorHeightAt(x, z) <= SAFE_DISMOUNT_ALTITUDE;
+  const safeBase = Math.max(floorHeightAt(x, z), waterSurfaceHeightAt(x, z));
+  return y - safeBase <= SAFE_DISMOUNT_ALTITUDE;
 }
 
 export const CABIN_CENTER = { x: 0, z: 0 };
@@ -77,11 +88,13 @@ export interface MoveInput {
   dragonflyMaxAltitude?: number;
   walkSpeedMult?: number;
   staminaRegenMult?: number;
+  jumpVelocityMult?: number;
 }
 
 /**
  * Deterministic terrain heightfield.
- * Keeps the cabin clearing (r < 12), pier, and all 3 4-block towns flat so foundations sit flush.
+ * Keeps the cabin clearing (r < 12), pier, and all 3 4-block towns flat so foundations sit flush,
+ * and carves smooth shallow-to-deep bathymetry basins for forest lakes.
  */
 export function groundHeightAt(x: number, z: number): number {
   const dCabin = Math.hypot(x - CABIN_CENTER.x, z - CABIN_CENTER.z);
@@ -107,7 +120,8 @@ export function groundHeightAt(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
   const rimLift = Math.max(0, distOrigin - (WORLD_RADIUS - 36)) * 0.35;
 
-  return Math.max(0, rolling * flatness + rimLift) + bridgeRavineOffsetAt(x, z);
+  const baseTerrain = Math.max(0, rolling * flatness + rimLift) + bridgeRavineOffsetAt(x, z);
+  return sampleLakeBathymetryElevation(x, z, baseTerrain).bedY;
 }
 
 /**
@@ -367,6 +381,14 @@ export function walkableSurfaceHeightAt(
   let surfaceY = floorHeightAt(x, z);
   const footMargin = 0.16;
 
+  // Walkable floating lily pads act as light solid platforms above lake water
+  const lilyY = walkableLilyPadHeightAt(x, z, LAKE_AQUATIC_FLORA.lilyPads);
+  if (lilyY > -Infinity && (prevY >= lilyY - 0.22 || y >= lilyY - 0.14)) {
+    if (lilyY > surfaceY) {
+      surfaceY = lilyY;
+    }
+  }
+
   for (const box of colliders) {
     if (box.walkableTopY === undefined) continue;
     if (
@@ -459,7 +481,14 @@ export function stepPlayerMovement(
   dt: number,
   colliders: AabbCollider[],
   stamina: number
-): { stamina: number; jumped: boolean; landed: boolean; hitCeiling: boolean } {
+): {
+  stamina: number;
+  jumped: boolean;
+  landed: boolean;
+  hitCeiling: boolean;
+  waterZone: 'dry' | 'shallow' | 'deep';
+  submergedEye: boolean;
+} {
   const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
 
   if (body.isMounted) {
@@ -468,7 +497,7 @@ export function stepPlayerMovement(
       body.z = PIER_CENTER.z;
     }
     if (!Number.isFinite(body.y)) {
-      body.y = floorHeightAt(body.x, body.z) + 2.0;
+      body.y = Math.max(floorHeightAt(body.x, body.z), waterSurfaceHeightAt(body.x, body.z)) + 2.0;
     }
     if (!Number.isFinite(body.vx)) body.vx = 0;
     if (!Number.isFinite(body.vy)) body.vy = 0;
@@ -498,7 +527,7 @@ export function stepPlayerMovement(
       4.5,
       Math.min(DRAGONFLY_MAX_FLY_HEIGHT, input.dragonflyMaxAltitude ?? DRAGONFLY_MAX_FLY_HEIGHT)
     );
-    const groundBefore = floorHeightAt(body.x, body.z);
+    const groundBefore = Math.max(floorHeightAt(body.x, body.z), waterSurfaceHeightAt(body.x, body.z));
     const relAltBefore = body.y - groundBefore;
     const softZone = 1.15;
     let effectiveAscend = input.ascend;
@@ -531,7 +560,7 @@ export function stepPlayerMovement(
     body.x = resolved.x;
     body.z = resolved.z;
 
-    const ground = floorHeightAt(body.x, body.z);
+    const ground = Math.max(floorHeightAt(body.x, body.z), waterSurfaceHeightAt(body.x, body.z));
     const minFlyY = ground + 0.9;
     const maxFlyY = ground + maxFlyHeight;
     const rawY = body.y + body.vy * clampedDt;
@@ -562,10 +591,30 @@ export function stepPlayerMovement(
     if (body.staminaExhausted && flightStamina >= STAMINA_RECOVERY_THRESHOLD) {
       body.staminaExhausted = false;
     }
-    return { stamina: flightStamina, jumped: false, landed: false, hitCeiling };
+    return {
+      stamina: flightStamina,
+      jumped: false,
+      landed: false,
+      hitCeiling,
+      waterZone: 'dry',
+      submergedEye: false,
+    };
   }
 
-  // On-foot FPP physics
+  // On-foot FPP physics (including shallow wading & deep lake swimming/diving)
+  const lilyTopAtPlayer = walkableLilyPadHeightAt(body.x, body.z, LAKE_AQUATIC_FLORA.lilyPads);
+  const onLilyPad = lilyTopAtPlayer > -Infinity && body.y >= lilyTopAtPlayer - 0.22;
+  const lakeSample = sampleLakeStateAt(body.x, body.z);
+  const inWaterBody = !onLilyPad && lakeSample.inLake && body.y < lakeSample.waterLevel - 0.04;
+  const isDeepSwimming =
+    inWaterBody &&
+    (lakeSample.depth >= SHALLOW_WATER_MAX_DEPTH || lakeSample.waterLevel - body.y >= 1.05);
+  const waterZone: 'dry' | 'shallow' | 'deep' = isDeepSwimming
+    ? 'deep'
+    : inWaterBody
+    ? 'shallow'
+    : 'dry';
+
   const wantsMove = Math.abs(input.forward) > 0.01 || Math.abs(input.strafe) > 0.01;
   const boostActive = Boolean(input.sprintBoostActive);
   let exhausted = Boolean(body.staminaExhausted) && !boostActive;
@@ -580,7 +629,15 @@ export function stepPlayerMovement(
     : exhausted
     ? EXHAUSTED_WALK_SPEED
     : WALK_SPEED;
-  const speed = baseSpeed * Math.max(0.4, Math.min(1.5, input.walkSpeedMult ?? 1));
+  const waterSpeedScale =
+    waterZone === 'deep'
+      ? 0.62
+      : waterZone === 'shallow'
+      ? 1 - 0.36 * Math.min(1, lakeSample.depth / SHALLOW_WATER_MAX_DEPTH)
+      : 1;
+  const speed =
+    baseSpeed * Math.max(0.4, Math.min(1.6, input.walkSpeedMult ?? 1)) * waterSpeedScale;
+  const jumpMult = Math.max(0.75, Math.min(1.5, input.jumpVelocityMult ?? 1));
 
   let nextStamina = stamina;
   if (boostActive) {
@@ -593,7 +650,7 @@ export function stepPlayerMovement(
       exhausted = true;
     }
   } else {
-    const regenMult = Math.max(0.25, Math.min(2, input.staminaRegenMult ?? 1));
+    const regenMult = Math.max(0.25, Math.min(2.2, input.staminaRegenMult ?? 1));
     nextStamina = Math.min(100, stamina + STAMINA_REGEN_PER_SEC * regenMult * clampedDt);
     if (exhausted && nextStamina >= STAMINA_RECOVERY_THRESHOLD) {
       exhausted = false;
@@ -610,39 +667,64 @@ export function stepPlayerMovement(
   const nx = wishLen > 0.001 ? (wishX / wishLen) * inputMag : 0;
   const nz = wishLen > 0.001 ? (wishZ / wishLen) * inputMag : 0;
 
-  const accel = body.grounded ? 14 : 6;
+  const accel = waterZone === 'deep' ? 5.2 : body.grounded ? 14 : 6;
   const damp = 1 - Math.exp(-accel * clampedDt);
   body.vx += (nx * speed - body.vx) * damp;
   body.vz += (nz * speed - body.vz) * damp;
 
-  // Coyote time & jump buffer
-  if (body.grounded) {
-    body.coyoteTimer = COYOTE_TIME;
-  } else {
-    body.coyoteTimer = Math.max(0, body.coyoteTimer - clampedDt);
-  }
-
-  if (input.jumpJustPressed) {
-    body.jumpBufferTimer = JUMP_BUFFER_TIME;
-  } else {
-    body.jumpBufferTimer = Math.max(0, body.jumpBufferTimer - clampedDt);
-  }
-
   let jumped = false;
-  if (body.jumpBufferTimer > 0 && body.coyoteTimer > 0) {
-    body.vy = JUMP_VELOCITY;
+
+  if (waterZone === 'deep') {
+    // Buoyant deep-water swim & dive physics
+    const floatTargetY = lakeSample.waterLevel - 1.12;
     body.grounded = false;
     body.coyoteTimer = 0;
     body.jumpBufferTimer = 0;
-    jumped = true;
-  }
 
-  // Variable jump cut on early release
-  if (!input.jumpHeld && body.vy > 2.0) {
-    body.vy *= Math.pow(0.45, clampedDt * 12);
-  }
+    if (input.jumpJustPressed && body.y >= floatTargetY - 0.3) {
+      // Hop upward out of water onto shallow shores or lily pads
+      body.vy = 5.8 * jumpMult;
+      jumped = true;
+    } else if (input.ascend > 0) {
+      const targetVy = 4.0;
+      body.vy += (targetVy - body.vy) * (1 - Math.exp(-7.5 * clampedDt));
+    } else if (input.ascend < 0) {
+      const targetVy = -3.4;
+      body.vy += (targetVy - body.vy) * (1 - Math.exp(-6.5 * clampedDt));
+    } else {
+      const buoyancyVy = Math.max(-2.6, Math.min(3.2, (floatTargetY - body.y) * 5.2));
+      body.vy += (buoyancyVy - body.vy) * (1 - Math.exp(-4.8 * clampedDt));
+    }
+  } else {
+    // Coyote time & jump buffer on dry ground / shallow water / lily pads
+    if (body.grounded) {
+      body.coyoteTimer = COYOTE_TIME;
+    } else {
+      body.coyoteTimer = Math.max(0, body.coyoteTimer - clampedDt);
+    }
 
-  body.vy -= GRAVITY * clampedDt;
+    if (input.jumpJustPressed) {
+      body.jumpBufferTimer = JUMP_BUFFER_TIME;
+    } else {
+      body.jumpBufferTimer = Math.max(0, body.jumpBufferTimer - clampedDt);
+    }
+
+    if (body.jumpBufferTimer > 0 && body.coyoteTimer > 0) {
+      const shallowJumpFactor = waterZone === 'shallow' ? 0.86 : 1.0;
+      body.vy = JUMP_VELOCITY * jumpMult * shallowJumpFactor;
+      body.grounded = false;
+      body.coyoteTimer = 0;
+      body.jumpBufferTimer = 0;
+      jumped = true;
+    }
+
+    // Variable jump cut on early release
+    if (!input.jumpHeld && body.vy > 2.0) {
+      body.vy *= Math.pow(0.45, clampedDt * 12);
+    }
+
+    body.vy -= GRAVITY * clampedDt;
+  }
 
   const prevGrounded = body.grounded;
   const moveDist = Math.hypot(body.vx * clampedDt, body.vz * clampedDt);
@@ -668,7 +750,7 @@ export function stepPlayerMovement(
     const surfaceY = walkableSurfaceHeightAt(body.x, nextY, body.z, prevY, colliders);
     if (nextY <= surfaceY) {
       body.y = surfaceY;
-      if (!prevGrounded && body.vy < -3.0) {
+      if (!prevGrounded && body.vy < -3.0 && waterZone !== 'deep') {
         landed = true;
       }
       body.vy = 0;
@@ -679,11 +761,21 @@ export function stepPlayerMovement(
     }
   }
 
-  if (body.grounded) {
+  if (body.grounded || waterZone === 'deep') {
     body.walkDistance += Math.hypot(body.vx, body.vz) * clampedDt;
   }
 
-  return { stamina: nextStamina, jumped, landed, hitCeiling: false };
+  const postLake = sampleLakeStateAt(body.x, body.z);
+  const submergedEye = postLake.inLake && body.y + PLAYER_EYE_HEIGHT < postLake.waterLevel;
+
+  return {
+    stamina: nextStamina,
+    jumped,
+    landed,
+    hitCeiling: false,
+    waterZone,
+    submergedEye,
+  };
 }
 
 export function createInitialDeliveries(day = 1): DeliveryOrder[] {

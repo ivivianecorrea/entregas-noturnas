@@ -60,83 +60,99 @@ export function evaluateStudyPickupChoreography(
     bookSu * 0.34,
   ];
 
-  // Camera + overhead strap 4 stages across 1.6s:
-  // Stage 1 (0.0s - 0.4s): lifts from desk to center FPP, turned facing away (-Z lens), strap arch visible overhead
-  // Stage 2 (0.4s - 1.0s): rises over top of head/camera so open strap passes overhead
-  // Stage 3 (1.0s - 1.5s): descends smoothly toward chest with gentle pendulum swing
-  // Stage 4 (1.5s - 1.6s): settles onto chest below FOV
+  // Camera + overhead strap 4 continuous stages across 1.6s:
+  // Stage 1 (0.0s - 0.4s): lifts from desk to center FPP, facing away (-Z lens, +Z rear viewfinder toward player), open strap arch visible overhead
+  // Stage 2 (0.4s - 1.0s): rises toward top of screen while strap enlarges and passes cleanly over the player's head/camera
+  // Stage 3 (1.0s - 1.5s): descends smoothly out the bottom of the screen onto chest with natural damped pendulum swing
+  // Stage 4 (1.5s - 1.6s): finishes settling onto chest below FOV before full control returns
   let stage: 1 | 2 | 3 | 4 = 1;
-  let camPos: [number, number, number] = [0, -0.02, -0.42];
-  let camRot: [number, number, number] = [0.06, 0.04, 0];
-  let strapScale: [number, number, number] = [0.76, 1.18, 1.0];
+  let camPos: [number, number, number] = [0, -0.075, -0.43];
+  let camRot: [number, number, number] = [0.05, 0.0, 0.0];
+  let strapScale: [number, number, number] = [1.0, 1.0, 1.0];
   let strapRotX = 0.24;
 
   if (elapsedSec < 0.4) {
     stage = 1;
     const su = smooth(elapsedSec / 0.4);
     camPos = [
-      lerp(0.08, 0.0, su),
-      lerp(-0.34, -0.02, su),
-      lerp(-0.48, -0.42, su),
+      lerp(0.12, 0.0, su),
+      lerp(-0.34, -0.075, su),
+      lerp(-0.52, -0.43, su),
     ];
     camRot = [
-      lerp(-0.18, 0.06, su),
-      lerp(-0.22, 0.04, su),
-      lerp(-0.08, 0.0, su),
+      lerp(-0.14, 0.05, su),
+      lerp(-0.14, 0.0, su),
+      lerp(-0.06, 0.0, su),
     ];
-    strapScale = [lerp(0.68, 0.8, su), lerp(0.95, 1.24, su), 1.0];
-    strapRotX = lerp(0.12, 0.28, su);
+    strapScale = [lerp(0.88, 1.0, su), lerp(0.9, 1.0, su), 1.0];
+    strapRotX = lerp(0.1, 0.24, su);
   } else if (elapsedSec < 1.0) {
     stage = 2;
     const u = (elapsedSec - 0.4) / 0.6;
     const su = smooth(u);
-    const crownBump = Math.sin(su * Math.PI) * 0.06;
+    const growU = smooth(Math.min(1, u / 0.65));
+    const passU = smooth(Math.max(0, (u - 0.08) / 0.92));
+    const crownArc = Math.sin(su * Math.PI) * 0.085;
     camPos = [
       0.0,
-      lerp(-0.02, 0.22, su) + crownBump,
-      lerp(-0.42, -0.18, su),
+      lerp(-0.075, 0.135, su) + crownArc,
+      lerp(-0.43, -0.22, su),
     ];
     camRot = [
-      lerp(0.06, 0.56, su),
-      lerp(0.04, 0.0, su),
-      Math.sin(u * Math.PI) * 0.04,
+      lerp(0.05, 0.46, su),
+      0.0,
+      Math.sin(u * Math.PI) * 0.03,
     ];
-    strapScale = [lerp(0.8, 1.02, su), lerp(1.24, 1.42, su), lerp(1.0, 1.22, su)];
-    strapRotX = lerp(0.28, 0.46, su);
+    strapScale = [
+      lerp(1.0, 1.72, growU),
+      lerp(1.0, 2.2, growU),
+      lerp(1.0, 1.62, growU),
+    ];
+    strapRotX = lerp(0.24, 1.64, passU);
   } else if (elapsedSec < 1.5) {
     stage = 3;
     const u = (elapsedSec - 1.0) / 0.5;
     const su = smooth(u);
-    const pendulum = Math.sin(u * Math.PI * 2.2) * (1 - 0.35 * u);
+    const pendulum = Math.sin(u * Math.PI * 1.85) * (1 - 0.3 * u);
     camPos = [
-      pendulum * 0.026,
-      lerp(0.22, -0.54, su),
-      lerp(-0.18, -0.28, su),
+      pendulum * 0.028,
+      lerp(0.135, -0.52, su),
+      lerp(-0.22, -0.3, su),
     ];
     camRot = [
-      lerp(0.56, -0.58, su),
+      lerp(0.46, -0.45, su),
       pendulum * 0.08,
       pendulum * 0.14,
     ];
-    strapScale = [lerp(1.02, 0.82, su), lerp(1.42, 1.15, su), lerp(1.22, 1.0, su)];
-    strapRotX = lerp(0.46, 0.08, su);
+    // Keep strap length (Y/Z) extended and angled backward toward the nape so the rear loop stays behind the neck (world Z > 0)
+    strapScale = [
+      lerp(1.72, 1.22, su),
+      lerp(2.2, 2.24, su),
+      lerp(1.62, 1.38, su),
+    ];
+    strapRotX = lerp(1.64, 1.44, su);
   } else {
     stage = 4;
     const u = (elapsedSec - 1.5) / 0.1;
     const su = smooth(u);
-    const tailSwing = Math.sin((1 + u * 0.3) * Math.PI * 2.2) * 0.65 * (1 - su);
+    const tailSwing =
+      Math.sin((1 + u * 0.25) * Math.PI * 1.85) * 0.7 * (1 - su);
     camPos = [
-      tailSwing * 0.02,
-      lerp(-0.54, -0.66, su),
-      lerp(-0.28, -0.29, su),
+      tailSwing * 0.028,
+      lerp(-0.52, -0.64, su),
+      lerp(-0.3, -0.31, su),
     ];
     camRot = [
-      lerp(-0.58, -0.7, su),
-      tailSwing * 0.04,
+      lerp(-0.45, -0.58, su),
       tailSwing * 0.08,
+      tailSwing * 0.14,
     ];
-    strapScale = [0.82, 1.15, 1.0];
-    strapRotX = lerp(0.08, 0.0, su);
+    strapScale = [
+      lerp(1.22, 1.16, su),
+      2.24,
+      lerp(1.38, 1.32, su),
+    ];
+    strapRotX = lerp(1.44, 1.48, su);
   }
 
   return {
@@ -644,7 +660,8 @@ export function createViewmodelRig(): ViewmodelRig {
   const camDarkMat = trackMat({ color: 0x222026, emissive: 0x0a090d, emissiveIntensity: 0.25 });
   const camGlassMat = trackMat({ color: 0x5ca4c9, emissive: 0x1f4b66, emissiveIntensity: 0.5 });
   const camRedMat = trackMat({ color: 0xd93829, emissive: 0x4a0f0a, emissiveIntensity: 0.45 });
-  const camStrapMat = trackMat({ color: 0x5e3c24, emissive: 0x1a0e07, emissiveIntensity: 0.28 });
+  const camGreenLedMat = trackMat({ color: 0x56d97c, emissive: 0x1e6632, emissiveIntensity: 0.55 });
+  const camStrapMat = trackMat({ color: 0x7d4e2d, emissive: 0x2a160a, emissiveIntensity: 0.36 });
 
   // Built with front lens pointing AWAY (-Z) and rear viewfinder facing the player (+Z)
   const pcTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.15, 0.085, 0.12)), camShellMat);
@@ -661,21 +678,43 @@ export function createViewmodelRig(): ViewmodelRig {
   pcViewfinder.position.set(-0.044, 0.09, 0.024);
   const pcEyepiece = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.028, 0.022, 0.012)), camGlassMat);
   pcEyepiece.position.set(-0.044, 0.09, 0.054);
-  const pcRearLatch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.018, 0.012)), camRedMat);
-  pcRearLatch.position.set(0.042, 0.042, 0.062);
+  const pcRearPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.132, 0.062, 0.008)), camDarkMat);
+  pcRearPlate.position.set(0, 0.036, 0.059);
+  const pcRearLatch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.016, 0.012)), camRedMat);
+  pcRearLatch.position.set(0.044, 0.038, 0.063);
+  const pcRearDial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 8)), pickupBrassMat);
+  pcRearDial.rotation.x = Math.PI / 2;
+  pcRearDial.position.set(0.042, 0.064, 0.062);
+  const pcReadyLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.012, 0.008)), camGreenLedMat);
+  pcReadyLed.position.set(-0.012, 0.086, 0.054);
 
-  const pcStrapLugL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.014, 0.018, 0.018)), camDarkMat);
+  const pcStrapLugL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.02, 0.02)), camDarkMat);
   pcStrapLugL.position.set(-0.08, 0.052, 0.008);
-  const pcStrapLugR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.014, 0.018, 0.018)), camDarkMat);
+  const pcStrapLugR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.02, 0.02)), camDarkMat);
   pcStrapLugR.position.set(0.08, 0.052, 0.008);
+  const pcStrapTetherGeo = trackGeo(new THREE.BoxGeometry(1, 0.018, 0.018));
+  const pcStrapTetherL = new THREE.Mesh(pcStrapTetherGeo, camStrapMat);
+  pcStrapTetherL.position.set(-0.08, 0.052, 0.008);
+  const pcStrapTetherR = new THREE.Mesh(pcStrapTetherGeo, camStrapMat);
+  pcStrapTetherR.position.set(0.08, 0.052, 0.008);
 
   const pickupStrapGroup = new THREE.Group();
   pickupStrapGroup.position.set(0, 0.052, 0.008);
+  const pickupStrapCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.078, 0.0, 0.0),
+    new THREE.Vector3(-0.122, 0.07, 0.0),
+    new THREE.Vector3(-0.136, 0.15, 0.0),
+    new THREE.Vector3(-0.082, 0.22, 0.0),
+    new THREE.Vector3(0.0, 0.242, 0.0),
+    new THREE.Vector3(0.082, 0.22, 0.0),
+    new THREE.Vector3(0.136, 0.15, 0.0),
+    new THREE.Vector3(0.122, 0.07, 0.0),
+    new THREE.Vector3(0.078, 0.0, 0.0),
+  ]);
   const pcStrapLoop = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.132, 0.011, 5, 18, Math.PI * 1.12)),
+    trackGeo(new THREE.TubeGeometry(pickupStrapCurve, 28, 0.012, 6, false)),
     camStrapMat
   );
-  pcStrapLoop.rotation.z = -Math.PI * 0.06;
   pickupStrapGroup.add(pcStrapLoop);
 
   pickupCamGroup.add(
@@ -685,9 +724,14 @@ export function createViewmodelRig(): ViewmodelRig {
     pcGlass,
     pcViewfinder,
     pcEyepiece,
+    pcRearPlate,
     pcRearLatch,
+    pcRearDial,
+    pcReadyLed,
     pcStrapLugL,
     pcStrapLugR,
+    pcStrapTetherL,
+    pcStrapTetherR,
     pickupStrapGroup
   );
   studyPickupGroup.add(pickupCamGroup);
@@ -1204,6 +1248,14 @@ export function createViewmodelRig(): ViewmodelRig {
       pickupCamGroup.rotation.set(pose.camRot[0], pose.camRot[1], pose.camRot[2]);
       pickupStrapGroup.scale.set(pose.strapScale[0], pose.strapScale[1], pose.strapScale[2]);
       pickupStrapGroup.rotation.x = pose.strapRotX;
+      const lugBaseX = 0.078;
+      const strapRootX = 0.078 * pose.strapScale[0];
+      const tetherSpan = Math.abs(strapRootX - lugBaseX) + 0.014;
+      const tetherMidX = (lugBaseX + strapRootX) * 0.5;
+      pcStrapTetherL.scale.set(tetherSpan, 1, 1);
+      pcStrapTetherL.position.set(-tetherMidX, 0.052, 0.008);
+      pcStrapTetherR.scale.set(tetherSpan, 1, 1);
+      pcStrapTetherR.position.set(tetherMidX, 0.052, 0.008);
     }
 
     // 2) Polaroid Camera in hand ejecting & developing captured photo

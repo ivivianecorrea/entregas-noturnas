@@ -104,14 +104,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        className="ps1-wood-panel font-pixel max-h-[94vh] w-full max-w-md overflow-y-auto p-6"
+        className="ps1-title-panel font-pixel max-h-[94vh] w-full max-w-md overflow-y-auto p-6"
       >
-        <div className="ps1-wood-divider flex items-start justify-between gap-3 border-b-2 pb-3">
+        <div className="ps1-title-divider flex items-start justify-between gap-3 border-b-2 pb-3">
           <div>
             <h2
               id="auth-modal-title"
@@ -129,7 +129,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1.5 text-sm font-bold text-white"
+            className="ps1-title-btn shrink-0 cursor-pointer px-3 py-1.5 text-sm font-bold text-white"
           >
             {en ? 'Close' : 'Fechar'}
           </button>
@@ -146,7 +146,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setErrorMsg(null);
             }}
             className={`${
-              tab === 'login' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
+              tab === 'login' ? 'ps1-title-btn-selected' : 'ps1-title-btn'
             } cursor-pointer px-3 py-2 text-sm font-bold text-white`}
           >
             {tab === 'login' ? '> ' : ''}
@@ -162,7 +162,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setErrorMsg(null);
             }}
             className={`${
-              tab === 'register' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
+              tab === 'register' ? 'ps1-title-btn-selected' : 'ps1-title-btn'
             } cursor-pointer px-3 py-2 text-sm font-bold text-white`}
           >
             {tab === 'register' ? '> ' : ''}
@@ -171,7 +171,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </div>
 
         {!firebaseEnabled && (
-          <div className="ps1-wood-box mt-3 px-3 py-2 text-xs leading-snug text-[#ffe885]">
+          <div className="ps1-title-box mt-3 px-3 py-2 text-xs leading-snug text-[#ffe885]">
             {en ? (
               <>
                 Local mode active: fill in the keys in <code>firebase-applet-config.json</code> or{' '}
@@ -189,7 +189,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {errorMsg && (
           <div
             role="alert"
-            className="ps1-wood-box mt-3 border-[#f87171] px-3 py-2 text-xs font-bold leading-snug text-[#fecaca] sm:text-sm"
+            className="ps1-title-box mt-3 border-[#f87171] px-3 py-2 text-xs font-bold leading-snug text-[#fecaca] sm:text-sm"
           >
             &gt; {errorMsg}
           </div>
@@ -206,7 +206,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={en ? 'e.g. Livia' : 'Ex.: Lívia'}
                 disabled={busy}
-                className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
+                className="border-2 border-white/75 bg-black/55 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white focus:outline-none"
               />
             </label>
           )}
@@ -221,7 +221,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               onChange={(e) => setEmail(e.target.value)}
               placeholder={en ? 'courier@example.com' : 'mensageiro@exemplo.com'}
               disabled={busy}
-              className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
+              className="border-2 border-white/75 bg-black/55 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white focus:outline-none"
             />
           </label>
 
@@ -236,14 +236,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               onChange={(e) => setPassword(e.target.value)}
               placeholder={en ? 'Minimum 6 characters' : 'Mínimo 6 caracteres'}
               disabled={busy}
-              className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
+              className="border-2 border-white/75 bg-black/55 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white focus:outline-none"
             />
           </label>
 
           <button
             type="submit"
             disabled={busy || !firebaseEnabled}
-            className="ps1-wood-btn-selected mt-1 cursor-pointer px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+            className="ps1-title-btn-selected mt-1 cursor-pointer px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
           >
             {busy
               ? en
@@ -259,12 +259,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </form>
 
-        <div className="ps1-wood-divider mt-4 flex flex-col gap-2.5 border-t-2 pt-4">
+        <div className="ps1-title-divider mt-4 flex flex-col gap-2.5 border-t-2 pt-4">
           <button
             type="button"
             disabled={busy || !firebaseEnabled}
             onClick={handleGoogleSignIn}
-            className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-sm font-bold text-[#ffd966] disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+            className="ps1-title-btn cursor-pointer px-4 py-2.5 text-sm font-bold text-[#ffd966] disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
           >
             {en ? 'Sign In with Google' : 'Entrar com Google'}
           </button>
@@ -276,7 +276,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               onPlayAsGuest();
               onClose();
             }}
-            className="ps1-wood-btn cursor-pointer px-4 py-2 text-xs font-bold text-white/90 sm:text-sm"
+            className="ps1-title-btn cursor-pointer px-4 py-2 text-xs font-bold text-white/90 sm:text-sm"
           >
             {en ? 'Continue as Guest (Local)' : 'Continuar como Convidado (Local)'}
           </button>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BestiaryEntryId, ScenicPolaroidPhoto } from './bestiary';
 import {
   buildCanopyArchSide,
@@ -25,12 +26,25 @@ export type { CabinDecorRefs } from './cabinDecorBuilder';
 import {
   CABIN_CENTER,
   groundHeightAt,
+  LAKE_AQUATIC_FLORA,
   PIER_CENTER,
   TOWN_A,
   TOWN_B,
   TOWN_C,
   WORLD_RADIUS,
 } from './physics';
+import {
+  FOREST_LAKES,
+  lakeDepthAtNormalizedRadius,
+  lakeShoreRadiusAtAngle,
+} from './lakes';
+import {
+  generateTerrestrialFloraLayout,
+  type BerryBushNode,
+  type FruitTreeNode,
+  type TreeFruitType,
+} from './floraSystem';
+export type { BerryBushNode, FruitTreeNode, TreeFruitType } from './floraSystem';
 import type { Ps1MaterialSet } from './ps1Materials';
 import {
   drawMuralItemSprite,
@@ -250,6 +264,25 @@ export interface WorldRefs {
   chimneySmokeOrigin: THREE.Vector3;
   syncCampfireLocations: (indices: ReadonlyArray<number>) => Array<{ x: number; y: number; z: number }>;
   updateCampfiresAnimation: (dt: number, elapsed: number, nightFactor: number) => void;
+  berryBushes: BerryBushNode[];
+  fruitTrees: FruitTreeNode[];
+  fallenFruitSlots: ReadonlyArray<{
+    id: string;
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    fruitType: TreeFruitType;
+  }>;
+  syncBerryBushVisual: (index: number, readyRatio: number) => void;
+  syncFruitTreeVisual: (index: number, regrowRatio: number) => void;
+  spawnFallenFruits: (treeIndex: number, count: number) => void;
+  collectFallenFruit: (
+    slotId: string
+  ) => { fruitType: TreeFruitType; x: number; y: number; z: number } | null;
+  resetNatureInteractables: () => void;
+  spawnNatureBurst: (x: number, y: number, z: number, colorHex: number) => void;
+  updateFloraEffects: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
 
@@ -1903,7 +1936,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     { id: 'wild-3', species: 'folha_cinza', label: 'Folha de Cinza Silvestre', x: -5.4, z: 17.5 },
     { id: 'wild-4', species: 'flor_orvalho', label: 'Flor-de-Orvalho Silvestre', x: 7.2, z: 20.5 },
     { id: 'wild-5', species: 'cogumelo_vidro', label: 'Cogumelo Vidro Silvestre', x: -9.5, z: 24.0 },
-    { id: 'wild-6', species: 'folha_cinza', label: 'Folha de Cinza Silvestre', x: 11.4, z: 27.5 },
+    { id: 'wild-6', species: 'folha_cinza', label: 'Folha de Cinza Silvestre', x: 10.0, z: 30.0 },
     { id: 'wild-7', species: 'flor_orvalho', label: 'Flor-de-Orvalho Silvestre', x: -115, z: 98 },
     { id: 'wild-8', species: 'cogumelo_vidro', label: 'Cogumelo Vidro Silvestre', x: -172, z: 158 },
     { id: 'wild-9', species: 'folha_cinza', label: 'Folha de Cinza Silvestre', x: -272, z: 202 },
@@ -1950,13 +1983,218 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   // 5. Daytime forest wildlife is spawned after tree placement (step 7C) so animals stay strictly in safe forest clearings away from cabin walls and trunks.
 
-  // 6. Misty Pond, Pier & Giant Dragonfly waiting near the cabin
+  // 6. Lagos Batimétricos (Margens Rasas -> Centro Fundo), Vitórias-Régias e Flores Aquáticas
   const pierY = groundHeightAt(PIER_CENTER.x, PIER_CENTER.z);
-  const pond = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(7.8, 16)), mats.waterMat);
-  pond.rotation.x = -Math.PI / 2;
-  pond.position.set(PIER_CENTER.x, pierY + 0.05, PIER_CENTER.z + 6.5);
-  root.add(pond);
-  groundSurfaceTargets.push(pond);
+
+  const buildLakeBedGeo = (lake: (typeof FOREST_LAKES)[number]) => {
+    const rings = 16;
+    const segs = 28;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const cShallow = new THREE.Color(0x989778);
+    const cMid = new THREE.Color(0x405b57);
+    const cDeep = new THREE.Color(0x132030);
+    const tmpCol = new THREE.Color();
+
+    // Centro do leito
+    const cy = groundHeightAt(lake.x, lake.z);
+    positions.push(lake.x, cy, lake.z);
+    uvs.push(0.5, 0.5);
+    colors.push(cDeep.r, cDeep.g, cDeep.b);
+
+    for (let r = 1; r <= rings; r++) {
+      const tNorm = r / rings;
+      const radialFrac = tNorm <= 0.85 ? (tNorm / 0.85) * 1.0 : 1.0 + ((tNorm - 0.85) / 0.15) * 0.18;
+      for (let s = 0; s < segs; s++) {
+        const theta = (s / segs) * Math.PI * 2;
+        const shoreR = lakeShoreRadiusAtAngle(lake, theta);
+        const rad = shoreR * radialFrac;
+        const wx = lake.x + Math.cos(theta) * rad;
+        const wz = lake.z + Math.sin(theta) * rad;
+        const wy = groundHeightAt(wx, wz) - (radialFrac <= 1.0 ? 0.01 : 0.04);
+        positions.push(wx, wy, wz);
+        uvs.push(0.5 + Math.cos(theta) * radialFrac * 0.5, 0.5 + Math.sin(theta) * radialFrac * 0.5);
+        const depthNorm =
+          radialFrac >= 1.0
+            ? 0
+            : Math.min(1, lakeDepthAtNormalizedRadius(lake, radialFrac, wx, wz) / lake.maxDepth);
+        if (depthNorm < 0.45) {
+          tmpCol.copy(cShallow).lerp(cMid, depthNorm / 0.45);
+        } else {
+          tmpCol.copy(cMid).lerp(cDeep, (depthNorm - 0.45) / 0.55);
+        }
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      }
+    }
+
+    for (let s = 0; s < segs; s++) {
+      const next = (s + 1) % segs;
+      indices.push(0, 1 + next, 1 + s);
+    }
+    for (let r = 1; r < rings; r++) {
+      const rowA = 1 + (r - 1) * segs;
+      const rowB = 1 + r * segs;
+      for (let s = 0; s < segs; s++) {
+        const next = (s + 1) % segs;
+        indices.push(rowA + s, rowA + next, rowB + next);
+        indices.push(rowA + s, rowB + next, rowB + s);
+      }
+    }
+
+    const geo = trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const buildLakeWaterGeo = (lake: (typeof FOREST_LAKES)[number]) => {
+    const rings = 14;
+    const segs = 28;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const depths: number[] = [];
+    const indices: number[] = [];
+
+    positions.push(lake.x, lake.waterLevel, lake.z);
+    uvs.push(0.5, 0.5);
+    depths.push(1.0);
+
+    for (let r = 1; r <= rings; r++) {
+      const radialFrac = r / rings;
+      for (let s = 0; s < segs; s++) {
+        const theta = (s / segs) * Math.PI * 2;
+        const shoreR = lakeShoreRadiusAtAngle(lake, theta);
+        const rad = shoreR * radialFrac;
+        const wx = lake.x + Math.cos(theta) * rad;
+        const wz = lake.z + Math.sin(theta) * rad;
+        positions.push(wx, lake.waterLevel, wz);
+        uvs.push(0.5 + Math.cos(theta) * radialFrac * 0.5, 0.5 + Math.sin(theta) * radialFrac * 0.5);
+        const depthNorm =
+          radialFrac >= 0.99
+            ? 0
+            : Math.min(1, lakeDepthAtNormalizedRadius(lake, radialFrac, wx, wz) / lake.maxDepth);
+        depths.push(depthNorm);
+      }
+    }
+
+    for (let s = 0; s < segs; s++) {
+      const next = (s + 1) % segs;
+      indices.push(0, 1 + next, 1 + s);
+    }
+    for (let r = 1; r < rings; r++) {
+      const rowA = 1 + (r - 1) * segs;
+      const rowB = 1 + r * segs;
+      for (let s = 0; s < segs; s++) {
+        const next = (s + 1) % segs;
+        indices.push(rowA + s, rowA + next, rowB + next);
+        indices.push(rowA + s, rowB + next, rowB + s);
+      }
+    }
+
+    const geo = trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aWaterDepth', new THREE.Float32BufferAttribute(depths, 1));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  for (const lake of FOREST_LAKES) {
+    const bedMesh = new THREE.Mesh(buildLakeBedGeo(lake), mats.lakeBedMat);
+    bedMesh.receiveShadow = true;
+    bedMesh.renderOrder = 1;
+    root.add(bedMesh);
+    groundSurfaceTargets.push(bedMesh);
+
+    const waterMesh = new THREE.Mesh(buildLakeWaterGeo(lake), mats.lakeWaterMat);
+    waterMesh.renderOrder = 2;
+    root.add(waterMesh);
+  }
+
+  // Vitórias-régias instanciadas (com recorte em V e borda levemente erguida)
+  const lilyGeo = trackGeo(new THREE.CylinderGeometry(1.0, 0.96, 0.04, 13, 1, false, 0.22, Math.PI * 1.84));
+  lilyGeo.translate(0, 0.015, 0);
+  const lilyPadsInstanced = new THREE.InstancedMesh(
+    lilyGeo,
+    mats.lilyPadMat,
+    Math.max(1, LAKE_AQUATIC_FLORA.lilyPads.length)
+  );
+  const aqDummy = new THREE.Object3D();
+  const aqColor = new THREE.Color();
+  LAKE_AQUATIC_FLORA.lilyPads.forEach((pad, idx) => {
+    aqDummy.position.set(pad.x, pad.y, pad.z);
+    aqDummy.rotation.set(0, pad.rotY, 0);
+    aqDummy.scale.set(pad.radius, 1, pad.radius);
+    aqDummy.updateMatrix();
+    lilyPadsInstanced.setMatrixAt(idx, aqDummy.matrix);
+    const greenVar = 0.85 + ((idx * 17) % 10) * 0.025;
+    aqColor.setRGB(greenVar * 0.88, greenVar * 1.05, greenVar * 0.9);
+    lilyPadsInstanced.setColorAt(idx, aqColor);
+  });
+  lilyPadsInstanced.computeBoundingSphere();
+  lilyPadsInstanced.renderOrder = 3;
+  root.add(lilyPadsInstanced);
+
+  // Flores aquáticas (lótus / ninfeias) instanciadas sobre vitórias-régias e águas calmas
+  const ensureColorGeo = (geo: THREE.BufferGeometry, r: number, g: number, b: number) => {
+    const pos = geo.attributes.position;
+    if (!geo.attributes.uv) {
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.count * 2), 2));
+    }
+    const cols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      cols[i * 3] = r;
+      cols[i * 3 + 1] = g;
+      cols[i * 3 + 2] = b;
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    return geo;
+  };
+
+  const lotusParts: THREE.BufferGeometry[] = [];
+  for (let p = 0; p < 6; p++) {
+    const petal = new THREE.ConeGeometry(0.085, 0.24, 4);
+    petal.rotateX(Math.PI * 0.34);
+    petal.translate(0, 0.07, 0.12);
+    petal.rotateY((p / 6) * Math.PI * 2);
+    lotusParts.push(ensureColorGeo(petal, 1, 1, 1));
+  }
+  for (let p = 0; p < 5; p++) {
+    const inner = new THREE.ConeGeometry(0.06, 0.19, 4);
+    inner.rotateX(Math.PI * 0.16);
+    inner.translate(0, 0.1, 0.055);
+    inner.rotateY((p / 5) * Math.PI * 2 + 0.32);
+    lotusParts.push(ensureColorGeo(inner, 1, 0.96, 0.98));
+  }
+  const lotusCore = new THREE.DodecahedronGeometry(0.055, 0);
+  lotusCore.translate(0, 0.085, 0);
+  lotusParts.push(ensureColorGeo(lotusCore, 1.0, 0.85, 0.28));
+  const lotusGeo = trackGeo(mergeGeometries(lotusParts, false));
+  lotusParts.forEach((p) => p.dispose());
+
+  const aquaticFlowersInstanced = new THREE.InstancedMesh(
+    lotusGeo,
+    mats.aquaticFlowerMat,
+    Math.max(1, LAKE_AQUATIC_FLORA.aquaticFlowers.length)
+  );
+  LAKE_AQUATIC_FLORA.aquaticFlowers.forEach((af, idx) => {
+    aqDummy.position.set(af.x, af.y, af.z);
+    aqDummy.rotation.set(0, af.rotY, 0);
+    aqDummy.scale.setScalar(af.scale);
+    aqDummy.updateMatrix();
+    aquaticFlowersInstanced.setMatrixAt(idx, aqDummy.matrix);
+    aqColor.setHex(af.tintHex);
+    aquaticFlowersInstanced.setColorAt(idx, aqColor);
+  });
+  aquaticFlowersInstanced.computeBoundingSphere();
+  aquaticFlowersInstanced.renderOrder = 4;
+  root.add(aquaticFlowersInstanced);
 
   const pierGroup = new THREE.Group();
   pierGroup.position.set(PIER_CENTER.x, pierY, PIER_CENTER.z);
@@ -2531,11 +2769,14 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const canopiesTop = new THREE.InstancedMesh(boughsTopGeo, mats.foliageCrossMat, count);
   const dummy = new THREE.Object3D();
   const tintColor = new THREE.Color();
+  const pineRots: number[] = [];
 
   treeCoords.forEach((tc, idx) => {
     const gy = groundHeightAt(tc.x, tc.z);
+    const rotY = rand() * Math.PI * 2;
+    pineRots.push(rotY);
     dummy.position.set(tc.x, gy - 0.3, tc.z);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.rotation.set(0, rotY, 0);
     dummy.scale.setScalar(tc.s);
     dummy.updateMatrix();
     trunks.setMatrixAt(idx, dummy.matrix);
@@ -2554,6 +2795,11 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   // 7B. Tall Twisted Low-Poly PS1 Trunks (pivot-to-tip connected trunk, limbs & tip-anchored foliage)
   const twistedBuilt = buildTwistedTreeGeometries();
+  const twistedLocalCanopies = twistedBuilt.canopies.map((c) => ({
+    x: c.center.x,
+    y: c.center.y,
+    z: c.center.z,
+  }));
   Object.values(twistedBuilt.segments).forEach((seg) => seg.geometry.dispose());
   const twistedTrunkGeo = trackGeo(twistedBuilt.trunkGeometry);
   const twistedTopGeo = trackGeo(twistedBuilt.foliageGeometry);
@@ -2588,6 +2834,512 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   });
   ferns.computeBoundingSphere();
   root.add(ferns);
+
+  // 7B-2. Flora Terrestre por Bioma (Ruído Procedural), Arbustos Comuns, Arbustos Frutíferos e Árvores Frutíferas
+  const floraLayout = generateTerrestrialFloraLayout({
+    treeCoords,
+    pineRots,
+    twistedCoords,
+    twistedLocalCanopies,
+    seedInit: 7331,
+  });
+
+  // Geometrias instanciadas das flores de campo e floresta
+  const daisyParts: THREE.BufferGeometry[] = [];
+  const dStem = new THREE.CylinderGeometry(0.018, 0.022, 0.26, 4);
+  dStem.translate(0, 0.13, 0);
+  daisyParts.push(ensureColorGeo(dStem, 0.42, 0.65, 0.38));
+  for (let p = 0; p < 5; p++) {
+    const pet = new THREE.ConeGeometry(0.052, 0.13, 4);
+    pet.rotateX(Math.PI * 0.42);
+    pet.translate(0, 0.26, 0.075);
+    pet.rotateY((p / 5) * Math.PI * 2);
+    daisyParts.push(ensureColorGeo(pet, 1, 1, 1));
+  }
+  const dCore = new THREE.DodecahedronGeometry(0.038, 0);
+  dCore.translate(0, 0.27, 0);
+  daisyParts.push(ensureColorGeo(dCore, 1.0, 0.85, 0.25));
+  const daisyGeo = trackGeo(mergeGeometries(daisyParts, false));
+  daisyParts.forEach((g) => g.dispose());
+
+  const spikeParts: THREE.BufferGeometry[] = [];
+  const sStem = new THREE.CylinderGeometry(0.018, 0.025, 0.42, 4);
+  sStem.translate(0, 0.21, 0);
+  spikeParts.push(ensureColorGeo(sStem, 0.4, 0.64, 0.38));
+  for (let b = 0; b < 4; b++) {
+    const bud = new THREE.OctahedronGeometry(0.055 - b * 0.008, 0);
+    bud.translate(((b % 2) - 0.5) * 0.035, 0.25 + b * 0.055, (((b + 1) % 2) - 0.5) * 0.03);
+    spikeParts.push(ensureColorGeo(bud, 1, 1, 1));
+  }
+  const spikeGeo = trackGeo(mergeGeometries(spikeParts, false));
+  spikeParts.forEach((g) => g.dispose());
+
+  const bellParts: THREE.BufferGeometry[] = [];
+  const bStem = new THREE.CylinderGeometry(0.016, 0.022, 0.36, 4);
+  bStem.rotateZ(0.18);
+  bStem.translate(-0.02, 0.18, 0);
+  bellParts.push(ensureColorGeo(bStem, 0.34, 0.58, 0.48));
+  const bCap = new THREE.ConeGeometry(0.085, 0.14, 5);
+  bCap.rotateX(Math.PI);
+  bCap.translate(-0.06, 0.31, 0);
+  bellParts.push(ensureColorGeo(bCap, 1, 1, 1));
+  const bellGeo = trackGeo(mergeGeometries(bellParts, false));
+  bellParts.forEach((g) => g.dispose());
+
+  const orchidParts: THREE.BufferGeometry[] = [];
+  const oStem = new THREE.CylinderGeometry(0.016, 0.022, 0.3, 4);
+  oStem.translate(0, 0.15, 0);
+  orchidParts.push(ensureColorGeo(oStem, 0.32, 0.56, 0.46));
+  for (let p = 0; p < 3; p++) {
+    const wing = new THREE.ConeGeometry(0.055, 0.16, 4);
+    wing.rotateX(Math.PI * 0.28);
+    wing.translate(0, 0.3, 0.055);
+    wing.rotateY((p / 3) * Math.PI * 2);
+    orchidParts.push(ensureColorGeo(wing, 1, 1, 1));
+  }
+  const orchidGeo = trackGeo(mergeGeometries(orchidParts, false));
+  orchidParts.forEach((g) => g.dispose());
+
+  const buildInstancedFlowers = (
+    list: ReadonlyArray<{ x: number; z: number; scale: number; rotY: number; tintHex: number }>,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material
+  ) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
+    list.forEach((fl, idx) => {
+      const gy = groundHeightAt(fl.x, fl.z);
+      dummy.position.set(fl.x, gy - 0.02, fl.z);
+      dummy.rotation.set(0, fl.rotY, 0);
+      dummy.scale.setScalar(fl.scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+      tintColor.setHex(fl.tintHex);
+      mesh.setColorAt(idx, tintColor);
+    });
+    mesh.computeBoundingSphere();
+    root.add(mesh);
+    return mesh;
+  };
+
+  buildInstancedFlowers(floraLayout.meadowDaisies, daisyGeo, mats.flowerMeadowMat);
+  buildInstancedFlowers(floraLayout.meadowSpikes, spikeGeo, mats.flowerMeadowMat);
+  buildInstancedFlowers(floraLayout.forestBells, bellGeo, mats.flowerForestMat);
+  buildInstancedFlowers(floraLayout.forestOrchids, orchidGeo, mats.flowerForestMat);
+
+  // Arbustos decorativos (sub-bosque variado instanciado)
+  const shrubLobeA = new THREE.DodecahedronGeometry(0.55, 0);
+  shrubLobeA.translate(0, 0.42, 0);
+  const shrubLobeB = new THREE.DodecahedronGeometry(0.4, 0);
+  shrubLobeB.translate(0.35, 0.3, 0.14);
+  const shrubLobeC = new THREE.DodecahedronGeometry(0.38, 0);
+  shrubLobeC.translate(-0.32, 0.28, -0.18);
+  const shrubGeo = trackGeo(mergeGeometries([shrubLobeA, shrubLobeB, shrubLobeC], false));
+  shrubLobeA.dispose();
+  shrubLobeB.dispose();
+  shrubLobeC.dispose();
+
+  const commonShrubsInstanced = new THREE.InstancedMesh(
+    shrubGeo,
+    mats.shrubMat,
+    Math.max(1, floraLayout.commonShrubs.length)
+  );
+  floraLayout.commonShrubs.forEach((sh, idx) => {
+    const gy = groundHeightAt(sh.x, sh.z);
+    dummy.position.set(sh.x, gy - 0.05, sh.z);
+    dummy.rotation.set(0, sh.rotY, 0);
+    dummy.scale.set(sh.scaleX, sh.scaleY, sh.scaleZ);
+    dummy.updateMatrix();
+    commonShrubsInstanced.setMatrixAt(idx, dummy.matrix);
+    tintColor.setHex(sh.tintHex);
+    commonShrubsInstanced.setColorAt(idx, tintColor);
+  });
+  commonShrubsInstanced.computeBoundingSphere();
+  root.add(commonShrubsInstanced);
+
+  // Arbustos com frutinhas interativos (folhagem + cachos instanciados)
+  const berryBushFoliage = new THREE.InstancedMesh(
+    shrubGeo,
+    mats.shrubMat,
+    Math.max(1, floraLayout.berryBushes.length)
+  );
+  const berryClusterParts: THREE.BufferGeometry[] = [];
+  const berryOffsets: Array<[number, number, number]> = [
+    [0.34, 0.56, 0.34],
+    [-0.28, 0.62, 0.38],
+    [0.42, 0.48, -0.22],
+    [-0.36, 0.52, -0.32],
+    [0.05, 0.82, 0.18],
+    [0.14, 0.72, -0.34],
+    [-0.12, 0.44, 0.46],
+  ];
+  for (const [bx, by, bz] of berryOffsets) {
+    const orb = new THREE.OctahedronGeometry(0.085, 0);
+    orb.translate(bx, by, bz);
+    berryClusterParts.push(orb);
+  }
+  const berryClusterGeo = trackGeo(mergeGeometries(berryClusterParts, false));
+  berryClusterParts.forEach((g) => g.dispose());
+
+  const berryClustersInstanced = new THREE.InstancedMesh(
+    berryClusterGeo,
+    mats.berryMat,
+    Math.max(1, floraLayout.berryBushes.length)
+  );
+  berryClustersInstanced.frustumCulled = false;
+  const berryBushProxyGeo = trackGeo(new THREE.CylinderGeometry(0.95, 0.95, 1.15, 7));
+
+  floraLayout.berryBushes.forEach((bb, idx) => {
+    const gy = groundHeightAt(bb.x, bb.z);
+    dummy.position.set(bb.x, gy - 0.04, bb.z);
+    dummy.rotation.set(0, bb.rotY, 0);
+    dummy.scale.setScalar(bb.scale);
+    dummy.updateMatrix();
+    berryBushFoliage.setMatrixAt(idx, dummy.matrix);
+    berryClustersInstanced.setMatrixAt(idx, dummy.matrix);
+
+    tintColor.setHex(0x639c57);
+    berryBushFoliage.setColorAt(idx, tintColor);
+    tintColor.setHex(bb.berryColorHex);
+    berryClustersInstanced.setColorAt(idx, tintColor);
+
+    const bProxy = new THREE.Mesh(berryBushProxyGeo, hitProxyMat);
+    bProxy.position.set(bb.x, gy + 0.52, bb.z);
+    tagInteractable(bProxy, bb.id);
+    root.add(bProxy);
+    interactableTargets.push(bProxy);
+
+    interactables.push({
+      id: bb.id,
+      kind: 'berry_bush',
+      label: bb.labelPt,
+      hint: '[E] Comer Frutinha (Buff Temporário)',
+      x: bb.x,
+      y: gy + 0.55,
+      z: bb.z,
+      radius: 3.1,
+    });
+  });
+  berryBushFoliage.computeBoundingSphere();
+  berryClustersInstanced.computeBoundingSphere();
+  root.add(berryBushFoliage, berryClustersInstanced);
+
+  const syncBerryBushVisual = (index: number, readyRatio: number) => {
+    const bb = floraLayout.berryBushes[index];
+    if (!bb) return;
+    const gy = groundHeightAt(bb.x, bb.z);
+    const s = readyRatio <= 0.01 ? 0.0001 : bb.scale * Math.min(1, readyRatio);
+    dummy.position.set(bb.x, gy - 0.04, bb.z);
+    dummy.rotation.set(0, bb.rotY, 0);
+    dummy.scale.setScalar(s);
+    dummy.updateMatrix();
+    berryClustersInstanced.setMatrixAt(index, dummy.matrix);
+    berryClustersInstanced.instanceMatrix.needsUpdate = true;
+  };
+
+  // Árvores frutíferas (~18% da floresta com frutas presas às copas + colisão para sacudir)
+  const fruitOrbGeo = new THREE.DodecahedronGeometry(0.24, 0);
+  const fruitStemGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.14, 4);
+  fruitStemGeo.translate(0, 0.24, 0);
+  const treeFruitGeo = trackGeo(mergeGeometries([fruitOrbGeo, fruitStemGeo], false));
+  fruitOrbGeo.dispose();
+  fruitStemGeo.dispose();
+
+  const totalHangingFruits = floraLayout.fruitTrees.reduce((sum, ft) => sum + ft.fruitAnchors.length, 0);
+  const hangingFruitsInstanced = new THREE.InstancedMesh(
+    treeFruitGeo,
+    mats.treeFruitMat,
+    Math.max(1, totalHangingFruits)
+  );
+  hangingFruitsInstanced.frustumCulled = false;
+
+  const fruitTreeInstanceRanges: Array<{ start: number; count: number; anchors: Array<{ x: number; y: number; z: number }> }> = [];
+  const fruitTreeProxyGeo = trackGeo(new THREE.CylinderGeometry(1.1, 1.25, 3.6, 6));
+
+  let fruitCursor = 0;
+  floraLayout.fruitTrees.forEach((ft) => {
+    const baseY = groundHeightAt(ft.x, ft.z) - (ft.treeKind === 'pine' ? 0.3 : 0.35);
+    const start = fruitCursor;
+    const worldAnchors: Array<{ x: number; y: number; z: number }> = [];
+    for (const anch of ft.fruitAnchors) {
+      const wy = baseY + anch.worldYOffset;
+      worldAnchors.push({ x: anch.worldX, y: wy, z: anch.worldZ });
+      dummy.position.set(anch.worldX, wy, anch.worldZ);
+      dummy.rotation.set(0, (fruitCursor * 1.1) % (Math.PI * 2), 0);
+      dummy.scale.setScalar(Math.max(0.85, ft.scale * 0.92));
+      dummy.updateMatrix();
+      hangingFruitsInstanced.setMatrixAt(fruitCursor, dummy.matrix);
+      tintColor.setHex(ft.fruitColorHex);
+      hangingFruitsInstanced.setColorAt(fruitCursor, tintColor);
+      fruitCursor++;
+    }
+    fruitTreeInstanceRanges.push({ start, count: ft.fruitAnchors.length, anchors: worldAnchors });
+
+    const ftProxy = new THREE.Mesh(fruitTreeProxyGeo, hitProxyMat);
+    ftProxy.position.set(ft.x, baseY + 1.8, ft.z);
+    tagInteractable(ftProxy, ft.id);
+    root.add(ftProxy);
+    interactableTargets.push(ftProxy);
+
+    interactables.push({
+      id: ft.id,
+      kind: 'fruit_tree',
+      label: 'Árvore Frutífera',
+      hint: '[E] Sacudir Copa para Derrubar Frutas',
+      x: ft.x,
+      y: baseY + 1.5,
+      z: ft.z,
+      radius: 4.1,
+    });
+  });
+  hangingFruitsInstanced.computeBoundingSphere();
+  root.add(hangingFruitsInstanced);
+
+  const syncFruitTreeVisual = (index: number, regrowRatio: number) => {
+    const ft = floraLayout.fruitTrees[index];
+    const range = fruitTreeInstanceRanges[index];
+    if (!ft || !range) return;
+    const s = regrowRatio <= 0.01 ? 0.0001 : Math.max(0.85, ft.scale * 0.92) * Math.min(1, regrowRatio);
+    for (let k = 0; k < range.count; k++) {
+      const pos = range.anchors[k];
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, ((range.start + k) * 1.1) % (Math.PI * 2), 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      hangingFruitsInstanced.setMatrixAt(range.start + k, dummy.matrix);
+    }
+    hangingFruitsInstanced.instanceMatrix.needsUpdate = true;
+  };
+
+  // Pool reutilizável de frutas caídas no chão ao sacudir árvores frutíferas
+  const fallenFruitPool: Array<{
+    id: string;
+    active: boolean;
+    fruitType: TreeFruitType;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    group: THREE.Group;
+    meshMat: THREE.MeshLambertMaterial;
+    interactable: InteractableInfo;
+  }> = [];
+  const fallenProxyGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.85, 0.95));
+  for (let i = 0; i < 16; i++) {
+    const id = `fallen_fruit_${i}`;
+    const fg = new THREE.Group();
+    const fMat = trackMat(
+      mats.makeMat({ color: 0xe63939, emissive: 0x3b120c, emissiveIntensity: 0.35 })
+    );
+    const fMesh = new THREE.Mesh(treeFruitGeo, fMat);
+    fMesh.scale.setScalar(1.05);
+    const fProxy = new THREE.Mesh(fallenProxyGeo, hitProxyMat);
+    fProxy.position.y = 0.25;
+    fg.add(fMesh, fProxy);
+    fg.visible = false;
+    tagInteractable(fg, id);
+    root.add(fg);
+    interactableTargets.push(fg);
+
+    const info: InteractableInfo = {
+      id,
+      kind: 'fallen_fruit',
+      label: 'Fruta Silvestre Caída',
+      hint: '[E] Coletar Fruta (+Vida & Energia)',
+      x: 0,
+      y: -80,
+      z: 0,
+      radius: 3.1,
+    };
+    interactables.push(info);
+    fallenFruitPool.push({
+      id,
+      active: false,
+      fruitType: 'apple',
+      x: 0,
+      y: -80,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      group: fg,
+      meshMat: fMat,
+      interactable: info,
+    });
+  }
+
+  let nextFallenSlot = 0;
+  const spawnFallenFruits = (treeIndex: number, dropCount: number) => {
+    const ft = floraLayout.fruitTrees[treeIndex];
+    const range = fruitTreeInstanceRanges[treeIndex];
+    if (!ft || !range) return;
+    const clampedCount = Math.max(1, Math.min(dropCount, range.anchors.length));
+    for (let k = 0; k < clampedCount; k++) {
+      const slot = fallenFruitPool[nextFallenSlot % fallenFruitPool.length];
+      nextFallenSlot++;
+      const anch = range.anchors[k];
+      const dx = anch.x - ft.x;
+      const dz = anch.z - ft.z;
+      const dLen = Math.hypot(dx, dz) || 1;
+      const outSpeed = 1.65 + (k % 2) * 0.55;
+      slot.active = true;
+      slot.fruitType = ft.fruitType;
+      slot.x = anch.x;
+      slot.y = anch.y;
+      slot.z = anch.z;
+      slot.vx = (dx / dLen) * outSpeed + (rand() - 0.5) * 0.45;
+      slot.vy = 1.2 + rand() * 0.9;
+      slot.vz = (dz / dLen) * outSpeed + (rand() - 0.5) * 0.45;
+      slot.meshMat.color.setHex(ft.fruitColorHex);
+      slot.group.position.set(slot.x, slot.y, slot.z);
+      slot.group.visible = true;
+      slot.interactable.x = slot.x;
+      slot.interactable.y = slot.y + 0.18;
+      slot.interactable.z = slot.z;
+    }
+  };
+
+  const collectFallenFruit = (
+    slotId: string
+  ): { fruitType: TreeFruitType; x: number; y: number; z: number } | null => {
+    const slot = fallenFruitPool.find((f) => f.id === slotId && f.active);
+    if (!slot) return null;
+    const result = { fruitType: slot.fruitType, x: slot.x, y: slot.y, z: slot.z };
+    slot.active = false;
+    slot.group.visible = false;
+    slot.interactable.y = -80;
+    return result;
+  };
+
+  const resetNatureInteractables = () => {
+    for (let i = 0; i < floraLayout.berryBushes.length; i++) {
+      syncBerryBushVisual(i, 1);
+    }
+    for (let i = 0; i < floraLayout.fruitTrees.length; i++) {
+      syncFruitTreeVisual(i, 1);
+    }
+    for (const slot of fallenFruitPool) {
+      slot.active = false;
+      slot.group.visible = false;
+      slot.interactable.y = -80;
+    }
+  };
+
+  // Pool de partículas 3D para feedback visual de coleta de frutinhas e frutas
+  const BURST_PARTICLE_COUNT = 32;
+  const burstPos = new Float32Array(BURST_PARTICLE_COUNT * 3);
+  const burstCol = new Float32Array(BURST_PARTICLE_COUNT * 3);
+  const burstVel = new Float32Array(BURST_PARTICLE_COUNT * 3);
+  const burstLife = new Float32Array(BURST_PARTICLE_COUNT);
+  for (let i = 0; i < BURST_PARTICLE_COUNT; i++) {
+    burstPos[i * 3 + 1] = -999;
+  }
+  const burstGeo = trackGeo(new THREE.BufferGeometry());
+  burstGeo.setAttribute('position', new THREE.BufferAttribute(burstPos, 3));
+  burstGeo.setAttribute('color', new THREE.BufferAttribute(burstCol, 3));
+  const burstMat = trackMat(
+    new THREE.PointsMaterial({
+      size: 0.19,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const burstPoints = new THREE.Points(burstGeo, burstMat);
+  burstPoints.frustumCulled = false;
+  root.add(burstPoints);
+
+  let nextBurstCursor = 0;
+  const burstColorScratch = new THREE.Color();
+  const spawnNatureBurst = (x: number, y: number, z: number, colorHex: number) => {
+    burstColorScratch.setHex(colorHex);
+    for (let k = 0; k < 12; k++) {
+      const idx = nextBurstCursor % BURST_PARTICLE_COUNT;
+      nextBurstCursor++;
+      const ang = (k / 12) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 1.4 + Math.random() * 1.9;
+      burstPos[idx * 3] = x;
+      burstPos[idx * 3 + 1] = y + 0.15;
+      burstPos[idx * 3 + 2] = z;
+      burstVel[idx * 3] = Math.cos(ang) * spd;
+      burstVel[idx * 3 + 1] = 2.4 + Math.random() * 2.1;
+      burstVel[idx * 3 + 2] = Math.sin(ang) * spd;
+      burstCol[idx * 3] = burstColorScratch.r;
+      burstCol[idx * 3 + 1] = burstColorScratch.g;
+      burstCol[idx * 3 + 2] = burstColorScratch.b;
+      burstLife[idx] = 0.72 + Math.random() * 0.28;
+    }
+    burstGeo.attributes.position.needsUpdate = true;
+    burstGeo.attributes.color.needsUpdate = true;
+  };
+
+  // Atualiza animação suave das vitórias-régias, física das frutas caídas e partículas naturais
+  const updateFloraEffects = (dt: number, elapsed: number) => {
+    // Leve balanço das vitórias-régias na superfície dos lagos (sem alocação de objetos por quadro)
+    for (let i = 0; i < LAKE_AQUATIC_FLORA.lilyPads.length; i++) {
+      const pad = LAKE_AQUATIC_FLORA.lilyPads[i];
+      const bob = Math.sin(elapsed * 1.45 + pad.x * 0.7 + pad.z * 0.5) * 0.018;
+      aqDummy.position.set(pad.x, pad.y + bob, pad.z);
+      aqDummy.rotation.set(
+        Math.sin(elapsed * 1.1 + i) * 0.03,
+        pad.rotY,
+        Math.cos(elapsed * 0.95 + i) * 0.03
+      );
+      aqDummy.scale.set(pad.radius, 1, pad.radius);
+      aqDummy.updateMatrix();
+      lilyPadsInstanced.setMatrixAt(i, aqDummy.matrix);
+    }
+    lilyPadsInstanced.instanceMatrix.needsUpdate = true;
+
+    // Queda com quique das frutas derrubadas das árvores
+    for (const slot of fallenFruitPool) {
+      if (!slot.active) continue;
+      slot.vy -= 14.5 * dt;
+      slot.x += slot.vx * dt;
+      slot.y += slot.vy * dt;
+      slot.z += slot.vz * dt;
+      const floorY = groundHeightAt(slot.x, slot.z) + 0.22;
+      if (slot.y <= floorY) {
+        slot.y = floorY;
+        if (Math.abs(slot.vy) > 1.35) {
+          slot.vy = -slot.vy * 0.36;
+          slot.vx *= 0.65;
+          slot.vz *= 0.65;
+        } else {
+          slot.vy = 0;
+          slot.vx *= 0.72;
+          slot.vz *= 0.72;
+        }
+      }
+      slot.group.position.set(slot.x, slot.y, slot.z);
+      slot.group.rotation.y += dt * (Math.hypot(slot.vx, slot.vz) > 0.2 ? 2.5 : 0.45);
+      slot.interactable.x = slot.x;
+      slot.interactable.y = slot.y + 0.16;
+      slot.interactable.z = slot.z;
+    }
+
+    // Partículas de coleta
+    let anyBurst = false;
+    for (let i = 0; i < BURST_PARTICLE_COUNT; i++) {
+      if (burstLife[i] <= 0) continue;
+      anyBurst = true;
+      burstLife[i] -= dt;
+      if (burstLife[i] <= 0) {
+        burstPos[i * 3 + 1] = -999;
+      } else {
+        burstVel[i * 3 + 1] -= 6.8 * dt;
+        burstPos[i * 3] += burstVel[i * 3] * dt;
+        burstPos[i * 3 + 1] += burstVel[i * 3 + 1] * dt;
+        burstPos[i * 3 + 2] += burstVel[i * 3 + 2] * dt;
+      }
+    }
+    if (anyBurst) {
+      burstGeo.attributes.position.needsUpdate = true;
+    }
+  };
 
   const cliffGeo = trackGeo(new THREE.ConeGeometry(28, 52, 5));
   const cliffCount = 42;
@@ -3535,6 +4287,16 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     chimneySmokeOrigin: new THREE.Vector3(CABIN_CENTER.x - 2.3, baseY + 6.2, CABIN_CENTER.z - 2.1),
     syncCampfireLocations,
     updateCampfiresAnimation,
+    berryBushes: floraLayout.berryBushes,
+    fruitTrees: floraLayout.fruitTrees,
+    fallenFruitSlots: fallenFruitPool,
+    syncBerryBushVisual,
+    syncFruitTreeVisual,
+    spawnFallenFruits,
+    collectFallenFruit,
+    resetNatureInteractables,
+    spawnNatureBurst,
+    updateFloraEffects,
     dispose: () => {
       potionKit.dispose();
       geometries.forEach((g) => g.dispose());

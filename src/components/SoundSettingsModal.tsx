@@ -111,14 +111,14 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="sound-settings-heading"
-        className="ps1-wood-panel font-pixel w-full max-w-lg p-5 sm:p-6"
+        className="ps1-title-panel font-pixel w-full max-w-lg p-5 sm:p-6"
       >
-        <div className="ps1-wood-divider flex items-center justify-between gap-3 border-b-2 pb-3">
+        <div className="ps1-title-divider flex items-center justify-between gap-3 border-b-2 pb-3">
           <div className="flex items-center gap-2.5">
             <PixelSpeakerIcon size={22} muted={muted} />
             <h2
@@ -134,7 +134,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
               e.currentTarget.blur();
               onClose();
             }}
-            className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
+            className="ps1-title-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
           >
             {en ? 'Back' : 'Voltar'}
           </button>
@@ -148,7 +148,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
               onToggleMute();
             }}
             className={`${
-              muted ? 'ps1-wood-btn' : 'ps1-wood-btn-selected'
+              muted ? 'ps1-title-btn' : 'ps1-title-btn-selected'
             } flex w-full cursor-pointer items-center justify-between px-4 py-2.5 text-sm font-bold text-white sm:text-base`}
           >
             <span>{en ? 'Game Audio' : 'Áudio do Jogo'}</span>
@@ -162,7 +162,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
             const label = en ? row.labelEn : row.labelPt;
             const hint = en ? row.hintEn : row.hintPt;
             return (
-              <div key={row.key} className="ps1-wood-box p-3">
+              <div key={row.key} className="ps1-title-box p-3">
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={`sound-slider-${row.key}`}
@@ -181,7 +181,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
                     aria-label={en ? `Decrease ${label}` : `Diminuir ${label}`}
                     disabled={pct <= 0}
                     onClick={() => onChangeVolume(row.key, Math.max(0, (pct - 10) / 100))}
-                    className="ps1-wood-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
+                    className="ps1-title-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
                   >
                     -
                   </button>
@@ -200,7 +200,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
                     aria-label={en ? `Increase ${label}` : `Aumentar ${label}`}
                     disabled={pct >= 100}
                     onClick={() => onChangeVolume(row.key, Math.min(1, (pct + 10) / 100))}
-                    className="ps1-wood-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
+                    className="ps1-title-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
                   >
                     +
                   </button>
@@ -210,14 +210,14 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
           })}
         </div>
 
-        <div className="ps1-wood-divider mt-4 flex items-center justify-between gap-3 border-t-2 pt-3.5">
+        <div className="ps1-title-divider mt-4 flex items-center justify-between gap-3 border-t-2 pt-3.5">
           <button
             type="button"
             onClick={(e) => {
               e.currentTarget.blur();
               onReset();
             }}
-            className="ps1-wood-btn cursor-pointer px-3.5 py-2 text-xs font-bold text-white sm:text-sm"
+            className="ps1-title-btn cursor-pointer px-3.5 py-2 text-xs font-bold text-white sm:text-sm"
           >
             {en ? 'Reset Defaults (100%)' : 'Restaurar Padrão (100%)'}
           </button>
@@ -227,7 +227,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
               e.currentTarget.blur();
               onClose();
             }}
-            className="ps1-wood-btn-selected cursor-pointer px-4 py-2 text-xs font-bold text-white sm:text-sm"
+            className="ps1-title-btn-selected cursor-pointer px-4 py-2 text-xs font-bold text-white sm:text-sm"
           >
             {en ? 'Done' : 'Concluir'}
           </button>

@@ -56,14 +56,14 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="title-settings-modal-heading"
-        className="ps1-wood-panel font-pixel max-h-[92vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
+        className="ps1-title-panel font-pixel max-h-[92vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
       >
-        <div className="ps1-wood-divider flex items-center justify-between gap-3 border-b-2 pb-3">
+        <div className="ps1-title-divider flex items-center justify-between gap-3 border-b-2 pb-3">
           <div className="flex items-center gap-2.5">
             <PixelGearIcon size={22} />
             <h2
@@ -79,7 +79,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
               e.currentTarget.blur();
               onClose();
             }}
-            className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
+            className="ps1-title-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
           >
             {en ? 'Close' : 'Fechar'}
           </button>
@@ -110,7 +110,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                       onChangeLanguage(opt.id);
                     }}
                     className={`${
-                      selected ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
+                      selected ? 'ps1-title-btn-selected' : 'ps1-title-btn'
                     } cursor-pointer px-3 py-2 text-sm font-bold text-white sm:text-base`}
                   >
                     {selected ? '> ' : ''}
@@ -121,7 +121,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="ps1-wood-divider border-t-2 pt-4">
+          <div className="ps1-title-divider border-t-2 pt-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-white sm:text-base">
               <span>{en ? 'Controls' : 'Controles'}</span>
               <span className="text-xs font-normal text-white/90 sm:text-sm">
@@ -152,7 +152,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                       onChangeInputMode(mode);
                     }}
                     className={`${
-                      selected ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
+                      selected ? 'ps1-title-btn-selected' : 'ps1-title-btn'
                     } cursor-pointer px-2.5 py-2 text-sm font-bold text-white sm:px-3 sm:text-base`}
                   >
                     {selected ? '> ' : ''}
@@ -163,7 +163,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="ps1-wood-divider border-t-2 pt-4">
+          <div className="ps1-title-divider border-t-2 pt-4">
             <div className="mb-2 text-sm font-bold text-white sm:text-base">
               {en ? 'Sound & Audio' : 'Som e Áudio'}
             </div>
@@ -173,7 +173,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                 e.currentTarget.blur();
                 onOpenSoundSettings();
               }}
-              className="ps1-wood-btn flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-sm font-bold text-white sm:text-base"
+              className="ps1-title-btn flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-sm font-bold text-white sm:text-base"
             >
               <span className="inline-flex items-center gap-2">
                 <PixelSpeakerIcon size={18} muted={muted} />
@@ -185,7 +185,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
             </button>
           </div>
 
-          <div className="ps1-wood-divider border-t-2 pt-4">
+          <div className="ps1-title-divider border-t-2 pt-4">
             <div className="mb-2 text-sm font-bold text-white sm:text-base">
               {en ? 'Achievements' : 'Conquistas'}
             </div>
@@ -195,7 +195,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                 e.currentTarget.blur();
                 onOpenAchievements();
               }}
-              className="ps1-wood-btn flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-sm font-bold text-[#ffd966] sm:text-base"
+              className="ps1-title-btn flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-sm font-bold text-[#ffd966] sm:text-base"
             >
               <span className="inline-flex items-center gap-2">
                 <PixelTrophyIcon

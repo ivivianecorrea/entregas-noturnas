@@ -1,9 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AuthAccountSummary } from '../game/cloudSave';
 import { DIFFICULTY_ORDER, DIFFICULTY_PROFILES } from '../game/difficulty';
 import {
   getDifficultyCopy,
-  LANGUAGE_OPTIONS,
   type GameLanguage,
 } from '../game/i18n';
 import type { ActiveControlMode, DifficultyId } from '../game/types';
@@ -25,6 +24,64 @@ interface TitleScreenProps {
   onOpenAuth: () => void;
   onLogout: () => void;
 }
+
+const PixelProfileIcon: React.FC<{ size?: number; connected?: boolean }> = ({
+  size = 20,
+  connected = false,
+}) => {
+  const fill = connected ? '#ffd966' : '#ffffff';
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+      aria-hidden="true"
+    >
+      {/* Head */}
+      <rect x="6" y="2" width="4" height="5" fill={fill} />
+      <rect x="5" y="3" width="6" height="3" fill={fill} />
+      {/* Shoulders & torso */}
+      <rect x="4" y="9" width="8" height="2" fill={fill} />
+      <rect x="3" y="10" width="10" height="4" fill={fill} />
+      <rect x="2" y="12" width="12" height="2" fill={fill} />
+    </svg>
+  );
+};
+
+const PixelGlobeIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    shapeRendering="crispEdges"
+    className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+    aria-hidden="true"
+  >
+    {/* Outer ring */}
+    <rect x="5" y="2" width="6" height="1" fill="#ffffff" />
+    <rect x="3" y="3" width="2" height="1" fill="#ffffff" />
+    <rect x="11" y="3" width="2" height="1" fill="#ffffff" />
+    <rect x="3" y="4" width="1" height="1" fill="#ffffff" />
+    <rect x="12" y="4" width="1" height="1" fill="#ffffff" />
+    <rect x="2" y="5" width="1" height="6" fill="#ffffff" />
+    <rect x="13" y="5" width="1" height="6" fill="#ffffff" />
+    <rect x="3" y="11" width="1" height="1" fill="#ffffff" />
+    <rect x="12" y="11" width="1" height="1" fill="#ffffff" />
+    <rect x="3" y="12" width="2" height="1" fill="#ffffff" />
+    <rect x="11" y="12" width="2" height="1" fill="#ffffff" />
+    <rect x="5" y="13" width="6" height="1" fill="#ffffff" />
+    {/* Latitude lines */}
+    <rect x="4" y="5" width="8" height="1" fill="#ffffff" />
+    <rect x="3" y="8" width="10" height="1" fill="#ffffff" />
+    <rect x="4" y="11" width="8" height="1" fill="#ffffff" />
+    {/* Longitude meridians */}
+    <rect x="7" y="3" width="2" height="10" fill="#ffffff" />
+    <rect x="5" y="4" width="1" height="8" fill="#ffffff" />
+    <rect x="10" y="4" width="1" height="8" fill="#ffffff" />
+  </svg>
+);
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   bestScore,
@@ -49,184 +106,246 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     DIFFICULTY_PROFILES[difficulty]
   );
   const isTouch = activeControlMode === 'touch';
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const utilityRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!account) {
+      setAccountMenuOpen(false);
+    }
+  }, [account]);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handlePointer = (e: PointerEvent) => {
+      if (utilityRef.current && !utilityRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointer);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointer);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [accountMenuOpen]);
+
+  const handleProfileClick = () => {
+    if (account) {
+      setAccountMenuOpen((prev) => !prev);
+      return;
+    }
+    onOpenAuth();
+  };
+
+  const handleLanguageToggle = () => {
+    onChangeLanguage(language === 'pt-BR' ? 'en' : 'pt-BR');
+  };
+
+  const profileAriaLabel = !authReady
+    ? en
+      ? 'Checking account session'
+      : 'A verificar sessão'
+    : account
+    ? en
+      ? `Account: ${account.displayName}`
+      : `Conta: ${account.displayName}`
+    : en
+    ? 'Sign In / Profile'
+    : 'Entrar / Perfil';
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto touch-pan-y bg-gradient-to-r from-[#120b06]/88 via-[#120b06]/55 to-transparent p-4 sm:p-12">
-      <div className="ps1-wood-panel max-w-xl p-5 sm:mt-6 sm:p-8">
-        <div className="border-b-2 ps1-wood-divider pb-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto touch-pan-y bg-gradient-to-r from-[#120b06]/42 via-[#120b06]/22 to-transparent p-4 sm:p-12">
+      <div className="flex flex-col-reverse items-start justify-between gap-4 sm:flex-row sm:items-start">
+        {/* Left Main Menu Panel: Title, Pitch, Difficulty, and Primary Start/Continue Actions */}
+        <div className="ps1-title-panel w-full max-w-xl p-5 sm:mt-6 sm:p-8">
+          <div className="border-b-2 ps1-title-divider pb-4">
             <h1 className="text-2xl font-bold tracking-wider text-white sm:text-4xl">
               {en ? 'NIGHT DELIVERIES' : 'ENTREGAS NOTURNAS'}
             </h1>
+          </div>
+
+          <p className="mt-4 mb-4 text-sm leading-relaxed text-white sm:mt-5 sm:mb-5 sm:text-lg">
+            {en
+              ? 'Brew your potions by afternoon in the cabin, top off your lantern oil, and ride the giant dragonfly through the night woods to the valley towns.'
+              : 'Prepare suas poções à tarde na cabana, abasteça o óleo do lampião e voe com a libélula gigante pela floresta noturna até as vilas do vale.'}
+          </p>
+
+          <div className="mb-5 sm:mb-6">
+            <div className="mb-2 text-sm font-bold text-white sm:text-base">
+              {en ? 'Difficulty' : 'Dificuldade'}
+            </div>
             <div
-              className="flex shrink-0 items-center gap-1.5"
+              className="grid grid-cols-3 gap-2.5"
               role="group"
-              aria-label={en ? 'Language selector' : 'Seletor de idioma'}
+              aria-label={en ? 'Difficulty selector' : 'Seletor de dificuldade'}
             >
-              {LANGUAGE_OPTIONS.map((opt) => {
-                const selected = language === opt.id;
+              {DIFFICULTY_ORDER.map((id) => {
+                const profile = getDifficultyCopy(id, language, DIFFICULTY_PROFILES[id]);
+                const selected = difficulty === id;
                 return (
                   <button
-                    key={opt.id}
+                    key={id}
                     type="button"
                     aria-pressed={selected}
                     onClick={(e) => {
                       e.currentTarget.blur();
-                      onChangeLanguage(opt.id);
+                      onChangeDifficulty(id);
                     }}
                     className={`${
-                      selected ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
-                    } cursor-pointer px-2.5 py-1 text-xs font-bold text-white`}
+                      selected ? 'ps1-title-btn-selected' : 'ps1-title-btn'
+                    } cursor-pointer px-2.5 py-2 text-sm font-bold text-white sm:px-3 sm:text-base`}
                   >
-                    {opt.short}
+                    {selected ? '> ' : ''}
+                    {profile.label}
                   </button>
                 );
               })}
             </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-stretch gap-2.5">
-            <div className="ps1-wood-box flex min-w-[210px] flex-1 flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs sm:text-sm">
-              <span className="truncate font-bold text-white">
-                {!authReady
-                  ? en
-                    ? 'Checking session...'
-                    : 'A verificar sessão...'
-                  : account
-                  ? en
-                    ? `Account: ${account.displayName}`
-                    : `Conta: ${account.displayName}`
-                  : en
-                  ? 'Guest Mode (Local)'
-                  : 'Modo Convidado (Local)'}
-              </span>
-              {authReady && (
-                account ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onLogout();
-                    }}
-                    className="ps1-wood-btn cursor-pointer px-2.5 py-1 text-xs font-bold text-[#ffd966]"
-                  >
-                    {en ? 'Sign Out' : 'Sair'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onOpenAuth();
-                    }}
-                    className="ps1-wood-btn cursor-pointer px-2.5 py-1 text-xs font-bold text-[#ffd966]"
-                  >
-                    {en ? 'Sign In / Register' : 'Entrar / Registar'}
-                  </button>
-                )
-              )}
+            <div className="ps1-title-box mt-2 px-3 py-2 text-xs leading-snug text-white sm:mt-2.5 sm:text-base">
+              {activeProfile.cycleSummary} · {activeProfile.monsterSummary}
             </div>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenSettings();
-              }}
-              aria-label={en ? 'Settings' : 'Configurações'}
-              className="ps1-wood-btn inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 text-xs font-bold text-white sm:text-sm"
-            >
-              <PixelGearIcon size={18} />
-              <span>{en ? 'Settings' : 'Configurações'}</span>
-            </button>
           </div>
-        </div>
 
-        <p className="mt-4 mb-4 text-sm leading-relaxed text-white sm:mt-5 sm:mb-5 sm:text-lg">
-          {en
-            ? 'Brew your potions by afternoon in the cabin, top off your lantern oil, and ride the giant dragonfly through the night woods to the valley towns.'
-            : 'Prepare suas poções à tarde na cabana, abasteça o óleo do lampião e voe com a libélula gigante pela floresta noturna até as vilas do vale.'}
-        </p>
-
-        <div className="mb-5 sm:mb-6">
-          <div className="mb-2 text-sm font-bold text-white sm:text-base">
-            {en ? 'Difficulty' : 'Dificuldade'}
-          </div>
-          <div
-            className="grid grid-cols-3 gap-2.5"
-            role="group"
-            aria-label={en ? 'Difficulty selector' : 'Seletor de dificuldade'}
-          >
-            {DIFFICULTY_ORDER.map((id) => {
-              const profile = getDifficultyCopy(id, language, DIFFICULTY_PROFILES[id]);
-              const selected = difficulty === id;
-              return (
+          <div className="flex flex-wrap items-center gap-3.5 sm:gap-4">
+            {savedRunDay !== null && onContinueSaved ? (
+              <>
                 <button
-                  key={id}
                   type="button"
-                  aria-pressed={selected}
+                  data-start="true"
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    onChangeDifficulty(id);
+                    onContinueSaved();
                   }}
-                  className={`${
-                    selected ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
-                  } cursor-pointer px-2.5 py-2 text-sm font-bold text-white sm:px-3 sm:text-base`}
+                  className="ps1-title-btn-selected cursor-pointer px-5 py-2.5 text-base font-bold tracking-wide sm:px-6 sm:py-3 sm:text-lg"
                 >
-                  {selected ? '> ' : ''}
-                  {profile.label}
+                  &gt; {en ? `Continue (Day ${savedRunDay})` : `Continuar (Dia ${savedRunDay})`}
                 </button>
-              );
-            })}
-          </div>
-          <div className="ps1-wood-box mt-2 px-3 py-2 text-xs leading-snug text-white sm:mt-2.5 sm:text-base">
-            {activeProfile.cycleSummary} · {activeProfile.monsterSummary}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3.5 sm:gap-4">
-          {savedRunDay !== null && onContinueSaved ? (
-            <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onStart();
+                  }}
+                  className="ps1-title-btn cursor-pointer px-4 py-2.5 text-sm font-bold tracking-wide sm:px-5 sm:py-3 sm:text-base"
+                >
+                  {en ? 'New Shift' : 'Novo Turno'}
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 data-start="true"
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  onContinueSaved();
-                }}
-                className="ps1-wood-btn-selected cursor-pointer px-5 py-2.5 text-base font-bold tracking-wide sm:px-6 sm:py-3 sm:text-lg"
-              >
-                &gt; {en ? `Continue (Day ${savedRunDay})` : `Continuar (Dia ${savedRunDay})`}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
                   onStart();
                 }}
-                className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-sm font-bold tracking-wide sm:px-5 sm:py-3 sm:text-base"
+                className="ps1-title-btn cursor-pointer px-5 py-2.5 text-base font-bold tracking-wide sm:px-6 sm:py-3 sm:text-lg"
               >
-                {en ? 'New Shift' : 'Novo Turno'}
+                &gt; {en ? 'Start Shift' : 'Iniciar Turno'}
               </button>
-            </>
-          ) : (
+            )}
+
+            {bestScore > 0 && (
+              <span className="text-sm font-bold text-white sm:text-lg">
+                {en ? 'Best:' : 'Recorde:'} {bestScore} pts
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Top-Right Secondary Icon Controls: Login/Profile, Language, Settings */}
+        <div
+          ref={utilityRef}
+          className="relative flex flex-col items-end self-end sm:mt-6 sm:self-start"
+        >
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
-              data-start="true"
               onClick={(e) => {
                 e.currentTarget.blur();
-                onStart();
+                handleProfileClick();
               }}
-              className="ps1-wood-btn cursor-pointer px-5 py-2.5 text-base font-bold tracking-wide sm:px-6 sm:py-3 sm:text-lg"
+              aria-label={profileAriaLabel}
+              aria-expanded={account ? accountMenuOpen : undefined}
+              title={profileAriaLabel}
+              className="ps1-title-icon-btn inline-flex h-11 w-11 cursor-pointer items-center justify-center"
             >
-              &gt; {en ? 'Start Shift' : 'Iniciar Turno'}
+              <PixelProfileIcon size={20} connected={Boolean(account)} />
             </button>
-          )}
 
-          {bestScore > 0 && (
-            <span className="text-sm font-bold text-white sm:text-lg">
-              {en ? 'Best:' : 'Recorde:'} {bestScore} pts
-            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                handleLanguageToggle();
+              }}
+              aria-label={
+                en ? 'Switch language (EN / PT)' : 'Alternar idioma (PT / EN)'
+              }
+              title={en ? 'Language: English (EN)' : 'Idioma: Português (PT)'}
+              className="ps1-title-icon-btn inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 px-3 text-xs font-bold text-white"
+            >
+              <PixelGlobeIcon size={18} />
+              <span>{en ? 'EN' : 'PT'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setAccountMenuOpen(false);
+                onOpenSettings();
+              }}
+              aria-label={en ? 'Settings' : 'Configurações'}
+              title={en ? 'Settings' : 'Configurações'}
+              className="ps1-title-icon-btn inline-flex h-11 w-11 cursor-pointer items-center justify-center"
+            >
+              <PixelGearIcon size={20} />
+            </button>
+          </div>
+
+          {account && accountMenuOpen && (
+            <div
+              role="dialog"
+              aria-label={en ? 'Connected account status' : 'Status da conta conectada'}
+              className="ps1-title-panel mt-2.5 w-64 p-3.5"
+            >
+              <div className="ps1-title-divider border-b-2 pb-2 text-xs font-bold text-[#ffd966] sm:text-sm">
+                {en ? 'Connected Account' : 'Conta Conectada'}
+              </div>
+              <div className="mt-2 truncate text-xs font-bold text-white sm:text-sm">
+                {account.displayName}
+              </div>
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setAccountMenuOpen(false);
+                  }}
+                  className="ps1-title-btn cursor-pointer px-2.5 py-1 text-xs font-bold text-white"
+                >
+                  {en ? 'Close' : 'Fechar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setAccountMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="ps1-title-btn cursor-pointer px-2.5 py-1 text-xs font-bold text-[#ffd966]"
+                >
+                  {en ? 'Sign Out' : 'Sair'}
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

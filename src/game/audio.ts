@@ -1,3 +1,4 @@
+import { sampleLakeStateAt } from './lakes';
 import { CABIN_CENTER, PIER_CENTER } from './physics';
 import { bridgeDeckHeightAt, distanceToAnyRoad } from './routes';
 import { TOWN_METADATA } from './townCatalog';
@@ -8,7 +9,7 @@ import {
 } from './townLayout';
 import type { AudioVolumeSettings } from './types';
 
-export type FootstepSurface = 'wood' | 'grass' | 'stone';
+export type FootstepSurface = 'wood' | 'grass' | 'stone' | 'water';
 export type AudioCategory = 'sfx' | 'ambience' | 'voices';
 
 export type ItemCollectSoundVariant = 'herb' | 'critter' | 'tool' | 'parcel';
@@ -204,6 +205,9 @@ export function detectFootstepSurface(x: number, z: number): FootstepSurface {
   }
   if (distanceToAnyRoad(x, z) <= 1.65) {
     return 'stone';
+  }
+  if (sampleLakeStateAt(x, z).inLake) {
+    return 'water';
   }
   return 'grass';
 }
@@ -2751,6 +2755,44 @@ export class GameAudio {
       return;
     }
 
+    if (surface === 'water') {
+      // Splash / slosh de passo ou nado raso nos lagos
+      const splashSrc = ctx.createBufferSource();
+      splashSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.16);
+      const splashBp = ctx.createBiquadFilter();
+      splashBp.type = 'bandpass';
+      splashBp.frequency.setValueAtTime(1150 * pitchVar, now);
+      splashBp.frequency.exponentialRampToValueAtTime(520 * pitchVar, now + 0.12);
+      splashBp.Q.value = 1.4;
+
+      const splashGain = ctx.createGain();
+      splashGain.gain.setValueAtTime(0.001, now);
+      splashGain.gain.linearRampToValueAtTime(0.068 * scale, now + 0.014);
+      splashGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
+
+      splashSrc.connect(splashBp);
+      splashBp.connect(splashGain);
+      splashGain.connect(out);
+      splashSrc.start(now);
+      splashSrc.stop(now + 0.145);
+
+      const bubbleOsc = ctx.createOscillator();
+      bubbleOsc.type = 'sine';
+      bubbleOsc.frequency.setValueAtTime(210 * pitchVar, now + 0.02);
+      bubbleOsc.frequency.exponentialRampToValueAtTime(340 * pitchVar, now + 0.09);
+      const bubbleGain = ctx.createGain();
+      bubbleGain.gain.setValueAtTime(0.022 * scale, now + 0.02);
+      bubbleGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
+
+      bubbleOsc.connect(bubbleGain);
+      bubbleGain.connect(out);
+      bubbleOsc.start(now + 0.02);
+      bubbleOsc.stop(now + 0.105);
+
+      this.scheduleDisconnect(out, 210);
+      return;
+    }
+
     // Forest grass / moss: soft brushing foliage rustle + muted soil thud
     const brushSrc = ctx.createBufferSource();
     brushSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.12);
@@ -2866,6 +2908,57 @@ export class GameAudio {
 
   public playItemCollect(variant: ItemCollectSoundVariant = 'herb') {
     this.playChipSequence(getRetroItemCollectSequence(variant));
+  }
+
+  // Efeito sonoro de coleta de fruta silvestre e ativação de buff
+  public playBerryCollect(variant: 'swift' | 'vitality' | 'leap') {
+    if (variant === 'swift') {
+      this.playChipSequence([
+        { offset: 0, duration: 0.045, freq: 587.33, wave: 'triangle', volume: 0.065 },
+        { offset: 0.045, duration: 0.045, freq: 783.99, wave: 'triangle', volume: 0.07 },
+        { offset: 0.09, duration: 0.09, freq: 1046.5, wave: 'square', volume: 0.06 },
+      ]);
+    } else if (variant === 'leap') {
+      this.playChipSequence([
+        { offset: 0, duration: 0.05, freq: 440, endFreq: 660, wave: 'triangle', volume: 0.065 },
+        { offset: 0.055, duration: 0.1, freq: 880, endFreq: 1318.5, wave: 'triangle', volume: 0.065 },
+      ]);
+    } else {
+      this.playChipSequence([
+        { offset: 0, duration: 0.055, freq: 523.25, wave: 'sine', volume: 0.07 },
+        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'triangle', volume: 0.065 },
+        { offset: 0.1, duration: 0.11, freq: 987.77, wave: 'triangle', volume: 0.065 },
+      ]);
+    }
+  }
+
+  // Efeito sonoro ao sacudir árvore frutífera (farfalhar + queda de frutas)
+  public playTreeShakeFruit() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const rustle = ctx.createBufferSource();
+    rustle.buffer = this.createPinkNoiseBuffer(ctx, 0.3);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920, now);
+    bp.frequency.exponentialRampToValueAtTime(520, now + 0.24);
+    bp.Q.value = 1.1;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.085, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.26);
+    rustle.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.getBus(ctx, 'sfx'));
+    rustle.start(now);
+    rustle.stop(now + 0.28);
+    this.scheduleDisconnect(gain, 340);
+
+    this.playChipSequence([
+      { offset: 0.06, duration: 0.05, freq: 349.23, endFreq: 220, wave: 'triangle', volume: 0.065 },
+      { offset: 0.15, duration: 0.06, freq: 440, endFreq: 261.63, wave: 'triangle', volume: 0.06 },
+    ], 0, 'sfx');
   }
 
   public playPotionConsume(variant: PotionConsumeSoundVariant = 'heal') {
@@ -3612,26 +3705,45 @@ export class GameAudio {
     clothSrc.stop(now + 0.54);
     this.scheduleDisconnect(clothGain, 620);
 
-    // Stage 2 (0.4s..1.0s): Camera leather strap lifting over the head
+    // Stage 2 (0.4s..1.0s): Camera leather strap lifting over the head + cloth brush
     const strapT = now + 0.4;
     const strapSrc = ctx.createBufferSource();
-    strapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.52);
+    strapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.56);
     const strapBp = ctx.createBiquadFilter();
     strapBp.type = 'bandpass';
     strapBp.frequency.setValueAtTime(480, strapT);
     strapBp.frequency.exponentialRampToValueAtTime(980, strapT + 0.28);
-    strapBp.frequency.exponentialRampToValueAtTime(620, strapT + 0.48);
+    strapBp.frequency.exponentialRampToValueAtTime(620, strapT + 0.52);
     strapBp.Q.value = 1.5;
     const strapGain = ctx.createGain();
     strapGain.gain.setValueAtTime(0.0008, strapT);
-    strapGain.gain.linearRampToValueAtTime(0.052, strapT + 0.09);
-    strapGain.gain.exponentialRampToValueAtTime(0.0006, strapT + 0.5);
+    strapGain.gain.linearRampToValueAtTime(0.056, strapT + 0.09);
+    strapGain.gain.exponentialRampToValueAtTime(0.0006, strapT + 0.54);
     strapSrc.connect(strapBp);
     strapBp.connect(strapGain);
     strapGain.connect(this.getBus(ctx, 'sfx'));
     strapSrc.start(strapT);
-    strapSrc.stop(strapT + 0.52);
-    this.scheduleDisconnect(strapGain, 980);
+    strapSrc.stop(strapT + 0.56);
+    this.scheduleDisconnect(strapGain, 1020);
+
+    const brushT = now + 0.44;
+    const brushSrc = ctx.createBufferSource();
+    brushSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.52);
+    const brushBp = ctx.createBiquadFilter();
+    brushBp.type = 'bandpass';
+    brushBp.frequency.setValueAtTime(1250, brushT);
+    brushBp.frequency.exponentialRampToValueAtTime(780, brushT + 0.48);
+    brushBp.Q.value = 1.1;
+    const brushGain = ctx.createGain();
+    brushGain.gain.setValueAtTime(0.0006, brushT);
+    brushGain.gain.linearRampToValueAtTime(0.032, brushT + 0.12);
+    brushGain.gain.exponentialRampToValueAtTime(0.0005, brushT + 0.5);
+    brushSrc.connect(brushBp);
+    brushBp.connect(brushGain);
+    brushGain.connect(this.getBus(ctx, 'sfx'));
+    brushSrc.start(brushT);
+    brushSrc.stop(brushT + 0.52);
+    this.scheduleDisconnect(brushGain, 1040);
 
     // Stage 3-4 (~1.25s): Soft cloth settle as camera rests onto chest
     const settleT = now + 1.22;

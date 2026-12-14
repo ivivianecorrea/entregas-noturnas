@@ -81,6 +81,10 @@ function hash2d(x: number, y: number, seed = 1337): number {
 export interface Ps1ShaderOptions {
   snapScale?: number;
   affineScale?: number;
+  windSwayAmp?: number;
+  windSwaySpeed?: number;
+  glowPulseAmp?: number;
+  isLakeWater?: boolean;
 }
 
 /**
@@ -96,8 +100,13 @@ export function applyPs1Shader(
 ): THREE.MeshLambertMaterial {
   const snapScale = options.snapScale ?? 1.0;
   const affineScale = options.affineScale ?? 1.0;
+  const windAmp = options.windSwayAmp ?? 0;
+  const windSpeed = options.windSwaySpeed ?? 1.8;
+  const glowAmp = options.glowPulseAmp ?? 0;
+  const isLakeWater = Boolean(options.isLakeWater);
   material.dithering = false;
-  material.customProgramCacheKey = () => `ps1-x-v2-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}`;
+  material.customProgramCacheKey = () =>
+    `ps1-x-v3-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
@@ -148,7 +157,52 @@ export function applyPs1Shader(
       #ifdef USE_EMISSIVEMAP
         varying vec2 vPs1AffineEmissiveUv;
       #endif
+      ${isLakeWater ? 'attribute float aWaterDepth;\nvarying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
+      ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
       ` + shader.vertexShader;
+
+    if (windAmp > 0 || isLakeWater || glowAmp > 0) {
+      const swaySnippet =
+        windAmp > 0
+          ? `
+          float ps1SwayH = max(0.0, transformed.y);
+          float ps1SwayPh = uTime * ${windSpeed.toFixed(2)} + position.x * 2.1 + position.z * 1.7;
+          #ifdef USE_INSTANCING
+            ps1SwayPh += instanceMatrix[3][0] * 0.73 + instanceMatrix[3][2] * 0.59;
+          #endif
+          transformed.x += sin(ps1SwayPh) * ${windAmp.toFixed(4)} * ps1SwayH;
+          transformed.z += cos(ps1SwayPh * 0.85) * ${(windAmp * 0.72).toFixed(4)} * ps1SwayH;
+          `
+          : '';
+      const waterSnippet = isLakeWater
+        ? `
+          vWaterDepth = aWaterDepth;
+          float lakeWave = sin(uTime * 1.65 + position.x * 0.85 + position.z * 0.72) * 0.018
+            + cos(uTime * 1.15 - position.x * 0.52 + position.z * 0.95) * 0.012;
+          transformed.y += lakeWave * smoothstep(0.02, 0.25, aWaterDepth);
+          vLakeRipple = lakeWave;
+          `
+        : '';
+      const glowSnippet =
+        glowAmp > 0
+          ? `
+          float glowPh = uTime * 2.3 + position.x * 0.8 + position.z * 1.1;
+          #ifdef USE_INSTANCING
+            glowPh += instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.67;
+          #endif
+          vGlowPulse = 1.0 + ${glowAmp.toFixed(3)} * sin(glowPh);
+          `
+          : '';
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        ${swaySnippet}
+        ${waterSnippet}
+        ${glowSnippet}
+        `
+      );
+    }
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <project_vertex>',
@@ -226,6 +280,8 @@ export function applyPs1Shader(
       #ifdef USE_EMISSIVEMAP
         varying vec2 vPs1AffineEmissiveUv;
       #endif
+      ${isLakeWater ? 'varying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
+      ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
       ` + shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -239,6 +295,23 @@ export function applyPs1Shader(
         #endif
         diffuseColor *= sampledDiffuseColor;
       #endif
+      ${
+        isLakeWater
+          ? `
+          // Gradiente visual por profundidade: margem rasa clara/translúcida -> centro fundo escuro/opaco
+          float dNorm = clamp(vWaterDepth, 0.0, 1.0);
+          vec3 shallowCol = vec3(0.32, 0.78, 0.74);
+          vec3 midCol = vec3(0.11, 0.40, 0.56);
+          vec3 deepCol = vec3(0.035, 0.11, 0.28);
+          vec3 bathyCol = mix(shallowCol, midCol, smoothstep(0.0, 0.42, dNorm));
+          bathyCol = mix(bathyCol, deepCol, smoothstep(0.34, 0.94, dNorm));
+          float foamBand = (1.0 - smoothstep(0.0, 0.09, dNorm)) * 0.34;
+          float crest = smoothstep(0.010, 0.026, vLakeRipple) * 0.16;
+          diffuseColor.rgb = mix(diffuseColor.rgb * bathyCol, vec3(0.76, 0.93, 0.93), clamp(foamBand + crest, 0.0, 0.55));
+          diffuseColor.a = mix(0.38, 0.92, smoothstep(0.0, 0.78, dNorm));
+          `
+          : ''
+      }
       `
     );
 
@@ -250,6 +323,7 @@ export function applyPs1Shader(
         vec4 emissiveColor = texture2D( emissiveMap, ps1EmissiveUv );
         totalEmissiveRadiance *= emissiveColor.rgb;
       #endif
+      ${glowAmp > 0 ? 'totalEmissiveRadiance *= vGlowPulse;' : ''}
       `
     );
 
@@ -377,6 +451,15 @@ export interface Ps1MaterialSet {
   brassMat: THREE.MeshLambertMaterial;
   warmWindowMat: THREE.MeshLambertMaterial;
   waterMat: THREE.MeshLambertMaterial;
+  lakeWaterMat: THREE.MeshLambertMaterial;
+  lakeBedMat: THREE.MeshLambertMaterial;
+  lilyPadMat: THREE.MeshLambertMaterial;
+  aquaticFlowerMat: THREE.MeshLambertMaterial;
+  flowerMeadowMat: THREE.MeshLambertMaterial;
+  flowerForestMat: THREE.MeshLambertMaterial;
+  shrubMat: THREE.MeshLambertMaterial;
+  berryMat: THREE.MeshLambertMaterial;
+  treeFruitMat: THREE.MeshLambertMaterial;
   wetStoneMat: THREE.MeshLambertMaterial;
   darkMirrorWaterMat: THREE.MeshLambertMaterial;
   mushroomStemMat: THREE.MeshLambertMaterial;
@@ -598,6 +681,54 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
   });
   waterTex.repeat.set(6, 6);
 
+  // 11b. Texturas pixeladas de água batimétrica, leito de lago, vitórias-régias e arbustos
+  const lakeWaterTex = makePixelCanvas(32, (ctx, s) => {
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const wave = Math.sin(x * 0.55 + y * 0.35) + hash2d(x, y, 317) * 0.55;
+        ctx.fillStyle = wave > 0.9 ? '#f2fcff' : wave > 0.15 ? '#cceef7' : '#a9d7e8';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+  lakeWaterTex.repeat.set(5, 5);
+
+  const lakeBedTex = makePixelCanvas(32, (ctx, s) => {
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const n = hash2d(Math.floor(x / 2), Math.floor(y / 2), 331);
+        ctx.fillStyle = n > 0.72 ? '#bdb79c' : n > 0.35 ? '#969682' : '#737a6c';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+  lakeBedTex.repeat.set(6, 6);
+
+  const lilyPadTex = makePixelCanvas(32, (ctx, s) => {
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const dx = x - 15.5;
+        const dy = y - 15.5;
+        const dist = Math.hypot(dx, dy);
+        const vein = Math.abs(Math.sin(Math.atan2(dy, dx) * 6)) > 0.92;
+        if (dist > 13) ctx.fillStyle = '#4f8c44';
+        else if (vein) ctx.fillStyle = '#5da84e';
+        else ctx.fillStyle = hash2d(x, y, 353) > 0.5 ? '#357336' : '#2a5e2d';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+
+  const shrubTex = makePixelCanvas(32, (ctx, s) => {
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const n = hash2d(x, y, 389);
+        ctx.fillStyle = n > 0.72 ? '#4d7d47' : n > 0.35 ? '#356139' : '#23452a';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+
   // 12. Wet Stone & Dark Mirror Canal (32x32)
   const wetStoneTex = makePixelCanvas(32, (ctx, s) => {
     ctx.fillStyle = '#202636';
@@ -817,6 +948,58 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     emissiveIntensity: 1.35,
   });
   const waterMat = makeMat({ color: 0xffffff, map: waterTex });
+  const lakeWaterMat = makeMat(
+    {
+      color: 0xffffff,
+      map: lakeWaterTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    },
+    { isLakeWater: true, affineScale: 0.65 }
+  );
+  const lakeBedMat = makeMat({ color: 0xffffff, map: lakeBedTex, vertexColors: true });
+  const lilyPadMat = makeMat({ color: 0xffffff, map: lilyPadTex, side: THREE.DoubleSide });
+  const aquaticFlowerMat = makeMat(
+    {
+      color: 0xffffff,
+      emissive: 0x332040,
+      emissiveIntensity: 0.22,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    },
+    { windSwayAmp: 0.025, windSwaySpeed: 1.45 }
+  );
+  const flowerMeadowMat = makeMat(
+    {
+      color: 0xffffff,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    },
+    { windSwayAmp: 0.048, windSwaySpeed: 2.05 }
+  );
+  const flowerForestMat = makeMat(
+    {
+      color: 0xffffff,
+      emissive: 0x38d8c8,
+      emissiveIntensity: 0.38,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    },
+    { windSwayAmp: 0.042, windSwaySpeed: 1.55, glowPulseAmp: 0.32 }
+  );
+  const shrubMat = makeMat(
+    { color: 0xffffff, map: shrubTex },
+    { windSwayAmp: 0.024, windSwaySpeed: 1.35 }
+  );
+  const berryMat = makeMat(
+    { color: 0xffffff, emissive: 0x240f19, emissiveIntensity: 0.25 },
+    { windSwayAmp: 0.024, windSwaySpeed: 1.35 }
+  );
+  const treeFruitMat = makeMat(
+    { color: 0xffffff, emissive: 0x261409, emissiveIntensity: 0.22 },
+    { windSwayAmp: 0.018, windSwaySpeed: 1.4 }
+  );
   const wetStoneMat = makeMat({ color: 0xffffff, map: wetStoneTex });
   const darkMirrorWaterMat = makeMat({
     color: 0xffffff,
@@ -878,6 +1061,10 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     fernTuftTex,
     townTex,
     waterTex,
+    lakeWaterTex,
+    lakeBedTex,
+    lilyPadTex,
+    shrubTex,
     wetStoneTex,
     mirrorWaterTex,
     mushroomStemTex,
@@ -911,6 +1098,15 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     brassMat,
     warmWindowMat,
     waterMat,
+    lakeWaterMat,
+    lakeBedMat,
+    lilyPadMat,
+    aquaticFlowerMat,
+    flowerMeadowMat,
+    flowerForestMat,
+    shrubMat,
+    berryMat,
+    treeFruitMat,
     wetStoneMat,
     darkMirrorWaterMat,
     mushroomStemMat,

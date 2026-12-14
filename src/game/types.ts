@@ -214,7 +214,10 @@ export type InteractableKind =
   | 'study_desk'
   | 'photo_gallery'
   | 'dragonfly_plush'
-  | 'campfire';
+  | 'campfire'
+  | 'berry_bush'
+  | 'fruit_tree'
+  | 'fallen_fruit';
 
 export interface InteractableInfo {
   id: string;
@@ -315,6 +318,11 @@ export interface HudSnapshot {
   upgrades: PlayerUpgrades;
   consumables: SpecialConsumables;
   sprintBoostTimer: number;
+  berrySpeedTimer: number;
+  berryRegenTimer: number;
+  berryJumpTimer: number;
+  waterZone: 'dry' | 'shallow' | 'deep';
+  submergedEye: boolean;
   ingredients: IngredientInventory;
   seeds: PlantSeedInventory;
   craftedPotions: PotionInventory;

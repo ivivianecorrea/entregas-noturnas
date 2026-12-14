@@ -1373,6 +1373,21 @@ export function getLocalizedInteractablePrompt(
         label: item.label,
         hint: item.hint,
       };
+    case 'berry_bush':
+      return {
+        label: 'Wild Berry Bush',
+        hint: '[E] Eat Berry (Speed / Regen / Leap Buff)',
+      };
+    case 'fruit_tree':
+      return {
+        label: 'Fruit Tree',
+        hint: '[E] Shake Canopy to Drop Fruits',
+      };
+    case 'fallen_fruit':
+      return {
+        label: 'Wild Forest Fruit',
+        hint: '[E] Gather Fruit (+HP & Stamina)',
+      };
     default:
       return { label: item.label, hint: item.hint };
   }

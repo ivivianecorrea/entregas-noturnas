@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FOREST_LAKES, lakeShoreRadiusAtAngle, sampleLakeStateAt } from './lakes';
 import { CABIN_CENTER, groundHeightAt, PIER_CENTER, TOWN_A, TOWN_B, TOWN_C } from './physics';
 import type { Ps1MaterialSet } from './ps1Materials';
 import {
@@ -31,10 +32,10 @@ export const FAUNA_BIOME_BY_SPECIES: Record<FaunaSpecies, FaunaBiome> = {
 };
 
 export const POND_CENTER = {
-  x: PIER_CENTER.x,
-  z: PIER_CENTER.z + 6.5,
+  x: FOREST_LAKES[0].x,
+  z: FOREST_LAKES[0].z,
 };
-export const POND_RADIUS = 7.8;
+export const POND_RADIUS = FOREST_LAKES[0].radius;
 
 export interface WaterProximity {
   edgeDist: number;
@@ -43,11 +44,11 @@ export interface WaterProximity {
 }
 
 export function getWaterProximity(x: number, z: number): WaterProximity {
-  // 1. Cabin Misty Pond
-  const dPond = Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z);
+  // 1. Lagos naturais com batimetria (Lago da Cabana + lagos da floresta)
+  const lakeSample = sampleLakeStateAt(x, z);
   let best: WaterProximity = {
-    edgeDist: Math.abs(dPond - POND_RADIUS),
-    insideWater: dPond < POND_RADIUS,
+    edgeDist: lakeSample.edgeDist,
+    insideWater: lakeSample.inLake,
     source: 'pond',
   };
 
@@ -552,7 +553,11 @@ export function generateForestFaunaPlacements(
 
   const sampleWaterBankNear = (wx: number, wz: number, attempt: number): { x: number; z: number } => {
     const candidates: Array<{ dist: number; kind: 'pond' | 'bridge' | 'puddle'; idx: number }> = [
-      { dist: Math.hypot(wx - POND_CENTER.x, wz - POND_CENTER.z), kind: 'pond' as const, idx: 0 },
+      ...FOREST_LAKES.map((lake, idx) => ({
+        dist: Math.hypot(wx - lake.x, wz - lake.z),
+        kind: 'pond' as const,
+        idx,
+      })),
       ...NARROW_BRIDGES.map((b, idx) => ({
         dist: Math.hypot(wx - b.x, wz - b.z),
         kind: 'bridge' as const,
@@ -569,11 +574,12 @@ export function generateForestFaunaPlacements(
     const pool = nearCandidates.length > 0 && attempt < 260 ? nearCandidates : candidates;
     const pick = pool[attempt % Math.min(pool.length, 2)];
     if (pick.kind === 'pond') {
+      const lake = FOREST_LAKES[pick.idx] ?? FOREST_LAKES[0];
       const angle = rand() * Math.PI * 2;
-      const dist = POND_RADIUS + 1.05 + rand() * 2.5;
+      const dist = lakeShoreRadiusAtAngle(lake, angle) + 1.15 + rand() * 2.4;
       return {
-        x: POND_CENTER.x + Math.cos(angle) * dist,
-        z: POND_CENTER.z + Math.sin(angle) * dist,
+        x: lake.x + Math.cos(angle) * dist,
+        z: lake.z + Math.sin(angle) * dist,
       };
     }
     if (pick.kind === 'bridge') {
@@ -599,8 +605,17 @@ export function generateForestFaunaPlacements(
   };
 
   const sampleFrogCandidate = (hint: number, attempt: number): { x: number; z: number } => {
-    const slot = (hint + Math.floor(attempt / 40)) % 7;
-    if (slot <= 5) {
+    const slot = (hint + Math.floor(attempt / 32)) % 9;
+    if (slot <= 1 && FOREST_LAKES.length > 1) {
+      const lake = FOREST_LAKES[1 + ((hint + attempt) % (FOREST_LAKES.length - 1))];
+      const ang = rand() * Math.PI * 2;
+      const dist = lakeShoreRadiusAtAngle(lake, ang) + 1.2 + rand() * 2.1;
+      return {
+        x: lake.x + Math.cos(ang) * dist,
+        z: lake.z + Math.sin(ang) * dist,
+      };
+    }
+    if (slot <= 6) {
       const b = NARROW_BRIDGES[(slot + Math.floor(attempt / 14)) % NARROW_BRIDGES.length];
       const sinY = Math.sin(b.yaw);
       const cosY = Math.cos(b.yaw);
@@ -804,12 +819,14 @@ export function generateForestFaunaPlacements(
 
     if (!found && zone) {
       if (species === 'frog') {
-        // Sweep pond shoreline in clean angular increments so all pond frogs find dry grassy rim spots
-        for (let r = POND_RADIUS + 1.25; r <= POND_RADIUS + 3.4 && !found; r += 0.55) {
+        // Varre a margem orgânica do Lago da Cabana para posicionar todos os sapos em solo seco
+        const cabinLake = FOREST_LAKES[0];
+        for (let rOff = 1.2; rOff <= 3.5 && !found; rOff += 0.55) {
           for (let step = 0; step < 36; step++) {
             const ang = (step / 36) * Math.PI * 2 + idx * 0.41;
-            const fx = POND_CENTER.x + Math.cos(ang) * r;
-            const fz = POND_CENTER.z + Math.sin(ang) * r;
+            const shoreR = lakeShoreRadiusAtAngle(cabinLake, ang) + rOff;
+            const fx = cabinLake.x + Math.cos(ang) * shoreR;
+            const fz = cabinLake.z + Math.sin(ang) * shoreR;
             if (isSpotSafe(fx, fz, species, roamRadius, true, zone)) {
               chosenX = fx;
               chosenZ = fz;

@@ -233,6 +233,16 @@ import {
   selectNextAmbientVariant,
 } from './audio';
 import { computeRaincoatReminderMessage } from './engine';
+import {
+  FOREST_LAKES,
+  generateLakeAquaticFlora,
+  isPointNearAnyRoadOrBridge,
+  sampleLakeStateAt,
+  walkableLilyPadHeightAt,
+  waterSurfaceHeightAt,
+} from './lakes';
+import { fbmNoise2D, generateTerrestrialFloraLayout, proceduralNoise2D } from './floraSystem';
+import { generateFullMapForestLayout } from './forestLayout';
 import * as THREE from 'three';
 import {
   BACKPACK_BASE_BACK_EXTENT,
@@ -2776,7 +2786,7 @@ test('animal-dropped ingredients craft distinct lantern oil and field survival r
   assert.equal(veloz.craftResult?.sprintTonicGain, 1);
 });
 
-test('first-delivery tutorial guides steps 1-10 from study kit pickup until first delivery completion', () => {
+test('first-delivery tutorial guides steps 1-11 from study kit pickup until first delivery completion', () => {
   const deliveries = createOrdersForDay(1, 1);
   const firstOrder = deliveries[0]; // elixir_orvalho -> flor_orvalho + cogumelo_vidro
   const baseState = {
@@ -2785,6 +2795,8 @@ test('first-delivery tutorial guides steps 1-10 from study kit pickup until firs
     activeContractOrderId: null as string | null,
     hourFloat: 13.5,
     hasBestiaryKit: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
     ingredients: createEmptyIngredients(),
     craftedPotions: createEmptyPotions(),
     shelfPotions: createEmptyPotions(),
@@ -2804,14 +2816,14 @@ test('first-delivery tutorial guides steps 1-10 from study kit pickup until firs
     hasBestiaryKit: false,
   })!;
   assert.equal(s1Study.stepNumber, 1);
-  assert.equal(s1Study.totalSteps, 10);
+  assert.equal(s1Study.totalSteps, 11);
   assert.equal(s1Study.id, 'collect_study_kit');
   assert.ok(s1Study.instruction.includes('Câmera') && s1Study.instruction.includes('Bestiário'));
 
   // Step 2: Afternoon after picking up study kit, before sleeping
   const s2Wait = getFirstDeliveryTutorialStep(baseState)!;
   assert.equal(s2Wait.stepNumber, 2);
-  assert.equal(s2Wait.totalSteps, 10);
+  assert.equal(s2Wait.totalSteps, 11);
   assert.equal(s2Wait.id, 'wait_night');
 
   // Step 3: Nightfall without contract
@@ -2864,45 +2876,85 @@ test('first-delivery tutorial guides steps 1-10 from study kit pickup until firs
   assert.equal(s6Pack.stepNumber, 6);
   assert.equal(s6Pack.id, 'pack_potion');
 
-  // Step 7: Box sealed -> mount dragonfly
-  const s7Mount = getFirstDeliveryTutorialStep({
+  // Step 7: Box sealed -> grab raincoat from rack, open backpack, and put it on
+  const s7RaincoatRack = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
     packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
     isCarryingBox: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
     isMounted: false,
   })!;
-  assert.equal(s7Mount.stepNumber, 7);
-  assert.equal(s7Mount.id, 'mount_dragonfly');
+  assert.equal(s7RaincoatRack.stepNumber, 7);
+  assert.equal(s7RaincoatRack.totalSteps, 11);
+  assert.equal(s7RaincoatRack.id, 'equip_raincoat');
+  assert.ok(
+    s7RaincoatRack.instruction.includes('cabideiro') &&
+      s7RaincoatRack.instruction.includes('Mochila')
+  );
 
-  // Step 8: Mounted with box -> fly and deliver
-  const s8Deliver = getFirstDeliveryTutorialStep({
+  const s7RaincoatBag = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
     packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
     isCarryingBox: true,
+    hasRaincoat: true,
+    wearingRaincoat: false,
+    isMounted: false,
+  })!;
+  assert.equal(s7RaincoatBag.stepNumber, 7);
+  assert.equal(s7RaincoatBag.id, 'equip_raincoat');
+  assert.ok(s7RaincoatBag.instruction.includes('Mochila'));
+
+  // Step 8: Raincoat worn -> mount dragonfly (no flight/backpack tip clutter)
+  const s8Mount = getFirstDeliveryTutorialStep({
+    ...baseState,
+    hourFloat: 19.2,
+    activeContractOrderId: firstOrder.id,
+    packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
+    isCarryingBox: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    isMounted: false,
+  })!;
+  assert.equal(s8Mount.stepNumber, 8);
+  assert.equal(s8Mount.totalSteps, 11);
+  assert.equal(s8Mount.id, 'mount_dragonfly');
+  assert.equal(s8Mount.tip, '');
+
+  // Step 9: Mounted with box -> fly and deliver
+  const s9Deliver = getFirstDeliveryTutorialStep({
+    ...baseState,
+    hourFloat: 19.2,
+    activeContractOrderId: firstOrder.id,
+    packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
+    isCarryingBox: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
     isMounted: true,
   })!;
-  assert.equal(s8Deliver.stepNumber, 8);
-  assert.equal(s8Deliver.id, 'deliver_order');
+  assert.equal(s9Deliver.stepNumber, 9);
+  assert.equal(s9Deliver.totalSteps, 11);
+  assert.equal(s9Deliver.id, 'deliver_order');
 
-  // Step 9: Completed first delivery -> return safely to cabin
-  const s9Return = getFirstDeliveryTutorialStep({
+  // Step 10: Completed first delivery -> return safely to cabin
+  const s10Return = getFirstDeliveryTutorialStep({
     ...baseState,
     completedDeliveriesCount: 1,
     hourFloat: 20.0,
     playerX: -98,
     playerZ: 24,
   })!;
-  assert.equal(s9Return.stepNumber, 9);
-  assert.equal(s9Return.totalSteps, 10);
-  assert.equal(s9Return.id, 'return_cabin');
-  assert.equal(s9Return.instruction, 'Volte em segurança para a cabana.');
+  assert.equal(s10Return.stepNumber, 10);
+  assert.equal(s10Return.totalSteps, 11);
+  assert.equal(s10Return.id, 'return_cabin');
+  assert.equal(s10Return.instruction, 'Volte em segurança para a cabana.');
 
-  // Step 10: Back inside cabin -> sleep in bed to finish the day
-  const s10Sleep = getFirstDeliveryTutorialStep({
+  // Step 11: Back inside cabin -> sleep in bed to finish the day
+  const s11Sleep = getFirstDeliveryTutorialStep({
     ...baseState,
     completedDeliveriesCount: 1,
     hourFloat: 20.4,
@@ -2910,10 +2962,10 @@ test('first-delivery tutorial guides steps 1-10 from study kit pickup until firs
     playerZ: 0,
     isMounted: false,
   })!;
-  assert.equal(s10Sleep.stepNumber, 10);
-  assert.equal(s10Sleep.totalSteps, 10);
-  assert.equal(s10Sleep.id, 'sleep_finish_day');
-  assert.equal(s10Sleep.instruction, 'Durma na Cama [E] para encerrar o dia.');
+  assert.equal(s11Sleep.stepNumber, 11);
+  assert.equal(s11Sleep.totalSteps, 11);
+  assert.equal(s11Sleep.id, 'sleep_finish_day');
+  assert.equal(s11Sleep.instruction, 'Durma na Cama [E] para encerrar o dia.');
   assert.equal(TUTORIAL_COMPLETION_COIN_REWARD, 20);
 
   // After sleeping and completing tutorial -> tutorial disappears
@@ -5009,14 +5061,18 @@ test('3D Bestiary uses >=1024x1280 crisp page resolution, [Z] Bestiary shortcut,
   assert.ok(s1End.camPos[1] > s1Start.camPos[1]);
   assert.equal(s1Start.bookVisible, true);
 
-  // Stage 2 (0.4-1.0s): rises over top of head/camera with widened open strap arch
+  // Stage 2 (0.4-1.0s): rises over top of head/camera with enlarged open strap arch passing overhead
   const s2Mid = evaluateStudyPickupChoreography(0.75 / 1.6);
+  const s2Late = evaluateStudyPickupChoreography(0.95 / 1.6);
   assert.equal(s2Mid.stage, 2);
   assert.ok(s2Mid.camPos[1] > 0.12);
   assert.ok(s2Mid.camPos[2] > -0.35);
   assert.ok(s2Mid.strapScale[0] > s1End.strapScale[0]);
+  assert.ok(s2Late.strapScale[0] >= 1.6);
+  assert.ok(s2Late.strapScale[1] >= 2.0);
+  assert.ok(s2Late.strapRotX > 1.2);
 
-  // Stage 3 (1.0-1.5s): descends smoothly toward chest with gentle pendulum swing
+  // Stage 3 (1.0-1.5s): descends smoothly toward chest with gentle pendulum swing and nape behind neck
   const s3Mid = evaluateStudyPickupChoreography(1.22 / 1.6);
   const s3Late = evaluateStudyPickupChoreography(1.46 / 1.6);
   assert.equal(s3Mid.stage, 3);
@@ -5025,10 +5081,16 @@ test('3D Bestiary uses >=1024x1280 crisp page resolution, [Z] Bestiary shortcut,
   assert.ok(Math.abs(s3Mid.camRot[2]) > 0.01);
   assert.equal(s3Late.bookVisible, false);
 
-  // Stage 4 (1.5-1.6s): settles gently onto chest below FOV
+  const strapCrownWorldZ = (pose: ReturnType<typeof evaluateStudyPickupChoreography>) =>
+    pose.camPos[2] + 0.242 * pose.strapScale[1] * Math.sin(pose.camRot[0] + pose.strapRotX);
+  assert.ok(strapCrownWorldZ(s3Mid) > 0.05);
+  assert.ok(strapCrownWorldZ(s3Late) > 0.05);
+
+  // Stage 4 (1.5-1.6s): settles gently onto chest below FOV while nape remains behind neck
   const s4End = evaluateStudyPickupChoreography(0.99);
   assert.equal(s4End.stage, 4);
   assert.ok(s4End.camPos[1] <= -0.6);
+  assert.ok(strapCrownWorldZ(s4End) > 0.05);
 });
 
 test('3D Bestiary uses HUD Google Font (Silkscreen), awaits document.fonts safely, and keeps right-page copy concise', async () => {
@@ -5449,7 +5511,7 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
   const coatPickup = interactRaincoatRack(false, false);
   assert.ok(!coatPickup.message.includes('[V]'));
 
-  // 3. Tutorial steps 7 and 8 teach RMB lantern control and backpack healing/raincoat
+  // 3. Tutorial step 7 teaches raincoat rack & backpack, step 8 omits flight/backpack tips, step 9 teaches RMB lantern
   const deliveries = createOrdersForDay(1, 1);
   const firstOrder = deliveries[0];
   const step7 = getFirstDeliveryTutorialStep({
@@ -5458,6 +5520,8 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     activeContractOrderId: firstOrder.id,
     hourFloat: 19.2,
     hasBestiaryKit: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
     ingredients: createEmptyIngredients(),
     craftedPotions: createEmptyPotions(),
     shelfPotions: createEmptyPotions(),
@@ -5470,7 +5534,13 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     isCarryingBox: true,
     isMounted: false,
   })!;
-  assert.ok(step7.tip.includes('Mochila') && step7.tip.includes('Cura') && step7.tip.includes('Capa'));
+  assert.equal(step7.stepNumber, 7);
+  assert.equal(step7.id, 'equip_raincoat');
+  assert.ok(
+    step7.instruction.includes('capa de chuva') &&
+      step7.instruction.includes('cabideiro') &&
+      step7.instruction.includes('Mochila')
+  );
 
   const step8 = getFirstDeliveryTutorialStep({
     completedDeliveriesCount: 0,
@@ -5478,6 +5548,32 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     activeContractOrderId: firstOrder.id,
     hourFloat: 19.2,
     hasBestiaryKit: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
+    cauldronIngredients: [],
+    packingBenchPotionId: null,
+    equippedIngredientId: null,
+    equippedPotionId: null,
+    holdingEmptyFlask: false,
+    isCarryingBox: true,
+    isMounted: false,
+  })!;
+  assert.equal(step8.stepNumber, 8);
+  assert.equal(step8.id, 'mount_dragonfly');
+  assert.ok(!step8.tip.includes('Espaço') && !step8.tip.includes('Ctrl') && !step8.tip.includes('Mochila'));
+
+  const step9 = getFirstDeliveryTutorialStep({
+    completedDeliveriesCount: 0,
+    deliveries,
+    activeContractOrderId: firstOrder.id,
+    hourFloat: 19.2,
+    hasBestiaryKit: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
     ingredients: createEmptyIngredients(),
     craftedPotions: createEmptyPotions(),
     shelfPotions: createEmptyPotions(),
@@ -5490,20 +5586,22 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     isCarryingBox: true,
     isMounted: true,
   })!;
+  assert.equal(step9.stepNumber, 9);
+  assert.equal(step9.id, 'deliver_order');
   assert.ok(
-    step8.tip.includes('Botão Direito') &&
-      step8.tip.includes('1º clique') &&
-      step8.tip.includes('2º clique') &&
-      step8.tip.includes('3º clique') &&
-      !step8.tip.includes('[F]')
+    step9.tip.includes('Botão Direito') &&
+      step9.tip.includes('1º clique') &&
+      step9.tip.includes('2º clique') &&
+      step9.tip.includes('3º clique') &&
+      !step9.tip.includes('[F]')
   );
-  const step8TouchTip = adaptControlPromptText(step8.tip, 'touch');
+  const step9TouchTip = adaptControlPromptText(step9.tip, 'touch');
   assert.ok(
-    step8TouchTip.includes('Botão Lampião') &&
-      step8TouchTip.includes('1º toque:') &&
-      step8TouchTip.includes('2º toque:') &&
-      step8TouchTip.includes('3º toque:') &&
-      step8TouchTip.includes('\n')
+    step9TouchTip.includes('Botão Lampião') &&
+      step9TouchTip.includes('1º toque:') &&
+      step9TouchTip.includes('2º toque:') &&
+      step9TouchTip.includes('3º toque:') &&
+      step9TouchTip.includes('\n')
   );
 });
 
@@ -6797,6 +6895,173 @@ test('3-tier dragonfly wooden cargo rack (100/300/600) enforces sequential tiers
   assert.equal(legacyDual?.upgrades.dragonflyCargoLevel, 1);
   assert.equal(legacyDual?.upgrades.dragonflyDualCargo, true);
 });
+
+test('bathymetric lakes transition from shallow borders to deep centers and remain clear of roads and bridges', () => {
+  assert.ok(FOREST_LAKES.length >= 6);
+  for (const lake of FOREST_LAKES) {
+    const centerSample = sampleLakeStateAt(lake.x, lake.z);
+    assert.equal(centerSample.inLake, true);
+    assert.equal(centerSample.zone, 'deep');
+    assert.ok(centerSample.depth > 1.8, `Expected deep lake basin for ${lake.id}, got ${centerSample.depth}`);
+    assert.equal(waterSurfaceHeightAt(lake.x, lake.z), lake.waterLevel);
+
+    // Shallow rim near shore (~84% radius) must be shallower than center and classify as shallow
+    const rimX = lake.x + lake.radius * 0.82;
+    const rimSample = sampleLakeStateAt(rimX, lake.z);
+    assert.equal(rimSample.inLake, true);
+    assert.ok(rimSample.depth < centerSample.depth);
+    assert.equal(rimSample.zone, 'shallow');
+    assert.equal(isPointNearAnyRoadOrBridge(lake.x, lake.z, 2.0), false);
+  }
+
+  // Footstep detector differentiates stone crossroads vs lake water
+  assert.equal(detectFootstepSurface(0, 24), 'stone');
+  assert.equal(detectFootstepSurface(FOREST_LAKES[0].x, FOREST_LAKES[0].z), 'water');
+});
+
+test('player water physics support shallow wading slowdown, deep buoyant swimming/diving, and walkable lily pads', () => {
+  const colliders = createStaticColliders();
+  const lake = FOREST_LAKES[0];
+
+  // 1. Shallow wading slows movement vs dry ground
+  const dryBody: PlayerBodyState = {
+    x: 0,
+    y: groundHeightAt(0, 24),
+    z: 24,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: true,
+    coyoteTimer: 0.1,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  };
+  const shallowX = lake.x + lake.radius * 0.82;
+  const shallowBody: PlayerBodyState = {
+    x: shallowX,
+    y: groundHeightAt(shallowX, lake.z),
+    z: lake.z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: true,
+    coyoteTimer: 0.1,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  };
+  for (let i = 0; i < 30; i++) {
+    stepPlayerMovement(
+      dryBody,
+      { forward: 1, strafe: 0, sprint: false, jumpJustPressed: false, jumpHeld: false, ascend: 0 },
+      1 / 60,
+      colliders,
+      100
+    );
+    const resShallow = stepPlayerMovement(
+      shallowBody,
+      { forward: 1, strafe: 0, sprint: false, jumpJustPressed: false, jumpHeld: false, ascend: 0 },
+      1 / 60,
+      colliders,
+      100
+    );
+    assert.equal(resShallow.waterZone, 'shallow');
+  }
+  assert.ok(shallowBody.walkDistance < dryBody.walkDistance, 'Shallow water should slow walking');
+
+  // 2. Deep water enters buoyant swim mode, supports diving (ascend=-1) & submergedEye, and rising (ascend=+1)
+  const deepBody: PlayerBodyState = {
+    x: lake.x,
+    y: lake.waterLevel - 0.5,
+    z: lake.z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  };
+  let sawSubmerged = false;
+  for (let i = 0; i < 55; i++) {
+    const resDive = stepPlayerMovement(
+      deepBody,
+      { forward: 0, strafe: 0, sprint: false, jumpJustPressed: false, jumpHeld: false, ascend: -1 },
+      1 / 60,
+      colliders,
+      100
+    );
+    assert.equal(resDive.waterZone, 'deep');
+    if (resDive.submergedEye) sawSubmerged = true;
+  }
+  assert.equal(sawSubmerged, true, 'Diving in deep lake should submerge eye below water surface');
+  assert.ok(deepBody.y >= groundHeightAt(lake.x, lake.z) - 0.01);
+
+  // 3. Large walkable lily pads act as solid floating platforms above water
+  const aqFlora = generateLakeAquaticFlora();
+  const walkablePad = aqFlora.lilyPads.find((p) => p.walkable);
+  assert.ok(walkablePad, 'Expected walkable lily pads generated on lakes');
+  const padY = walkableLilyPadHeightAt(walkablePad.x, walkablePad.z, aqFlora.lilyPads);
+  assert.ok(Number.isFinite(padY) && padY > waterSurfaceHeightAt(walkablePad.x, walkablePad.z));
+});
+
+test('aquatic and terrestrial procedural flora populate lakes, biome flower clusters, berry bushes, and ~18% fruit trees', () => {
+  const aq = generateLakeAquaticFlora();
+  assert.ok(aq.lilyPads.length >= 40);
+  assert.ok(aq.aquaticFlowers.length >= 16);
+  for (const pad of aq.lilyPads) {
+    assert.equal(sampleLakeStateAt(pad.x, pad.z).inLake, true);
+  }
+
+  // Procedural 2D fBM varies across space within [0, 1]
+  const nA = fbmNoise2D(1.2, 3.4);
+  const nB = fbmNoise2D(14.7, -9.1);
+  assert.ok(nA >= 0 && nA <= 1 && nB >= 0 && nB <= 1);
+  assert.notEqual(nA, nB);
+  assert.ok(proceduralNoise2D(2.5, 4.5) >= -1.5 && proceduralNoise2D(2.5, 4.5) <= 1.5);
+
+  const forest = generateFullMapForestLayout();
+  const pineRots = forest.treeCoords.map((_, idx) => (idx * 1.37) % (Math.PI * 2));
+  const twisted = buildTwistedTreeGeometries();
+  const flora = generateTerrestrialFloraLayout({
+    treeCoords: forest.treeCoords,
+    pineRots,
+    twistedCoords: forest.twistedCoords,
+    twistedLocalCanopies: twisted.canopies.map((c) => ({ x: c.center.x, y: c.center.y, z: c.center.z })),
+  });
+  twisted.trunkGeometry.dispose();
+  twisted.foliageGeometry.dispose();
+
+  assert.ok(flora.meadowDaisies.length > 50);
+  assert.ok(flora.meadowSpikes.length > 40);
+  assert.ok(flora.forestBells.length > 40);
+  assert.ok(flora.forestOrchids.length > 30);
+  assert.ok(flora.commonShrubs.length > 80);
+  assert.ok(flora.berryBushes.length >= 20);
+
+  const totalTrees = forest.treeCoords.length + forest.twistedCoords.length;
+  const fruitRatio = flora.fruitTrees.length / totalTrees;
+  assert.ok(
+    fruitRatio > 0.12 && fruitRatio < 0.24,
+    `Expected ~18% fruit tree ratio, got ${(fruitRatio * 100).toFixed(1)}%`
+  );
+  for (const ft of flora.fruitTrees) {
+    assert.ok(ft.fruitAnchors.length >= 3);
+  }
+  for (const bb of flora.berryBushes) {
+    assert.equal(sampleLakeStateAt(bb.x, bb.z).inLake, false);
+    assert.equal(isPointNearAnyRoadOrBridge(bb.x, bb.z, 2.0), false);
+  }
+});
+
 
 
 

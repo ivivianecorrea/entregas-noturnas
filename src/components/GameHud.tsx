@@ -680,6 +680,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           aria-hidden="true"
         />
       )}
+      {hud.submergedEye && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[4] bg-[#0c3a4f]/45 shadow-[inset_0_0_72px_rgba(6,24,42,0.75)]"
+          aria-hidden="true"
+        />
+      )}
 
       {hud.isBeingDragged && (
         <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
@@ -976,9 +982,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                       lang
                     )}
                   </p>
-                  <p className="whitespace-pre-line text-xs font-normal leading-snug text-white/95 sm:text-sm">
-                    {adaptControlPromptText(tutorialStep.tip, hud.activeControlMode, lang)}
-                  </p>
+                  {tutorialStep.tip && (
+                    <p className="whitespace-pre-line text-xs font-normal leading-snug text-white/95 sm:text-sm">
+                      {adaptControlPromptText(tutorialStep.tip, hud.activeControlMode, lang)}
+                    </p>
+                  )}
                 </div>
               </aside>
             )
@@ -993,6 +1001,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             {en
               ? '[E] DISMOUNT · [SPACE] ASCEND · [CTRL] DESCEND'
               : '[E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER'}
+          </div>
+        )}
+        {!hud.isMounted && hud.waterZone === 'deep' && !hud.isBeingDragged && !isTouch && (
+          <div className="ps1-hud-text text-base font-bold leading-snug text-[#a6ecff]">
+            {en
+              ? '[SPACE] SWIM UP · [CTRL] DIVE'
+              : '[ESPAÇO] SUBIR À SUPERFÍCIE · [CTRL] MERGULHAR'}
           </div>
         )}
         {hud.recentBadgeUnlock && (
@@ -1265,7 +1280,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Bottom-Right: Line 1 (Barra de Óleo) -> Line 2 ([R] Óleo (x/2)) */}
         <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-          {(hud.sprintBoostTimer > 0 || hud.coldImmunityTimer > 0) && (
+          {(hud.sprintBoostTimer > 0 ||
+            hud.coldImmunityTimer > 0 ||
+            hud.berrySpeedTimer > 0 ||
+            hud.berryRegenTimer > 0 ||
+            hud.berryJumpTimer > 0) && (
             <div className="flex flex-wrap items-center justify-end gap-3">
               {hud.sprintBoostTimer > 0 && (
                 <div className="ps1-hud-text text-base font-bold">
@@ -1275,6 +1294,21 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.coldImmunityTimer > 0 && (
                 <div className="ps1-hud-text text-base font-bold text-[#ffb86c]">
                   {en ? 'Cold Immune' : 'Imune ao Frio'} {Math.ceil(hud.coldImmunityTimer)}s
+                </div>
+              )}
+              {hud.berrySpeedTimer > 0 && (
+                <div className="ps1-hud-text text-base font-bold text-[#8ff2ff]">
+                  {en ? 'Berry Sprint' : 'Fruta Veloz'} {Math.ceil(hud.berrySpeedTimer)}s
+                </div>
+              )}
+              {hud.berryRegenTimer > 0 && (
+                <div className="ps1-hud-text text-base font-bold text-[#ff94a8]">
+                  {en ? 'Berry Vigor' : 'Vigor Frutal'} {Math.ceil(hud.berryRegenTimer)}s
+                </div>
+              )}
+              {hud.berryJumpTimer > 0 && (
+                <div className="ps1-hud-text text-base font-bold text-[#ffe885]">
+                  {en ? 'Berry Leap' : 'Salto Frutal'} {Math.ceil(hud.berryJumpTimer)}s
                 </div>
               )}
             </div>
