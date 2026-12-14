@@ -38,6 +38,7 @@ import {
 } from './game/cloudSave';
 import { VesperaEngine } from './game/engine';
 import { createInitialGardenBeds } from './game/garden';
+import { loadStoredLanguage } from './game/i18n';
 import { detectInitialControlMode } from './game/inputMode';
 import {
   ACCOUNT_CACHE_KEY_PREFIX,
@@ -181,6 +182,7 @@ const INITIAL_HUD: HudSnapshot = {
     voicesVolume: 1,
     difficulty: 'normal',
     inputModePreference: 'auto',
+    language: loadStoredLanguage(),
   },
   activeControlMode: detectInitialControlMode(),
   score: 0,
@@ -284,6 +286,12 @@ export default function App() {
       authModalOpen || achievementsModalOpen || titleSettingsOpen || soundSettingsOpen
     );
   }, [authModalOpen, achievementsModalOpen, titleSettingsOpen, soundSettingsOpen]);
+
+  useEffect(() => {
+    const lang = hud.settings.language;
+    document.documentElement.lang = lang === 'en' ? 'en' : 'pt-BR';
+    document.title = lang === 'en' ? 'Night Deliveries' : 'Entregas Noturnas';
+  }, [hud.settings.language]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -525,7 +533,11 @@ export default function App() {
         <div
           ref={canvasMountRef}
           className="absolute inset-0 h-full w-full"
-          aria-label="Mundo 3D de Entregas Noturnas"
+          aria-label={
+            hud.settings.language === 'en'
+              ? 'Night Deliveries 3D World'
+              : 'Mundo 3D de Entregas Noturnas'
+          }
         />
 
         <div
@@ -537,11 +549,13 @@ export default function App() {
           <TitleScreen
             bestScore={hud.bestScore}
             difficulty={hud.settings.difficulty}
+            language={hud.settings.language}
             activeControlMode={hud.activeControlMode}
             authReady={authReady}
             account={account}
             savedRunDay={savedProgress ? savedProgress.day : null}
             onChangeDifficulty={(difficulty) => engineRef.current?.setDifficulty(difficulty)}
+            onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
             onContinueSaved={savedProgress ? handleContinueSaved : undefined}
             onStart={() => engineRef.current?.startNewGame()}
             onOpenSettings={() => setTitleSettingsOpen(true)}
@@ -644,18 +658,21 @@ export default function App() {
             onToggleHeadBob={() => engineRef.current?.toggleHeadBob()}
             onTogglePs1Jitter={() => engineRef.current?.togglePs1Jitter()}
             onCycleInputMode={() => engineRef.current?.cycleInputModePreference()}
+            onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
           />
         )}
 
         <TitleSettingsModal
           open={hud.mode === 'title' && titleSettingsOpen}
           disabledEscape={achievementsModalOpen || soundSettingsOpen}
+          language={hud.settings.language}
           inputModePreference={hud.settings.inputModePreference}
           activeControlMode={hud.activeControlMode}
           muted={hud.settings.muted}
           masterVolume={hud.settings.masterVolume}
           unlockedAchievementCount={hud.achievements.unlockedIds.length}
           totalAchievementCount={BADGE_DEFINITIONS.length}
+          onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
           onChangeInputMode={(pref) => engineRef.current?.setInputModePreference(pref)}
           onOpenSoundSettings={() => setSoundSettingsOpen(true)}
           onOpenAchievements={handleOpenAchievements}
@@ -664,6 +681,7 @@ export default function App() {
 
         <SoundSettingsModal
           open={soundSettingsOpen}
+          language={hud.settings.language}
           muted={hud.settings.muted}
           volumes={{
             masterVolume: hud.settings.masterVolume,
@@ -689,6 +707,7 @@ export default function App() {
 
         <AchievementsModal
           open={achievementsModalOpen}
+          language={hud.settings.language}
           achievements={hud.achievements}
           account={account}
           onClose={() => setAchievementsModalOpen(false)}
@@ -696,6 +715,7 @@ export default function App() {
 
         <AuthModal
           open={hud.mode === 'title' && authModalOpen}
+          language={hud.settings.language}
           onClose={() => setAuthModalOpen(false)}
           onAuthenticated={(acc) => {
             accountRef.current = acc;

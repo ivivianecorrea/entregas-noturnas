@@ -7,12 +7,24 @@ import {
   POTION_RECIPES,
 } from '../game/alchemy';
 import {
+  getHouseLabel,
+  getIngredientName,
+  getOrderTagLabel,
+  getPotionName,
+  getRecipientName,
+  getTownName,
+} from '../game/i18n';
+import {
   computeSingleScrollState,
   LIST_SCROLL_CLOSE_MS,
   LIST_SCROLL_OPEN_MS,
   type ParchmentAnimPhase,
 } from '../game/parchmentAnim';
-import { computeDeliveryReward } from '../game/townCatalog';
+import {
+  computeDeliveryReward,
+  getDragonflyCargoLevel,
+  getMaxActiveParcels,
+} from '../game/townCatalog';
 import type {
   DeliveryOrder,
   HudSnapshot,
@@ -46,6 +58,9 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
   const backdropPointerDownRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const lastViewedOrderRef = useRef<DeliveryOrder | null>(null);
+
+  const lang = hud.settings.language;
+  const en = lang === 'en';
 
   const isPlaying = hud.mode === 'playing';
   const isOrderBoardOpen =
@@ -201,16 +216,25 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
         : hud.activeContractOrderId
         ? [hud.activeContractOrderId]
         : [];
-    const maxContracts = hud.upgrades.dragonflyDualCargo ? 2 : 1;
+    const cargoLevel = getDragonflyCargoLevel(hud.upgrades);
+    const maxContracts = getMaxActiveParcels(hud.upgrades);
     const isSelected = activeIds.includes(displayOrder.id) && !displayOrder.delivered;
     const reward = computeDeliveryReward(displayOrder, hud.upgrades);
     const reqCount = getOrderRequiredCount(displayOrder);
-    const houseDisplay = displayOrder.houseLabel ?? getOrderHouseShortLabel(displayOrder);
+    const townDisplay = getTownName(displayOrder.townId, lang, displayOrder.townName);
+    const houseDisplay = displayOrder.houseLabel
+      ? getHouseLabel(displayOrder.townId, displayOrder.houseNumber, lang, displayOrder.houseLabel)
+      : getOrderHouseShortLabel(displayOrder, lang);
+    const recipientDisplay = getRecipientName(displayOrder.recipient, lang);
+    const potionDisplay = getPotionName(displayOrder.potionId, lang);
+    const tagDisplay = getOrderTagLabel(displayOrder.tag, lang);
     const carriedForThisOrder =
       hud.carriedParcels?.find((p) => p.orderId === displayOrder.id) ?? null;
     const packedCount = hud.packedBoxes[displayOrder.townId];
     const looseCount = hud.craftedPotions[displayOrder.potionId];
     const [ingA, ingB] = POTION_RECIPES[displayOrder.potionId];
+    const ingADisp = getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA]);
+    const ingBDisp = getIngredientName(ingB, lang, INGREDIENT_NAMES[ingB]);
 
     const handlePickOrder = () => {
       if (isClosing) return;
@@ -258,12 +282,20 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
             <div>
               <div className="border-b border-[#4a2b14]/45 pb-2.5">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#1f1208]">
-                  Pedido #{displayOrder.orderNumber}
-                  {isSelected ? ' · Contrato Ativo' : ''}
+                  {en ? 'Order' : 'Pedido'} #{displayOrder.orderNumber}
+                  {isSelected
+                    ? en
+                      ? ' · Active Contract'
+                      : ' · Contrato Ativo'
+                    : ''}
                 </div>
                 <div className="mt-0.5 text-[11px] font-bold text-[#4a2b14]">
-                  Carga: {activeIds.length}/{maxContracts}{' '}
-                  {hud.upgrades.dragonflyDualCargo ? '(Traseira da Libélula)' : ''}
+                  {en ? 'Cargo' : 'Carga'}: {activeIds.length}/{maxContracts}{' '}
+                  {cargoLevel >= 1
+                    ? en
+                      ? `(Dragonfly Rack Lv.${cargoLevel})`
+                      : `(Bagageiro Nv.${cargoLevel})`
+                    : ''}
                 </div>
                 <h2
                   id="order-scroll-title"
@@ -271,22 +303,22 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                     displayOrder.delivered ? 'line-through' : ''
                   }`}
                 >
-                  {displayOrder.townName}
+                  {townDisplay}
                 </h2>
                 {houseDisplay && (
                   <div className="mt-0.5 text-xs font-bold text-[#4a2b14]">
-                    Ponto: {houseDisplay}
+                    {en ? 'Spot' : 'Ponto'}: {houseDisplay}
                   </div>
                 )}
                 <div className="mt-0.5 text-sm text-[#1f1208]">
-                  Cliente: {displayOrder.recipient}
+                  {en ? 'Recipient' : 'Cliente'}: {recipientDisplay}
                 </div>
               </div>
 
               <div className="mt-3.5 space-y-2.5 text-[#1f1208]">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
-                    Poção Solicitada
+                    {en ? 'Requested Potion' : 'Poção Solicitada'}
                   </div>
                   <div
                     className={`text-lg font-bold ${
@@ -294,34 +326,34 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                     }`}
                   >
                     {reqCount >= 2 ? `${reqCount}x ` : ''}
-                    {displayOrder.potionName}
+                    {potionDisplay}
                   </div>
                   {reqCount >= 2 && (
                     <div className="text-[11px] font-bold uppercase tracking-wide text-[#4a2b14]">
-                      Encomenda Dupla · Caixa Maior
+                      {en ? 'Double Order · Large Parcel' : 'Encomenda Dupla · Caixa Maior'}
                     </div>
                   )}
                 </div>
 
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
-                    Ingredientes
+                    {en ? 'Ingredients' : 'Ingredientes'}
                   </div>
                   <div className="mt-0.5 text-sm leading-snug text-[#1f1208]">
-                    {reqCount}x {INGREDIENT_NAMES[ingA]}
+                    {reqCount}x {ingADisp}
                     <br />
-                    {reqCount}x {INGREDIENT_NAMES[ingB]}
+                    {reqCount}x {ingBDisp}
                   </div>
                 </div>
 
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
-                    Recompensa
+                    {en ? 'Reward' : 'Recompensa'}
                   </div>
                   <div className="text-base font-bold text-[#1f1208]">
-                    {reward.coins} moedas de casca
+                    {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
                   </div>
-                  <div className="text-xs text-[#1f1208]">({displayOrder.tag})</div>
+                  <div className="text-xs text-[#1f1208]">({tagDisplay})</div>
                 </div>
               </div>
 
@@ -340,9 +372,15 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                 !displayOrder.delivered && (
                 <div className="mb-2 text-xs font-bold text-[#1f1208]">
                   {carriedForThisOrder
-                    ? `Caixa lacrada (${carriedForThisOrder.slot === 'rack' ? 'Traseira' : 'Em Mãos'})`
+                    ? en
+                      ? `Sealed box (${carriedForThisOrder.slot === 'rack' ? 'Rear Rack' : 'In Hands'})`
+                      : `Caixa lacrada (${carriedForThisOrder.slot === 'rack' ? 'Traseira' : 'Em Mãos'})`
                     : !hud.carriedParcels?.length && packedCount > 0
-                    ? `Caixa lacrada (${packedCount}x)`
+                    ? en
+                      ? `Sealed box (${packedCount}x)`
+                      : `Caixa lacrada (${packedCount}x)`
+                    : en
+                    ? `Potion ready (${looseCount}x)`
                     : `Poção pronta (${looseCount}x)`}
                 </div>
               )}
@@ -350,7 +388,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {displayOrder.delivered ? (
                   <span className="inline-block border border-[#1f1208]/50 bg-[#1f1208]/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208]">
-                    [Entregue]
+                    {en ? '[Delivered]' : '[Entregue]'}
                   </span>
                 ) : isSelected ? (
                   !confirmAbandon ? (
@@ -359,7 +397,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                       onClick={() => setConfirmAbandon(true)}
                       className="cursor-pointer border border-[#5e1c14] bg-[#d68c74] px-3.5 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:border-[#3b0f0a] hover:bg-[#e09d87]"
                     >
-                      Desistir do Pedido
+                      {en ? 'Drop Contract' : 'Desistir do Pedido'}
                     </button>
                   ) : (
                     <>
@@ -372,14 +410,14 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                         }}
                         className="cursor-pointer border border-[#5e1c14] bg-[#d68c74] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#e09d87]"
                       >
-                        Confirmar Desistência
+                        {en ? 'Confirm Drop' : 'Confirmar Desistência'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmAbandon(false)}
                         className="cursor-pointer border border-[#1f1208]/70 bg-[#d8b878]/85 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#e3b95c]"
                       >
-                        Manter
+                        {en ? 'Keep' : 'Manter'}
                       </button>
                     </>
                   )
@@ -389,7 +427,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                     onClick={handlePickOrder}
                     className="cursor-pointer border border-[#1f1208]/80 bg-[#d8b878]/85 px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:border-[#1f1208] hover:bg-[#e3b95c]"
                   >
-                    Aceitar Pedido
+                    {en ? 'Accept Order' : 'Aceitar Pedido'}
                   </button>
                 )}
 
@@ -399,7 +437,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                   disabled={isClosing}
                   className="cursor-pointer border border-[#1f1208]/60 bg-[#e6d1a4]/85 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#f0dfb9]"
                 >
-                  {isTouch ? 'Fechar' : 'Fechar [ESC]'}
+                  {isTouch ? (en ? 'Close' : 'Fechar') : en ? 'Close [ESC]' : 'Fechar [ESC]'}
                 </button>
               </div>
             </div>
@@ -422,10 +460,12 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
           <div className="flex items-start justify-between gap-4 border-b-2 ps1-wood-divider pb-3">
             <div>
               <h2 id="plant-bed-title" className="text-2xl font-bold text-white">
-                Plantar no Canteiro
+                {en ? 'Plant in Garden Bed' : 'Plantar no Canteiro'}
               </h2>
               <p className="mt-1 text-base text-white">
-                Escolha uma muda e depois regue com o Regador da porta.
+                {en
+                  ? 'Pick a sprout and then water it using the Watering Can by the door.'
+                  : 'Escolha uma muda e depois regue com o Regador da porta.'}
               </p>
             </div>
             <button
@@ -433,13 +473,14 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
               onClick={onClose}
               className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
             >
-              Fechar
+              {en ? 'Close' : 'Fechar'}
             </button>
           </div>
 
           <div className="mt-4 flex flex-col gap-3">
             {PLANT_IDS.map((pid) => {
               const count = hud.seeds[pid];
+              const ingName = getIngredientName(pid, lang, INGREDIENT_NAMES[pid]);
               return (
                 <button
                   key={pid}
@@ -450,10 +491,13 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                 >
                   <div>
                     <div className="text-lg font-bold text-white">
-                      {count > 0 ? '> ' : ''}Muda de {INGREDIENT_NAMES[pid]}
+                      {count > 0 ? '> ' : ''}
+                      {en ? `${ingName} Seed` : `Muda de ${ingName}`}
                     </div>
                     <div className="text-base text-white">
-                      2 dias se regar (3 dias sem regar)
+                      {en
+                        ? '2 days if watered (3 days without water)'
+                        : '2 dias se regar (3 dias sem regar)'}
                     </div>
                   </div>
                   <span className="text-lg font-bold text-white">x{count}</span>

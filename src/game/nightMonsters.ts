@@ -6,6 +6,11 @@ import type { LanternMode, MonsterArchetype, TownId } from './types';
 
 export const CROSSROADS_FOG_CENTER = { x: 0, z: 32 };
 export const CROSSROADS_FOG_RADIUS = 13.5;
+export const CABIN_SAFE_ZONE_RADIUS = 14.0;
+
+export function isPointInCabinSafeZone(x: number, z: number): boolean {
+  return Math.hypot(x - CABIN_CENTER.x, z - CABIN_CENTER.z) < CABIN_SAFE_ZONE_RADIUS;
+}
 
 export interface DenseCanopyZone {
   id: string;
@@ -660,7 +665,7 @@ export function clampOffRoadMonsterSpawn(
     }
   };
 
-  pushOutsideCircle(CABIN_CENTER.x, CABIN_CENTER.z, 14);
+  pushOutsideCircle(CABIN_CENTER.x, CABIN_CENTER.z, CABIN_SAFE_ZONE_RADIUS);
   pushOutsideCircle(TOWN_A.x, TOWN_A.z, 36);
   pushOutsideCircle(TOWN_B.x, TOWN_B.z, 36);
   pushOutsideCircle(TOWN_C.x, TOWN_C.z, 36);
@@ -944,7 +949,8 @@ export type MonsterBehaviorState =
   | 'pulling'
   | 'descending'
   | 'leaping'
-  | 'dissolving';
+  | 'dissolving'
+  | 'retreating';
 
 export interface MonsterSimState {
   id: string;
@@ -1051,6 +1057,7 @@ export interface MonsterStepEvents {
   stoleParcelBox?: boolean;
   recoveredParcelBox?: boolean;
   triggeredJumpscare?: boolean;
+  retreatedSafeZone?: boolean;
 }
 
 function computeAwayFromRoadDir(
@@ -1170,16 +1177,45 @@ export function stepMonsterAI(
   m.cooldown = Math.max(0, m.cooldown - dt);
   const reactionMult = player.reactionMult ?? 1.0;
 
-  // Cabin & town interiors are safe sanctuaries
+  // Cabin perimeter & town sanctuaries are safe zones: immediately halt pursuit and flee into the woods
   if (player.inCabin) {
-    m.x += (m.homeX - m.x) * Math.min(1, dt * 1.2);
-    m.z += (m.homeZ - m.z) * Math.min(1, dt * 1.2);
-    m.state = 'idle';
     m.stillTimer = 0;
     m.stealProgress = 0;
     m.pullTimer = 0;
     m.struggleProgress = 0;
     m.reactionGraceTimer = 0;
+    m.fleeGraceTimer = 0;
+    m.cooldown = Math.max(m.cooldown, 12.0);
+    if (m.state !== 'retreating' && m.state !== 'passing') {
+      m.state = 'retreating';
+      m.timer = 1.5;
+      events.retreatedSafeZone = true;
+    }
+    if (m.state === 'retreating') {
+      let outX = m.x - CABIN_CENTER.x;
+      let outZ = m.z - CABIN_CENTER.z;
+      let outLen = Math.hypot(outX, outZ);
+      if (outLen < 0.1) {
+        outX = m.x - player.x;
+        outZ = m.z - player.z;
+        outLen = Math.hypot(outX, outZ);
+      }
+      if (outLen < 0.01) {
+        outX = 0;
+        outZ = 1;
+        outLen = 1;
+      }
+      const nx = outX / outLen;
+      const nz = outZ / outLen;
+      m.x += nx * 10.5 * dt;
+      m.z += nz * 10.5 * dt;
+      m.yaw = Math.atan2(nx, nz);
+      m.timer = Math.max(0, m.timer - dt);
+      if (m.timer <= 0) {
+        m.state = 'passing';
+        m.timer = 0;
+      }
+    }
     return events;
   }
 

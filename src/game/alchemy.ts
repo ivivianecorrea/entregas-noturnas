@@ -1,3 +1,11 @@
+import {
+  getIngredientName,
+  getOrderObjectiveText,
+  getPotionName,
+  getRecipeDisplay,
+  getTownName,
+  type GameLanguage,
+} from './i18n';
 import { isNightPeriod } from './timeCycle';
 import {
   getDeliverySpotById,
@@ -128,21 +136,27 @@ export function getOrderBoxScaleFactor(potionCount = 1): number {
 }
 
 export function getOrderHouseShortLabel(
-  order: Pick<DeliveryOrder, 'townId' | 'houseId' | 'houseNumber' | 'houseLabel'>
+  order: Pick<DeliveryOrder, 'townId' | 'houseId' | 'houseNumber' | 'houseLabel'>,
+  lang: GameLanguage = 'pt-BR'
 ): string {
   const num =
     typeof order.houseNumber === 'number' && Number.isFinite(order.houseNumber)
       ? Math.max(1, Math.floor(order.houseNumber))
       : getDeliverySpotById(order.townId, order.houseId).houseNumber;
-  return `Casa Nº ${num}`;
+  return lang === 'en' ? `House #${num}` : `Casa Nº ${num}`;
 }
 
 export function formatDayDeliveriesHudLine(
   day: number,
-  completedDeliveriesCount: number
+  completedDeliveriesCount: number,
+  lang: GameLanguage = 'pt-BR'
 ): string {
   const safeDay = Math.max(1, Math.floor(day));
   const count = Math.max(0, Math.floor(completedDeliveriesCount));
+  if (lang === 'en') {
+    const label = count === 1 ? 'Order Delivered' : 'Orders Delivered';
+    return `Day ${safeDay} · ${count} ${label}`;
+  }
   const label = count === 1 ? 'Pedido Entregue' : 'Pedidos Entregues';
   return `Dia ${safeDay} · ${count} ${label}`;
 }
@@ -151,7 +165,8 @@ export function getDeliveryHudStatus(
   hud: Pick<
     HudSnapshot,
     'activeContractOrderId' | 'deliveries' | 'ingredients' | 'craftedPotions' | 'packedBoxes'
-  > & { hourFloat?: number }
+  > & { hourFloat?: number },
+  lang: GameLanguage = 'pt-BR'
 ): DeliveryHudStatus {
   const isNight = hud.hourFloat === undefined ? true : isNightPeriod(hud.hourFloat);
   const activeContract = hud.activeContractOrderId
@@ -161,16 +176,26 @@ export function getDeliveryHudStatus(
   if (activeContract) {
     const reqCount = getOrderRequiredCount(activeContract);
     const qtyPrefix = reqCount > 1 ? `${reqCount}x ` : '';
-    const houseShort = getOrderHouseShortLabel(activeContract);
-    const contractLine = `Contrato #${activeContract.orderNumber}: ${qtyPrefix}${activeContract.potionName}`;
+    const houseShort = getOrderHouseShortLabel(activeContract, lang);
+    const potionDisplay = getPotionName(activeContract.potionId, lang);
+    const townDisplay = getTownName(activeContract.townId, lang, activeContract.townName);
+    const contractLine =
+      lang === 'en'
+        ? `Order #${activeContract.orderNumber}: ${qtyPrefix}${potionDisplay}`
+        : `Contrato #${activeContract.orderNumber}: ${qtyPrefix}${potionDisplay}`;
 
     if ((hud.packedBoxes[activeContract.townId] ?? 0) > 0) {
       return {
         state: 3,
         contractLine,
-        stepLine: isNight
-          ? `Entregar em ${activeContract.townName} · ${houseShort}`
-          : `Aguarda o anoitecer para entregar em ${activeContract.townName} · ${houseShort}`,
+        stepLine:
+          lang === 'en'
+            ? isNight
+              ? `Deliver to ${townDisplay} · ${houseShort}`
+              : `Wait for dusk to deliver to ${townDisplay} · ${houseShort}`
+            : isNight
+            ? `Entregar em ${townDisplay} · ${houseShort}`
+            : `Aguarda o anoitecer para entregar em ${townDisplay} · ${houseShort}`,
       };
     }
 
@@ -180,33 +205,53 @@ export function getDeliveryHudStatus(
         state: 2,
         contractLine,
         stepLine:
-          craftedQty >= reqCount
+          lang === 'en'
+            ? craftedQty >= reqCount
+              ? isNight
+                ? `Pack ${qtyPrefix}at the workbench box [E] → ${houseShort}`
+                : `Wait for dusk · Pack ${qtyPrefix}for ${houseShort}`
+              : `Brew +${reqCount - craftedQty} ${potionDisplay} in Cauldron → ${houseShort}`
+            : craftedQty >= reqCount
             ? isNight
               ? `Coloque ${qtyPrefix}na caixa da bancada [E] → ${houseShort}`
               : `Aguarda o anoitecer · Embalar ${qtyPrefix}para ${houseShort}`
-            : `Falta +${reqCount - craftedQty} ${activeContract.potionName} no Caldeirão → ${houseShort}`,
+            : `Falta +${reqCount - craftedQty} ${potionDisplay} no Caldeirão → ${houseShort}`,
       };
     }
 
     const [ingA, ingB] = POTION_RECIPES[activeContract.potionId];
     const countA = Math.min(reqCount, hud.ingredients[ingA] ?? 0);
     const countB = Math.min(reqCount, hud.ingredients[ingB] ?? 0);
+    const ingADisp = getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA]);
+    const ingBDisp = getIngredientName(ingB, lang, INGREDIENT_NAMES[ingB]);
     return {
       state: 1,
       contractLine,
-      stepLine: isNight
-        ? `Caldeirão: ${qtyPrefix}${activeContract.potionName} (${countA}/${reqCount}x ${INGREDIENT_NAMES[ingA]}, ${countB}/${reqCount}x ${INGREDIENT_NAMES[ingB]})`
-        : `Aguarda o anoitecer · Caldeirão: ${qtyPrefix}${activeContract.potionName} (${countA}/${reqCount}x ${INGREDIENT_NAMES[ingA]}, ${countB}/${reqCount}x ${INGREDIENT_NAMES[ingB]})`,
+      stepLine:
+        lang === 'en'
+          ? isNight
+            ? `Cauldron: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
+            : `Wait for dusk · Cauldron: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
+          : isNight
+          ? `Caldeirão: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`
+          : `Aguarda o anoitecer · Caldeirão: ${qtyPrefix}${potionDisplay} (${countA}/${reqCount}x ${ingADisp}, ${countB}/${reqCount}x ${ingBDisp})`,
     };
   }
 
   const completedOrders = hud.deliveries.filter((d) => d.delivered);
   if (completedOrders.length > 0) {
     const lastCompleted = completedOrders[completedOrders.length - 1];
+    const potionDisplay = getPotionName(lastCompleted.potionId, lang);
     return {
       state: 4,
-      contractLine: `Contrato #${lastCompleted.orderNumber}: ${lastCompleted.potionName} (Entregue)`,
-      stepLine: 'Volte para a cabana e descanse até amanhã.',
+      contractLine:
+        lang === 'en'
+          ? `Order #${lastCompleted.orderNumber}: ${potionDisplay} (Delivered)`
+          : `Contrato #${lastCompleted.orderNumber}: ${potionDisplay} (Entregue)`,
+      stepLine:
+        lang === 'en'
+          ? 'Return to the cabin and rest until tomorrow.'
+          : 'Volte para a cabana e descanse até amanhã.',
     };
   }
 
@@ -285,12 +330,14 @@ export function getFirstDeliveryTutorialStep(
     hasBestiaryKit?: boolean;
     tutorialCompleted?: boolean;
     tutorialReturnedToCabin?: boolean;
-  }
+  },
+  lang: GameLanguage = 'pt-BR'
 ): FirstDeliveryTutorialStep | null {
   if (hud.tutorialCompleted) {
     return null;
   }
 
+  const en = lang === 'en';
   const TOTAL_STEPS = 10;
   const hasCompletedFirstDelivery =
     hud.completedDeliveriesCount > 0 || hud.deliveries.some((d) => d.delivered);
@@ -307,9 +354,11 @@ export function getFirstDeliveryTutorialStep(
         stepNumber: 10,
         totalSteps: TOTAL_STEPS,
         id: 'sleep_finish_day',
-        heading: 'Finalizar o Dia',
-        instruction: 'Durma na Cama [E] para encerrar o dia.',
-        tip: `Bônus ao dormir: +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca!`,
+        heading: en ? 'End the Day' : 'Finalizar o Dia',
+        instruction: en ? 'Sleep in the Bed [E] to finish the day.' : 'Durma na Cama [E] para encerrar o dia.',
+        tip: en
+          ? `Sleep bonus: +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins!`
+          : `Bônus ao dormir: +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca!`,
       };
     }
 
@@ -317,9 +366,11 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 9,
       totalSteps: TOTAL_STEPS,
       id: 'return_cabin',
-      heading: 'Voltar à Cabana',
-      instruction: 'Volte em segurança para a cabana.',
-      tip: 'Monte na Libélula [E] ou siga a trilha.',
+      heading: en ? 'Return to Cabin' : 'Voltar à Cabana',
+      instruction: en ? 'Return safely to the cabin.' : 'Volte em segurança para a cabana.',
+      tip: en
+        ? 'Ride the Dragonfly [E] or follow the forest trail.'
+        : 'Monte na Libélula [E] ou siga a trilha.',
     };
   }
 
@@ -334,9 +385,13 @@ export function getFirstDeliveryTutorialStep(
         stepNumber: 1,
         totalSteps: TOTAL_STEPS,
         id: 'collect_study_kit',
-        heading: 'Mesa de Estudos',
-        instruction: 'Pegue a Câmera e o Bestiário na mesa [E].',
-        tip: 'Use [X] para fotografar e [Z] para abrir o livro.',
+        heading: en ? 'Study Desk' : 'Mesa de Estudos',
+        instruction: en
+          ? 'Pick up the Camera and Bestiary from the desk [E].'
+          : 'Pegue a Câmera e o Bestiário na mesa [E].',
+        tip: en
+          ? 'Press [X] to take photos and [Z] to open the book.'
+          : 'Use [X] para fotografar e [Z] para abrir o livro.',
       };
     }
 
@@ -349,14 +404,22 @@ export function getFirstDeliveryTutorialStep(
         stepNumber: 2,
         totalSteps: TOTAL_STEPS,
         id: 'wait_night',
-        heading: 'Preparar o Dia',
+        heading: en ? 'Prepare for Night' : 'Preparar o Dia',
         instruction:
           totalPlants < 2
-            ? 'Colha 2 plantas fora da cabana [E].'
+            ? en
+              ? 'Gather 2 plants outside the cabin [E].'
+              : 'Colha 2 plantas fora da cabana [E].'
+            : en
+            ? 'Sleep in the cabin Bed [E] until dusk.'
             : 'Durma na Cama da cabana [E] para anoitecer.',
         tip:
           totalPlants < 2
-            ? 'Depois durma na Cama [E] para anoitecer.'
+            ? en
+              ? 'Then sleep in the Bed [E] until dusk.'
+              : 'Depois durma na Cama [E] para anoitecer.'
+            : en
+            ? 'Delivery orders open at night.'
             : 'Os pedidos abrem à noite.',
       };
     }
@@ -365,11 +428,16 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 3,
       totalSteps: TOTAL_STEPS,
       id: 'pick_order',
-      heading: 'Aceitar 1º Pedido',
-      instruction: 'Olhe uma folha no Mural e leia [E].',
-      tip: 'Escolha qualquer cidade para começar.',
+      heading: en ? 'Accept 1st Order' : 'Aceitar 1º Pedido',
+      instruction: en
+        ? 'Look at a slip on the Order Board and read [E].'
+        : 'Olhe uma folha no Mural e leia [E].',
+      tip: en ? 'Pick any town to get started.' : 'Escolha qualquer cidade para começar.',
     };
   }
+
+  const potionDisp = getPotionName(activeContract.potionId, lang);
+  const townDisp = getTownName(activeContract.townId, lang, activeContract.townName);
 
   if ((hud.packedBoxes[activeContract.townId] ?? 0) > 0) {
     if (hud.isMounted) {
@@ -377,20 +445,30 @@ export function getFirstDeliveryTutorialStep(
         stepNumber: 8,
         totalSteps: TOTAL_STEPS,
         id: 'deliver_order',
-        heading: 'Entregar na Cidade',
-        instruction: `Voe até ${activeContract.townName} pelo feixe (ou [3] Mapa). Pouse e entregue [E].`,
-        tip: 'Lampião (Botão Direito):\n1º clique: liga (luz forte)\n2º clique: reduz a luz (economiza óleo)\n3º clique: desliga',
+        heading: en ? 'Deliver in Town' : 'Entregar na Cidade',
+        instruction: en
+          ? `Fly to ${townDisp} toward the beacon (or [3] Map). Land and deliver [E].`
+          : `Voe até ${townDisp} pelo feixe (ou [3] Mapa). Pouse e entregue [E].`,
+        tip: en
+          ? 'Lantern (Right-click):\n1st click: on (strong beam)\n2nd click: dim beam (saves oil)\n3rd click: off'
+          : 'Lampião (Botão Direito):\n1º clique: liga (luz forte)\n2º clique: reduz a luz (economiza óleo)\n3º clique: desliga',
       };
     }
     return {
       stepNumber: 7,
       totalSteps: TOTAL_STEPS,
       id: 'mount_dragonfly',
-      heading: 'Subir na Libélula',
+      heading: en ? 'Mount Dragonfly' : 'Subir na Libélula',
       instruction: hud.isCarryingBox
-        ? 'Vá ao píer e monte na Libélula [E].'
+        ? en
+          ? 'Head to the pier and mount the Dragonfly [E].'
+          : 'Vá ao píer e monte na Libélula [E].'
+        : en
+        ? 'Hold the box [5], head to the pier and mount [E].'
         : 'Segure a caixa [5], vá ao píer e monte na Libélula [E].',
-      tip: 'Ar: [Espaço] sobe · [Ctrl] desce.\nMochila [1]: use Cura ou vista a Capa.',
+      tip: en
+        ? 'Air: [Space] ascends · [Ctrl] descends.\nBackpack [1]: use Heal or put on Raincoat.'
+        : 'Ar: [Espaço] sobe · [Ctrl] desce.\nMochila [1]: use Cura ou vista a Capa.',
     };
   }
 
@@ -399,9 +477,13 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 6,
       totalSteps: TOTAL_STEPS,
       id: 'pack_potion',
-      heading: 'Lacrar Caixa',
-      instruction: `Aperte [E] na Bancada para lacrar ${activeContract.potionName}.`,
-      tip: 'A caixa vai direto para suas mãos [5].',
+      heading: en ? 'Seal Box' : 'Lacrar Caixa',
+      instruction: en
+        ? `Press [E] at the Workbench to seal ${potionDisp}.`
+        : `Aperte [E] na Bancada para lacrar ${potionDisp}.`,
+      tip: en
+        ? 'The parcel goes straight into your hands [5].'
+        : 'A caixa vai direto para suas mãos [5].',
     };
   }
 
@@ -410,12 +492,18 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 6,
       totalSteps: TOTAL_STEPS,
       id: 'pack_potion',
-      heading: 'Embalar Poção',
+      heading: en ? 'Pack Potion' : 'Embalar Poção',
       instruction:
         hud.equippedPotionId === activeContract.potionId
-          ? 'Ponha a poção na Bancada de Embalagem [E].'
-          : `Pegue ${activeContract.potionName} na Mochila [1] e ponha na Bancada [E].`,
-      tip: 'A bancada fica à direita do mural.',
+          ? en
+            ? 'Place the potion on the Packing Workbench [E].'
+            : 'Ponha a poção na Bancada de Embalagem [E].'
+          : en
+          ? `Take ${potionDisp} from Backpack [1] and place on Workbench [E].`
+          : `Pegue ${potionDisp} na Mochila [1] e ponha na Bancada [E].`,
+      tip: en
+        ? 'The packing bench sits to the right of the board.'
+        : 'A bancada fica à direita do mural.',
     };
   }
 
@@ -424,21 +512,27 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 6,
       totalSteps: TOTAL_STEPS,
       id: 'pack_potion',
-      heading: 'Embalar Poção',
-      instruction: `Pegue ${activeContract.potionName} na Estante [E] e ponha na Bancada [E].`,
-      tip: 'Depois aperte [E] de novo para lacrar.',
+      heading: en ? 'Pack Potion' : 'Embalar Poção',
+      instruction: en
+        ? `Grab ${potionDisp} from the Shelf [E] and place on Workbench [E].`
+        : `Pegue ${potionDisp} na Estante [E] e ponha na Bancada [E].`,
+      tip: en ? 'Then press [E] again to seal it.' : 'Depois aperte [E] de novo para lacrar.',
     };
   }
 
-  const cauldronEval = evaluateCauldronMix(hud.cauldronIngredients);
+  const cauldronEval = evaluateCauldronMix(hud.cauldronIngredients, lang);
   if (cauldronEval.state === 'spoiled') {
     return {
       stepNumber: 4,
       totalSteps: TOTAL_STEPS,
       id: 'brew_ingredients',
-      heading: 'Limpar Caldeirão',
-      instruction: 'Mistura errada! Aperte [F] ou [E] no Caldeirão para esvaziar.',
-      tip: 'Misture só os 2 ingredientes do pedido.',
+      heading: en ? 'Clean Cauldron' : 'Limpar Caldeirão',
+      instruction: en
+        ? 'Wrong mix! Press [F] or [E] on the Cauldron to empty it.'
+        : 'Mistura errada! Aperte [F] ou [E] no Caldeirão para esvaziar.',
+      tip: en
+        ? 'Mix only the 2 ingredients required by the order.'
+        : 'Misture só os 2 ingredientes do pedido.',
     };
   }
 
@@ -450,11 +544,17 @@ export function getFirstDeliveryTutorialStep(
       stepNumber: 5,
       totalSteps: TOTAL_STEPS,
       id: 'bottle_potion',
-      heading: 'Engarrafar Poção',
+      heading: en ? 'Bottle Potion' : 'Engarrafar Poção',
       instruction: hud.holdingEmptyFlask
-        ? `Engarrafe ${activeContract.potionName} no Caldeirão [E].`
+        ? en
+          ? `Bottle ${potionDisp} from the Cauldron [E].`
+          : `Engarrafe ${potionDisp} no Caldeirão [E].`
+        : en
+        ? 'Grab 1 Empty Flask from the Basket [E] and use on Cauldron [E].'
         : 'Pegue 1 Frasco Vazio no Cesto [E] e use no Caldeirão [E].',
-      tip: 'O cesto fica ao lado do caldeirão.',
+      tip: en
+        ? 'The flask basket sits right beside the cauldron.'
+        : 'O cesto fica ao lado do caldeirão.',
     };
   }
 
@@ -465,30 +565,40 @@ export function getFirstDeliveryTutorialStep(
   if (!hasAInCauldron && (hud.ingredients[reqA] ?? 0) <= 0) missing.push(reqA);
   if (!hasBInCauldron && (hud.ingredients[reqB] ?? 0) <= 0) missing.push(reqB);
 
+  const reqADisp = getIngredientName(reqA, lang, INGREDIENT_NAMES[reqA]);
+  const reqBDisp = getIngredientName(reqB, lang, INGREDIENT_NAMES[reqB]);
+
   if (missing.length > 0) {
     return {
       stepNumber: 4,
       totalSteps: TOTAL_STEPS,
       id: 'gather_ingredients',
-      heading: 'Colher Ingredientes',
-      instruction: `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} [E] perto da cabana.`,
-      tip: `Receita: ${INGREDIENT_NAMES[reqA]} + ${INGREDIENT_NAMES[reqB]}.`,
+      heading: en ? 'Gather Herbs' : 'Colher Ingredientes',
+      instruction: en
+        ? `Harvest ${missing.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' & ')} [E] near the cabin.`
+        : `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} [E] perto da cabana.`,
+      tip: en ? `Recipe: ${reqADisp} + ${reqBDisp}.` : `Receita: ${reqADisp} + ${reqBDisp}.`,
     };
   }
 
   const nextNeeded = !hasAInCauldron ? reqA : reqB;
+  const nextNeededDisp = getIngredientName(nextNeeded, lang, INGREDIENT_NAMES[nextNeeded]);
   const holdingRequired =
     hud.equippedIngredientId === reqA || hud.equippedIngredientId === reqB;
   return {
     stepNumber: 4,
     totalSteps: TOTAL_STEPS,
     id: 'brew_ingredients',
-    heading: 'Preparar Poção',
+    heading: en ? 'Brew Potion' : 'Preparar Poção',
     instruction:
       holdingRequired && hud.equippedIngredientId
-        ? `Jogue ${INGREDIENT_NAMES[hud.equippedIngredientId]} no Caldeirão [E].`
-        : `Abra a Mochila [1], pegue ${INGREDIENT_NAMES[nextNeeded]} e ponha no Caldeirão [E].`,
-    tip: `Falta: ${[!hasAInCauldron ? INGREDIENT_NAMES[reqA] : null, !hasBInCauldron ? INGREDIENT_NAMES[reqB] : null].filter(Boolean).join(' + ')}.`,
+        ? en
+          ? `Drop ${getIngredientName(hud.equippedIngredientId, lang, INGREDIENT_NAMES[hud.equippedIngredientId])} into the Cauldron [E].`
+          : `Jogue ${INGREDIENT_NAMES[hud.equippedIngredientId]} no Caldeirão [E].`
+        : en
+        ? `Open Backpack [1], grab ${nextNeededDisp} and drop in Cauldron [E].`
+        : `Abra a Mochila [1], pegue ${nextNeededDisp} e ponha no Caldeirão [E].`,
+    tip: `${en ? 'Needed' : 'Falta'}: ${[!hasAInCauldron ? reqADisp : null, !hasBInCauldron ? reqBDisp : null].filter(Boolean).join(' + ')}.`,
   };
 }
 
@@ -613,10 +723,15 @@ export interface RecipePosterEntry {
 
 export function getRecipePosterEntries(
   discoveredIngredients: ReadonlySet<IngredientId>,
-  discoveredRecipes: ReadonlySet<RecipeId>
+  discoveredRecipes: ReadonlySet<RecipeId>,
+  lang: GameLanguage = 'pt-BR'
 ): RecipePosterEntry[] {
   return CAULDRON_RECIPE_BOOK.map((entry) => {
     const recipeDiscovered = discoveredRecipes.has(entry.id);
+    const localized = getRecipeDisplay(entry.id, lang, {
+      name: entry.name,
+      posterLabel: entry.posterLabel,
+    });
     return {
       id: entry.id,
       ingA: entry.ingA,
@@ -626,8 +741,8 @@ export function getRecipePosterEntries(
       ingBDiscovered: discoveredIngredients.has(entry.ingB),
       ingCDiscovered: entry.ingC ? discoveredIngredients.has(entry.ingC) : false,
       recipeDiscovered,
-      label: recipeDiscovered ? entry.posterLabel : '???',
-      name: recipeDiscovered ? entry.name : '???',
+      label: recipeDiscovered ? localized.posterLabel : '???',
+      name: recipeDiscovered ? localized.name : '???',
     };
   });
 }
@@ -749,19 +864,22 @@ export function placePotionInShelfSlot(
   slotIndex: number,
   potionId: PotionId,
   craftedPotions: PotionInventory,
-  shelfSlots: (PotionId | null)[]
+  shelfSlots: (PotionId | null)[],
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
   shelfSlots: (PotionId | null)[];
   message: string;
 } {
+  const en = lang === 'en';
+  const potionDisp = getPotionName(potionId, lang);
   if (slotIndex < 0 || slotIndex >= shelfSlots.length) {
     return {
       ok: false,
       craftedPotions,
       shelfSlots,
-      message: 'Espaço inválido na estante.',
+      message: en ? 'Invalid shelf slot.' : 'Espaço inválido na estante.',
     };
   }
   if (shelfSlots[slotIndex] !== null) {
@@ -769,7 +887,7 @@ export function placePotionInShelfSlot(
       ok: false,
       craftedPotions,
       shelfSlots,
-      message: 'Este espaço na estante já está ocupado.',
+      message: en ? 'This shelf slot is already occupied.' : 'Este espaço na estante já está ocupado.',
     };
   }
   if ((craftedPotions[potionId] ?? 0) <= 0) {
@@ -777,7 +895,9 @@ export function placePotionInShelfSlot(
       ok: false,
       craftedPotions,
       shelfSlots,
-      message: `Você não tem ${POTION_NAMES[potionId]} na mochila para guardar.`,
+      message: en
+        ? `You do not have ${potionDisp} in your backpack to store.`
+        : `Você não tem ${potionDisp} na mochila para guardar.`,
     };
   }
   const nextSlots = [...shelfSlots];
@@ -789,14 +909,15 @@ export function placePotionInShelfSlot(
       [potionId]: craftedPotions[potionId] - 1,
     },
     shelfSlots: nextSlots,
-    message: `${POTION_NAMES[potionId]} guardada na estante.`,
+    message: en ? `${potionDisp} stored on the shelf.` : `${potionDisp} guardada na estante.`,
   };
 }
 
 export function takePotionFromShelfSlot(
   slotIndex: number,
   craftedPotions: PotionInventory,
-  shelfSlots: (PotionId | null)[]
+  shelfSlots: (PotionId | null)[],
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   potionId: PotionId | null;
@@ -804,13 +925,14 @@ export function takePotionFromShelfSlot(
   shelfSlots: (PotionId | null)[];
   message: string;
 } {
+  const en = lang === 'en';
   if (slotIndex < 0 || slotIndex >= shelfSlots.length) {
     return {
       ok: false,
       potionId: null,
       craftedPotions,
       shelfSlots,
-      message: 'Espaço inválido na estante.',
+      message: en ? 'Invalid shelf slot.' : 'Espaço inválido na estante.',
     };
   }
   const potionId = shelfSlots[slotIndex];
@@ -820,11 +942,12 @@ export function takePotionFromShelfSlot(
       potionId: null,
       craftedPotions,
       shelfSlots,
-      message: 'Espaço vazio na estante.',
+      message: en ? 'Empty shelf slot.' : 'Espaço vazio na estante.',
     };
   }
   const nextSlots = [...shelfSlots];
   nextSlots[slotIndex] = null;
+  const potionDisp = getPotionName(potionId, lang);
   return {
     ok: true,
     potionId,
@@ -833,7 +956,7 @@ export function takePotionFromShelfSlot(
       [potionId]: craftedPotions[potionId] + 1,
     },
     shelfSlots: nextSlots,
-    message: `${POTION_NAMES[potionId]} pega da estante.`,
+    message: en ? `Took ${potionDisp} from the shelf.` : `${potionDisp} pega da estante.`,
   };
 }
 
@@ -845,8 +968,8 @@ export function createEmptyPackedBoxes(): PackedBoxInventory {
   };
 }
 
-export function getPackedBoxLabel(townName: string): string {
-  return `Caixa Embalada [${townName}]`;
+export function getPackedBoxLabel(townName: string, lang: GameLanguage = 'pt-BR'): string {
+  return lang === 'en' ? `Packed Box [${townName}]` : `Caixa Embalada [${townName}]`;
 }
 
 export function getOrderBoardVisibleSlots(
@@ -1041,13 +1164,15 @@ export function selectOrderContracts(
   carriedParcels: ReadonlyArray<CarriedParcel>,
   droppedBoxTownId: TownId | null = null,
   isNight = true,
-  maxContracts = 1
+  maxContracts = 1,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   activeContractOrderIds: string[];
   message: string;
 } {
-  const cap = Math.max(1, Math.min(2, Math.floor(maxContracts)));
+  const en = lang === 'en';
+  const cap = Math.max(1, Math.min(4, Math.floor(maxContracts)));
   const cleanActive = activeContractOrderIds.filter((id) =>
     deliveries.some((d) => d.id === id && !d.delivered)
   );
@@ -1056,7 +1181,9 @@ export function selectOrderContracts(
     return {
       ok: false,
       activeContractOrderIds: cleanActive,
-      message: 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.',
+      message: en
+        ? 'No orders available during the day. Return at dusk.'
+        : 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.',
     };
   }
 
@@ -1065,22 +1192,27 @@ export function selectOrderContracts(
     return {
       ok: false,
       activeContractOrderIds: cleanActive,
-      message: 'Pedido não encontrado no Mural.',
+      message: en ? 'Order not found on the Board.' : 'Pedido não encontrado no Mural.',
     };
   }
   if (target.delivered) {
     return {
       ok: false,
       activeContractOrderIds: cleanActive,
-      message: 'Esta entrega já foi concluída hoje!',
+      message: en ? 'This delivery was already completed today!' : 'Esta entrega já foi concluída hoje!',
     };
   }
+
+  const townDisp = getTownName(target.townId, lang, target.townName);
+  const potionDisp = getPotionName(target.potionId, lang);
 
   if (cleanActive.includes(target.id)) {
     return {
       ok: true,
       activeContractOrderIds: cleanActive,
-      message: `Contrato ativo: Entrega #${target.orderNumber} (${target.townName}).`,
+      message: en
+        ? `Active order: Delivery #${target.orderNumber} (${townDisp}).`
+        : `Contrato ativo: Entrega #${target.orderNumber} (${townDisp}).`,
     };
   }
 
@@ -1094,19 +1226,33 @@ export function selectOrderContracts(
       activeContractOrderIds: cleanActive,
       message:
         cap >= 2
-          ? 'Você já está com 2 encomendas/contratos ativos (mão + traseira da libélula).'
+          ? en
+            ? `You already have ${cap} active parcels/contracts (hands + dragonfly rack).`
+            : `Você já está com ${cap} encomendas/contratos ativos (mãos + bagageiro da libélula).`
+          : en
+          ? 'Finish or deliver your current order first.'
           : 'Conclua ou embale sua entrega atual primeiro.',
     };
   }
 
   const nextActive = [...cleanActive, target.id];
+  const ordLabelEn =
+    nextActive.length === 2
+      ? '2nd'
+      : nextActive.length === 3
+      ? '3rd'
+      : `${nextActive.length}th`;
   return {
     ok: true,
     activeContractOrderIds: nextActive,
     message:
       nextActive.length >= 2
-        ? `2º Contrato aceito: ${target.potionName} para ${target.townName}!`
-        : `Contrato aceito: ${target.potionName} para ${target.townName}!`,
+        ? en
+          ? `${ordLabelEn} Contract accepted: ${potionDisp} for ${townDisp}!`
+          : `${nextActive.length}º Contrato aceito: ${potionDisp} para ${townDisp}!`
+        : en
+        ? `Contract accepted: ${potionDisp} for ${townDisp}!`
+        : `Contrato aceito: ${potionDisp} para ${townDisp}!`,
   };
 }
 
@@ -1121,24 +1267,55 @@ export function derivePackedBoxesFromParcels(
 }
 
 export function swapCarriedParcelSlots(
-  parcels: ReadonlyArray<CarriedParcel>
+  parcels: ReadonlyArray<CarriedParcel>,
+  lang: GameLanguage = 'pt-BR',
+  preferredOrderId?: string
 ): { ok: boolean; parcels: CarriedParcel[]; message: string } {
+  const en = lang === 'en';
   if (parcels.length <= 1) {
     return {
       ok: false,
       parcels: [...parcels],
-      message: 'Você só está carregando 1 encomenda no momento.',
+      message: en
+        ? 'You are only carrying 1 parcel right now.'
+        : 'Você só está carregando 1 encomenda no momento.',
     };
   }
-  const swapped = parcels.map((p) => ({
+  const handIdx = Math.max(
+    0,
+    parcels.findIndex((p) => p.slot === 'hand')
+  );
+  const ordered = [
+    parcels[handIdx],
+    ...parcels.slice(handIdx + 1),
+    ...parcels.slice(0, handIdx),
+  ];
+  let rotated: CarriedParcel[];
+  const preferredIdx = preferredOrderId
+    ? ordered.findIndex((p) => p.orderId === preferredOrderId)
+    : -1;
+  if (preferredIdx > 0) {
+    rotated = [
+      ordered[preferredIdx],
+      ...ordered.slice(0, preferredIdx),
+      ...ordered.slice(preferredIdx + 1),
+    ];
+  } else {
+    rotated = [...ordered.slice(1), ordered[0]];
+  }
+  const normalized = rotated.map((p, idx) => ({
     ...p,
-    slot: p.slot === 'hand' ? ('rack' as const) : ('hand' as const),
+    slot: idx === 0 ? ('hand' as const) : ('rack' as const),
   }));
-  const handNow = swapped.find((p) => p.slot === 'hand') ?? swapped[0];
+  const handNow = normalized[0];
+  const potionDisp = getPotionName(handNow.potionId, lang);
+  const townDisp = getTownName(handNow.townId, lang, handNow.townName);
   return {
     ok: true,
-    parcels: swapped,
-    message: `Agora segurando na mão: ${handNow.potionName} -> ${handNow.recipient} (${handNow.townName}).`,
+    parcels: normalized,
+    message: en
+      ? `Now holding in hand: ${potionDisp} -> ${handNow.recipient} (${townDisp}).`
+      : `Agora segurando na mão: ${potionDisp} -> ${handNow.recipient} (${townDisp}).`,
   };
 }
 
@@ -1148,7 +1325,8 @@ export function packOrderIntoCarriedParcels(
   carriedParcels: ReadonlyArray<CarriedParcel>,
   activeContractOrderIds: ReadonlyArray<string>,
   maxParcels = 1,
-  reinforced = false
+  reinforced = false,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
@@ -1157,7 +1335,8 @@ export function packOrderIntoCarriedParcels(
   packedSlot: 'hand' | 'rack' | null;
   message: string;
 } {
-  const cap = Math.max(1, Math.min(2, Math.floor(maxParcels)));
+  const en = lang === 'en';
+  const cap = Math.max(1, Math.min(4, Math.floor(maxParcels)));
   if (activeContractOrderIds.length === 0) {
     return {
       ok: false,
@@ -1165,7 +1344,9 @@ export function packOrderIntoCarriedParcels(
       carriedParcels: [...carriedParcels],
       packedBoxes: derivePackedBoxesFromParcels(carriedParcels),
       packedSlot: null,
-      message: 'Escolha primeiro um pedido ativo no Mural de Pedidos.',
+      message: en
+        ? 'Select an active order from the Order Board first.'
+        : 'Escolha primeiro um pedido ativo no Mural de Pedidos.',
     };
   }
   if (!activeContractOrderIds.includes(order.id)) {
@@ -1175,7 +1356,9 @@ export function packOrderIntoCarriedParcels(
       carriedParcels: [...carriedParcels],
       packedBoxes: derivePackedBoxesFromParcels(carriedParcels),
       packedSlot: null,
-      message: 'Apenas a poção de um pedido selecionado no Mural pode ser embalada.',
+      message: en
+        ? 'Only the potion for a selected board order can be packed.'
+        : 'Apenas a poção de um pedido selecionado no Mural pode ser embalada.',
     };
   }
   if (carriedParcels.some((p) => p.orderId === order.id)) {
@@ -1185,7 +1368,9 @@ export function packOrderIntoCarriedParcels(
       carriedParcels: [...carriedParcels],
       packedBoxes: derivePackedBoxesFromParcels(carriedParcels),
       packedSlot: null,
-      message: `A encomenda do Pedido #${order.orderNumber} já está embalada!`,
+      message: en
+        ? `Parcel for Order #${order.orderNumber} is already packed!`
+        : `A encomenda do Pedido #${order.orderNumber} já está embalada!`,
     };
   }
   if (carriedParcels.length >= cap) {
@@ -1197,12 +1382,18 @@ export function packOrderIntoCarriedParcels(
       packedSlot: null,
       message:
         cap >= 2
-          ? 'Mão e traseira da libélula já estão ocupadas com 2 encomendas.'
+          ? en
+            ? `Hands and dragonfly rear rack are already full with ${cap} parcels.`
+            : `Mãos e bagageiro da libélula já estão ocupados com ${cap} encomendas.`
+          : en
+          ? 'Deliver your current parcel before packing another.'
           : 'Conclua ou entregue sua encomenda atual antes de embalar outra.',
     };
   }
   const reqCount = getOrderRequiredCount(order);
   const availableCount = craftedPotions[order.potionId] ?? 0;
+  const potionDisp = getPotionName(order.potionId, lang);
+  const townDisp = getTownName(order.townId, lang, order.townName);
   if (availableCount < reqCount) {
     return {
       ok: false,
@@ -1212,8 +1403,12 @@ export function packOrderIntoCarriedParcels(
       packedSlot: null,
       message:
         reqCount > 1
-          ? `Falta preparar ${reqCount}x ${order.potionName} soltas no Caldeirão (você tem ${availableCount}/${reqCount}).`
-          : `Falta preparar ${order.potionName} solta no Caldeirão antes de embalar.`,
+          ? en
+            ? `Brew ${reqCount}x loose ${potionDisp} in the Cauldron first (${availableCount}/${reqCount}).`
+            : `Falta preparar ${reqCount}x ${potionDisp} soltas no Caldeirão (você tem ${availableCount}/${reqCount}).`
+          : en
+          ? `Brew loose ${potionDisp} in the Cauldron before packing.`
+          : `Falta preparar ${potionDisp} solta no Caldeirão antes de embalar.`,
     };
   }
 
@@ -1240,7 +1435,7 @@ export function packOrderIntoCarriedParcels(
     slot,
   };
   const nextParcels = [...carriedParcels, newParcel];
-  const qtyText = reqCount > 1 ? ` (${reqCount}x frascos)` : '';
+  const qtyText = reqCount > 1 ? ` (${reqCount}x ${en ? 'bottles' : 'frascos'})` : '';
   return {
     ok: true,
     craftedPotions: nextPotions,
@@ -1249,8 +1444,12 @@ export function packOrderIntoCarriedParcels(
     packedSlot: slot,
     message:
       slot === 'rack'
-        ? `${getPackedBoxLabel(order.townName)}${qtyText} lacrada e acomodada na traseira de madeira da libélula!`
-        : `${getPackedBoxLabel(order.townName)}${qtyText} lacrada com palha, barbante e cera!`,
+        ? en
+          ? `${getPackedBoxLabel(townDisp, lang)}${qtyText} sealed and strapped to the dragonfly rear rack!`
+          : `${getPackedBoxLabel(townDisp, lang)}${qtyText} lacrada e acomodada na traseira de madeira da libélula!`
+        : en
+        ? `${getPackedBoxLabel(townDisp, lang)}${qtyText} sealed with straw, twine & wax!`
+        : `${getPackedBoxLabel(townDisp, lang)}${qtyText} lacrada com palha, barbante e cera!`,
   };
 }
 
@@ -1260,7 +1459,8 @@ export function abandonOrderContract(
   deliveries: DeliveryOrder[],
   craftedPotions: PotionInventory,
   carriedParcels: ReadonlyArray<CarriedParcel>,
-  droppedBoxTownId: TownId | null = null
+  droppedBoxTownId: TownId | null = null,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   activeContractOrderIds: string[];
@@ -1271,6 +1471,7 @@ export function abandonOrderContract(
   refundedPotion: boolean;
   message: string;
 } {
+  const en = lang === 'en';
   const targetId = orderIdToAbandon ?? activeContractOrderIds[activeContractOrderIds.length - 1] ?? null;
   const active = targetId
     ? deliveries.find((d) => d.id === targetId && !d.delivered) ?? null
@@ -1285,16 +1486,18 @@ export function abandonOrderContract(
       packedBoxes: derivePackedBoxesFromParcels(carriedParcels),
       droppedBoxTownId,
       refundedPotion: false,
-      message: 'Nenhum contrato ativo para cancelar.',
+      message: en ? 'No active contract to cancel.' : 'Nenhum contrato ativo para cancelar.',
     };
   }
 
   const nextIds = activeContractOrderIds.filter((id) => id !== active.id);
   const matchingParcels = carriedParcels.filter((p) => p.orderId === active.id);
   let remainingParcels = carriedParcels.filter((p) => p.orderId !== active.id);
-  // If only a rack parcel remains, move it to hand for convenience
-  if (remainingParcels.length === 1 && remainingParcels[0].slot === 'rack') {
-    remainingParcels = [{ ...remainingParcels[0], slot: 'hand' }];
+  // Ensure one remaining parcel occupies hand slot if no hand parcel remains
+  if (remainingParcels.length > 0 && !remainingParcels.some((p) => p.slot === 'hand')) {
+    remainingParcels = remainingParcels.map((p, idx) =>
+      idx === 0 ? { ...p, slot: 'hand' as const } : { ...p, slot: 'rack' as const }
+    );
   }
 
   const refundedCount = matchingParcels.reduce(
@@ -1317,9 +1520,15 @@ export function abandonOrderContract(
     refundedPotion: refundedCount > 0,
     message:
       refundedCount > 0
-        ? `Você desistiu do Pedido #${active.orderNumber}. ${
-            refundedCount > 1 ? `${refundedCount} poções retornaram` : 'A poção retornou'
-          } solta para sua bolsa.`
+        ? en
+          ? `Canceled Order #${active.orderNumber}. ${
+              refundedCount > 1 ? `${refundedCount} loose bottles returned` : 'The loose bottle returned'
+            } to your bag.`
+          : `Você desistiu do Pedido #${active.orderNumber}. ${
+              refundedCount > 1 ? `${refundedCount} poções retornaram` : 'A poção retornou'
+            } solta para sua bolsa.`
+        : en
+        ? `Canceled Order #${active.orderNumber}.`
         : `Você desistiu do Pedido #${active.orderNumber}.`,
   };
 }
@@ -1385,7 +1594,12 @@ export function packPotionIntoBox(
   };
 }
 
-export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
+export function previewCraft(
+  a: IngredientId,
+  b: IngredientId,
+  lang: GameLanguage = 'pt-BR'
+): CraftResult {
+  const en = lang === 'en';
   const pair = [a, b].sort().join('+');
   const has = (id: IngredientId) => a === id || b === id;
   const hasPlant = has('flor_orvalho') || has('cogumelo_vidro') || has('folha_cinza');
@@ -1395,8 +1609,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'elixir_orvalho',
       kind: 'order_potion',
       potionId: 'elixir_orvalho',
-      title: 'Elixir de Orvalho (Solto)',
-      description: 'Encomenda da Clarabóia dos Cogumelos — embale antes de entregar',
+      title: en ? 'Dew Elixir (Loose)' : 'Elixir de Orvalho (Solto)',
+      description: en
+        ? 'Order from Mushroom Skylight — pack before delivering'
+        : 'Encomenda da Clarabóia dos Cogumelos — embale antes de entregar',
     };
   }
   if (pair === 'cogumelo_vidro+folha_cinza') {
@@ -1404,8 +1620,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'tonico_nevoa',
       kind: 'order_potion',
       potionId: 'tonico_nevoa',
-      title: 'Tônico de Névoa (Solto)',
-      description: "Encomenda de Ponte do Espelho d'Água — embale antes de entregar",
+      title: en ? 'Mist Tonic (Loose)' : 'Tônico de Névoa (Solto)',
+      description: en
+        ? 'Order from Mirrorwater Bridge — pack before delivering'
+        : "Encomenda de Ponte do Espelho d'Água — embale antes de entregar",
     };
   }
   if (pair === 'flor_orvalho+folha_cinza') {
@@ -1413,8 +1631,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'essencia_cinzas',
       kind: 'order_potion',
       potionId: 'essencia_cinzas',
-      title: 'Essência de Cinzas (Solta)',
-      description: 'Encomenda da Raiz Oca do Salgueiro — embale antes de entregar',
+      title: en ? 'Ash Essence (Loose)' : 'Essência de Cinzas (Solta)',
+      description: en
+        ? "Order from Willow's Hollow Root — pack before delivering"
+        : 'Encomenda da Raiz Oca do Salgueiro — embale antes de entregar',
     };
   }
   if (has('esporo_dourado') && hasPlant) {
@@ -1422,8 +1642,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'elixir_orvalho',
       kind: 'order_potion',
       potionId: 'elixir_orvalho',
-      title: 'Elixir de Orvalho (Raro)',
-      description: 'Catalisado com Esporo Dourado — pronto para embalar ou guardar',
+      title: en ? 'Dew Elixir (Rare)' : 'Elixir de Orvalho (Raro)',
+      description: en
+        ? 'Catalyzed with Golden Spore — ready to pack or store'
+        : 'Catalisado com Esporo Dourado — pronto para embalar ou guardar',
     };
   }
   if (has('lagrima_espelho') && hasPlant) {
@@ -1431,8 +1653,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'tonico_nevoa',
       kind: 'order_potion',
       potionId: 'tonico_nevoa',
-      title: 'Tônico de Névoa (Raro)',
-      description: 'Catalisado com Lágrima do Espelho — pronto para embalar ou guardar',
+      title: en ? 'Mist Tonic (Rare)' : 'Tônico de Névoa (Raro)',
+      description: en
+        ? 'Catalyzed with Mirror Tear — ready to pack or store'
+        : 'Catalisado com Lágrima do Espelho — pronto para embalar ou guardar',
     };
   }
   if (has('seiva_salgueiro') && hasPlant) {
@@ -1440,8 +1664,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'essencia_cinzas',
       kind: 'order_potion',
       potionId: 'essencia_cinzas',
-      title: 'Essência de Cinzas (Rara)',
-      description: 'Catalisado com Seiva de Salgueiro — pronto para embalar ou guardar',
+      title: en ? 'Ash Essence (Rare)' : 'Essência de Cinzas (Rara)',
+      description: en
+        ? 'Catalyzed with Willow Sap — ready to pack or store'
+        : 'Catalisado com Seiva de Salgueiro — pronto para embalar ou guardar',
     };
   }
   if (pair === 'oleo_luminoso+resina') {
@@ -1450,8 +1676,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'lantern_oil',
       oilGain: 30,
       oilFlaskGain: 2,
-      title: 'Óleo Solar',
-      description: '+2 frascos de óleo [R] e +30% no lampião',
+      title: en ? 'Solar Oil' : 'Óleo Solar',
+      description: en
+        ? '+2 oil flasks [R] and +30% lantern oil'
+        : '+2 frascos de óleo [R] e +30% no lampião',
     };
   }
   if (pair === 'flor_orvalho+oleo_luminoso') {
@@ -1461,8 +1689,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       oilGain: 35,
       oilFlaskGain: 1,
       healthGain: 15,
-      title: 'Óleo de Brasa',
-      description: '+1 frasco de óleo [R], +35% no lampião e +15 de vida',
+      title: en ? 'Ember Oil' : 'Óleo de Brasa',
+      description: en
+        ? '+1 oil flask [R], +35% lantern oil & +15 HP'
+        : '+1 frasco de óleo [R], +35% no lampião e +15 de vida',
     };
   }
   if (pair === 'cogumelo_vidro+oleo_luminoso') {
@@ -1472,8 +1702,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       oilGain: 20,
       oilFlaskGain: 1,
       fairySweetGain: 1,
-      title: 'Óleo Cristalino',
-      description: '+1 frasco de óleo [R], +20% óleo e +1 Doce de Fada [T]',
+      title: en ? 'Crystal Oil' : 'Óleo Cristalino',
+      description: en
+        ? '+1 oil flask [R], +20% oil & +1 Fairy Sweet [T]'
+        : '+1 frasco de óleo [R], +20% óleo e +1 Doce de Fada [T]',
     };
   }
   if (pair === 'folha_cinza+oleo_luminoso') {
@@ -1483,8 +1715,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       oilGain: 20,
       oilFlaskGain: 1,
       sprintTonicGain: 1,
-      title: 'Óleo de Penas',
-      description: '+1 frasco de óleo [R], +20% óleo e +1 Tônico de Corrida [K]',
+      title: en ? 'Feather Oil' : 'Óleo de Penas',
+      description: en
+        ? '+1 oil flask [R], +20% oil & +1 Sprint Tonic [K]'
+        : '+1 frasco de óleo [R], +20% óleo e +1 Tônico de Corrida [K]',
     };
   }
   if (pair === 'flor_orvalho+resina') {
@@ -1493,8 +1727,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'field_tonic',
       healthPotionGain: 1,
       healthGain: 15,
-      title: 'Poção de Cura',
-      description: '+1 frasco de cura e +15 de vida imediata',
+      title: en ? 'Healing Potion' : 'Poção de Cura',
+      description: en
+        ? '+1 healing flask & +15 instant HP'
+        : '+1 frasco de cura e +15 de vida imediata',
     };
   }
   if (pair === 'cogumelo_vidro+resina') {
@@ -1503,8 +1739,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'field_tonic',
       healthPotionGain: 1,
       soundFlaskGain: 1,
-      title: 'Frasco de Suspiro',
-      description: '+1 frasco de cura e +1 Frasco de Som [G]',
+      title: en ? 'Sigh Flask' : 'Frasco de Suspiro',
+      description: en
+        ? '+1 healing flask & +1 Sound Flask [G]'
+        : '+1 frasco de cura e +1 Frasco de Som [G]',
     };
   }
   if (pair === 'folha_cinza+resina') {
@@ -1513,8 +1751,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'field_tonic',
       healthPotionGain: 1,
       sprintTonicGain: 1,
-      title: 'Tônico Veloz',
-      description: '+1 frasco de cura e +1 Tônico de Corrida [K]',
+      title: en ? 'Swift Tonic' : 'Tônico Veloz',
+      description: en
+        ? '+1 healing flask & +1 Sprint Tonic [K]'
+        : '+1 frasco de cura e +1 Tônico de Corrida [K]',
     };
   }
   if (has('esporo_dourado') || has('lagrima_espelho') || has('seiva_salgueiro')) {
@@ -1522,8 +1762,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'field_tonic',
       oilGain: 45,
       healthPotionGain: 2,
-      title: 'Elixir Concentrado da Cidade',
-      description: '+2 frascos de cura e +45% de óleo no lampião',
+      title: en ? 'Concentrated Town Elixir' : 'Elixir Concentrado da Cidade',
+      description: en
+        ? '+2 healing flasks & +45% lantern oil'
+        : '+2 frascos de cura e +45% de óleo no lampião',
     };
   }
   if (a === 'oleo_luminoso' || b === 'oleo_luminoso') {
@@ -1532,8 +1774,10 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       kind: 'lantern_oil',
       oilGain: 20,
       oilFlaskGain: 1,
-      title: 'Frasco de Óleo Luminoso',
-      description: '+1 frasco de óleo [R] e +20% no lampião',
+      title: en ? 'Luminous Oil Flask' : 'Frasco de Óleo Luminoso',
+      description: en
+        ? '+1 oil flask [R] & +20% lantern oil'
+        : '+1 frasco de óleo [R] e +20% no lampião',
     };
   }
   if (a === 'resina' || b === 'resina') {
@@ -1541,8 +1785,8 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
       recipeId: 'cura_campestre',
       kind: 'field_tonic',
       healthPotionGain: 1,
-      title: 'Poção de Viagem',
-      description: '+1 frasco de cura na mochila',
+      title: en ? 'Travel Potion' : 'Poção de Viagem',
+      description: en ? '+1 healing flask in backpack' : '+1 frasco de cura na mochila',
     };
   }
 
@@ -1550,8 +1794,8 @@ export function previewCraft(a: IngredientId, b: IngredientId): CraftResult {
     kind: 'field_tonic',
     oilGain: 20,
     healthPotionGain: 1,
-    title: 'Extrato Puro de Ervas',
-    description: '+1 frasco de cura e +20% óleo',
+    title: en ? 'Pure Herb Extract' : 'Extrato Puro de Ervas',
+    description: en ? '+1 healing flask & +20% oil' : '+1 frasco de cura e +20% óleo',
   };
 }
 
@@ -1618,41 +1862,49 @@ function getReadyBrewColors(res: CraftResult): { brewHex: number; emissiveHex: n
   return { brewHex: 0xff5263, emissiveHex: 0xa31a29 };
 }
 
-function resolveStrictTwoIngredientCraft(a: IngredientId, b: IngredientId): CraftResult | null {
+function resolveStrictTwoIngredientCraft(
+  a: IngredientId,
+  b: IngredientId,
+  lang: GameLanguage = 'pt-BR'
+): CraftResult | null {
   if (a === b) return null;
   const pair = [a, b].sort().join('+');
   const has = (id: IngredientId) => a === id || b === id;
   const hasPlant = has('flor_orvalho') || has('cogumelo_vidro') || has('folha_cinza');
 
   if (pair === 'cogumelo_vidro+flor_orvalho') {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (pair === 'cogumelo_vidro+folha_cinza') {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (pair === 'flor_orvalho+folha_cinza') {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (
     (has('esporo_dourado') && hasPlant) ||
     (has('lagrima_espelho') && hasPlant) ||
     (has('seiva_salgueiro') && hasPlant)
   ) {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (pair === 'oleo_luminoso+resina') {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (has('oleo_luminoso') && hasPlant) {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   if (has('resina') && hasPlant) {
-    return previewCraft(a, b);
+    return previewCraft(a, b, lang);
   }
   return null;
 }
 
-export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluation {
+export function evaluateCauldronMix(
+  items: IngredientId[],
+  lang: GameLanguage = 'pt-BR'
+): CauldronMixEvaluation {
+  const en = lang === 'en';
   const list = items.slice(0, MAX_CAULDRON_INGREDIENTS);
   if (list.length === 0) {
     return {
@@ -1662,7 +1914,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       brewHex: 0x3b2c22,
       emissiveHex: 0x140d09,
       bonusExtraBottle: false,
-      statusLabel: 'Caldeirão Vazio',
+      statusLabel: en ? 'Empty Cauldron' : 'Caldeirão Vazio',
     };
   }
 
@@ -1675,12 +1927,14 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       brewHex: c,
       emissiveHex: scaleHexColor(c, 0.42),
       bonusExtraBottle: false,
-      statusLabel: `Mistura (${list.length}/3) — adicione outro ingrediente`,
+      statusLabel: en
+        ? `Mix (${list.length}/3) — add another ingredient`
+        : `Mistura (${list.length}/3) — adicione outro ingrediente`,
     };
   }
 
   if (list.length === 2) {
-    const strict = resolveStrictTwoIngredientCraft(list[0], list[1]);
+    const strict = resolveStrictTwoIngredientCraft(list[0], list[1], lang);
     if (strict) {
       const { brewHex, emissiveHex } = getReadyBrewColors(strict);
       return {
@@ -1690,7 +1944,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
         brewHex,
         emissiveHex,
         bonusExtraBottle: false,
-        statusLabel: `${strict.title} pronta!`,
+        statusLabel: en ? `${strict.title} ready!` : `${strict.title} pronta!`,
       };
     }
     const blended = blendRgbHex(list.map((id) => INGREDIENT_BREW_HEX[id]));
@@ -1701,7 +1955,9 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       brewHex: blended,
       emissiveHex: scaleHexColor(blended, 0.35),
       bonusExtraBottle: false,
-      statusLabel: 'Mistura incompleta (2/3) — adicione outro ou esvazie [F]',
+      statusLabel: en
+        ? 'Incomplete mix (2/3) — add another or empty [F]'
+        : 'Mistura incompleta (2/3) — adicione outro ou esvazie [F]',
     };
   }
 
@@ -1713,8 +1969,10 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       recipeId: 'elixir_termico',
       kind: 'field_tonic',
       warmElixirGain: 1,
-      title: 'Elixir Térmico',
-      description: '+1 Elixir Térmico [J] (imune ao frio por 2 min)',
+      title: en ? 'Thermal Elixir' : 'Elixir Térmico',
+      description: en
+        ? '+1 Thermal Elixir [J] (cold-immune for 2 min)'
+        : '+1 Elixir Térmico [J] (imune ao frio por 2 min)',
     };
     const { brewHex, emissiveHex } = getReadyBrewColors(warmCraft);
     return {
@@ -1724,7 +1982,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       brewHex,
       emissiveHex,
       bonusExtraBottle: false,
-      statusLabel: 'Elixir Térmico pronto!',
+      statusLabel: en ? 'Thermal Elixir ready!' : 'Elixir Térmico pronto!',
     };
   }
 
@@ -1735,7 +1993,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
   ];
 
   for (const [a, b, extra] of triples) {
-    const base = resolveStrictTwoIngredientCraft(a, b);
+    const base = resolveStrictTwoIngredientCraft(a, b, lang);
     if (!base) continue;
 
     if (base.kind === 'order_potion' && base.potionId) {
@@ -1747,17 +2005,20 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       };
       if (extra === matchingRare[base.potionId]) {
         const { brewHex, emissiveHex } = getReadyBrewColors(base);
+        const potionLabel = getPotionName(base.potionId, lang);
         return {
           state: 'ready',
           ingredients: list,
           craftResult: {
             ...base,
-            title: `${POTION_NAMES[base.potionId]} (Catalisada)`,
+            title: en ? `${potionLabel} (Catalyzed)` : `${potionLabel} (Catalisada)`,
           },
           brewHex,
           emissiveHex,
           bonusExtraBottle: true,
-          statusLabel: `${POTION_NAMES[base.potionId]} catalisada (+1 frasco bônus)!`,
+          statusLabel: en
+            ? `${potionLabel} catalyzed (+1 bonus bottle)!`
+            : `${potionLabel} catalisada (+1 frasco bônus)!`,
         };
       }
       // Duplicate of one of the exact base plants (e.g. player accidentally dropped same plant twice then fixed on 3rd)
@@ -1770,7 +2031,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
           brewHex,
           emissiveHex,
           bonusExtraBottle: false,
-          statusLabel: `${base.title} pronta!`,
+          statusLabel: en ? `${base.title} ready!` : `${base.title} pronta!`,
         };
       }
     }
@@ -1780,7 +2041,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
         ...base,
         oilGain: (base.oilGain ?? 20) + 15,
         oilFlaskGain: Math.min(2, (base.oilFlaskGain ?? 1) + 1),
-        title: 'Óleo Solar Concentrado',
+        title: en ? 'Concentrated Solar Oil' : 'Óleo Solar Concentrado',
       };
       const { brewHex, emissiveHex } = getReadyBrewColors(boosted);
       return {
@@ -1790,7 +2051,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
         brewHex,
         emissiveHex,
         bonusExtraBottle: false,
-        statusLabel: 'Óleo Solar Concentrado pronto!',
+        statusLabel: en ? 'Concentrated Solar Oil ready!' : 'Óleo Solar Concentrado pronto!',
       };
     }
 
@@ -1798,7 +2059,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
       const boosted: CraftResult = {
         ...base,
         healthPotionGain: (base.healthPotionGain ?? 1) + 1,
-        title: 'Poção de Cura Concentrada',
+        title: en ? 'Concentrated Healing Potion' : 'Poção de Cura Concentrada',
       };
       const { brewHex, emissiveHex } = getReadyBrewColors(boosted);
       return {
@@ -1808,7 +2069,7 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
         brewHex,
         emissiveHex,
         bonusExtraBottle: false,
-        statusLabel: 'Poção de Cura Concentrada pronta!',
+        statusLabel: en ? 'Concentrated Healing Potion ready!' : 'Poção de Cura Concentrada pronta!',
       };
     }
   }
@@ -1821,7 +2082,9 @@ export function evaluateCauldronMix(items: IngredientId[]): CauldronMixEvaluatio
     brewHex: 0x4d3c2d,
     emissiveHex: 0x17110b,
     bonusExtraBottle: false,
-    statusLabel: 'Mistura estragada — [F] Esvaziar Caldeirão',
+    statusLabel: en
+      ? 'Spoiled mixture — [F] Empty Cauldron'
+      : 'Mistura estragada — [F] Esvaziar Caldeirão',
   };
 }
 

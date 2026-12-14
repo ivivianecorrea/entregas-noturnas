@@ -1,4 +1,5 @@
 import React from 'react';
+import { loadStoredLanguage } from '../game/i18n';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -15,23 +16,30 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    const en = loadStoredLanguage() === 'en';
     return {
       hasError: true,
-      message: error instanceof Error ? error.message : 'Erro inesperado na aplicação.',
+      message:
+        error instanceof Error
+          ? error.message
+          : en
+          ? 'Unexpected application error.'
+          : 'Erro inesperado na aplicação.',
     };
   }
 
   componentDidCatch(error: unknown) {
-    console.error('Erro capturado pelo ErrorBoundary:', error);
+    console.error('ErrorBoundary caught error:', error);
   }
 
   render() {
     if (this.state.hasError) {
+      const en = loadStoredLanguage() === 'en';
       return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#120b06] p-4">
           <div className="ps1-wood-panel font-pixel max-w-md p-6 text-center text-white">
             <h2 className="text-xl font-bold uppercase text-[#ffd966]">
-              Algo correu mal
+              {en ? 'Something went wrong' : 'Algo correu mal'}
             </h2>
             <p className="mt-2 break-words text-xs leading-relaxed text-white/90">
               {this.state.message}
@@ -41,7 +49,7 @@ export class ErrorBoundary extends React.Component<
               onClick={() => window.location.reload()}
               className="ps1-wood-btn-selected mt-4 cursor-pointer px-4 py-2 text-sm font-bold text-white"
             >
-              &gt; Recarregar Jogo
+              &gt; {en ? 'Reload Game' : 'Recarregar Jogo'}
             </button>
           </div>
         </div>

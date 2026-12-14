@@ -1,6 +1,11 @@
 import React from 'react';
 import { BADGE_DEFINITIONS } from '../game/achievements';
 import { DIFFICULTY_PROFILES } from '../game/difficulty';
+import {
+  getDifficultyCopy,
+  getTimePhaseLabel,
+  type GameLanguage,
+} from '../game/i18n';
 import { INPUT_MODE_LABELS } from '../game/inputMode';
 import type { HudSnapshot } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
@@ -17,6 +22,7 @@ interface GameModalsProps {
   onToggleHeadBob: () => void;
   onTogglePs1Jitter: () => void;
   onCycleInputMode: () => void;
+  onChangeLanguage: (language: GameLanguage) => void;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -30,8 +36,18 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onToggleHeadBob,
   onTogglePs1Jitter,
   onCycleInputMode,
+  onChangeLanguage,
 }) => {
+  const lang = hud.settings.language;
+  const en = lang === 'en';
   const isTouch = hud.activeControlMode === 'touch';
+  const phaseLabel = getTimePhaseLabel(hud.phase, lang);
+  const difficultyLabel = getDifficultyCopy(
+    hud.settings.difficulty,
+    lang,
+    DIFFICULTY_PROFILES[hud.settings.difficulty]
+  ).label;
+
   if (hud.mode === 'paused') {
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -39,27 +55,37 @@ export const GameModals: React.FC<GameModalsProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="pause-title"
-          className="ps1-wood-panel font-pixel w-full max-w-lg p-6 sm:p-7"
+          className="ps1-wood-panel font-pixel max-h-[94vh] w-full max-w-lg overflow-y-auto p-6 sm:p-7"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2
               id="pause-title"
               className="text-2xl font-bold uppercase tracking-wider text-white [text-shadow:2px_2px_0px_#000000]"
             >
-              Pausa
+              {en ? 'Paused' : 'Pausa'}
             </h2>
           </div>
           <p className="mt-1 text-base text-white [text-shadow:2px_2px_0px_#000000]">
-            Dia {hud.day} · {hud.clockText} ({hud.phase}) · {DIFFICULTY_PROFILES[hud.settings.difficulty].label}
+            {en ? 'Day' : 'Dia'} {hud.day} · {hud.clockText} ({phaseLabel}) · {difficultyLabel}
           </p>
 
           <div className="ps1-wood-divider mt-4 flex flex-col gap-3 border-y-2 py-4">
             <button
               type="button"
+              onClick={() => onChangeLanguage(en ? 'pt-BR' : 'en')}
+              className="ps1-wood-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+            >
+              <span>&gt; {en ? 'Language' : 'Idioma'}</span>
+              <span className="text-[#ffd966]">
+                [{en ? 'English' : 'Português (BR)'}]
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={onCycleInputMode}
               className="ps1-wood-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
             >
-              <span>&gt; Controles</span>
+              <span>&gt; {en ? 'Controls' : 'Controles'}</span>
               <span>
                 [
                 {hud.settings.inputModePreference === 'auto'
@@ -74,9 +100,19 @@ export const GameModals: React.FC<GameModalsProps> = ({
               className="ps1-wood-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
             >
               <span>
-                {hud.settings.headBobEnabled ? '> ' : ''}Balanço da Câmera{isTouch ? '' : ' ([B])'}
+                {hud.settings.headBobEnabled ? '> ' : ''}
+                {en ? 'Head Bobbing' : 'Balanço da Câmera'}
+                {isTouch ? '' : ' ([B])'}
               </span>
-              <span>{hud.settings.headBobEnabled ? '[Ligado]' : '[Desligado]'}</span>
+              <span>
+                {hud.settings.headBobEnabled
+                  ? en
+                    ? '[On]'
+                    : '[Ligado]'
+                  : en
+                  ? '[Off]'
+                  : '[Desligado]'}
+              </span>
             </button>
             <button
               type="button"
@@ -85,10 +121,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
             >
               <span className="inline-flex items-center gap-2">
                 <PixelSpeakerIcon size={18} muted={hud.settings.muted} />
-                <span>Configurar Som e Áudio</span>
+                <span>{en ? 'Sound & Audio Settings' : 'Configurar Som e Áudio'}</span>
               </span>
               <span className={hud.settings.muted ? 'text-[#ff9c9c]' : 'text-[#ffd966]'}>
-                [{hud.settings.muted ? 'Mudo' : `${Math.round(hud.settings.masterVolume * 100)}%`}]
+                [
+                {hud.settings.muted
+                  ? en
+                    ? 'Muted'
+                    : 'Mudo'
+                  : `${Math.round(hud.settings.masterVolume * 100)}%`}
+                ]
               </span>
             </button>
             <button
@@ -97,9 +139,18 @@ export const GameModals: React.FC<GameModalsProps> = ({
               className="ps1-wood-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
             >
               <span>
-                {hud.settings.ps1JitterEnabled ? '> ' : ''}Tremor de Vértices PS1
+                {hud.settings.ps1JitterEnabled ? '> ' : ''}
+                {en ? 'PS1 Vertex Jitter' : 'Tremor de Vértices PS1'}
               </span>
-              <span>{hud.settings.ps1JitterEnabled ? '[Ligado]' : '[Desligado]'}</span>
+              <span>
+                {hud.settings.ps1JitterEnabled
+                  ? en
+                    ? '[On]'
+                    : '[Ligado]'
+                  : en
+                  ? '[Off]'
+                  : '[Desligado]'}
+              </span>
             </button>
             <button
               type="button"
@@ -111,7 +162,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   size={18}
                   gold={hud.achievements.unlockedIds.length > 0}
                 />
-                <span>Conquistas</span>
+                <span>{en ? 'Achievements' : 'Conquistas'}</span>
               </span>
               <span>
                 [{hud.achievements.unlockedIds.length}/{BADGE_DEFINITIONS.length}]
@@ -125,7 +176,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               onClick={onResume}
               className="ps1-wood-btn-selected cursor-pointer px-5 py-3 text-lg font-bold text-white [text-shadow:2px_2px_0px_#000000]"
             >
-              &gt; Continuar Jogo
+              &gt; {en ? 'Resume Game' : 'Continuar Jogo'}
             </button>
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -133,14 +184,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 onClick={onRestartDay}
                 className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
               >
-                Reiniciar Dia
+                {en ? 'Restart Day' : 'Reiniciar Dia'}
               </button>
               <button
                 type="button"
                 onClick={onReturnTitle}
                 className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
               >
-                Sair ao Título
+                {en ? 'Main Title' : 'Sair ao Título'}
               </button>
             </div>
           </div>
@@ -163,52 +214,70 @@ export const GameModals: React.FC<GameModalsProps> = ({
         >
           {!isVictory && (
             <div className="mb-1 text-base font-bold uppercase tracking-wider text-white">
-              Fim da Noite · Dia {hud.day}
+              {en ? `End of Night · Day ${hud.day}` : `Fim da Noite · Dia ${hud.day}`}
             </div>
           )}
           <h2 id="outcome-title" className="text-2xl font-bold text-white">
             {isVictory
-              ? `Dia ${hud.day} Concluído`
+              ? en
+                ? `Day ${hud.day} Completed`
+                : `Dia ${hud.day} Concluído`
               : hud.outcome === 'oil_depleted'
-              ? 'O Lampião se Apagou'
+              ? en
+                ? 'The Lantern Went Out'
+                : 'O Lampião se Apagou'
+              : en
+              ? 'Swallowed by the Forest'
               : 'Engolido pela Floresta'}
           </h2>
           <p className="mt-2 text-base leading-relaxed text-white">
             {isVictory
               ? hud.activeContractOrderId
-                ? 'Você descansou na cabana até a tarde seguinte. Seu contrato em andamento permanece salvo e aguarda o anoitecer.'
+                ? en
+                  ? 'You rested inside the cabin until the next afternoon. Your active contract stays saved and awaits dusk.'
+                  : 'Você descansou na cabana até a tarde seguinte. Seu contrato em andamento permanece salvo e aguarda o anoitecer.'
+                : en
+                ? 'You rested inside the cabin until early next afternoon, ready for another night run.'
                 : 'Você descansou na cabana até o início da tarde seguinte, pronto para uma nova jornada.'
               : hud.outcome === 'oil_depleted'
-              ? 'Sem óleo no lampião, a névoa noturna engoliu a trilha.'
+              ? en
+                ? 'With no oil left in the lantern, the night mist swallowed the trail.'
+                : 'Sem óleo no lampião, a névoa noturna engoliu a trilha.'
+              : en
+              ? 'The forest creatures dragged you off the trail and your vitality ran dry.'
               : 'As criaturas da mata arrastaram você para longe da estrada e sua vitalidade zerou.'}
           </p>
 
           <div className="mt-5 grid grid-cols-3 gap-3 border-y-2 ps1-wood-divider py-4 text-center">
             <div className="ps1-wood-box p-3">
-              <div className="text-base text-white">Entregas</div>
+              <div className="text-base text-white">{en ? 'Deliveries' : 'Entregas'}</div>
               <div className="mt-1 text-xl font-bold text-white">
                 {deliveredCount}/{hud.deliveries.length}
               </div>
             </div>
             <div className="ps1-wood-box p-3">
-              <div className="text-base text-white">Pontuação</div>
+              <div className="text-base text-white">{en ? 'Score' : 'Pontuação'}</div>
               <div className="mt-1 text-xl font-bold text-white">{hud.score}</div>
             </div>
             <div className="ps1-wood-box p-3">
-              <div className="text-base text-white">Recorde</div>
+              <div className="text-base text-white">{en ? 'Best' : 'Recorde'}</div>
               <div className="mt-1 text-xl font-bold text-white">{hud.bestScore}</div>
             </div>
           </div>
 
           {isVictory && hud.tutorialRewardGranted && (
             <div className="ps1-wood-box mt-4 px-4 py-2.5 text-center text-base font-bold text-white">
-              Tutorial Concluído: +20 moedas de casca de recompensa! (Saldo: {hud.barkCoins})
+              {en
+                ? `Tutorial Complete: +20 bark coins reward! (Balance: ${hud.barkCoins})`
+                : `Tutorial Concluído: +20 moedas de casca de recompensa! (Saldo: ${hud.barkCoins})`}
             </div>
           )}
 
           {isVictory && hud.pendingCold && (
             <div className="ps1-wood-box mt-4 px-4 py-2.5 text-center text-sm font-bold text-[#bfe6ff]">
-              Você pegou chuva e friagem demais hoje — pode acordar resfriado amanhã.
+              {en
+                ? 'You caught too much rain and chill today — you may wake up with a cold tomorrow.'
+                : 'Você pegou chuva e friagem demais hoje — pode acordar resfriado amanhã.'}
             </div>
           )}
 
@@ -219,14 +288,21 @@ export const GameModals: React.FC<GameModalsProps> = ({
               onClick={isVictory ? onNextDay : onRestartDay}
               className="ps1-wood-btn-selected cursor-pointer px-5 py-3 text-lg font-bold"
             >
-              &gt; {isVictory ? 'Acordar na Tarde Seguinte' : `Reiniciar Dia ${hud.day}`}
+              &gt;{' '}
+              {isVictory
+                ? en
+                  ? 'Wake Next Afternoon'
+                  : 'Acordar na Tarde Seguinte'
+                : en
+                ? `Restart Day ${hud.day}`
+                : `Reiniciar Dia ${hud.day}`}
             </button>
             <button
               type="button"
               onClick={onReturnTitle}
               className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-base font-bold"
             >
-              Voltar ao Título
+              {en ? 'Return to Title' : 'Voltar ao Título'}
             </button>
           </div>
         </div>

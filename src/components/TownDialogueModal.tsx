@@ -3,9 +3,20 @@ import {
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPackedBoxLabel,
+  INGREDIENT_NAMES,
+  POTION_RECIPES,
 } from '../game/alchemy';
+import {
+  getHouseLabel,
+  getIngredientName,
+  getOrderTagLabel,
+  getPotionName,
+  getShopOfferCopy,
+  getTownName,
+  localizeShopStatusLabel,
+} from '../game/i18n';
 import { isNightPeriod } from '../game/timeCycle';
-import { computeDeliveryReward, SHOP_CATALOG } from '../game/townCatalog';
+import { computeDeliveryReward, getOfferCost, SHOP_CATALOG } from '../game/townCatalog';
 import type { HudSnapshot, ShopId } from '../game/types';
 import { PixelShopItemIcon } from './PixelShopItemIcon';
 import { TornPaperNote } from './TornPaperNote';
@@ -25,6 +36,8 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
 }) => {
   const dlg = hud.activeDialogue;
   if (!dlg) return null;
+  const lang = hud.settings.language;
+  const en = lang === 'en';
   const isNight = isNightPeriod(hud.hourFloat);
   const isTouch = hud.activeControlMode === 'touch';
 
@@ -51,6 +64,17 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
     const deliveryReward = townOrder
       ? computeDeliveryReward(townOrder, hud.upgrades)
       : null;
+    const townOrderTownName = townOrder
+      ? getTownName(townOrder.townId, lang, townOrder.townName)
+      : '';
+    const townOrderPotionName = townOrder
+      ? getPotionName(townOrder.potionId, lang)
+      : '';
+    const townOrderHouse = townOrder
+      ? townOrder.houseLabel
+        ? getHouseLabel(townOrder.townId, townOrder.houseNumber, lang, townOrder.houseLabel)
+        : getOrderHouseShortLabel(townOrder, lang)
+      : '';
 
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -77,14 +101,16 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             <div className="flex flex-wrap items-center gap-3">
               <div className="ps1-wood-box flex items-center gap-2 px-3 py-1.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]">
                 <PixelShopItemIcon id="bark_coin" size={20} />
-                <span>{hud.barkCoins} moedas de casca</span>
+                <span>
+                  {hud.barkCoins} {en ? 'bark coins' : 'moedas de casca'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
               >
-                {isTouch ? 'Fechar' : 'Fechar [E / Esc]'}
+                {isTouch ? (en ? 'Close' : 'Fechar') : en ? 'Close [E / Esc]' : 'Fechar [E / Esc]'}
               </button>
             </div>
           </div>
@@ -98,20 +124,27 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-lg font-bold text-white">
-                    {getPackedBoxLabel(townOrder.townName)}
-                    {preferredParcel?.slot === 'rack' ? ' (Traseira da Libélula)' : ''}
+                    {getPackedBoxLabel(townOrderTownName, lang)}
+                    {preferredParcel?.slot === 'rack'
+                      ? en
+                        ? ' (Dragonfly Rear Rack)'
+                        : ' (Traseira da Libélula)'
+                      : ''}
                   </div>
                   <div className="text-sm font-bold text-white">
-                    Contrato #{townOrder.orderNumber} ·{' '}
+                    {en ? 'Order' : 'Contrato'} #{townOrder.orderNumber} ·{' '}
                     {getOrderRequiredCount(townOrder) >= 2
                       ? `${getOrderRequiredCount(townOrder)}x `
                       : ''}
-                    {townOrder.potionName} (+{deliveryReward.coins} moedas de casca)
-                    {` · ${townOrder.houseLabel ?? getOrderHouseShortLabel(townOrder)}`}
+                    {townOrderPotionName} (+{deliveryReward.coins}{' '}
+                    {en ? 'bark coins' : 'moedas de casca'})
+                    {` · ${townOrderHouse}`}
                   </div>
                   {!isNight && (
                     <div className="mt-1 text-xs font-bold text-[#ffd966]">
-                      Entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!
+                      {en
+                        ? 'Town deliveries can only be completed at night. Come back at dusk!'
+                        : 'Entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!'}
                     </div>
                   )}
                 </div>
@@ -125,7 +158,13 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                   isNight ? 'ps1-wood-btn-selected cursor-pointer' : 'ps1-wood-btn'
                 }`}
               >
-                {isNight ? '[ENTREGAR ENCOMENDA]' : 'Aguardando Anoitecer'}
+                {isNight
+                  ? en
+                    ? '[DELIVER PARCEL]'
+                    : '[ENTREGAR ENCOMENDA]'
+                  : en
+                  ? 'Waiting for Dusk'
+                  : 'Aguardando Anoitecer'}
               </button>
             </div>
           )}
@@ -139,10 +178,16 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
           <div className="ps1-wood-box mt-4 p-4">
             <div className="mb-3 flex items-center justify-between border-b-4 border-[#120904] pb-2 shadow-[0_2px_0_#5c381e]">
               <span className="text-base font-bold uppercase tracking-wider text-white">
-                Prateleira de Suprimentos
+                {en ? 'Supply Shelf' : 'Prateleira de Suprimentos'}
               </span>
               <span className="text-sm text-white/90">
-                {isTouch ? 'Toque no item para comprar' : 'Clique no item para comprar'}
+                {isTouch
+                  ? en
+                    ? 'Tap an item to buy'
+                    : 'Toque no item para comprar'
+                  : en
+                  ? 'Click an item to buy'
+                  : 'Clique no item para comprar'}
               </span>
             </div>
 
@@ -161,10 +206,15 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                 };
                 return shop.offers.map((offer) => {
                   const available = offer.isAvailable(hud.upgrades, hud.consumables, shopCtx);
-                  const canAfford = hud.barkCoins >= offer.cost;
+                  const effectiveCost = getOfferCost(offer, hud.upgrades);
+                  const canAfford = hud.barkCoins >= effectiveCost;
                   const canBuy = available && canAfford;
-                  const status = offer.statusLabel(hud.upgrades, hud.consumables, shopCtx);
-                  const isMaxed = status === 'MÁXIMO';
+                  const rawStatus = offer.statusLabel(hud.upgrades, hud.consumables, shopCtx);
+                  const isMaxed = rawStatus === 'MÁXIMO';
+                  const isInstalled = rawStatus === 'INSTALADO';
+                  const isLockedPrereq = rawStatus.startsWith('Requer Nível');
+                  const status = localizeShopStatusLabel(rawStatus, lang);
+                  const offerCopy = getShopOfferCopy(offer.id, lang, offer);
                   const isOilFull =
                     !available &&
                     (offer.id === 'atelier_oil_refill' ||
@@ -193,17 +243,17 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
 
                         <div className="min-w-0 flex-1">
                           <div className="text-lg font-bold leading-snug text-white [text-shadow:2px_2px_0px_#000000]">
-                            {offer.name}
+                            {offerCopy.name}
                           </div>
                           <div
                             className={`mt-0.5 text-xs font-bold uppercase tracking-wide [text-shadow:2px_2px_0px_#000000] ${
-                              isMaxed ? 'text-[#ffd966]' : 'text-white/90'
+                              isMaxed || isInstalled ? 'text-[#ffd966]' : 'text-white/90'
                             }`}
                           >
                             {status}
                           </div>
                           <p className="mt-1.5 text-sm leading-snug text-white [text-shadow:2px_2px_0px_#000000]">
-                            {offer.effectText}
+                            {offerCopy.effectText}
                           </p>
                         </div>
                       </div>
@@ -215,12 +265,20 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                           className="inline-block"
                           contentClassName="px-3 py-1.5 text-xs font-bold text-[#1f1208] [text-shadow:none]"
                         >
-                          {isMaxed ? 'MÁXIMO' : `${offer.cost} moedas de casca`}
+                          {isMaxed
+                            ? en
+                              ? 'MAX'
+                              : 'MÁXIMO'
+                            : isInstalled
+                            ? en
+                              ? 'INSTALLED'
+                              : 'INSTALADO'
+                            : `${effectiveCost} ${en ? 'bark coins' : 'moedas de casca'}`}
                         </TornPaperNote>
 
                         <span
                           className={`inline-block border-2 px-3.5 py-1.5 text-sm font-bold uppercase [text-shadow:2px_2px_0px_#000000] ${
-                            isMaxed
+                            isMaxed || isInstalled
                               ? 'border-[#ffd966] bg-[#1a0e06] text-[#ffd966]'
                               : !available
                               ? 'border-[#5c381e] bg-[#1a0e06] text-white'
@@ -230,17 +288,37 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                           }`}
                         >
                           {isMaxed
-                            ? 'MÁXIMO'
+                            ? en
+                              ? 'MAX'
+                              : 'MÁXIMO'
+                            : isInstalled
+                            ? en
+                              ? 'INSTALLED'
+                              : 'INSTALADO'
                             : isBarrelCarried
-                            ? 'Na Carga'
+                            ? en
+                              ? 'In Cargo'
+                              : 'Na Carga'
                             : isOilFull
-                            ? `Limite (${hud.oilFlasks}/${hud.maxOilFlasks})`
+                            ? `${en ? 'Full' : 'Limite'} (${hud.oilFlasks}/${hud.maxOilFlasks})`
                             : isBagFull
-                            ? 'Mochila Cheia'
+                            ? en
+                              ? 'Bag Full'
+                              : 'Mochila Cheia'
+                            : isLockedPrereq
+                            ? en
+                              ? 'Locked'
+                              : 'Bloqueado'
                             : !available
-                            ? 'Esgotado'
+                            ? en
+                              ? 'Sold Out'
+                              : 'Esgotado'
                             : canAfford
-                            ? '[COMPRAR]'
+                            ? en
+                              ? '[BUY]'
+                              : '[COMPRAR]'
+                            : en
+                            ? 'Too Costly'
                             : 'Sem Moedas'}
                         </span>
                       </div>
@@ -266,8 +344,28 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
   const reqCount = order ? getOrderRequiredCount(order) : 1;
   const hasMatchingParcel = Boolean(order && matchingParcel !== null);
   const canDeliver = Boolean(order && !order.delivered && hasMatchingParcel && isNight);
-  const packedLabel = order ? getPackedBoxLabel(order.townName) : 'Caixa Embalada';
-  const houseDisplay = order ? order.houseLabel ?? getOrderHouseShortLabel(order) : '';
+  const orderTownName = order ? getTownName(order.townId, lang, order.townName) : '';
+  const packedLabel = order
+    ? getPackedBoxLabel(orderTownName, lang)
+    : en
+    ? 'Packed Parcel'
+    : 'Caixa Embalada';
+  const houseDisplay = order
+    ? order.houseLabel
+      ? getHouseLabel(order.townId, order.houseNumber, lang, order.houseLabel)
+      : getOrderHouseShortLabel(order, lang)
+    : '';
+  const orderPotionName = order ? getPotionName(order.potionId, lang) : '';
+  const orderIngredientsDisplay = order
+    ? (() => {
+        const [ingA, ingB] = POTION_RECIPES[order.potionId];
+        return `${getIngredientName(ingA, lang, INGREDIENT_NAMES[ingA])} + ${getIngredientName(
+          ingB,
+          lang,
+          INGREDIENT_NAMES[ingB]
+        )}`;
+      })()
+    : '';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -281,7 +379,8 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
           <div>
             <div className="text-base font-bold text-white">
               {dlg.townName}
-              {houseDisplay ? ` · ${houseDisplay}` : ''} · Entrega #{order?.orderNumber ?? ''}
+              {houseDisplay ? ` · ${houseDisplay}` : ''} · {en ? 'Delivery' : 'Entrega'} #
+              {order?.orderNumber ?? ''}
             </div>
             <h2 id="recipient-dialogue-title" className="mt-0.5 text-2xl font-bold text-white">
               {dlg.recipientName}
@@ -292,7 +391,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             onClick={onClose}
             className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
           >
-            {isTouch ? 'Fechar' : 'Fechar [E / Esc]'}
+            {isTouch ? (en ? 'Close' : 'Fechar') : en ? 'Close [E / Esc]' : 'Fechar [E / Esc]'}
           </button>
         </div>
 
@@ -308,20 +407,32 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-base font-bold">
                 <span className="text-lg">{packedLabel}</span>
-                <span>{order.tag}</span>
+                <span>{getOrderTagLabel(order.tag, lang)}</span>
               </div>
               <div className="mt-1 text-base font-bold">
-                Conteúdo: {reqCount >= 2 ? `${reqCount}x ` : ''}
-                {order.potionName} ({order.recipeLabel})
+                {en ? 'Contents' : 'Conteúdo'}: {reqCount >= 2 ? `${reqCount}x ` : ''}
+                {orderPotionName} ({orderIngredientsDisplay})
               </div>
               <div className="mt-1 text-sm">
                 {!isNight
-                  ? 'Entregas bloqueadas durante o dia — este pedido aguarda o anoitecer para ser concluído.'
+                  ? en
+                    ? 'Deliveries are closed during daytime — this order awaits dusk to be completed.'
+                    : 'Entregas bloqueadas durante o dia — este pedido aguarda o anoitecer para ser concluído.'
                   : hasMatchingParcel
-                  ? `Lacrada e pronta (${matchingParcel?.slot === 'rack' ? 'na Traseira da Libélula' : 'em Mãos'}) — entregue abaixo.`
+                  ? en
+                    ? `Sealed and ready (${
+                        matchingParcel?.slot === 'rack' ? 'on Dragonfly Rear Rack' : 'in Hands'
+                      }) — deliver below.`
+                    : `Lacrada e pronta (${
+                        matchingParcel?.slot === 'rack' ? 'na Traseira da Libélula' : 'em Mãos'
+                      }) — entregue abaixo.`
                   : looseCount >= reqCount
-                  ? `Poções prontas na bolsa (${looseCount}/${reqCount}) — embale e lacre na cabana antes de entregar.`
-                  : `Misture ${reqCount}x ${order.potionName} no Caldeirão e lacre a caixa na Bancada.`}
+                  ? en
+                    ? `Potions ready in your bag (${looseCount}/${reqCount}) — pack and seal at the cabin first.`
+                    : `Poções prontas na bolsa (${looseCount}/${reqCount}) — embale e lacre na cabana antes de entregar.`
+                  : en
+                  ? `Brew ${reqCount}x ${orderPotionName} in the Cauldron and seal the box on the Bench.`
+                  : `Misture ${reqCount}x ${orderPotionName} no Caldeirão e lacre a caixa na Bancada.`}
               </div>
             </div>
           </div>
@@ -330,7 +441,10 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-base font-bold text-white">
             <PixelShopItemIcon id="bark_coin" size={20} />
-            <span>Saldo: {hud.barkCoins} moedas de casca</span>
+            <span>
+              {en ? 'Balance' : 'Saldo'}: {hud.barkCoins}{' '}
+              {en ? 'bark coins' : 'moedas de casca'}
+            </span>
           </div>
           <button
             type="button"
@@ -341,9 +455,15 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             }`}
           >
             {!isNight
-              ? 'Entregas apenas à noite'
+              ? en
+                ? 'Night Deliveries Only'
+                : 'Entregas apenas à noite'
               : hasMatchingParcel
-              ? '[ENTREGAR ENCOMENDA]'
+              ? en
+                ? '[DELIVER PARCEL]'
+                : '[ENTREGAR ENCOMENDA]'
+              : en
+              ? 'Requires Sealed Parcel'
               : 'Exige Caixa Embalada'}
           </button>
         </div>

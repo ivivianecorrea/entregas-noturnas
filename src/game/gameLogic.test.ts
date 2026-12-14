@@ -77,7 +77,7 @@ import {
   stepCampfireProximityWarmth,
 } from './campfires';
 import { RECIPE_RESULT_SPRITES } from './ingredientSprites';
-import type { IngredientId, RecipeId } from './types';
+import type { CarriedParcel, IngredientId, RecipeId } from './types';
 import {
   advanceGardenBedNight,
   createInitialGardenBeds,
@@ -123,6 +123,7 @@ import {
 } from './cabinDecorBuilder';
 import {
   areHostileMonstersUnlocked,
+  CABIN_SAFE_ZONE_RADIUS,
   checkForcedLandingZone,
   computeForwardMonsterSpawn,
   computeNightEscalation,
@@ -136,6 +137,7 @@ import {
   getReactionTimeMultiplier,
   isHostileArchetype,
   isInCrossroadsFog,
+  isPointInCabinSafeZone,
   MONSTER_MAX_ACTIVE_SECONDS,
   nextLanternMode,
   rollSingleTripEncounterCount,
@@ -276,7 +278,24 @@ import {
   loadLocalAchievementsBackup,
   sanitizeAchievementState,
   saveLocalAchievementsBackup,
+  VALID_BADGE_IDS,
 } from './achievements';
+import {
+  getBadgeCopy,
+  getBestiaryCategoryCopy,
+  getBestiaryEntryCopy,
+  getLocalizedInteractablePrompt,
+  getShopCopy,
+  getShopOfferCopy,
+  getStalkerJumpscarePhrases,
+  getStalkerPrimaryPhrase,
+  isValidGameLanguage,
+  LANGUAGE_STORAGE_KEY,
+  loadStoredLanguage,
+  localizeBadgeProgressLabel,
+  localizeShopStatusLabel,
+  saveStoredLanguage,
+} from './i18n';
 import {
   CELESTIAL_GRID_SIZE,
   LUNAR_PHASE_COUNT,
@@ -666,6 +685,7 @@ import {
   createInitialUpgrades,
   getCauldronBrewDurationMs,
   getCauldronExtraBottleChance,
+  getDragonflyCargoLevel,
   getDragonflyFlightModifiers,
   getLanternDrainMultiplier,
   getMaxActiveParcels,
@@ -674,6 +694,7 @@ import {
   getMaxLanternOilForUpgrade,
   getMaxOilFlasksForUpgrade,
   getMaxPotionsForUpgrade,
+  getOfferCost,
   getRecipientDialogue,
   hasFragileProtection,
   MAX_CABIN_OIL_CHARGES,
@@ -686,45 +707,48 @@ import {
 
 test('6 town shops deduct barkCoins, apply persistent upgrades, and reject invalid purchases', () => {
   assert.equal(Object.keys(SHOP_CATALOG).length, 6);
-  let coins = 120;
+  let coins = 500;
   let upgrades = createInitialUpgrades();
   let consumables = createInitialConsumables();
 
-  // Atelie de Lanternas -> lantern_capacity (cost 30)
+  // Atelie de Lanternas -> lantern_capacity (cost 120)
   const r1 = purchaseShopOffer('lantern_atelier', 'lantern_capacity', coins, upgrades, consumables);
   assert.equal(r1.ok, true);
   coins = r1.barkCoins;
   upgrades = r1.upgrades;
-  assert.equal(coins, 90);
+  assert.equal(coins, 380);
   assert.equal(getMaxLanternOilForUpgrade(upgrades), 135);
   assert.ok(getLanternDrainMultiplier(upgrades) < 1);
 
-  // Armazem de Bolsos -> bag_expansion (cost 35)
+  // Armazem de Bolsos -> bag_expansion (cost 140)
   const r2 = purchaseShopOffer('pocket_warehouse', 'bag_expansion', coins, upgrades, consumables);
   assert.equal(r2.ok, true);
   coins = r2.barkCoins;
   upgrades = r2.upgrades;
+  assert.equal(coins, 240);
   assert.equal(getMaxIngredientStockForUpgrade(upgrades), 28);
   assert.equal(getMaxPotionsForUpgrade(upgrades), 6);
 
-  // Banca de Mapas -> shortcut_chart (cost 30)
+  // Banca de Mapas -> shortcut_chart (cost 160)
   const r3 = purchaseShopOffer('map_stall', 'shortcut_chart', coins, upgrades, consumables);
   assert.equal(r3.ok, true);
   coins = r3.barkCoins;
   upgrades = r3.upgrades;
+  assert.equal(coins, 80);
   assert.equal(upgrades.mapShortcutsUnlocked, true);
 
   // Duplicate single-tier shortcut purchase rejected
-  const r3Dup = purchaseShopOffer('map_stall', 'shortcut_chart', 100, upgrades, consumables);
+  const r3Dup = purchaseShopOffer('map_stall', 'shortcut_chart', 300, upgrades, consumables);
   assert.equal(r3Dup.ok, false);
 
-  // Insufficient funds rejected for Oficina da Libelula (cost 35, remaining coins 25)
+  // Insufficient funds rejected for Oficina da Libelula (cost 180, remaining coins 80)
   const rFail = purchaseShopOffer('dragonfly_workshop', 'wing_tuning', coins, upgrades, consumables);
   assert.equal(rFail.ok, false);
 
   // Succeeds with enough coins and increases flight modifiers
-  const r4 = purchaseShopOffer('dragonfly_workshop', 'wing_tuning', 50, upgrades, consumables);
+  const r4 = purchaseShopOffer('dragonfly_workshop', 'wing_tuning', 250, upgrades, consumables);
   assert.equal(r4.ok, true);
+  assert.equal(r4.barkCoins, 70);
   const flightMods = getDragonflyFlightModifiers(r4.upgrades);
   assert.ok(flightMods.speedMult > 1 && flightMods.agilityMult > 1);
 
@@ -1231,7 +1255,7 @@ test('MAX_OIL_FLASKS caps oil at 2/2 in shops; all 5 town upgrades level 1-3 and
     ['pocket_warehouse', 'reinforced_cloak'],
     ['flask_cork_shop', 'copper_cauldron'],
   ];
-  let coins = 2000;
+  let coins = 10000;
   for (const [shopId, offerId] of upgradePurchases) {
     for (let lvl = 1; lvl <= 3; lvl++) {
       const res = purchaseShopOffer(shopId, offerId, coins, upgrades, consumables);
@@ -3708,6 +3732,7 @@ test('saveData sanitizes progress, enforces raincoat & cold invariants, builds F
       ...DEFAULT_AUDIO_VOLUME_SETTINGS,
       difficulty: 'normal',
       inputModePreference: 'auto',
+      language: 'pt-BR',
     },
   };
 
@@ -4878,7 +4903,7 @@ test('3D Bestiary covers all 40 species, towns, and residents across 5 categorie
 
 test('town vendor sells telephoto and wide-angle camera lens upgrades up to level 3, expanding zoom & FOV limits', () => {
   assert.equal(CAMERA_WIDE_ANGLE_UPGRADES.length, 4);
-  let coins = 300;
+  let coins = 1200;
   let upgrades = createInitialUpgrades();
   const consumables = createInitialConsumables();
 
@@ -5955,12 +5980,13 @@ test('dragonfly dual cargo upgrade enables 2 simultaneous contracts, wooden rear
   );
   assert.equal(blockedSecond.ok, false);
 
-  // Purchase Traseira de Madeira na Libélula at dragonfly_workshop
+  // Purchase Traseira de Madeira na Libélula (Nível 1) at dragonfly_workshop (100 coins)
   const shopBuy = purchaseShopOffer('dragonfly_workshop', 'dragonfly_dual_cargo', 100, upgrades, consumables);
   assert.equal(shopBuy.ok, true);
-  assert.equal(shopBuy.barkCoins, 35);
+  assert.equal(shopBuy.barkCoins, 0);
   upgrades = shopBuy.upgrades;
   consumables = shopBuy.consumables;
+  assert.equal(upgrades.dragonflyCargoLevel, 1);
   assert.equal(upgrades.dragonflyDualCargo, true);
   assert.equal(getMaxActiveParcels(upgrades), 2);
 
@@ -6367,4 +6393,410 @@ test('WAKE_STAND_POS keeps player standing cleanly beside the bed without clippi
   assert.ok(Math.abs(resolved.x - WAKE_STAND_POS.x) < 0.001);
   assert.ok(Math.abs(resolved.z - WAKE_STAND_POS.z) < 0.001);
 });
+
+test('language preference validates, persists across sessions via storage and saveData, and translates UI/Bestiary/Jumpscare to English', () => {
+  assert.equal(isValidGameLanguage('pt-BR'), true);
+  assert.equal(isValidGameLanguage('en'), true);
+  assert.equal(isValidGameLanguage('es'), false);
+
+  // Mock window.localStorage in Node test environment
+  const mem = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => mem.set(k, v),
+    },
+  };
+  try {
+    assert.equal(loadStoredLanguage(), 'pt-BR');
+    saveStoredLanguage('en');
+    assert.equal(mem.get(LANGUAGE_STORAGE_KEY), 'en');
+    assert.equal(loadStoredLanguage(), 'en');
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
+
+  // Save data preserves settings.language
+  const savedEn = sanitizeSerializableProgress({
+    day: 2,
+    hourFloat: START_HOUR,
+    score: 50,
+    bestScore: 50,
+    settings: {
+      graphicsPreset: 'ps1',
+      fov: 75,
+      mouseSensitivity: 1,
+      cameraInvertY: false,
+      viewBobbing: true,
+      retroDither: true,
+      inputMode: 'auto',
+      language: 'en',
+    },
+  });
+  assert.equal(savedEn?.settings?.language, 'en');
+
+  // HUD line & tutorial & delivery status
+  assert.equal(formatDayDeliveriesHudLine(1, 0, 'en'), 'Day 1 · 0 Orders Delivered');
+  assert.equal(formatDayDeliveriesHudLine(1, 1, 'en'), 'Day 1 · 1 Order Delivered');
+  assert.equal(formatDayDeliveriesHudLine(2, 3, 'pt-BR'), 'Dia 2 · 3 Pedidos Entregues');
+  assert.equal(getStalkerPrimaryPhrase('en'), 'stay with me :(');
+  assert.equal(getStalkerPrimaryPhrase('pt-BR'), 'fica comigo :(');
+  const enPhrases = getStalkerJumpscarePhrases('en');
+  assert.ok(enPhrases.includes('stay with me :('));
+  assert.ok(enPhrases.includes("don't go :("));
+
+  const firstOrder = createOrdersForDay(1, 1)[0];
+  const tutStep3En = getFirstDeliveryTutorialStep(
+    {
+      hourFloat: 19.0,
+      completedDeliveriesCount: 0,
+      tutorialCompleted: false,
+      hasBestiaryKit: true,
+      activeContractOrderId: null,
+      deliveries: [firstOrder],
+      ingredients: createEmptyIngredients(),
+      cauldronIngredients: [],
+      craftedPotions: createEmptyPotions(),
+      shelfPotions: createEmptyPotions(),
+      packingBenchPotionId: null,
+      equippedIngredientId: null,
+      equippedPotionId: null,
+      holdingEmptyFlask: false,
+      packedBoxes: createEmptyPackedBoxes(),
+      isCarryingBox: false,
+      isMounted: false,
+      playerX: 0,
+      playerZ: 0,
+    },
+    'en'
+  );
+  assert.ok(tutStep3En?.instruction.includes('Order Board'));
+  const hudStatusEn = getDeliveryHudStatus(
+    {
+      deliveries: [firstOrder],
+      activeContractOrderId: firstOrder.id,
+      packedBoxes: createEmptyPackedBoxes(),
+      craftedPotions: createEmptyPotions(),
+      ingredients: createEmptyIngredients(),
+    },
+    'en'
+  );
+  assert.ok(hudStatusEn.contractLine.includes('Order #'));
+
+  // All 5 Bestiary categories and all 40 entries have distinct English translations
+  const catRowsEn = getBestiaryCategoryIndexRows([], 'en');
+  assert.equal(catRowsEn.length, 5);
+  assert.equal(catRowsEn[0].category.title, 'Hostile Beings');
+  for (const cat of BESTIARY_CATEGORIES) {
+    const enCat = getBestiaryCategoryCopy(cat.id, 'en', cat);
+    assert.notEqual(enCat.title, cat.title);
+  }
+  assert.equal(BESTIARY_ENTRIES.length, 40);
+  for (const entry of BESTIARY_ENTRIES) {
+    const enEntry = getBestiaryEntryCopy(entry.id, 'en', {
+      name: entry.name,
+      habitat: entry.habitat,
+      lockedHint: entry.lockedHint,
+      lore: entry.lore,
+      survivalTitle: entry.survivalTitle,
+      survivalTip: entry.survivalTip,
+    });
+    assert.ok(enEntry.name.length > 0);
+    assert.ok(enEntry.lore.length > 0 && enEntry.lore !== entry.lore);
+    assert.ok(enEntry.survivalTip.length > 0 && enEntry.survivalTip !== entry.survivalTip);
+  }
+
+  // All 12 badges translate cleanly
+  assert.equal(VALID_BADGE_IDS.length, 12);
+  for (const badge of BADGE_DEFINITIONS) {
+    const enBadge = getBadgeCopy(badge.id, 'en', {
+      title: badge.title,
+      description: badge.description,
+    });
+    assert.notEqual(enBadge.title, badge.title);
+    assert.notEqual(enBadge.description, badge.description);
+    assert.equal(localizeBadgeProgressLabel('Concluído', 'en'), 'Completed');
+  }
+
+  // Shops & interactable gaze prompts
+  for (const shop of Object.values(SHOP_CATALOG)) {
+    const enShop = getShopCopy(shop.id, 'en', {
+      shopName: shop.name,
+      keeperName: shop.keeperName,
+      greeting: shop.greeting,
+    });
+    assert.notEqual(enShop.shopName, shop.name);
+    for (const offer of shop.offers) {
+      const enOffer = getShopOfferCopy(offer.id, 'en', {
+        name: offer.name,
+        effectText: offer.effectText,
+      });
+      assert.ok(enOffer.name.length > 0);
+      assert.notEqual(enOffer.effectText, offer.effectText);
+    }
+  }
+  assert.equal(localizeShopStatusLabel('MÁXIMO', 'en'), 'MAX');
+  assert.equal(localizeShopStatusLabel('Nível 2/3', 'en'), 'Level 2/3');
+
+  const bedPromptEn = getLocalizedInteractablePrompt(
+    { id: 'cabin_bed', kind: 'bed', label: 'Cama da Cabana', hint: '[E] Dormir', x: 0, y: 0, z: 0, radius: 1.5 },
+    'en'
+  );
+  assert.equal(bedPromptEn.label, 'Cabin Bed');
+});
+
+test('cabin safe zone stops monster chase/pull immediately, drives monsters outward into the woods, and lets them fade cleanly', () => {
+  // Perimeter checks around CABIN_CENTER
+  assert.equal(isPointInCabinSafeZone(CABIN_CENTER.x, CABIN_CENTER.z), true);
+  assert.equal(isPointInCabinSafeZone(CABIN_CENTER.x, CABIN_CENTER.z + 9.5), true); // porch & front yard
+  assert.equal(isPointInCabinSafeZone(CABIN_CENTER.x - 10, CABIN_CENTER.z + 5), true); // garden beds
+  assert.equal(isPointInCabinSafeZone(CABIN_CENTER.x + CABIN_SAFE_ZONE_RADIUS + 4, CABIN_CENTER.z), false);
+
+  // Stalker actively chasing right behind player when player crosses into cabin safe zone
+  const stalker = createMonsterSimState('safe-stalker', 'jumpscare_stalker', CABIN_CENTER.x + 3.5, CABIN_CENTER.z + 8);
+  stalker.state = 'charging';
+  const startDist = Math.hypot(stalker.x - CABIN_CENTER.x, stalker.z - CABIN_CENTER.z);
+
+  const safeCtx = {
+    x: CABIN_CENTER.x,
+    z: CABIN_CENTER.z + 6,
+    forwardX: 0,
+    forwardZ: -1,
+    speed: 3,
+    lookDelta: 0,
+    lanternState: 'strong' as const,
+    isMounted: false,
+    inCabin: true,
+    speedMult: 1.2,
+  };
+
+  const firstEv = stepMonsterAI(stalker, safeCtx, 0.25);
+  assert.equal(firstEv.retreatedSafeZone, true);
+  assert.equal(firstEv.hitPlayer, false);
+  assert.equal(firstEv.triggeredJumpscare, undefined);
+  assert.equal(stalker.state, 'retreating');
+
+  const afterOneStepDist = Math.hypot(stalker.x - CABIN_CENTER.x, stalker.z - CABIN_CENTER.z);
+  assert.ok(afterOneStepDist > startDist + 1.0, 'Retreating monster must move outward away from cabin');
+
+  // Shadow Puller mid-pull immediately lets go when safe zone triggers
+  const puller = createMonsterSimState('safe-puller', 'shadow_puller', CABIN_CENTER.x - 2, CABIN_CENTER.z + 9);
+  puller.state = 'pulling';
+  puller.pullTimer = 18;
+  puller.struggleProgress = 0.4;
+  const pullEv = stepMonsterAI(puller, safeCtx, 0.2);
+  assert.equal(pullEv.retreatedSafeZone, true);
+  assert.equal(pullEv.pullDamage, undefined);
+  assert.equal(pullEv.pullTickActive, undefined);
+  assert.equal(puller.state, 'retreating');
+
+  // After ~1.6s of fleeing outward, retreating creature finishes and leaves ('passing')
+  for (let i = 0; i < 8; i++) {
+    stepMonsterAI(stalker, safeCtx, 0.25);
+  }
+  assert.equal(stalker.state, 'passing');
+});
+
+test('shop upgrade prices scale within 80-450 coins while dragonfly cargo Lv3 (600) is the single costliest item', () => {
+  const permanentOtherUpgradeIds = [
+    'lantern_capacity',
+    'bag_expansion',
+    'reinforced_cloak',
+    'copper_cauldron',
+    'sturdy_seal',
+    'shortcut_chart',
+    'camera_telephoto',
+    'camera_wide_angle',
+    'wing_tuning',
+  ];
+
+  const allOffers = Object.values(SHOP_CATALOG).flatMap((s) => s.offers);
+  const cargo3Offer = allOffers.find((o) => o.id === 'dragonfly_cargo_3');
+  assert.ok(cargo3Offer);
+  assert.equal(cargo3Offer.cost, 600);
+
+  for (const id of permanentOtherUpgradeIds) {
+    const offer = allOffers.find((o) => o.id === id);
+    assert.ok(offer, `Missing expected upgrade offer ${id}`);
+    for (const lvl of [0, 1, 2]) {
+      const sampleUpgrades = {
+        ...createInitialUpgrades(),
+        lanternLevel: lvl,
+        bagLevel: lvl,
+        cloakLevel: lvl,
+        cauldronLevel: lvl,
+        fragileSeals: lvl,
+        wingLevel: lvl,
+        cameraLensLevel: lvl,
+        cameraWideAngleLevel: lvl,
+      };
+      const tierCost = getOfferCost(offer, sampleUpgrades);
+      assert.ok(
+        tierCost >= 80 && tierCost <= 450,
+        `Expected ${id} at tier ${lvl} cost (${tierCost}) to be within [80, 450]`
+      );
+      assert.ok(
+        cargo3Offer.cost > tierCost,
+        `Expected dragonfly_cargo_3 (600) to exceed ${id} tier ${lvl} (${tierCost})`
+      );
+    }
+  }
+
+  // Verify Dragonfly Cargo Level 3 is strictly the single highest price across every catalog item
+  for (const offer of allOffers) {
+    if (offer.id === 'dragonfly_cargo_3') continue;
+    assert.ok(
+      offer.cost < cargo3Offer.cost,
+      `Offer ${offer.id} cost (${offer.cost}) must be strictly below dragonfly_cargo_3 (${cargo3Offer.cost})`
+    );
+  }
+});
+
+test('3-tier dragonfly wooden cargo rack (100/300/600) enforces sequential tiers, carries 4 boxes, swaps cleanly, migrates saves, and localizes', () => {
+  let upgrades = createInitialUpgrades();
+  const consumables = createInitialConsumables();
+  assert.equal(getDragonflyCargoLevel(upgrades), 0);
+  assert.equal(getMaxActiveParcels(upgrades), 1);
+
+  // Levels 2 & 3 must be rejected out of order when at Level 0
+  const skipLv2 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_cargo_2', 1000, upgrades, consumables);
+  assert.equal(skipLv2.ok, false);
+  const skipLv3 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_cargo_3', 1000, upgrades, consumables);
+  assert.equal(skipLv3.ok, false);
+
+  const lv2Offer = SHOP_CATALOG.dragonfly_workshop.offers.find((o) => o.id === 'dragonfly_cargo_2')!;
+  const lv3Offer = SHOP_CATALOG.dragonfly_workshop.offers.find((o) => o.id === 'dragonfly_cargo_3')!;
+  assert.equal(lv2Offer.statusLabel(upgrades, consumables), 'Requer Nível 1');
+  assert.equal(lv3Offer.statusLabel(upgrades, consumables), 'Requer Nível 1');
+  assert.equal(localizeShopStatusLabel('Requer Nível 1', 'en'), 'Requires Level 1');
+
+  // Buy Level 1 (100 coins) -> 1 rear box + 1 in hands = 2 total
+  let coins = 1200;
+  const buy1 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_dual_cargo', coins, upgrades, consumables);
+  assert.equal(buy1.ok, true);
+  assert.equal(buy1.barkCoins, 1100);
+  upgrades = buy1.upgrades;
+  assert.equal(getDragonflyCargoLevel(upgrades), 1);
+  assert.equal(getMaxActiveParcels(upgrades), 2);
+  assert.equal(lv3Offer.statusLabel(upgrades, consumables), 'Requer Nível 2');
+  assert.equal(localizeShopStatusLabel('Requer Nível 2', 'en'), 'Requires Level 2');
+
+  // Level 3 still blocked before Level 2 is bought
+  const skipLv3AtLv1 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_cargo_3', coins, upgrades, consumables);
+  assert.equal(skipLv3AtLv1.ok, false);
+
+  // Buy Level 2 (300 coins) -> 2 rear boxes + 1 in hands = 3 total
+  const buy2 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_cargo_2', buy1.barkCoins, upgrades, consumables);
+  assert.equal(buy2.ok, true);
+  assert.equal(buy2.barkCoins, 800);
+  upgrades = buy2.upgrades;
+  assert.equal(getDragonflyCargoLevel(upgrades), 2);
+  assert.equal(getMaxActiveParcels(upgrades), 3);
+
+  // Buy Level 3 (600 coins) -> 3 rear boxes + 1 in hands = 4 total
+  const buy3 = purchaseShopOffer('dragonfly_workshop', 'dragonfly_cargo_3', buy2.barkCoins, upgrades, consumables);
+  assert.equal(buy3.ok, true);
+  assert.equal(buy3.barkCoins, 200);
+  upgrades = buy3.upgrades;
+  assert.equal(getDragonflyCargoLevel(upgrades), 3);
+  assert.equal(getMaxActiveParcels(upgrades), 4);
+  assert.equal(lv3Offer.statusLabel(upgrades, consumables), 'INSTALADO');
+  assert.equal(localizeShopStatusLabel('INSTALADO', 'en'), 'INSTALLED');
+
+  // All 3 cargo tiers have English copy
+  for (const id of ['dragonfly_dual_cargo', 'dragonfly_cargo_2', 'dragonfly_cargo_3']) {
+    const offer = SHOP_CATALOG.dragonfly_workshop.offers.find((o) => o.id === id)!;
+    const enCopy = getShopOfferCopy(id, 'en', offer);
+    assert.notEqual(enCopy.name, offer.name);
+    assert.notEqual(enCopy.effectText, offer.effectText);
+  }
+
+  // Accept & pack 4 simultaneous orders (1 in hands + 3 on dragonfly wooden rack)
+  const o1 = generateRandomDeliveryOrder(41, () => 0.05, 'mushroom_skylight');
+  const o2 = generateRandomDeliveryOrder(42, () => 0.15, 'mirror_bridge');
+  const o3 = generateRandomDeliveryOrder(43, () => 0.25, 'willow_root');
+  const o4 = generateRandomDeliveryOrder(44, () => 0.35, 'mushroom_skylight');
+  const deliveries = [o1, o2, o3, o4];
+
+  let activeIds: string[] = [];
+  for (const ord of deliveries) {
+    const sel = selectOrderContracts(ord.id, activeIds, deliveries, [], null, true, getMaxActiveParcels(upgrades));
+    assert.equal(sel.ok, true);
+    activeIds = sel.activeContractOrderIds;
+  }
+  assert.equal(activeIds.length, 4);
+
+  let potions = {
+    elixir_orvalho: 4,
+    tonico_nevoa: 4,
+    essencia_cinzas: 4,
+  };
+  let parcels: CarriedParcel[] = [];
+  for (let i = 0; i < deliveries.length; i++) {
+    const pk = packOrderIntoCarriedParcels(
+      deliveries[i],
+      potions,
+      parcels,
+      activeIds,
+      getMaxActiveParcels(upgrades),
+      false
+    );
+    assert.equal(pk.ok, true);
+    assert.equal(pk.packedSlot, i === 0 ? 'hand' : 'rack');
+    potions = pk.craftedPotions;
+    parcels = pk.carriedParcels;
+  }
+  assert.equal(parcels.length, 4);
+  assert.equal(parcels.filter((p) => p.slot === 'hand').length, 1);
+  assert.equal(parcels.filter((p) => p.slot === 'rack').length, 3);
+
+  // Cyclic [5] swap visits all 4 carried orders in hands
+  const visitedHandOrders = new Set<string>([parcels[0].orderId]);
+  let rotated = parcels;
+  for (let step = 0; step < 3; step++) {
+    const sw = swapCarriedParcelSlots(rotated, 'en');
+    assert.equal(sw.ok, true);
+    rotated = sw.parcels;
+    visitedHandOrders.add(rotated[0].orderId);
+  }
+  assert.equal(visitedHandOrders.size, 4);
+
+  // Preferred target swap brings a specific rack order directly to 'hand'
+  const directSwap = swapCarriedParcelSlots(rotated, 'pt-BR', o3.id);
+  assert.equal(directSwap.ok, true);
+  assert.equal(directSwap.parcels[0].orderId, o3.id);
+  assert.equal(directSwap.parcels[0].slot, 'hand');
+  assert.equal(directSwap.parcels.filter((p) => p.slot === 'rack').length, 3);
+
+  // Save serialization preserves 4 active contracts + 4 carried parcels & migrates legacy dual cargo
+  const saved4 = sanitizeSerializableProgress({
+    day: 5,
+    hourFloat: 20.0,
+    score: 900,
+    bestScore: 900,
+    barkCoins: 200,
+    upgrades,
+    activeContractOrderIds: activeIds,
+    carriedParcels: parcels,
+    deliveries,
+  });
+  assert.ok(saved4);
+  assert.equal(saved4.upgrades.dragonflyCargoLevel, 3);
+  assert.equal(saved4.activeContractOrderIds?.length, 4);
+  assert.equal(saved4.carriedParcels?.length, 4);
+
+  const legacyDual = sanitizeSerializableProgress({
+    day: 3,
+    upgrades: {
+      ...createInitialUpgrades(),
+      dragonflyCargoLevel: undefined as unknown as number,
+      dragonflyDualCargo: true,
+    },
+  });
+  assert.equal(legacyDual?.upgrades.dragonflyCargoLevel, 1);
+  assert.equal(legacyDual?.upgrades.dragonflyDualCargo, true);
+});
+
+
 

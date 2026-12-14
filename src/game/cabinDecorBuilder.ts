@@ -10,6 +10,7 @@ import {
 import type { Ps1MaterialSet } from './ps1Materials';
 import { computeCabinWindowAppearance } from './timeCycle';
 import type { InteractableInfo } from './types';
+import type { GameLanguage } from './i18n';
 
 export interface CabinLampPullPhysics {
   lampAngleX: number;
@@ -240,7 +241,8 @@ export interface CabinDecorRefs {
   syncPhotoGalleryBoard: (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
-    scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>
+    scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>,
+    lang?: GameLanguage
   ) => void;
   updateCabinAtmosphere: (params: {
     dt: number;
@@ -2197,28 +2199,32 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   let lastGalleryDiscovered: ReadonlyArray<string> = [];
   let lastGalleryPhotos: Partial<Record<BestiaryEntryId, CanvasImageSource>> = {};
   let lastGalleryScenic: ReadonlyArray<ScenicPolaroidPhoto> = [];
+  let lastGalleryLang: GameLanguage = 'pt-BR';
 
   const syncPhotoGalleryBoard = (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
-    scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = []
+    scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
+    lang: GameLanguage = lastGalleryLang
   ) => {
     lastGalleryDiscovered = [...discoveredIds];
     lastGalleryPhotos = photoImages;
     lastGalleryScenic = scenicPhotos;
+    lastGalleryLang = lang;
     drawCabinPhotoGalleryCanvas(
       galleryCanvas,
       discoveredIds,
       photoImages,
-      scenicPhotos
+      scenicPhotos,
+      lang
     );
     galleryTex.needsUpdate = true;
   };
 
-  syncPhotoGalleryBoard([], {}, []);
+  syncPhotoGalleryBoard([], {}, [], 'pt-BR');
   void ensureBestiaryPixelFontLoaded().then((loaded) => {
     if (loaded) {
-      syncPhotoGalleryBoard(lastGalleryDiscovered, lastGalleryPhotos, lastGalleryScenic);
+      syncPhotoGalleryBoard(lastGalleryDiscovered, lastGalleryPhotos, lastGalleryScenic, lastGalleryLang);
     }
   });
 

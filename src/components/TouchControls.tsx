@@ -71,6 +71,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     return null;
   }
 
+  const en = hud.settings.language === 'en';
+
   const updateStickFromClient = (clientX: number, clientY: number) => {
     const el = stickZoneRef.current;
     if (!el) return;
@@ -108,29 +110,49 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   const primaryLabel = hud.isBeingDragged
-    ? 'SOLTAR!'
+    ? en
+      ? 'BREAK FREE!'
+      : 'SOLTAR!'
     : hud.isMounted
-    ? 'Desmontar'
+    ? en
+      ? 'Dismount'
+      : 'Desmontar'
+    : en
+    ? 'Interact'
     : 'Interagir';
 
   const primaryHighlighted = hud.isBeingDragged || Boolean(hud.activePrompt?.available);
   const showSecondaryAction =
     !hud.isMounted && Boolean(hud.activePrompt?.hint.includes('[F]'));
-  const secondaryLabel = hud.activePrompt?.hint.toLowerCase().includes('esvaziar')
-    ? 'Esvaziar'
-    : 'Pegar';
+  const hintLower = hud.activePrompt?.hint.toLowerCase() ?? '';
+  const secondaryLabel =
+    hintLower.includes('esvaziar') || hintLower.includes('empty')
+      ? en
+        ? 'Empty'
+        : 'Esvaziar'
+      : en
+      ? 'Pick Up'
+      : 'Pegar';
 
   return (
     <div
       className="pointer-events-none fixed inset-0 z-15 touch-none select-none"
-      aria-label="Controlos táteis"
+      aria-label={en ? 'Touch controls' : 'Controlos táteis'}
     >
       {/* Left Thumb: Virtual Movement / Flight Joystick */}
       <div className="pointer-events-auto fixed bottom-36 left-4 flex flex-col items-center gap-1.5 sm:bottom-40 sm:left-6">
         <div
           ref={stickZoneRef}
           role="slider"
-          aria-label={hud.isMounted ? 'Analógico de voo' : 'Analógico de movimento'}
+          aria-label={
+            hud.isMounted
+              ? en
+                ? 'Flight stick'
+                : 'Analógico de voo'
+              : en
+              ? 'Movement stick'
+              : 'Analógico de movimento'
+          }
           aria-valuetext={`${Math.round(knobOffset.x)},${Math.round(-knobOffset.y)}`}
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -186,7 +208,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           />
         </div>
         <span className="font-pixel ps1-hud-text text-xs font-bold uppercase tracking-wider">
-          {hud.isMounted ? 'Voar' : stickSprinting ? 'Correr' : 'Mover'}
+          {hud.isMounted
+            ? en
+              ? 'Fly'
+              : 'Voar'
+            : stickSprinting
+            ? en
+              ? 'Sprint'
+              : 'Correr'
+            : en
+            ? 'Move'
+            : 'Mover'}
         </span>
       </div>
 
@@ -230,7 +262,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95"
             >
-              Fechar
+              {en ? 'Close' : 'Fechar'}
             </button>
             <button
               type="button"
@@ -242,7 +274,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[48px] touch-none cursor-pointer border-2 border-[#ffe885] bg-[#5c4308]/85 px-4 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
             >
-              Fotografar
+              {en ? 'Snap' : 'Fotografar'}
             </button>
           </div>
         ) : hud.holdingBestiary && hud.bestiaryBookPhase === 'open' ? (
@@ -258,7 +290,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
             >
-              &lt; Pág
+              {en ? '< Page' : '< Pág'}
             </button>
             <button
               type="button"
@@ -271,7 +303,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-45"
             >
-              Índice
+              {en ? 'Index' : 'Índice'}
             </button>
             <button
               type="button"
@@ -284,7 +316,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
             >
-              Pág &gt;
+              {en ? 'Page >' : 'Pág >'}
             </button>
             <button
               type="button"
@@ -296,7 +328,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-[#ffe885] bg-[#4a3210]/80 px-3 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
             >
-              Fechar
+              {en ? 'Close' : 'Fechar'}
             </button>
           </div>
         ) : (
@@ -304,7 +336,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            aria-label="Alternar lampião"
+            aria-label={en ? 'Toggle lantern' : 'Alternar lampião'}
             onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
@@ -319,9 +351,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             }`}
           >
             {hud.lanternMode === 'strong'
-              ? 'Lampião · Forte'
+              ? en
+                ? 'Lantern · High'
+                : 'Lampião · Forte'
               : hud.lanternMode === 'low'
-              ? 'Lampião · Fraca'
+              ? en
+                ? 'Lantern · Low'
+                : 'Lampião · Fraca'
+              : en
+              ? 'Lantern'
               : 'Lampião'}
           </button>
           {hud.hasBestiaryKit && (
@@ -329,7 +367,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Abrir câmera Polaroid"
+                aria-label={en ? 'Open Polaroid camera' : 'Abrir câmera Polaroid'}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.preventDefault();
@@ -337,12 +375,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 }}
                 className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/50 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95"
               >
-                Câmera
+                {en ? 'Camera' : 'Câmera'}
               </button>
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Bestiário"
+                aria-label={en ? 'Bestiary' : 'Bestiário'}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.preventDefault();
@@ -354,7 +392,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                     : 'border-white/90 bg-black/50 text-white'
                 }`}
               >
-                Bestiário
+                {en ? 'Bestiary' : 'Bestiário'}
               </button>
             </>
           )}
@@ -362,7 +400,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Tomar Chá Quente"
+              aria-label={en ? 'Drink Hot Tea' : 'Tomar Chá Quente'}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -375,14 +413,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }`}
             >
               <PixelShopItemIcon id="hot_tea" size={18} />
-              <span>Chá ({hud.consumables.hotTeas})</span>
+              <span>
+                {en ? 'Tea' : 'Chá'} ({hud.consumables.hotTeas})
+              </span>
             </button>
           )}
           {hud.consumables.warmElixirs > 0 && (
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Beber Elixir Térmico"
+              aria-label={en ? 'Drink Thermal Elixir' : 'Beber Elixir Térmico'}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -395,14 +435,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }`}
             >
               <PixelShopItemIcon id="warm_elixir" size={18} />
-              <span>Térmico ({hud.consumables.warmElixirs})</span>
+              <span>
+                {en ? 'Thermal' : 'Térmico'} ({hud.consumables.warmElixirs})
+              </span>
             </button>
           )}
           {hud.hasRaincoat && hud.wearingRaincoat && (
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Tirar capa de chuva"
+              aria-label={en ? 'Remove raincoat' : 'Tirar capa de chuva'}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -411,7 +453,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               className="font-pixel ps1-hud-text inline-flex min-h-[42px] touch-none cursor-pointer items-center gap-1.5 border-2 border-[#ffe047] bg-[#5c4308]/75 px-3 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
             >
               <PixelRaincoatIcon size={18} worn />
-              <span>Tirar Capa</span>
+              <span>{en ? 'Remove Coat' : 'Tirar Capa'}</span>
             </button>
           )}
           {showSecondaryAction && (
@@ -465,7 +507,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               }}
               className="font-pixel ps1-hud-text min-h-[50px] min-w-[82px] touch-none cursor-pointer border-2 border-white/85 bg-black/45 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:bg-white/25"
             >
-              Descer
+              {en ? 'Descend' : 'Descer'}
             </button>
           )}
 
@@ -501,7 +543,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             }}
             className="font-pixel ps1-hud-text min-h-[50px] min-w-[82px] touch-none cursor-pointer border-2 border-white/85 bg-black/45 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:bg-white/25"
           >
-            {hud.isMounted ? 'Subir' : 'Pular'}
+            {hud.isMounted ? (en ? 'Ascend' : 'Subir') : en ? 'Jump' : 'Pular'}
           </button>
 
           <button

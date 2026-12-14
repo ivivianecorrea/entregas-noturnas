@@ -6,12 +6,21 @@ import {
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   INGREDIENT_NAMES,
-  POTION_NAMES,
   shouldShowContractHudBlock,
   shouldShowNightRiskHudBlock,
 } from '../game/alchemy';
 import { getCameraZoomBounds } from '../game/bestiary';
+import {
+  getCameraLensDisplayName,
+  getIngredientName,
+  getPotionName,
+  getStalkerJumpscarePhrases,
+  getStalkerPrimaryPhrase,
+  getTimePhaseLabel,
+  getTownName,
+} from '../game/i18n';
 import { adaptControlPromptText } from '../game/inputMode';
+import { getMaxActiveParcels } from '../game/townCatalog';
 import type { HudSnapshot } from '../game/types';
 import { BestiaryBookOverlay } from './BestiaryBookOverlay';
 import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
@@ -229,6 +238,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   onRequestLock,
   onSkipWakeCutscene,
 }) => {
+  const lang = hud.settings.language;
+  const en = lang === 'en';
+
   const totalPackedBoxes = Object.values(hud.packedBoxes).reduce((a, b) => a + b, 0);
   const totalLoosePotions = (Object.values(hud.craftedPotions) as number[]).reduce(
     (a, b) => a + b,
@@ -243,15 +255,16 @@ export const GameHud: React.FC<GameHudProps> = ({
   const activeContracts = activeContractIds
     .map((id) => hud.deliveries.find((d) => d.id === id && !d.delivered) ?? null)
     .filter((d): d is NonNullable<typeof d> => d !== null);
-  const maxContracts = hud.upgrades.dragonflyDualCargo ? 2 : 1;
-  const deliveryHud = getDeliveryHudStatus(hud);
-  const tutorialStep = getFirstDeliveryTutorialStep(hud);
+  const maxContracts = getMaxActiveParcels(hud.upgrades);
+  const deliveryHud = getDeliveryHudStatus(hud, lang);
+  const tutorialStep = getFirstDeliveryTutorialStep(hud, lang);
   const [tutorialCollapsed, setTutorialCollapsed] = useState(false);
+  const carriedList = hud.carriedParcels ?? [];
   const handParcel =
-    (hud.carriedParcels ?? []).find((p) => p.slot === 'hand') ??
-    (hud.carriedParcels ?? [])[0] ??
+    carriedList.find((p) => p.slot === 'hand') ??
+    carriedList[0] ??
     null;
-  const rackParcel = (hud.carriedParcels ?? []).find((p) => p.slot === 'rack') ?? null;
+  const rackParcels = carriedList.filter((p) => p.slot === 'rack');
   const activeParcelOrder = handParcel
     ? hud.deliveries.find((d) => d.id === handParcel.orderId) ?? null
     : hud.activeParcelTownId
@@ -328,7 +341,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         className="pointer-events-auto fixed inset-0 z-20 flex cursor-pointer flex-col justify-between select-none"
         role="button"
         tabIndex={0}
-        aria-label="Pular cena inicial"
+        aria-label={en ? 'Skip intro cutscene' : 'Pular cena inicial'}
         onClick={(e) => {
           e.stopPropagation();
           onSkipWakeCutscene();
@@ -393,7 +406,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         {/* Unobtrusive pixel-art skip prompt */}
         <div className="relative z-30 mb-6 flex justify-center px-4 sm:mb-8">
           <span className="ps1-hud-text text-sm font-bold tracking-wide text-white/95 sm:text-base">
-            {isTouch ? 'Toque na tela para pular' : '[Espaço / E] Pular'}
+            {isTouch
+              ? en
+                ? 'Tap screen to skip'
+                : 'Toque na tela para pular'
+              : en
+              ? '[Space / E] Skip'
+              : '[Espaço / E] Pular'}
           </span>
         </div>
       </div>
@@ -431,6 +450,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       'left-[39%] top-[80%] rotate-2 text-2xl sm:text-4xl text-[#ff8f9b]',
       'left-[38%] top-[3%] -rotate-3 text-2xl sm:text-4xl text-white',
     ];
+    const primaryPhrase = getStalkerPrimaryPhrase(lang);
+    const phraseVariants = getStalkerJumpscarePhrases(lang);
     const visiblePhrases = phraseSlots.slice(0, Math.max(1, hud.jumpscare.phraseCount));
 
     return (
@@ -491,7 +512,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               idx % 2 === 0 ? 'ps1-jumpscare-phrase-a' : 'ps1-jumpscare-phrase-b'
             } ${slotClass}`}
           >
-            fica comigo :(
+            {idx === 0
+              ? primaryPhrase
+              : phraseVariants[(idx - 1) % phraseVariants.length] ?? primaryPhrase}
           </span>
         ))}
       </div>
@@ -502,6 +525,16 @@ export const GameHud: React.FC<GameHudProps> = ({
     hud.upgrades.cameraLensLevel,
     hud.upgrades.cameraWideAngleLevel
   );
+  const lensName = getCameraLensDisplayName(
+    hud.upgrades.cameraLensLevel,
+    hud.upgrades.cameraWideAngleLevel,
+    lang,
+    lensDef.name
+  );
+
+  const parcelShortTown = activeParcelOrder
+    ? getTownName(activeParcelOrder.townId, lang, activeParcelOrder.townName).split(' ')[0]
+    : null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
@@ -515,13 +548,13 @@ export const GameHud: React.FC<GameHudProps> = ({
       {hud.polaroidViewfinderActive && !modalOpen && (
         <div
           className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between p-4 sm:p-8"
-          aria-label="Visor da Câmera Polaroid"
+          aria-label={en ? 'Polaroid Camera Viewfinder' : 'Visor da Câmera Polaroid'}
         >
           {/* Vintage dark aperture veil + framed Polaroid viewfinder window */}
           <div className="pointer-events-none fixed inset-0 bg-black/30" aria-hidden="true" />
           <div className="relative z-10 mt-14 flex flex-wrap items-center justify-center gap-3 text-xs font-bold uppercase tracking-wider text-white sm:text-sm">
             <span className="ps1-hud-text border border-white/75 bg-black/60 px-2.5 py-1">
-              {lensDef.name}
+              {lensName}
             </span>
             <span className="ps1-hud-text border border-white/75 bg-black/60 px-2.5 py-1">
               ZOOM x{hud.polaroidZoom.toFixed(1)} ({hud.polaroidMinZoom.toFixed(1)}x–{hud.polaroidMaxZoom.toFixed(1)}x)
@@ -581,10 +614,16 @@ export const GameHud: React.FC<GameHudProps> = ({
               }}
               className="ps1-hud-btn cursor-pointer border-2 border-[#ffe885] bg-black/75 px-3 py-1 text-sm font-bold text-[#ffe885]"
             >
-              {isTouch ? 'Fotografar' : '[Clique] Fotografar'}
+              {isTouch ? (en ? 'Snap' : 'Fotografar') : en ? '[Click] Snap' : '[Clique] Fotografar'}
             </button>
             <span className="ps1-hud-text px-2 text-xs font-bold text-white/95 sm:text-sm">
-              {isTouch ? 'Toque em Câmera para guardar' : '[Scroll] Zoom · [X] Guardar'}
+              {isTouch
+                ? en
+                  ? 'Tap Camera to put away'
+                  : 'Toque em Câmera para guardar'
+                : en
+                ? '[Scroll] Zoom · [X] Put Away'
+                : '[Scroll] Zoom · [X] Guardar'}
             </span>
           </div>
         </div>
@@ -597,7 +636,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           aria-live="polite"
         >
           <span className="ps1-hud-text text-xl font-bold tracking-wider text-[#e3f5ff] sm:text-2xl">
-            Atchim!
+            {en ? 'Achoo!' : 'Atchim!'}
           </span>
           <div className="relative mt-1 h-4 w-20" aria-hidden="true">
             <span className="ps1-sneeze-drop-l absolute left-5 top-0 h-1.5 w-1.5 bg-[#d9f4ff] shadow-[1px_1px_0px_#000000]" />
@@ -646,14 +685,25 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
           <div className="ps1-hud-text text-center text-base">
             <div className="font-bold tracking-wide">
-              {(hud.dragMonsterName ?? 'Criatura').toUpperCase()} AGARROU VOCÊ! (
+              {(hud.dragMonsterName ?? (en ? 'Creature' : 'Criatura')).toUpperCase()}{' '}
+              {en ? 'GRABBED YOU!' : 'AGARROU VOCÊ!'} (
               {Math.round(Math.min(100, Math.max(0, hud.struggleProgress * 100)))}%)
             </div>
             <div className="mt-1 font-bold">
-              {adaptControlPromptText('[Aperte E repetidamente para se soltar]', hud.activeControlMode)}
+              {adaptControlPromptText(
+                en
+                  ? '[Mash E repeatedly to break free]'
+                  : '[Aperte E repetidamente para se soltar]',
+                hud.activeControlMode,
+                lang
+              )}
             </div>
             <div className="mt-1">
-              {adaptControlPromptText('(ou Espaço)', hud.activeControlMode)}
+              {adaptControlPromptText(
+                en ? '(or Space)' : '(ou Espaço)',
+                hud.activeControlMode,
+                lang
+              )}
             </div>
           </div>
         </div>
@@ -667,11 +717,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="flex items-center gap-2 text-xl font-bold leading-normal">
               <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
               <span>
-                {hud.clockText} · {hud.phase}
+                {hud.clockText} · {getTimePhaseLabel(hud.phase, lang)}
               </span>
             </div>
             <div className="text-base leading-normal">
-              {formatDayDeliveriesHudLine(hud.day, hud.completedDeliveriesCount)}
+              {formatDayDeliveriesHudLine(hud.day, hud.completedDeliveriesCount, lang)}
             </div>
           </div>
           {shouldShowContractHudBlock(hud, activeContracts.length) && (
@@ -680,28 +730,48 @@ export const GameHud: React.FC<GameHudProps> = ({
                 const parcel =
                   (hud.carriedParcels ?? []).find((p) => p.orderId === contract.id) ?? null;
                 const reqCount = getOrderRequiredCount(contract);
-                const houseShort = getOrderHouseShortLabel(contract);
+                const houseShort = getOrderHouseShortLabel(contract, lang);
+                const contractTown = getTownName(contract.townId, lang, contract.townName);
+                const contractPotion = getPotionName(contract.potionId, lang);
                 const isLegacySingle =
                   activeContracts.length === 1 && contract.id === hud.activeContractOrderId;
                 const looseHave = hud.craftedPotions[contract.potionId] ?? 0;
                 let stepText = '';
                 if (parcel) {
+                  const rackIdx =
+                    parcel.slot === 'rack'
+                      ? rackParcels.findIndex((rp) => rp.orderId === parcel.orderId)
+                      : -1;
                   stepText = `${
-                    parcel.slot === 'rack' ? 'Traseira da Libélula' : 'Em Mãos'
-                  } · ${contract.townName} · ${houseShort}`;
+                    parcel.slot === 'rack'
+                      ? rackParcels.length > 1 && rackIdx >= 0
+                        ? en
+                          ? `Dragonfly Rack #${rackIdx + 1}`
+                          : `Traseira #${rackIdx + 1}`
+                        : en
+                        ? 'Dragonfly Rear Rack'
+                        : 'Traseira da Libélula'
+                      : en
+                      ? 'In Hands'
+                      : 'Em Mãos'
+                  } · ${contractTown} · ${houseShort}`;
                 } else if (isLegacySingle && deliveryHud.stepLine) {
                   stepText = deliveryHud.stepLine;
                 } else if (looseHave >= reqCount) {
-                  stepText = `Embalar na Bancada [E] → ${contract.townName} · ${houseShort}`;
+                  stepText = en
+                    ? `Pack on Bench [E] → ${contractTown} · ${houseShort}`
+                    : `Embalar na Bancada [E] → ${contractTown} · ${houseShort}`;
                 } else {
-                  stepText = `Preparar no Caldeirão (${looseHave}/${reqCount}) → ${contract.townName} · ${houseShort}`;
+                  stepText = en
+                    ? `Brew in Cauldron (${looseHave}/${reqCount}) → ${contractTown} · ${houseShort}`
+                    : `Preparar no Caldeirão (${looseHave}/${reqCount}) → ${contractTown} · ${houseShort}`;
                 }
                 return (
                   <div key={contract.id} className="flex flex-col gap-0.5">
                     <div className="text-base font-bold leading-snug sm:text-lg">
-                      Contrato #{contract.orderNumber}:{' '}
+                      {en ? 'Order' : 'Contrato'} #{contract.orderNumber}:{' '}
                       {reqCount >= 2 ? `${reqCount}x ` : ''}
-                      {contract.potionName}
+                      {contractPotion}
                     </div>
                     <div className="text-sm leading-snug sm:text-base">{stepText}</div>
                   </div>
@@ -712,58 +782,92 @@ export const GameHud: React.FC<GameHudProps> = ({
           {shouldShowNightRiskHudBlock(hud) && (
             <div className="text-base leading-relaxed">
               {hud.onSafeShortcut
-                ? 'Atalho Seguro (Mapa)'
+                ? en
+                  ? 'Safe Shortcut (Map)'
+                  : 'Atalho Seguro (Mapa)'
                 : hud.inCrossroadsFog
-                ? 'Névoa da Encruzilhada'
+                ? en
+                  ? 'Crossroads Mist'
+                  : 'Névoa da Encruzilhada'
                 : hud.nightEscalation >= 0.75
-                ? 'Noite Crítica'
+                ? en
+                  ? 'Critical Night'
+                  : 'Noite Crítica'
                 : hud.nightEscalation >= 0.4
-                ? 'Noite Densa'
+                ? en
+                  ? 'Deep Night'
+                  : 'Noite Densa'
+                : en
+                ? 'Dusk'
                 : 'Anoitecer'}
               {hud.nightEscalation > 0.1
-                ? ` · Risco ${Math.round(Math.min(100, hud.nightEscalation * 100))}%`
+                ? ` · ${en ? 'Risk' : 'Risco'} ${Math.round(
+                    Math.min(100, hud.nightEscalation * 100)
+                  )}%`
                 : ''}
               {hud.weatherState === 'heavy_rain'
-                ? ' · Chuva Forte'
+                ? en
+                  ? ' · Heavy Rain'
+                  : ' · Chuva Forte'
                 : hud.weatherState === 'light_rain'
-                ? ' · Chuva Leve'
+                ? en
+                  ? ' · Light Rain'
+                  : ' · Chuva Leve'
                 : ''}
             </div>
           )}
           {(hud.nearCampfire || hud.coldImmunityTimer > 0) && (
             <div className="text-sm font-bold leading-snug text-[#ffb86c]">
-              {hud.nearCampfire ? 'Aquecendo na Fogueira · ' : ''}
+              {hud.nearCampfire
+                ? en
+                  ? 'Warming at Campfire · '
+                  : 'Aquecendo na Fogueira · '
+                : ''}
               {hud.coldImmunityTimer > 0
-                ? `Imune ao Frio · ${Math.ceil(hud.coldImmunityTimer)}s`
+                ? `${en ? 'Cold Immune' : 'Imune ao Frio'} · ${Math.ceil(
+                    hud.coldImmunityTimer
+                  )}s`
+                : en
+                ? 'Cozy warmth'
                 : 'Calor reconfortante'}
             </div>
           )}
           {hud.hasCold ? (
             <div className="text-sm font-bold leading-snug text-[#bfe6ff]">
-              Resfriado ·{' '}
+              {en ? 'Cold' : 'Resfriado'} ·{' '}
               {hud.consumables.hotTeas > 0
-                ? adaptControlPromptText('Tome Chá Quente [H]', hud.activeControlMode)
+                ? adaptControlPromptText(
+                    en ? 'Press [H] to drink Hot Tea' : 'Tome Chá Quente [H]',
+                    hud.activeControlMode,
+                    lang
+                  )
+                : en
+                ? 'Find Hot Tea in shops or sleep'
                 : 'Procure Chá Quente nas lojas ou durma'}
             </div>
           ) : hud.pendingCold ? (
             <div className="text-sm font-bold leading-snug text-[#ffe885]">
-              Friagem acumulada · Risco de resfriado amanhã
+              {en
+                ? 'Chill built up · Risk of cold tomorrow'
+                : 'Friagem acumulada · Risco de resfriado amanhã'}
             </div>
           ) : hud.coldImmunityTimer <= 0 && hud.rainExposure >= 35 && hud.rainIntensity >= 0.15 ? (
             <div className="text-sm font-bold leading-snug text-[#d4ecff]">
-              Frio da chuva: {hud.rainExposure}%
+              {en ? 'Rain chill' : 'Frio da chuva'}: {hud.rainExposure}%
             </div>
           ) : null}
         </div>
 
-        {/* Top-Right: Conquistas + Pause Button + Bark Coins (Login & Title Settings stay exclusive to Title Screen) */}
+        {/* Top-Right: Achievements + Pause Button + Bark Coins */}
         <div className="pointer-events-auto flex flex-col items-end gap-1.5">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               tabIndex={-1}
-              title={`Conquistas (${hud.achievements.unlockedIds.length}/12)`}
-              aria-label="Conquistas"
+              title={`${en ? 'Achievements' : 'Conquistas'} (${
+                hud.achievements.unlockedIds.length
+              }/12)`}
+              aria-label={en ? 'Achievements' : 'Conquistas'}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onOpenAchievements();
@@ -780,8 +884,16 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               tabIndex={-1}
-              title={isTouch ? 'Pausar' : 'Pausar [Esc / P]'}
-              aria-label="Pausar"
+              title={
+                isTouch
+                  ? en
+                    ? 'Pause'
+                    : 'Pausar'
+                  : en
+                  ? 'Pause [Esc / P]'
+                  : 'Pausar [Esc / P]'
+              }
+              aria-label={en ? 'Pause' : 'Pausar'}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onTogglePause();
@@ -796,7 +908,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="inline-flex drop-shadow-[2px_2px_0px_#000000]">
               <PixelShopItemIcon id="bark_coin" size={18} />
             </span>
-            <span>{hud.barkCoins} cascas</span>
+            <span>
+              {hud.barkCoins} {en ? 'bark' : 'cascas'}
+            </span>
           </div>
 
           {tutorialStep &&
@@ -817,18 +931,20 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
             ) : (
               <aside
-                aria-label="Tutorial da primeira entrega"
+                aria-label={
+                  en ? 'First delivery tutorial' : 'Tutorial da primeira entrega'
+                }
                 className="font-pixel ps1-hud-text mt-1 max-w-[280px] border-2 border-white bg-transparent p-2.5 text-left text-white shadow-[2px_2px_0px_#000000] sm:max-w-[320px] sm:p-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold leading-none text-white sm:text-sm">
-                    Tutorial 1ª Entrega ({tutorialStep.stepNumber}/{tutorialStep.totalSteps})
+                    {en ? '1st Delivery Tutorial' : 'Tutorial 1ª Entrega'} ({tutorialStep.stepNumber}/{tutorialStep.totalSteps})
                   </span>
                   <button
                     type="button"
                     tabIndex={-1}
-                    title="Ocultar tutorial"
-                    aria-label="Ocultar tutorial"
+                    title={en ? 'Hide tutorial' : 'Ocultar tutorial'}
+                    aria-label={en ? 'Hide tutorial' : 'Ocultar tutorial'}
                     onClick={(e) => {
                       e.currentTarget.blur();
                       setTutorialCollapsed(true);
@@ -854,10 +970,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {tutorialStep.heading}
                   </div>
                   <p className="whitespace-pre-line text-xs font-normal leading-snug text-white sm:text-sm">
-                    {adaptControlPromptText(tutorialStep.instruction, hud.activeControlMode)}
+                    {adaptControlPromptText(
+                      tutorialStep.instruction,
+                      hud.activeControlMode,
+                      lang
+                    )}
                   </p>
                   <p className="whitespace-pre-line text-xs font-normal leading-snug text-white/95 sm:text-sm">
-                    {adaptControlPromptText(tutorialStep.tip, hud.activeControlMode)}
+                    {adaptControlPromptText(tutorialStep.tip, hud.activeControlMode, lang)}
                   </p>
                 </div>
               </aside>
@@ -870,7 +990,9 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex flex-col items-center gap-1.5 px-4 text-center sm:top-6">
         {hud.isMounted && !hud.isBeingDragged && !isTouch && (
           <div className="ps1-hud-text text-base font-bold leading-snug">
-            [E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER
+            {en
+              ? '[E] DISMOUNT · [SPACE] ASCEND · [CTRL] DESCEND'
+              : '[E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER'}
           </div>
         )}
         {hud.recentBadgeUnlock && (
@@ -885,7 +1007,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider text-[#ffd966]">
-                Conquista Desbloqueada
+                {en ? 'Achievement Unlocked' : 'Conquista Desbloqueada'}
               </div>
               <div className="truncate text-sm font-bold text-white">
                 {hud.recentBadgeUnlock.title}
@@ -904,7 +1026,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
         {hud.toastMessage && (
           <div className="ps1-hud-text max-w-xl text-base font-bold leading-snug">
-            {adaptControlPromptText(hud.toastMessage, hud.activeControlMode)}
+            {adaptControlPromptText(hud.toastMessage, hud.activeControlMode, lang)}
           </div>
         )}
         {!hud.isPointerLocked &&
@@ -920,7 +1042,10 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             className="ps1-hud-btn pointer-events-auto cursor-pointer text-base font-bold"
           >
-            &gt; Clique na tela para travar o mouse (ou arraste / setas)
+            &gt;{' '}
+            {en
+              ? 'Click screen to lock mouse (or drag / arrow keys)'
+              : 'Clique na tela para travar o mouse (ou arraste / setas)'}
           </button>
         )}
       </div>
@@ -940,7 +1065,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
               {hud.activePrompt.hint && (
                 <div className="font-bold leading-snug">
-                  {adaptControlPromptText(hud.activePrompt.hint, hud.activeControlMode)}
+                  {adaptControlPromptText(hud.activePrompt.hint, hud.activeControlMode, lang)}
                 </div>
               )}
             </div>
@@ -981,7 +1106,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
               >
-                &lt; Pág. Ant.
+                {en ? '< Prev. Pg' : '< Pág. Ant.'}
               </button>
               <button
                 type="button"
@@ -993,7 +1118,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-45 sm:text-sm"
               >
-                Índice ({hud.bestiaryBookSpread}/{hud.bestiaryBookTotalSpreads - 1})
+                {en ? 'Index' : 'Índice'} ({hud.bestiaryBookSpread}/
+                {hud.bestiaryBookTotalSpreads - 1})
               </button>
               <button
                 type="button"
@@ -1005,7 +1131,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
               >
-                Próx. Pág. &gt;
+                {en ? 'Next Pg >' : 'Próx. Pág. >'}
               </button>
               <button
                 type="button"
@@ -1016,13 +1142,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className="ps1-hud-btn cursor-pointer border border-[#ffe885]/85 bg-black/55 px-2.5 py-1 text-xs font-bold text-[#ffe885] sm:text-sm"
               >
-                Fechar Capa
+                {en ? 'Close Cover' : 'Fechar Capa'}
               </button>
             </>
           ) : hud.bestiaryBookPhase === 'closed' ? (
             <span className="ps1-hud-text pointer-events-none text-xs font-bold text-white/95 sm:text-sm">
               {isTouch
-                ? 'Toque no livro para abrir o Bestiário'
+                ? en
+                  ? 'Tap book to open Bestiary'
+                  : 'Toque no livro para abrir o Bestiário'
+                : en
+                ? '[Click Book] Open Bestiary'
                 : '[Clique no Livro] Abrir Bestiário'}
             </span>
           ) : null}
@@ -1047,10 +1177,18 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="ps1-hud-text pointer-events-none fixed bottom-24 left-1/2 z-20 max-w-[92vw] -translate-x-1/2 text-center text-xs font-bold sm:whitespace-nowrap sm:text-sm">
           {hud.backpackEmpty
             ? isTouch
-              ? 'Mochila vazia · Toque em Mochila para fechar'
+              ? en
+                ? 'Empty backpack · Tap Backpack to close'
+                : 'Mochila vazia · Toque em Mochila para fechar'
+              : en
+              ? 'Empty backpack · [1 / Esc] Close'
               : 'Mochila vazia · [1 / Esc] Fechar'
             : isTouch
-            ? 'Toque no item para usar ou equipar · Mochila para fechar'
+            ? en
+              ? 'Tap an item to use or equip · Backpack to close'
+              : 'Toque no item para usar ou equipar · Mochila para fechar'
+            : en
+            ? '[Arrows / WASD] Navigate · [Click / E] Select · [1 / Esc] Close'
             : '[Setas / WASD] Navegar · [Clique / E] Selecionar · [1 / Esc] Fechar'}
         </div>
       )}
@@ -1061,15 +1199,15 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="flex flex-col gap-2">
           {/* Linha 1: Barra de Vida */}
           <PixelStatBar
-            label="Vida"
+            label={en ? 'Health' : 'Vida'}
             percent={displayedHealthPct}
             tone="health"
             widthClass="w-48 sm:w-56"
           />
 
-          {/* Linha 2: Barra de Energia (mais curta que a de Vida: ~71% a 75%) */}
+          {/* Linha 2: Barra de Energia */}
           <PixelStatBar
-            label="Energia"
+            label={en ? 'Stamina' : 'Energia'}
             percent={staminaPct}
             tone="stamina"
             widthClass="w-36 sm:w-40"
@@ -1088,7 +1226,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 hud.backpackOpen ? 'underline decoration-2 underline-offset-4' : ''
               } ${isTouch ? 'py-1' : ''}`}
             >
-              {hud.backpackOpen ? '> ' : ''}{keyTag('[1]')}Mochila ({totalLoosePotions})
+              {hud.backpackOpen ? '> ' : ''}
+              {keyTag('[1]')}
+              {en ? 'Backpack' : 'Mochila'} ({totalLoosePotions})
             </button>
             <button
               type="button"
@@ -1101,8 +1241,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 hud.activeOverlay === 'list' ? 'underline decoration-2 underline-offset-4' : ''
               } ${isTouch ? 'py-1' : ''}`}
             >
-              {hud.activeOverlay === 'list' ? '> ' : ''}{keyTag('[2]')}Lista (
-              {activeContracts.length}/{maxContracts})
+              {hud.activeOverlay === 'list' ? '> ' : ''}
+              {keyTag('[2]')}
+              {en ? 'List' : 'Lista'} ({activeContracts.length}/{maxContracts})
             </button>
             <button
               type="button"
@@ -1115,7 +1256,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 hud.activeOverlay === 'map' ? 'underline decoration-2 underline-offset-4' : ''
               } ${isTouch ? 'py-1' : ''}`}
             >
-              {hud.activeOverlay === 'map' ? '> ' : ''}{keyTag('[3]')}Mapa
+              {hud.activeOverlay === 'map' ? '> ' : ''}
+              {keyTag('[3]')}
+              {en ? 'Map' : 'Mapa'}
             </button>
           </div>
         </div>
@@ -1126,12 +1269,12 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="flex flex-wrap items-center justify-end gap-3">
               {hud.sprintBoostTimer > 0 && (
                 <div className="ps1-hud-text text-base font-bold">
-                  Tônico Ativo {Math.ceil(hud.sprintBoostTimer)}s
+                  {en ? 'Swift Tonic' : 'Tônico Ativo'} {Math.ceil(hud.sprintBoostTimer)}s
                 </div>
               )}
               {hud.coldImmunityTimer > 0 && (
                 <div className="ps1-hud-text text-base font-bold text-[#ffb86c]">
-                  Imune ao Frio {Math.ceil(hud.coldImmunityTimer)}s
+                  {en ? 'Cold Immune' : 'Imune ao Frio'} {Math.ceil(hud.coldImmunityTimer)}s
                 </div>
               )}
             </div>
@@ -1153,20 +1296,28 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
               {hud.equippedPotionId && !hud.isCarryingBox && (
                 <span className="ps1-hud-text text-base font-bold">
-                  Em mãos: {POTION_NAMES[hud.equippedPotionId]}
+                  {en ? 'Holding:' : 'Em mãos:'} {getPotionName(hud.equippedPotionId, lang)}
                 </span>
               )}
               {hud.holdingEmptyFlask && !hud.isCarryingBox && (
-                <span className="ps1-hud-text text-base font-bold">Em mãos: Frasco Vazio</span>
+                <span className="ps1-hud-text text-base font-bold">
+                  {en ? 'Holding: Empty Flask' : 'Em mãos: Frasco Vazio'}
+                </span>
               )}
               {hud.equippedIngredientId && !hud.isCarryingBox && (
                 <span className="ps1-hud-text text-base font-bold">
-                  Em mãos: {INGREDIENT_NAMES[hud.equippedIngredientId]}
+                  {en ? 'Holding:' : 'Em mãos:'}{' '}
+                  {getIngredientName(
+                    hud.equippedIngredientId,
+                    lang,
+                    INGREDIENT_NAMES[hud.equippedIngredientId]
+                  )}
                 </span>
               )}
               {hud.carryingPurchasedOilBarrel && (
                 <span className="ps1-hud-text text-base font-bold text-[#ffd98a]">
-                  Barril de Óleo na carga ({hud.cabinOilCharges}/{hud.maxCabinOilCharges})
+                  {en ? 'Oil Barrel in cargo' : 'Barril de Óleo na carga'} ({hud.cabinOilCharges}/
+                  {hud.maxCabinOilCharges})
                 </span>
               )}
               {hud.hasBestiaryKit && (
@@ -1185,7 +1336,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     } ${isTouch ? 'py-1' : ''}`}
                   >
                     {hud.polaroidViewfinderActive ? '> ' : ''}
-                    {keyTag('[X]')}Câmera
+                    {keyTag('[X]')}
+                    {en ? 'Camera' : 'Câmera'}
                   </button>
                   <button
                     type="button"
@@ -1200,7 +1352,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                         : ''
                     } ${isTouch ? 'py-1' : ''}`}
                   >
-                    {hud.holdingBestiary ? '> ' : ''}{keyTag('[Z]')}Bestiário ({hud.bestiaryDiscoveredCount}/
+                    {hud.holdingBestiary ? '> ' : ''}
+                    {keyTag('[Z]')}
+                    {en ? 'Bestiary' : 'Bestiário'} ({hud.bestiaryDiscoveredCount}/
                     {hud.bestiaryTotalCount})
                   </button>
                 </>
@@ -1217,7 +1371,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                     hud.holdingWateringCan ? 'underline decoration-2 underline-offset-4' : ''
                   } ${isTouch ? 'py-1' : ''}`}
                 >
-                  {hud.holdingWateringCan ? '> ' : ''}{keyTag('[4]')}Regador
+                  {hud.holdingWateringCan ? '> ' : ''}
+                  {keyTag('[4]')}
+                  {en ? 'Watering Can' : 'Regador'}
                 </button>
               )}
               {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
@@ -1232,10 +1388,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                     hud.isCarryingBox ? 'underline decoration-2 underline-offset-4' : ''
                   } ${isTouch ? 'py-1' : ''}`}
                 >
-                  {hud.isCarryingBox ? '> ' : ''}{keyTag('[5]')}
-                  {rackParcel && handParcel
-                    ? `Trocar Caixa (${activeParcelOrder ? activeParcelOrder.townName.split(' ')[0] : 'Mãos'} · 2/2)`
-                    : `Caixa (${activeParcelOrder ? activeParcelOrder.townName.split(' ')[0] : totalPackedBoxes})`}
+                  {hud.isCarryingBox ? '> ' : ''}
+                  {keyTag('[5]')}
+                  {rackParcels.length > 0 && handParcel
+                    ? `${en ? 'Swap Box' : 'Trocar Caixa'} (${
+                        parcelShortTown ?? (en ? 'Hands' : 'Mãos')
+                      } · ${carriedList.length}/${maxContracts})`
+                    : `${en ? 'Box' : 'Caixa'} (${parcelShortTown ?? totalPackedBoxes})`}
                 </button>
               )}
               {hud.consumables.soundFlasks > 0 && (
@@ -1250,7 +1409,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     isTouch ? 'py-1' : ''
                   }`}
                 >
-                  {keyTag('[G]')}Suspiro ({hud.consumables.soundFlasks})
+                  {keyTag('[G]')}
+                  {en ? 'Sigh' : 'Suspiro'} ({hud.consumables.soundFlasks})
                 </button>
               )}
               {hud.consumables.fairySweets > 0 && (
@@ -1265,7 +1425,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     isTouch ? 'py-1' : ''
                   }`}
                 >
-                  {keyTag('[T]')}Doces ({hud.consumables.fairySweets})
+                  {keyTag('[T]')}
+                  {en ? 'Sweets' : 'Doces'} ({hud.consumables.fairySweets})
                 </button>
               )}
               {hud.consumables.sprintTonics > 0 && (
@@ -1280,7 +1441,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     isTouch ? 'py-1' : ''
                   }`}
                 >
-                  {keyTag('[K]')}Corrida ({hud.consumables.sprintTonics})
+                  {keyTag('[K]')}
+                  {en ? 'Sprint' : 'Corrida'} ({hud.consumables.sprintTonics})
                 </button>
               )}
               {hud.consumables.hotTeas > 0 && (
@@ -1299,7 +1461,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <PixelShopItemIcon id="hot_tea" size={16} />
                   <span>
-                    {keyTag('[H]')}Chá ({hud.consumables.hotTeas})
+                    {keyTag('[H]')}
+                    {en ? 'Tea' : 'Chá'} ({hud.consumables.hotTeas})
                   </span>
                 </button>
               )}
@@ -1319,7 +1482,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <PixelShopItemIcon id="warm_elixir" size={16} />
                   <span>
-                    {keyTag('[J]')}Térmico ({hud.consumables.warmElixirs})
+                    {keyTag('[J]')}
+                    {en ? 'Thermal' : 'Térmico'} ({hud.consumables.warmElixirs})
                   </span>
                 </button>
               )}
@@ -1336,7 +1500,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                   }`}
                 >
                   <PixelRaincoatIcon size={18} worn />
-                  <span>{keyTag('[V]')}Tirar Capa</span>
+                  <span>
+                    {keyTag('[V]')}
+                    {en ? 'Remove Coat' : 'Tirar Capa'}
+                  </span>
                 </button>
               )}
             </div>
@@ -1345,7 +1512,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Linha 1: Barra de Óleo */}
           <div className="flex items-end justify-end">
             <PixelStatBar
-              label="Óleo"
+              label={en ? 'Oil' : 'Óleo'}
               percent={oilPct}
               tone="oil"
               widthClass="w-44 sm:w-52"
@@ -1365,7 +1532,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 isTouch ? 'py-1' : ''
               }`}
             >
-              {keyTag('[R]')}Óleo ({hud.oilFlasks}/{hud.maxOilFlasks})
+              {keyTag('[R]')}
+              {en ? 'Oil' : 'Óleo'} ({hud.oilFlasks}/{hud.maxOilFlasks})
             </button>
           </div>
         </div>

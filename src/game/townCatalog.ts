@@ -1,4 +1,13 @@
 import { INGREDIENT_NAMES, TOWN_A, TOWN_B, TOWN_C, TOWN_NAMES } from './alchemy';
+import {
+  getHouseLabel,
+  getHouseShortLabel,
+  getOrderTagLabel,
+  getPotionName,
+  getRecipientName,
+  getShopOfferCopy,
+  type GameLanguage,
+} from './i18n';
 import { DRAGONFLY_MAX_FLY_HEIGHT } from './physics';
 import type {
   DeliveryOrder,
@@ -26,9 +35,22 @@ export interface ShopItemOffer {
   id: string;
   name: string;
   cost: number;
+  getCost?: (u: PlayerUpgrades) => number;
   effectText: string;
   isAvailable: (u: PlayerUpgrades, c: SpecialConsumables, ctx?: ShopPurchaseContext) => boolean;
   statusLabel: (u: PlayerUpgrades, c: SpecialConsumables, ctx?: ShopPurchaseContext) => string;
+}
+
+export function getOfferCost(
+  offer: Pick<ShopItemOffer, 'cost' | 'getCost'>,
+  upgrades: PlayerUpgrades
+): number {
+  return offer.getCost ? offer.getCost(upgrades) : offer.cost;
+}
+
+function steppedLevelCost(steps: readonly number[], currentLevel: number): number {
+  const idx = Math.max(0, Math.min(steps.length - 1, Math.floor(currentLevel)));
+  return steps[idx];
 }
 
 export interface ShopDefinition {
@@ -146,7 +168,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'lantern_capacity',
         name: 'Lampião Aprimorado',
-        cost: 30,
+        cost: 120,
+        getCost: (u) => steppedLevelCost([120, 220, 340], u.lanternLevel),
         effectText: 'Aumenta o raio de iluminação noturna e faz o óleo durar mais tempo',
         isAvailable: (u) => u.lanternLevel < MAX_UPGRADE_LEVEL,
         statusLabel: (u) =>
@@ -188,7 +211,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'bag_expansion',
         name: 'Alforjes da Libélula',
-        cost: 35,
+        cost: 140,
+        getCost: (u) => steppedLevelCost([140, 260, 400], u.bagLevel),
         effectText: 'Aumenta a capacidade máxima de ingredientes que você carrega na mochila (+10)',
         isAvailable: (u) => u.bagLevel < MAX_UPGRADE_LEVEL,
         statusLabel: (u) =>
@@ -197,7 +221,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'reinforced_cloak',
         name: 'Capa Reforçada',
-        cost: 34,
+        cost: 130,
+        getCost: (u) => steppedLevelCost([130, 240, 360], u.cloakLevel),
         effectText: 'Aumenta a vitalidade máxima do jogador (+25 PV por nível)',
         isAvailable: (u) => u.cloakLevel < MAX_UPGRADE_LEVEL,
         statusLabel: (u) =>
@@ -222,7 +247,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'copper_cauldron',
         name: 'Caldeirão de Cobre',
-        cost: 38,
+        cost: 160,
+        getCost: (u) => steppedLevelCost([160, 290, 430], u.cauldronLevel),
         effectText: 'Reduz tempo de preparo das poções e dá chance de gerar +1 frasco na estante',
         isAvailable: (u) => u.cauldronLevel < MAX_UPGRADE_LEVEL,
         statusLabel: (u) =>
@@ -256,7 +282,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'sturdy_seal',
         name: 'Caixa Reforçada de Breu',
-        cost: 20,
+        cost: 90,
+        getCost: (u) => steppedLevelCost([90, 150, 220], u.fragileSeals),
         effectText: 'Impede que Caixas Embaladas quebrem em quedas ou puxões (+25 moedas se frágil)',
         isAvailable: (u) => u.fragileSeals < 3,
         statusLabel: (u) => `Reforços: ${u.fragileSeals}/3`,
@@ -281,7 +308,7 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'shortcut_chart',
         name: 'Carta dos Atalhos Seguros',
-        cost: 30,
+        cost: 160,
         effectText: 'Marca atalhos seguros no [3] Mapa e protege esses desvios contra emboscadas',
         isAvailable: (u) => !u.mapShortcutsUnlocked,
         statusLabel: (u) => (u.mapShortcutsUnlocked ? 'MÁXIMO' : 'Desbloqueia atalhos'),
@@ -289,7 +316,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'camera_telephoto',
         name: 'Lente Teleobjetiva',
-        cost: 32,
+        cost: 100,
+        getCost: (u) => steppedLevelCost([100, 170, 250], u.cameraLensLevel),
         effectText:
           'Expande o zoom máximo da Câmera Polaroid [X] (até 5.5x) para fotografar seres distantes',
         isAvailable: (u) => u.cameraLensLevel < MAX_UPGRADE_LEVEL,
@@ -299,7 +327,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'camera_wide_angle',
         name: 'Lente Grande-Angular',
-        cost: 28,
+        cost: 80,
+        getCost: (u) => steppedLevelCost([80, 140, 210], u.cameraWideAngleLevel),
         effectText:
           'Expande o zoom mínimo da Câmera Polaroid [X] (até 0.7x) abrindo o campo de visão',
         isAvailable: (u) => u.cameraWideAngleLevel < MAX_UPGRADE_LEVEL,
@@ -377,7 +406,8 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       {
         id: 'wing_tuning',
         name: 'Arnês de Voo',
-        cost: 35,
+        cost: 180,
+        getCost: (u) => steppedLevelCost([180, 310, 450], u.dragonflySpeedLevel),
         effectText: 'Aumenta a velocidade de voo da libélula e melhora a decolagem',
         isAvailable: (u) => u.dragonflySpeedLevel < MAX_UPGRADE_LEVEL,
         statusLabel: (u) =>
@@ -387,12 +417,42 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
       },
       {
         id: 'dragonfly_dual_cargo',
-        name: 'Traseira de Madeira (2 Encomendas)',
-        cost: 65,
+        name: 'Bagageiro de Madeira · Nível 1 (1 Caixa)',
+        cost: 100,
         effectText:
-          'Instala um bagageiro de madeira na traseira da libélula para levar até 2 encomendas ao mesmo tempo',
-        isAvailable: (u) => !u.dragonflyDualCargo,
-        statusLabel: (u) => (u.dragonflyDualCargo ? 'INSTALADO' : 'Capacidade: 1 -> 2 caixas'),
+          'Adiciona a traseira de madeira simples na libélula para transportar 1 caixa além da que você segura (total de 2 encomendas)',
+        isAvailable: (u) => getDragonflyCargoLevel(u) === 0,
+        statusLabel: (u) =>
+          getDragonflyCargoLevel(u) >= 1 ? 'INSTALADO' : 'Capacidade: 1 -> 2 caixas',
+      },
+      {
+        id: 'dragonfly_cargo_2',
+        name: 'Bagageiro de Madeira · Nível 2 (2 Caixas)',
+        cost: 300,
+        effectText:
+          'Expande a estrutura de madeira na traseira da libélula para acomodar 2 caixas lado a lado (total de 3 encomendas)',
+        isAvailable: (u) => getDragonflyCargoLevel(u) === 1,
+        statusLabel: (u) => {
+          const lvl = getDragonflyCargoLevel(u);
+          if (lvl >= 2) return 'INSTALADO';
+          if (lvl === 0) return 'Requer Nível 1';
+          return 'Capacidade: 2 -> 3 caixas';
+        },
+      },
+      {
+        id: 'dragonfly_cargo_3',
+        name: 'Bagageiro de Madeira · Nível 3 (3 Caixas)',
+        cost: 600,
+        effectText:
+          'Expande ao máximo a traseira de madeira para suportar 3 caixas visíveis na libélula (total de 4 encomendas por viagem)',
+        isAvailable: (u) => getDragonflyCargoLevel(u) === 2,
+        statusLabel: (u) => {
+          const lvl = getDragonflyCargoLevel(u);
+          if (lvl >= 3) return 'INSTALADO';
+          if (lvl === 0) return 'Requer Nível 1';
+          if (lvl === 1) return 'Requer Nível 2';
+          return 'Capacidade: 3 -> 4 caixas';
+        },
       },
     ],
   },
@@ -410,12 +470,28 @@ export function createInitialUpgrades(): PlayerUpgrades {
     cauldronLevel: 0,
     cameraLensLevel: 0,
     cameraWideAngleLevel: 0,
+    dragonflyCargoLevel: 0,
     dragonflyDualCargo: false,
   };
 }
 
-export function getMaxActiveParcels(upgrades: Pick<PlayerUpgrades, 'dragonflyDualCargo'>): number {
-  return upgrades.dragonflyDualCargo ? 2 : 1;
+export function getDragonflyCargoLevel(
+  upgrades: Pick<PlayerUpgrades, 'dragonflyCargoLevel' | 'dragonflyDualCargo'>
+): number {
+  const rawLevel =
+    typeof upgrades.dragonflyCargoLevel === 'number' &&
+    Number.isFinite(upgrades.dragonflyCargoLevel)
+      ? Math.floor(upgrades.dragonflyCargoLevel)
+      : upgrades.dragonflyDualCargo
+      ? 1
+      : 0;
+  return Math.max(0, Math.min(3, Math.max(upgrades.dragonflyDualCargo ? 1 : 0, rawLevel)));
+}
+
+export function getMaxActiveParcels(
+  upgrades: Pick<PlayerUpgrades, 'dragonflyCargoLevel' | 'dragonflyDualCargo'>
+): number {
+  return 1 + getDragonflyCargoLevel(upgrades);
 }
 
 export function createInitialConsumables(): SpecialConsumables {
@@ -499,8 +575,10 @@ export function purchaseShopOffer(
   barkCoins: number,
   upgrades: PlayerUpgrades,
   consumables: SpecialConsumables,
-  ctx?: ShopPurchaseContext
+  ctx?: ShopPurchaseContext,
+  lang: GameLanguage = 'pt-BR'
 ): PurchaseResult {
+  const en = lang === 'en';
   const shop = SHOP_CATALOG[shopId];
   const offer = shop?.offers.find((o) => o.id === offerId);
   const emptyResult = {
@@ -517,10 +595,15 @@ export function purchaseShopOffer(
   if (!shop || !offer) {
     return {
       ok: false,
-      message: 'Item indisponível no balcão.',
+      message: en ? 'Item unavailable at the counter.' : 'Item indisponível no balcão.',
       ...emptyResult,
     };
   }
+  const offerDisplayName = getShopOfferCopy(offer.id, lang, {
+    name: offer.name,
+    effectText: offer.effectText,
+  }).name;
+  const offerCost = getOfferCost(offer, upgrades);
   if (!offer.isAvailable(upgrades, consumables, ctx)) {
     const isOilOffer =
       offerId === 'atelier_oil_refill' ||
@@ -529,24 +612,51 @@ export function purchaseShopOffer(
     const isBarrelOffer = offerId === 'oil_barrel_cargo';
     const isRareOffer = offerId.startsWith('rare_');
     const isHotTeaOffer = offerId === 'hot_tea';
+    const cargoLevel = getDragonflyCargoLevel(upgrades);
+    const isLockedCargoTier2 = offerId === 'dragonfly_cargo_2' && cargoLevel < 1;
+    const isLockedCargoTier3 = offerId === 'dragonfly_cargo_3' && cargoLevel < 2;
     return {
       ok: false,
       message: isBarrelOffer
-        ? 'Você já está transportando um Barril de Óleo até a cabana.'
+        ? en
+          ? 'You are already carrying an Oil Barrel back to the cabin.'
+          : 'Você já está transportando um Barril de Óleo até a cabana.'
         : isOilOffer
-        ? `Limite máximo de Óleo de Lampião atingido (${ctx?.oilFlasks ?? MAX_OIL_FLASKS}/${ctx?.maxOilFlasks ?? MAX_OIL_FLASKS}).`
+        ? en
+          ? `Lantern Oil limit reached (${ctx?.oilFlasks ?? MAX_OIL_FLASKS}/${ctx?.maxOilFlasks ?? MAX_OIL_FLASKS}).`
+          : `Limite máximo de Óleo de Lampião atingido (${ctx?.oilFlasks ?? MAX_OIL_FLASKS}/${ctx?.maxOilFlasks ?? MAX_OIL_FLASKS}).`
         : isRareOffer
-        ? `Mochila de ingredientes cheia (${ctx?.ingredientsCount ?? 0}/${ctx?.maxIngredients ?? 18}).`
+        ? en
+          ? `Ingredient bag full (${ctx?.ingredientsCount ?? 0}/${ctx?.maxIngredients ?? 18}).`
+          : `Mochila de ingredientes cheia (${ctx?.ingredientsCount ?? 0}/${ctx?.maxIngredients ?? 18}).`
         : isHotTeaOffer
-        ? 'Bolsa cheia de Chá Quente (4/4).'
+        ? en
+          ? 'Hot Tea pouch full (4/4).'
+          : 'Bolsa cheia de Chá Quente (4/4).'
+        : isLockedCargoTier2
+        ? en
+          ? 'Install Wooden Rack Level 1 before upgrading to Level 2.'
+          : 'Instale o Bagageiro de Madeira Nível 1 antes de comprar o Nível 2.'
+        : isLockedCargoTier3
+        ? en
+          ? cargoLevel < 1
+            ? 'Install Wooden Rack Levels 1 and 2 before upgrading to Level 3.'
+            : 'Install Wooden Rack Level 2 before upgrading to Level 3.'
+          : cargoLevel < 1
+          ? 'Instale os Níveis 1 e 2 do Bagageiro antes de comprar o Nível 3.'
+          : 'Instale o Bagageiro de Madeira Nível 2 antes de comprar o Nível 3.'
+        : en
+        ? 'You already own the maximum level of this upgrade.'
         : 'Você já possui o nível máximo desta melhoria.',
       ...emptyResult,
     };
   }
-  if (barkCoins < offer.cost) {
+  if (barkCoins < offerCost) {
     return {
       ok: false,
-      message: `Faltam ${offer.cost - barkCoins} moedas de casca para ${offer.name}.`,
+      message: en
+        ? `Need ${offerCost - barkCoins} more bark coins for ${offerDisplayName}.`
+        : `Faltam ${offerCost - barkCoins} moedas de casca para ${offerDisplayName}.`,
       ...emptyResult,
     };
   }
@@ -633,6 +743,15 @@ export function purchaseShopOffer(
       );
       break;
     case 'dragonfly_dual_cargo':
+      nextUpgrades.dragonflyCargoLevel = Math.max(1, getDragonflyCargoLevel(nextUpgrades));
+      nextUpgrades.dragonflyDualCargo = true;
+      break;
+    case 'dragonfly_cargo_2':
+      nextUpgrades.dragonflyCargoLevel = Math.max(2, getDragonflyCargoLevel(nextUpgrades));
+      nextUpgrades.dragonflyDualCargo = true;
+      break;
+    case 'dragonfly_cargo_3':
+      nextUpgrades.dragonflyCargoLevel = 3;
       nextUpgrades.dragonflyDualCargo = true;
       break;
   }
@@ -640,9 +759,13 @@ export function purchaseShopOffer(
   return {
     ok: true,
     message: purchasedOilBarrel
-      ? 'Barril de Óleo carregado na libélula! Leve até o barril da cabana.'
-      : `${offer.name} adquirido!`,
-    barkCoins: barkCoins - offer.cost,
+      ? en
+        ? 'Oil Barrel loaded onto the dragonfly! Carry it to the cabin barrel.'
+        : 'Barril de Óleo carregado na libélula! Leve até o barril da cabana.'
+      : en
+      ? `${offerDisplayName} purchased!`
+      : `${offerDisplayName} adquirido!`,
+    barkCoins: barkCoins - offerCost,
     upgrades: nextUpgrades,
     consumables: nextConsumables,
     oilFlasksGain,
@@ -653,43 +776,77 @@ export function purchaseShopOffer(
   };
 }
 
-export function getRecipientDialogue(order: DeliveryOrder): {
+export function getRecipientDialogue(
+  order: DeliveryOrder,
+  lang: GameLanguage = 'pt-BR'
+): {
   greeting: string;
   deliveredLine: string;
 } {
+  const en = lang === 'en';
+  const houseLabelDisplay = order.houseLabel
+    ? getHouseLabel(order.townId, order.houseNumber, lang, order.houseLabel)
+    : '';
   const houseTag = order.houseNumber
-    ? `Casa Nº ${order.houseNumber}${order.houseLabel ? ` (${order.houseLabel})` : ''}`
-    : order.houseLabel ?? '';
-  const houseSuffix = houseTag ? ` aqui na ${houseTag}` : '';
+    ? `${getHouseShortLabel(order.houseNumber, lang)}${houseLabelDisplay ? ` (${houseLabelDisplay})` : ''}`
+    : houseLabelDisplay;
+  const houseSuffix = houseTag
+    ? en
+      ? ` here at ${houseTag}`
+      : ` aqui na ${houseTag}`
+    : '';
   const qtyPrefix = (order.requiredCount ?? 1) > 1 ? `${order.requiredCount}x ` : '';
-  const potionDisplay = `${qtyPrefix}${order.potionName}`;
+  const potionDisplay = `${qtyPrefix}${getPotionName(order.potionId, lang)}`;
+  const recipientDisplay = getRecipientName(order.recipient, lang);
+  const tagDisplay = getOrderTagLabel(order.tag, lang);
+
   if (order.townId === 'mushroom_skylight') {
-    return {
-      greeting: `Olha só, ${order.recipient} esperando sob os esporos${houseSuffix}! Trouxe meu ${potionDisplay} (${order.tag})?`,
-      deliveredLine: `Perfeito! Meus cogumelos de estimação já estavam suspirando de melancolia. Tome suas moedas de casca!`,
-    };
+    return en
+      ? {
+          greeting: `Look at that, ${recipientDisplay} waiting beneath the spores${houseSuffix}! Did you bring my ${potionDisplay} (${tagDisplay})?`,
+          deliveredLine:
+            'Splendid! My pet mushrooms were practically sighing with gloom. Here are your bark coins!',
+        }
+      : {
+          greeting: `Olha só, ${recipientDisplay} esperando sob os esporos${houseSuffix}! Trouxe meu ${potionDisplay} (${tagDisplay})?`,
+          deliveredLine: `Perfeito! Meus cogumelos de estimação já estavam suspirando de melancolia. Tome suas moedas de casca!`,
+        };
   }
   if (order.townId === 'mirror_bridge') {
-    return {
-      greeting: `O canal refletiu a luz do seu lampião antes mesmo de você chegar${houseSuffix}. Trouxe ${potionDisplay}?`,
-      deliveredLine: `Que brilho macabro e adorável neste pedido! A ponte dorme tranquila hoje. Aqui estão suas moedas de casca.`,
-    };
+    return en
+      ? {
+          greeting: `The canal reflected your lantern glow before you even arrived${houseSuffix}. Did you bring ${potionDisplay}?`,
+          deliveredLine:
+            'What an eerie, lovely shimmer in this brew! The bridge sleeps easy tonight. Here are your bark coins.',
+        }
+      : {
+          greeting: `O canal refletiu a luz do seu lampião antes mesmo de você chegar${houseSuffix}. Trouxe ${potionDisplay}?`,
+          deliveredLine: `Que brilho macabro e adorável neste pedido! A ponte dorme tranquila hoje. Aqui estão suas moedas de casca.`,
+        };
   }
-  return {
-    greeting: `As raízes do salgueiro sussurraram seu nome${houseSuffix}. A entrega de ${potionDisplay} veio inteira?`,
-    deliveredLine: `Cheirinho de cinza fresca e sobrevivência! O salgueiro agradece com um punhado de moedas de casca.`,
-  };
+  return en
+    ? {
+        greeting: `The willow roots whispered your name${houseSuffix}. Did the ${potionDisplay} delivery arrive whole?`,
+        deliveredLine:
+          'Scent of fresh ash and survival! The willow thanks you with a handful of bark coins.',
+      }
+    : {
+        greeting: `As raízes do salgueiro sussurraram seu nome${houseSuffix}. A entrega de ${potionDisplay} veio inteira?`,
+        deliveredLine: `Cheirinho de cinza fresca e sobrevivência! O salgueiro agradece com um punhado de moedas de casca.`,
+      };
 }
 
 export function computeDeliveryReward(
   order: DeliveryOrder,
-  upgrades: PlayerUpgrades
+  upgrades: PlayerUpgrades,
+  lang: GameLanguage = 'pt-BR'
 ): {
   coins: number;
   score: number;
   consumedSeal: boolean;
   bonusNote: string;
 } {
+  const en = lang === 'en';
   let coins = 55;
   let score = 300;
   let consumedSeal = false;
@@ -698,20 +855,20 @@ export function computeDeliveryReward(
   if (order.tag === 'entrega urgente') {
     coins += 20;
     score += 75;
-    notes.push('+20 moedas (urgência)');
+    notes.push(en ? '+20 coins (urgent)' : '+20 moedas (urgência)');
   } else if (order.tag === 'frasco frágil') {
     if (upgrades.fragileSeals > 0) {
       coins += 25;
       score += 100;
       consumedSeal = true;
-      notes.push('+25 moedas (Lacre Resistente)');
+      notes.push(en ? '+25 coins (Sturdy Seal)' : '+25 moedas (Lacre Resistente)');
     } else if (upgrades.bagLevel > 0) {
       coins += 18;
       score += 60;
-      notes.push('+18 moedas (Mochila Acolchoada)');
+      notes.push(en ? '+18 coins (Padded Bag)' : '+18 moedas (Mochila Acolchoada)');
     } else {
       coins += 8;
-      notes.push('+8 moedas (frasco frágil)');
+      notes.push(en ? '+8 coins (fragile glass)' : '+8 moedas (frasco frágil)');
     }
   } else {
     coins += 12;
@@ -723,7 +880,11 @@ export function computeDeliveryReward(
     const extraScore = 150 * (reqCount - 1);
     coins += extraCoins;
     score += extraScore;
-    notes.push(`+${extraCoins} moedas (caixa dupla ${reqCount}x)`);
+    notes.push(
+      en
+        ? `+${extraCoins} coins (double box ${reqCount}x)`
+        : `+${extraCoins} moedas (caixa dupla ${reqCount}x)`
+    );
   }
 
   return { coins, score, consumedSeal, bonusNote: notes.join(' · ') };

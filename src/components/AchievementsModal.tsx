@@ -5,10 +5,16 @@ import {
   type BadgeCategory,
 } from '../game/achievements';
 import type { AuthAccountSummary } from '../game/cloudSave';
+import {
+  getBadgeCopy,
+  localizeBadgeProgressLabel,
+  type GameLanguage,
+} from '../game/i18n';
 import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
 
 interface AchievementsModalProps {
   open: boolean;
+  language: GameLanguage;
   achievements: AchievementAccountState;
   account: AuthAccountSummary | null;
   onClose: () => void;
@@ -18,11 +24,13 @@ type CategoryFilter = 'all' | BadgeCategory;
 
 export const AchievementsModal: React.FC<AchievementsModalProps> = ({
   open,
+  language,
   achievements,
   account,
   onClose,
 }) => {
   const [filter, setFilter] = useState<CategoryFilter>('all');
+  const en = language === 'en';
 
   useEffect(() => {
     if (!open) return;
@@ -69,13 +77,17 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
                 id="achievements-modal-title"
                 className="text-xl font-bold uppercase tracking-wider text-white [text-shadow:2px_2px_0px_#000000] sm:text-2xl"
               >
-                Conquistas
+                {en ? 'Achievements' : 'Conquistas'}
               </h2>
             </div>
             <p className="mt-1 text-xs text-white/90 sm:text-sm">
-              {unlockedCount}/{totalCount} desbloqueadas ·{' '}
+              {unlockedCount}/{totalCount} {en ? 'unlocked' : 'desbloqueadas'} ·{' '}
               {account
-                ? `Sincronizado na conta (${account.displayName})`
+                ? en
+                  ? `Synced to account (${account.displayName})`
+                  : `Sincronizado na conta (${account.displayName})`
+                : en
+                ? 'Local progress (Guest Mode)'
                 : 'Progresso local (Modo Convidado)'}
             </p>
           </div>
@@ -84,7 +96,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
             onClick={onClose}
             className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-3 py-1 text-xs font-bold text-white"
           >
-            Fechar
+            {en ? 'Close' : 'Fechar'}
           </button>
         </div>
 
@@ -96,7 +108,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
               filter === 'all' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
             } cursor-pointer whitespace-nowrap px-2 py-2 text-xs font-bold sm:text-sm`}
           >
-            Todos ({unlockedCount}/{totalCount})
+            {en ? 'All' : 'Todos'} ({unlockedCount}/{totalCount})
           </button>
           <button
             type="button"
@@ -105,7 +117,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
               filter === 'exploracao' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
             } cursor-pointer whitespace-nowrap px-2 py-2 text-xs font-bold sm:text-sm`}
           >
-            Exploração ({explorationCount}/6)
+            {en ? 'Exploration' : 'Exploração'} ({explorationCount}/6)
           </button>
           <button
             type="button"
@@ -114,7 +126,7 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
               filter === 'alquimia' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
             } cursor-pointer whitespace-nowrap px-2 py-2 text-xs font-bold sm:text-sm`}
           >
-            Alquimia ({alchemyCount}/6)
+            {en ? 'Alchemy' : 'Alquimia'} ({alchemyCount}/6)
           </button>
         </div>
 
@@ -123,8 +135,16 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
             {visibleBadges.map((badge) => {
               const unlocked = unlockedSet.has(badge.id);
               const categoryLabel =
-                badge.category === 'exploracao' ? 'Exploração' : 'Alquimia';
-              const statusText = badge.progressLabel(achievements.stats, unlocked);
+                badge.category === 'exploracao'
+                  ? en
+                    ? 'Exploration'
+                    : 'Exploração'
+                  : en
+                  ? 'Alchemy'
+                  : 'Alquimia';
+              const copy = getBadgeCopy(badge.id, language, badge);
+              const rawStatus = badge.progressLabel(achievements.stats, unlocked);
+              const statusText = localizeBadgeProgressLabel(rawStatus, language);
 
               return (
                 <div
@@ -148,13 +168,13 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
                         unlocked ? 'text-[#ffd966]' : 'text-white/75'
                       }`}
                     >
-                      {badge.title}
+                      {copy.title}
                     </div>
                     <div className="mt-0.5 text-xs font-bold text-white/80">
-                      {categoryLabel} · {unlocked ? 'Desbloqueado' : statusText}
+                      {categoryLabel} · {unlocked ? (en ? 'Unlocked' : 'Desbloqueado') : statusText}
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-white/90">
-                      {badge.description}
+                      {copy.description}
                     </p>
                   </div>
                 </div>
@@ -165,7 +185,11 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
 
         <div className="ps1-wood-divider mt-4 border-t-2 pt-3 text-center text-xs text-white/80">
           {account
-            ? 'As suas conquistas ficam guardadas na conta e mantêm-se ao iniciar um Novo Turno.'
+            ? en
+              ? 'Your achievements stay saved to your account even when starting a New Shift.'
+              : 'As suas conquistas ficam guardadas na conta e mantêm-se ao iniciar um Novo Turno.'
+            : en
+            ? 'Sign in or create an account to save your achievements to the cloud.'
             : 'Entre ou registe uma conta para guardar as suas conquistas na nuvem.'}
         </div>
       </div>

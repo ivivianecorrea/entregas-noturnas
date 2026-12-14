@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import type { GameLanguage } from '../game/i18n';
 import type { AudioVolumeSettings } from '../game/types';
 
 export const PixelSpeakerIcon: React.FC<{ size?: number; muted?: boolean }> = ({
@@ -36,6 +37,7 @@ export const PixelSpeakerIcon: React.FC<{ size?: number; muted?: boolean }> = ({
 
 interface SoundSettingsModalProps {
   open: boolean;
+  language: GameLanguage;
   muted: boolean;
   volumes: AudioVolumeSettings;
   onToggleMute: () => void;
@@ -46,33 +48,44 @@ interface SoundSettingsModalProps {
 
 const SLIDER_ROWS: Array<{
   key: keyof AudioVolumeSettings;
-  label: string;
-  hint: string;
+  labelPt: string;
+  hintPt: string;
+  labelEn: string;
+  hintEn: string;
 }> = [
   {
     key: 'masterVolume',
-    label: 'Volume Geral (Master)',
-    hint: 'Ganho principal de todo o áudio do jogo',
+    labelPt: 'Volume Geral (Master)',
+    hintPt: 'Ganho principal de todo o áudio do jogo',
+    labelEn: 'Master Volume',
+    hintEn: 'Main gain for all game audio',
   },
   {
     key: 'sfxVolume',
-    label: 'Efeitos (SFX)',
-    hint: 'Passos, portas, caldeirão, chuva de voo e ações',
+    labelPt: 'Efeitos (SFX)',
+    hintPt: 'Passos, portas, caldeirão, chuva de voo e ações',
+    labelEn: 'Sound Effects (SFX)',
+    hintEn: 'Footsteps, doors, cauldron, flight wind, and actions',
   },
   {
     key: 'ambienceVolume',
-    label: 'Ambiente e Natureza',
-    hint: 'Lareira, chuva, sussurros noturnos, pássaros e cigarras',
+    labelPt: 'Ambiente e Natureza',
+    hintPt: 'Lareira, chuva, sussurros noturnos, pássaros e cigarras',
+    labelEn: 'Ambience & Nature',
+    hintEn: 'Fireplace, rain, night whispers, birds, and cicadas',
   },
   {
     key: 'voicesVolume',
-    label: 'Música e Vozes',
-    hint: 'Melodias retrô, alertas de criaturas e sons de entrega',
+    labelPt: 'Música e Vozes',
+    hintPt: 'Melodias retrô, alertas de criaturas e sons de entrega',
+    labelEn: 'Music & Voices',
+    hintEn: 'Retro melodies, creature alerts, and delivery chimes',
   },
 ];
 
 export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
   open,
+  language,
   muted,
   volumes,
   onToggleMute,
@@ -80,6 +93,8 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
   onReset,
   onClose,
 }) => {
+  const en = language === 'en';
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -110,7 +125,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
               id="sound-settings-heading"
               className="text-xl font-bold uppercase tracking-wider text-white [text-shadow:2px_2px_0px_#000000] sm:text-2xl"
             >
-              Menu de Som
+              {en ? 'Sound Menu' : 'Menu de Som'}
             </h2>
           </div>
           <button
@@ -121,7 +136,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
             }}
             className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
           >
-            Voltar
+            {en ? 'Back' : 'Voltar'}
           </button>
         </div>
 
@@ -136,14 +151,16 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
               muted ? 'ps1-wood-btn' : 'ps1-wood-btn-selected'
             } flex w-full cursor-pointer items-center justify-between px-4 py-2.5 text-sm font-bold text-white sm:text-base`}
           >
-            <span>Áudio do Jogo</span>
+            <span>{en ? 'Game Audio' : 'Áudio do Jogo'}</span>
             <span className={muted ? 'text-[#ff9c9c]' : 'text-[#ffd966]'}>
-              {muted ? '[Mudo]' : '[Ligado]'}
+              {muted ? (en ? '[Muted]' : '[Mudo]') : en ? '[On]' : '[Ligado]'}
             </span>
           </button>
 
           {SLIDER_ROWS.map((row) => {
             const pct = Math.round((volumes[row.key] ?? 1) * 100);
+            const label = en ? row.labelEn : row.labelPt;
+            const hint = en ? row.hintEn : row.hintPt;
             return (
               <div key={row.key} className="ps1-wood-box p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -151,17 +168,17 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
                     htmlFor={`sound-slider-${row.key}`}
                     className="text-sm font-bold text-white sm:text-base"
                   >
-                    {row.label}
+                    {label}
                   </label>
                   <span className="text-sm font-bold text-[#ffd966] sm:text-base">
                     {pct}%
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] text-white/80 sm:text-xs">{row.hint}</p>
+                <p className="mt-0.5 text-[11px] text-white/80 sm:text-xs">{hint}</p>
                 <div className="mt-2.5 flex items-center gap-2">
                   <button
                     type="button"
-                    aria-label={`Diminuir ${row.label}`}
+                    aria-label={en ? `Decrease ${label}` : `Diminuir ${label}`}
                     disabled={pct <= 0}
                     onClick={() => onChangeVolume(row.key, Math.max(0, (pct - 10) / 100))}
                     className="ps1-wood-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
@@ -180,7 +197,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
                   />
                   <button
                     type="button"
-                    aria-label={`Aumentar ${row.label}`}
+                    aria-label={en ? `Increase ${label}` : `Aumentar ${label}`}
                     disabled={pct >= 100}
                     onClick={() => onChangeVolume(row.key, Math.min(1, (pct + 10) / 100))}
                     className="ps1-wood-btn h-8 w-8 shrink-0 cursor-pointer text-sm font-bold text-white"
@@ -202,7 +219,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
             }}
             className="ps1-wood-btn cursor-pointer px-3.5 py-2 text-xs font-bold text-white sm:text-sm"
           >
-            Restaurar Padrão (100%)
+            {en ? 'Reset Defaults (100%)' : 'Restaurar Padrão (100%)'}
           </button>
           <button
             type="button"
@@ -212,7 +229,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
             }}
             className="ps1-wood-btn-selected cursor-pointer px-4 py-2 text-xs font-bold text-white sm:text-sm"
           >
-            Concluir
+            {en ? 'Done' : 'Concluir'}
           </button>
         </div>
       </div>

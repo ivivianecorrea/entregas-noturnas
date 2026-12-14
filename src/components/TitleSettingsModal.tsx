@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { LANGUAGE_OPTIONS, type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS, INPUT_MODE_ORDER } from '../game/inputMode';
 import type { ActiveControlMode, InputModePreference } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
@@ -8,12 +9,14 @@ import { PixelSpeakerIcon } from './SoundSettingsModal';
 interface TitleSettingsModalProps {
   open: boolean;
   disabledEscape?: boolean;
+  language: GameLanguage;
   inputModePreference: InputModePreference;
   activeControlMode: ActiveControlMode;
   muted: boolean;
   masterVolume: number;
   unlockedAchievementCount: number;
   totalAchievementCount: number;
+  onChangeLanguage: (language: GameLanguage) => void;
   onChangeInputMode: (mode: InputModePreference) => void;
   onOpenSoundSettings: () => void;
   onOpenAchievements: () => void;
@@ -23,17 +26,21 @@ interface TitleSettingsModalProps {
 export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
   open,
   disabledEscape = false,
+  language,
   inputModePreference,
   activeControlMode,
   muted,
   masterVolume,
   unlockedAchievementCount,
   totalAchievementCount,
+  onChangeLanguage,
   onChangeInputMode,
   onOpenSoundSettings,
   onOpenAchievements,
   onClose,
 }) => {
+  const en = language === 'en';
+
   useEffect(() => {
     if (!open || disabledEscape) return;
     const onKey = (e: KeyboardEvent) => {
@@ -54,7 +61,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="title-settings-modal-heading"
-        className="ps1-wood-panel font-pixel w-full max-w-lg p-5 sm:p-6"
+        className="ps1-wood-panel font-pixel max-h-[92vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
       >
         <div className="ps1-wood-divider flex items-center justify-between gap-3 border-b-2 pb-3">
           <div className="flex items-center gap-2.5">
@@ -63,7 +70,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
               id="title-settings-modal-heading"
               className="text-xl font-bold uppercase tracking-wider text-white [text-shadow:2px_2px_0px_#000000] sm:text-2xl"
             >
-              Configurações
+              {en ? 'Settings' : 'Configurações'}
             </h2>
           </div>
           <button
@@ -74,25 +81,64 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
             }}
             className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1 text-xs font-bold text-white"
           >
-            Fechar
+            {en ? 'Close' : 'Fechar'}
           </button>
         </div>
 
         <div className="mt-4 flex flex-col gap-5">
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-white sm:text-base">
-              <span>Controles</span>
+              <span>{en ? 'Language' : 'Idioma'}</span>
               <span className="text-xs font-normal text-white/90 sm:text-sm">
-                Ativo:{' '}
+                {en ? 'English' : 'Português (BR)'}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-2 gap-2.5"
+              role="group"
+              aria-label={en ? 'Language' : 'Idioma'}
+            >
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const selected = language === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onChangeLanguage(opt.id);
+                    }}
+                    className={`${
+                      selected ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
+                    } cursor-pointer px-3 py-2 text-sm font-bold text-white sm:text-base`}
+                  >
+                    {selected ? '> ' : ''}
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="ps1-wood-divider border-t-2 pt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-white sm:text-base">
+              <span>{en ? 'Controls' : 'Controles'}</span>
+              <span className="text-xs font-normal text-white/90 sm:text-sm">
+                {en ? 'Active:' : 'Ativo:'}{' '}
                 {activeControlMode === 'touch'
-                  ? 'Toque (Touch)'
+                  ? en
+                    ? 'Touch'
+                    : 'Toque (Touch)'
+                  : en
+                  ? 'Keyboard & Mouse (PC)'
                   : 'Teclado e Mouse (PC)'}
               </span>
             </div>
             <div
               className="grid grid-cols-3 gap-2.5"
               role="group"
-              aria-label="Modo de controles"
+              aria-label={en ? 'Control mode' : 'Modo de controles'}
             >
               {INPUT_MODE_ORDER.map((mode) => {
                 const selected = inputModePreference === mode;
@@ -119,7 +165,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
 
           <div className="ps1-wood-divider border-t-2 pt-4">
             <div className="mb-2 text-sm font-bold text-white sm:text-base">
-              Som e Áudio
+              {en ? 'Sound & Audio' : 'Som e Áudio'}
             </div>
             <button
               type="button"
@@ -131,17 +177,17 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
             >
               <span className="inline-flex items-center gap-2">
                 <PixelSpeakerIcon size={18} muted={muted} />
-                <span>Configurar Som</span>
+                <span>{en ? 'Configure Sound' : 'Configurar Som'}</span>
               </span>
               <span className={muted ? 'text-[#ff9c9c]' : 'text-[#ffd966]'}>
-                [{muted ? 'Mudo' : `${Math.round(masterVolume * 100)}%`}]
+                [{muted ? (en ? 'Muted' : 'Mudo') : `${Math.round(masterVolume * 100)}%`}]
               </span>
             </button>
           </div>
 
           <div className="ps1-wood-divider border-t-2 pt-4">
             <div className="mb-2 text-sm font-bold text-white sm:text-base">
-              Conquistas
+              {en ? 'Achievements' : 'Conquistas'}
             </div>
             <button
               type="button"
@@ -156,7 +202,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                   size={18}
                   gold={unlockedAchievementCount > 0}
                 />
-                <span>Ver Conquistas</span>
+                <span>{en ? 'View Achievements' : 'Ver Conquistas'}</span>
               </span>
               <span>
                 ({unlockedAchievementCount}/{totalAchievementCount})

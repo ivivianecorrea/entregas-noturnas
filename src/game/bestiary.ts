@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  getBestiaryCategoryCopy,
+  getBestiaryEntryCopy,
+  getCameraLensDisplayName,
+  type GameLanguage,
+} from './i18n';
 import type { FaunaSpecies, MonsterArchetype, ShopId, TownId } from './types';
 
 export type TownBestiaryEntryId =
@@ -787,7 +793,8 @@ export const CAMERA_WIDE_ANGLE_UPGRADES: CameraWideAngleUpgradeDef[] = [
 
 export function getCameraZoomBounds(
   lensLevel = 0,
-  wideAngleLevel = 0
+  wideAngleLevel = 0,
+  lang: GameLanguage = 'pt-BR'
 ): CombinedCameraZoomBounds {
   const clampedTele = Math.max(
     0,
@@ -806,6 +813,7 @@ export function getCameraZoomBounds(
   } else if (clampedWide > 0 && clampedTele > 0) {
     name = `Grande-Ang. ${clampedWide} + Tele ${clampedTele}`;
   }
+  name = getCameraLensDisplayName(clampedTele, clampedWide, lang, name);
 
   return {
     level: tele.level,
@@ -884,7 +892,8 @@ export interface BestiaryCategoryIndexRow {
 }
 
 export function getBestiaryCategoryIndexRows(
-  discoveredIds: ReadonlyArray<string>
+  discoveredIds: ReadonlyArray<string>,
+  lang: GameLanguage = 'pt-BR'
 ): BestiaryCategoryIndexRow[] {
   const set = new Set(discoveredIds);
   const rows: BestiaryCategoryIndexRow[] = [];
@@ -894,7 +903,14 @@ export function getBestiaryCategoryIndexRows(
   const step = totalBand / totalCats;
   const height = step * 0.9;
   let cursor = 1;
-  BESTIARY_CATEGORIES.forEach((category, idx) => {
+  BESTIARY_CATEGORIES.forEach((rawCat, idx) => {
+    const localized = getBestiaryCategoryCopy(rawCat.id, lang, rawCat);
+    const category: BestiaryCategoryMeta = {
+      ...rawCat,
+      title: localized.title,
+      shortTitle: localized.shortTitle,
+      subtitle: localized.subtitle,
+    };
     const entries = BESTIARY_ENTRIES.filter((e) => e.category === category.id);
     const startSpread = cursor;
     const endSpread = cursor + entries.length - 1;
@@ -959,7 +975,8 @@ export interface BestiaryRegisterResult {
 
 export function registerBestiaryPhotoSubjects(
   currentDiscoveredIds: ReadonlyArray<string>,
-  capturedIds: ReadonlyArray<BestiaryEntryId>
+  capturedIds: ReadonlyArray<BestiaryEntryId>,
+  lang: GameLanguage = 'pt-BR'
 ): BestiaryRegisterResult {
   const nextSet = new Set<BestiaryEntryId>();
   for (const raw of currentDiscoveredIds) {
@@ -981,7 +998,11 @@ export function registerBestiaryPhotoSubjects(
 
   const nextIds = BESTIARY_ENTRIES.map((e) => e.id).filter((id) => nextSet.has(id));
   const alertMessage =
-    updatedPhotoIds.length > 0 ? 'Foto adicionada ao Bestiário' : null;
+    updatedPhotoIds.length > 0
+      ? lang === 'en'
+        ? 'Photo added to Bestiary'
+        : 'Foto adicionada ao Bestiário'
+      : null;
 
   return {
     nextIds,
@@ -1473,7 +1494,8 @@ export function buildFallbackBestiaryPortraitDataUrl(entry: BestiaryEntryDef): s
 export function renderPolaroidDevelopCanvas(
   canvas: HTMLCanvasElement,
   sourceImage: CanvasImageSource | null,
-  revealProgress: number
+  revealProgress: number,
+  lang: GameLanguage = 'pt-BR'
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -1521,7 +1543,7 @@ export function renderPolaroidDevelopCanvas(
     ctx.fillStyle = `rgba(45, 34, 24, ${Math.min(1, (t - 0.72) / 0.28).toFixed(2)})`;
     ctx.font = `700 14px ${BESTIARY_PIXEL_FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('REGISTRADO', w / 2, h - 13);
+    ctx.fillText(lang === 'en' ? 'REGISTERED' : 'REGISTRADO', w / 2, h - 13);
   }
 }
 
@@ -1598,7 +1620,11 @@ function applyCrispLetterSpacing(ctx: CanvasRenderingContext2D, px: string) {
   }
 }
 
-export function drawBestiaryCoverCanvas(canvas: HTMLCanvasElement) {
+export function drawBestiaryCoverCanvas(
+  canvas: HTMLCanvasElement,
+  lang: GameLanguage = 'pt-BR'
+) {
+  const en = lang === 'en';
   const w = canvas.width;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
@@ -1655,21 +1681,21 @@ export function drawBestiaryCoverCanvas(canvas: HTMLCanvasElement) {
   ctx.fillStyle = '#fff1d1';
   ctx.textAlign = 'center';
   ctx.font = `700 84px ${BESTIARY_PIXEL_FONT_FAMILY}`;
-  ctx.fillText('BESTIÁRIO', w / 2, 830);
+  ctx.fillText(en ? 'BESTIARY' : 'BESTIÁRIO', w / 2, 830);
   ctx.font = `400 44px ${BESTIARY_PIXEL_FONT_FAMILY}`;
   ctx.fillStyle = '#ebd08e';
-  ctx.fillText('DIÁRIO DE CAMPO', w / 2, 922);
+  ctx.fillText(en ? 'FIELD JOURNAL' : 'DIÁRIO DE CAMPO', w / 2, 922);
 
   ctx.font = `700 36px ${BESTIARY_PIXEL_FONT_FAMILY}`;
   ctx.fillStyle = '#fff2d6';
-  ctx.fillText('[Z] ou [Clique] Abrir', w / 2, 1110);
+  ctx.fillText(en ? '[Z] or [Click] Open' : '[Z] ou [Clique] Abrir', w / 2, 1110);
 }
 
-export function createBestiaryCoverTexture(): THREE.CanvasTexture {
+export function createBestiaryCoverTexture(lang: GameLanguage = 'pt-BR'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = BESTIARY_PAGE_CANVAS_WIDTH;
   canvas.height = BESTIARY_PAGE_CANVAS_HEIGHT;
-  drawBestiaryCoverCanvas(canvas);
+  drawBestiaryCoverCanvas(canvas, lang);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.NearestFilter;
@@ -1682,6 +1708,7 @@ export function createBestiaryCoverTexture(): THREE.CanvasTexture {
 
 export interface DrawBestiarySpreadOptions {
   drawText?: boolean;
+  lang?: GameLanguage;
 }
 
 export function drawBestiarySpreadPages(
@@ -1693,6 +1720,8 @@ export function drawBestiarySpreadPages(
   options: DrawBestiarySpreadOptions = {}
 ) {
   const drawText = options.drawText ?? true;
+  const lang: GameLanguage = options.lang ?? 'pt-BR';
+  const en = lang === 'en';
   const w = leftCanvas.width;
   const h = leftCanvas.height;
   const sx = w / BESTIARY_PAGE_CANVAS_WIDTH;
@@ -1766,10 +1795,10 @@ export function drawBestiarySpreadPages(
     lCtx.fillStyle = INK_SOLID;
     lCtx.textAlign = 'center';
     lCtx.font = pixelFont(700, 74);
-    lCtx.fillText('BESTIÁRIO', w / 2, py(172));
+    lCtx.fillText(en ? 'BESTIARY' : 'BESTIÁRIO', w / 2, py(172));
     lCtx.font = pixelFont(400, 32);
     lCtx.fillStyle = INK_SUB;
-    lCtx.fillText('DIÁRIO DA FLORESTA', w / 2, py(238));
+    lCtx.fillText(en ? 'FOREST JOURNAL' : 'DIÁRIO DA FLORESTA', w / 2, py(238));
 
     lCtx.strokeStyle = '#3b2412';
     lCtx.lineWidth = Math.max(2, ps(6));
@@ -1783,17 +1812,23 @@ export function drawBestiarySpreadPages(
     lCtx.fillText(`${totalFound} / ${BESTIARY_TOTAL_ENTRIES}`, w / 2, py(476));
     lCtx.font = pixelFont(700, 34);
     lCtx.fillStyle = INK_SUB;
-    lCtx.fillText('REGISTROS CATALOGADOS', w / 2, py(562));
+    lCtx.fillText(en ? 'CATALOGED ENTRIES' : 'REGISTROS CATALOGADOS', w / 2, py(562));
 
     // Quick manual notes
     lCtx.textAlign = 'left';
     lCtx.font = pixelFont(400, 31);
     lCtx.fillStyle = INK_SOLID;
-    const notes = [
-      '• [X] Saca a Câmera Polaroid.',
-      '• Fotografe seres, vilas e moradores.',
-      '• [Z] Abre ou guarda o livro.',
-    ];
+    const notes = en
+      ? [
+          '• [X] Draw your Polaroid Camera.',
+          '• Photograph beings, towns & villagers.',
+          '• [Z] Open or stow the journal.',
+        ]
+      : [
+          '• [X] Saca a Câmera Polaroid.',
+          '• Fotografe seres, vilas e moradores.',
+          '• [Z] Abre ou guarda o livro.',
+        ];
     let noteY = py(724);
     notes.forEach((line) => {
       const wrapped = wrapLines(lCtx, line, w - px(132));
@@ -1805,14 +1840,14 @@ export function drawBestiarySpreadPages(
     });
 
     // RIGHT PAGE: Category Index
-    const rows = getBestiaryCategoryIndexRows(discoveredIds);
+    const rows = getBestiaryCategoryIndexRows(discoveredIds, lang);
     rCtx.fillStyle = INK_SOLID;
     rCtx.textAlign = 'center';
     rCtx.font = pixelFont(700, 66);
-    rCtx.fillText('ÍNDICE', w / 2, py(142));
+    rCtx.fillText(en ? 'INDEX' : 'ÍNDICE', w / 2, py(142));
     rCtx.font = pixelFont(400, 30);
     rCtx.fillStyle = INK_SUB;
-    rCtx.fillText('SELECIONE UMA CATEGORIA', w / 2, py(208));
+    rCtx.fillText(en ? 'SELECT A CATEGORY' : 'SELECIONE UMA CATEGORIA', w / 2, py(208));
 
     rows.forEach((row) => {
       const boxY = Math.round(row.uvYMin * h);
@@ -1836,7 +1871,9 @@ export function drawBestiarySpreadPages(
       rCtx.font = pixelFont(700, 30);
       rCtx.fillStyle = INK_SUB;
       rCtx.fillText(
-        `${row.discoveredCount}/${row.totalCount} fotos · Pág. ${row.startSpread + 1}-${row.endSpread + 1}`,
+        en
+          ? `${row.discoveredCount}/${row.totalCount} photos · Pg. ${row.startSpread + 1}-${row.endSpread + 1}`
+          : `${row.discoveredCount}/${row.totalCount} fotos · Pág. ${row.startSpread + 1}-${row.endSpread + 1}`,
         px(104),
         boxY + py(110)
       );
@@ -1852,7 +1889,11 @@ export function drawBestiarySpreadPages(
     rCtx.textAlign = 'center';
     rCtx.font = pixelFont(700, 26);
     rCtx.fillStyle = INK_SOLID;
-    rCtx.fillText('LMB: Folhear · RMB: Voltar · [Z] Fechar', w / 2, h - py(62));
+    rCtx.fillText(
+      en ? 'LMB: Next · RMB: Back · [Z] Close' : 'LMB: Folhear · RMB: Voltar · [Z] Fechar',
+      w / 2,
+      h - py(62)
+    );
     return;
   }
 
@@ -1861,9 +1902,12 @@ export function drawBestiarySpreadPages(
   // =========================================================================
   const entry = getBestiaryEntryForSpread(safeSpread);
   if (!entry) return;
+  const entryCopy = getBestiaryEntryCopy(entry.id, lang, entry);
   const discovered = discoveredSet.has(entry.id);
-  const catMeta =
+  const rawCatMeta =
     BESTIARY_CATEGORIES.find((c) => c.id === entry.category) ?? BESTIARY_CATEGORIES[0];
+  const catCopy = getBestiaryCategoryCopy(rawCatMeta.id, lang, rawCatMeta);
+  const catMeta = { ...rawCatMeta, ...catCopy };
 
   // ---------------- LEFT PAGE: POLAROID PHOTO + MASKING TAPE OR SILHOUETTE ----------------
   if (drawText) {
@@ -1937,7 +1981,7 @@ export function drawBestiarySpreadPages(
       lCtx.fillStyle = INK_SOLID;
       lCtx.textAlign = 'center';
       lCtx.font = pixelFont(700, 34);
-      lCtx.fillText(entry.name.slice(0, 22), 0, cy0 + cardH - py(56));
+      lCtx.fillText(entryCopy.name.slice(0, 22), 0, cy0 + cardH - py(56));
     }
   } else {
     // Undiscovered: solid black silhouette inside framed parchment spot
@@ -1989,13 +2033,13 @@ export function drawBestiarySpreadPages(
   lCtx.fillStyle = INK_SUB;
   lCtx.textAlign = 'left';
   lCtx.font = pixelFont(700, 38);
-  lCtx.fillText(`Pág. ${safeSpread * 2}`, px(64), h - py(62));
+  lCtx.fillText(en ? `Pg. ${safeSpread * 2}` : `Pág. ${safeSpread * 2}`, px(64), h - py(62));
 
   // ---------------- RIGHT PAGE: NAME, LORE & SURVIVAL GUIDE OR ??? ----------------
   rCtx.textAlign = 'right';
   rCtx.font = pixelFont(700, 34);
   rCtx.fillStyle = INK_SUB;
-  rCtx.fillText('ÍNDICE [RMB]', w - px(62), py(108));
+  rCtx.fillText(en ? 'INDEX [RMB]' : 'ÍNDICE [RMB]', w - px(62), py(108));
 
   if (!discovered) {
     rCtx.textAlign = 'left';
@@ -2012,22 +2056,32 @@ export function drawBestiarySpreadPages(
 
     rCtx.font = pixelFont(700, 38);
     rCtx.fillStyle = INK_SUB;
-    const unknownHeading =
-      entry.kind === 'town'
-        ? 'CIDADE DESCONHECIDA'
+    const unknownHeading = en
+      ? entry.kind === 'town'
+        ? 'UNKNOWN TOWN'
         : entry.kind === 'resident'
-        ? 'MORADOR DESCONHECIDO'
-        : 'ESPÉCIE DESCONHECIDA';
+        ? 'UNKNOWN RESIDENT'
+        : 'UNKNOWN SPECIES'
+      : entry.kind === 'town'
+      ? 'CIDADE DESCONHECIDA'
+      : entry.kind === 'resident'
+      ? 'MORADOR DESCONHECIDO'
+      : 'ESPÉCIE DESCONHECIDA';
     rCtx.fillText(unknownHeading, px(64), py(362));
 
     rCtx.font = pixelFont(400, 36);
     rCtx.fillStyle = INK_SOLID;
-    const mysteryText =
-      entry.kind === 'town'
-        ? 'Use a Câmera Polaroid [X] diante desta cidade para registrar sua foto, atmosfera e encomendas.'
+    const mysteryText = en
+      ? entry.kind === 'town'
+        ? 'Use the Polaroid Camera [X] facing this town to record its photo, atmosphere, and orders.'
         : entry.kind === 'resident'
-        ? 'Use a Câmera Polaroid [X] para fotografar este morador na cidade e revelar sua ficha.'
-        : 'Use a Câmera Polaroid [X] na floresta para fotografar este ser e revelar suas notas de campo.';
+        ? 'Use the Polaroid Camera [X] to photograph this resident in town and reveal their card.'
+        : 'Use the Polaroid Camera [X] in the woods to photograph this being and unlock field notes.'
+      : entry.kind === 'town'
+      ? 'Use a Câmera Polaroid [X] diante desta cidade para registrar sua foto, atmosfera e encomendas.'
+      : entry.kind === 'resident'
+      ? 'Use a Câmera Polaroid [X] para fotografar este morador na cidade e revelar sua ficha.'
+      : 'Use a Câmera Polaroid [X] na floresta para fotografar este ser e revelar suas notas de campo.';
     const mysteryLines = wrapLines(rCtx, mysteryText, w - px(136));
     mysteryLines.forEach((ln, idx) => {
       rCtx.fillText(ln, px(64), py(458) + idx * py(58));
@@ -2054,7 +2108,7 @@ export function drawBestiarySpreadPages(
     // Entry Name
     rCtx.fillStyle = INK_SOLID;
     rCtx.font = pixelFont(700, 46);
-    const nameLines = wrapLines(rCtx, entry.name, w - px(124));
+    const nameLines = wrapLines(rCtx, entryCopy.name, w - px(124));
     nameLines.slice(0, 2).forEach((ln, idx) => {
       rCtx.fillText(ln, px(60), py(198) + idx * py(60));
     });
@@ -2064,9 +2118,18 @@ export function drawBestiarySpreadPages(
     // Habitat / Region / Town sub-header (larger & crisp)
     rCtx.font = pixelFont(700, 32);
     rCtx.fillStyle = INK_SUB;
-    const habitatPrefix =
-      entry.kind === 'town' ? 'Região' : entry.kind === 'resident' ? 'Cidade' : 'Local';
-    const habitatLines = wrapLines(rCtx, `${habitatPrefix}: ${entry.habitat}`, w - px(124));
+    const habitatPrefix = en
+      ? entry.kind === 'town'
+        ? 'Region'
+        : entry.kind === 'resident'
+        ? 'Town'
+        : 'Habitat'
+      : entry.kind === 'town'
+      ? 'Região'
+      : entry.kind === 'resident'
+      ? 'Cidade'
+      : 'Local';
+    const habitatLines = wrapLines(rCtx, `${habitatPrefix}: ${entryCopy.habitat}`, w - px(124));
     habitatLines.slice(0, 2).forEach((ln, idx) => {
       rCtx.fillText(ln, px(60), afterNameY + py(14) + idx * py(44));
     });
@@ -2084,7 +2147,7 @@ export function drawBestiarySpreadPages(
     // Lore paragraph (larger Silkscreen regular + generous lineHeight)
     rCtx.font = pixelFont(400, 34);
     rCtx.fillStyle = INK_SOLID;
-    const loreLines = wrapLines(rCtx, entry.lore, w - px(124));
+    const loreLines = wrapLines(rCtx, entryCopy.lore, w - px(124));
     const loreLineHeight = py(52);
     const loreStartY = afterHabitatY + py(68);
     const drawnLoreLines = loreLines.slice(0, 4);
@@ -2105,14 +2168,14 @@ export function drawBestiarySpreadPages(
 
     rCtx.fillStyle = catMeta.accentHex;
     rCtx.font = pixelFont(700, 36);
-    rCtx.fillText(entry.survivalTitle, px(82), boxY + py(58));
+    rCtx.fillText(entryCopy.survivalTitle, px(82), boxY + py(58));
 
     rCtx.fillStyle = INK_SOLID;
     rCtx.font = pixelFont(400, 34);
     const tipLineHeight = py(52);
     const tipStartY = boxY + py(122);
     const maxTipLines = Math.max(3, Math.floor((boxY + boxH - tipStartY - py(16)) / tipLineHeight) + 1);
-    const tipLines = wrapLines(rCtx, entry.survivalTip, w - px(164));
+    const tipLines = wrapLines(rCtx, entryCopy.survivalTip, w - px(164));
     tipLines.slice(0, maxTipLines).forEach((ln, idx) => {
       rCtx.fillText(ln, px(82), tipStartY + idx * tipLineHeight);
     });
@@ -2121,7 +2184,11 @@ export function drawBestiarySpreadPages(
   rCtx.fillStyle = INK_SUB;
   rCtx.textAlign = 'right';
   rCtx.font = pixelFont(700, 38);
-  rCtx.fillText(`Pág. ${safeSpread * 2 + 1}`, w - px(64), h - py(62));
+  rCtx.fillText(
+    en ? `Pg. ${safeSpread * 2 + 1}` : `Pág. ${safeSpread * 2 + 1}`,
+    w - px(64),
+    h - py(62)
+  );
 }
 
 // =========================================================================
@@ -2160,7 +2227,8 @@ export interface PhotoGallerySlotLayout {
 export function buildPhotoGalleryPinEntries(
   discoveredIds: ReadonlyArray<string>,
   photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
-  scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = []
+  scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
+  lang: GameLanguage = 'pt-BR'
 ): PhotoGalleryPinEntry[] {
   const discoveredSet = new Set(discoveredIds);
   const pins: PhotoGalleryPinEntry[] = [];
@@ -2170,10 +2238,11 @@ export function buildPhotoGalleryPinEntries(
     if (!discoveredSet.has(entry.id)) continue;
     const catMeta =
       BESTIARY_CATEGORIES.find((c) => c.id === entry.category) ?? BESTIARY_CATEGORIES[0];
+    const entryCopy = getBestiaryEntryCopy(entry.id, lang, entry);
     pins.push({
       kind: 'bestiary',
       id: entry.id,
-      caption: entry.name,
+      caption: entryCopy.name,
       badge: `#${String(entry.number).padStart(2, '0')}`,
       accentHex: catMeta.accentHex,
       pinColorHex: pinPalette[(entry.number - 1) % pinPalette.length],
@@ -2245,12 +2314,14 @@ export function drawCabinPhotoGalleryCanvas(
   canvas: HTMLCanvasElement,
   discoveredIds: ReadonlyArray<string>,
   photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
-  scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = []
+  scenicPhotos: ReadonlyArray<ScenicPolaroidPhoto> = [],
+  lang: GameLanguage = 'pt-BR'
 ): { totalPinned: number; creatureCount: number; scenicCount: number } {
+  const en = lang === 'en';
   const w = canvas.width;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
-  const pins = buildPhotoGalleryPinEntries(discoveredIds, photoImages, scenicPhotos);
+  const pins = buildPhotoGalleryPinEntries(discoveredIds, photoImages, scenicPhotos, lang);
   const creatureCount = pins.filter((p) => p.kind === 'bestiary').length;
   const scenicCount = pins.filter((p) => p.kind === 'scenic').length;
 
@@ -2307,14 +2378,18 @@ export function drawCabinPhotoGalleryCanvas(
   ctx.textAlign = 'left';
   ctx.fillStyle = '#1b0f07';
   ctx.font = `700 ${Math.max(14, Math.round(26 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
-  ctx.fillText('MURAL DE FOTOS', hdrX + Math.round(36 * sx), hdrY + Math.round(38 * sy));
+  ctx.fillText(en ? 'PHOTO GALLERY BOARD' : 'MURAL DE FOTOS', hdrX + Math.round(36 * sx), hdrY + Math.round(38 * sy));
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#57361d';
   ctx.font = `700 ${Math.max(12, Math.round(20 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
   const countLabel =
     scenicCount > 0
-      ? `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} REGISTROS · +${scenicCount} FOTOS`
+      ? en
+        ? `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} ENTRIES · +${scenicCount} PHOTOS`
+        : `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} REGISTROS · +${scenicCount} FOTOS`
+      : en
+      ? `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} REGISTERED`
       : `${creatureCount}/${BESTIARY_TOTAL_ENTRIES} REGISTRADAS`;
   ctx.fillText(countLabel, hdrX + hdrW - Math.round(34 * sx), hdrY + Math.round(36 * sy));
 
@@ -2381,12 +2456,16 @@ export function drawCabinPhotoGalleryCanvas(
     ctx.textAlign = 'center';
     ctx.fillStyle = '#24140a';
     ctx.font = `700 ${Math.max(12, Math.round(22 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
-    ctx.fillText('NENHUMA FOTO FIXADA', 0, -Math.round(22 * s));
+    ctx.fillText(en ? 'NO PHOTOS PINNED YET' : 'NENHUMA FOTO FIXADA', 0, -Math.round(22 * s));
 
     ctx.fillStyle = '#472c18';
     ctx.font = `400 ${Math.max(10, Math.round(17 * s))}px ${BESTIARY_PIXEL_FONT_FAMILY}`;
-    ctx.fillText('Fotografe com a Câmera [X]', 0, Math.round(22 * s));
-    ctx.fillText('para exibir suas Polaroids aqui!', 0, Math.round(52 * s));
+    ctx.fillText(en ? 'Snap photos with Camera [X]' : 'Fotografe com a Câmera [X]', 0, Math.round(22 * s));
+    ctx.fillText(
+      en ? 'to pin your Polaroids here!' : 'para exibir suas Polaroids aqui!',
+      0,
+      Math.round(52 * s)
+    );
     ctx.restore();
 
     return { totalPinned: 0, creatureCount: 0, scenicCount: 0 };

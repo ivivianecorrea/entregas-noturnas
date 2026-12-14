@@ -1,4 +1,5 @@
 import { INGREDIENT_NAMES } from './alchemy';
+import { getIngredientName, type GameLanguage } from './i18n';
 import type { GardenBedStatus, PlantIngredientId } from './types';
 
 export const GARDEN_DRY_GROWTH_DAYS = 3;
@@ -38,16 +39,22 @@ export function createInitialGardenBeds(): GardenBedStatus[] {
   ];
 }
 
-export function harvestGardenBed(bed: GardenBedStatus): {
+export function harvestGardenBed(
+  bed: GardenBedStatus,
+  lang: GameLanguage = 'pt-BR'
+): {
   ok: boolean;
   ingredientId: PlantIngredientId | null;
   message: string;
 } {
+  const en = lang === 'en';
   if (bed.stage !== 'ready' || !bed.ingredientId) {
     return {
       ok: false,
       ingredientId: null,
-      message: 'Este canteiro ainda não está maduro para colheita.',
+      message: en
+        ? 'This garden bed is not ripe for harvest yet.'
+        : 'Este canteiro ainda não está maduro para colheita.',
     };
   }
   const harvestedId = bed.ingredientId;
@@ -56,58 +63,79 @@ export function harvestGardenBed(bed: GardenBedStatus): {
   bed.watered = false;
   bed.nightsRemaining = 0;
 
+  const ingName = getIngredientName(harvestedId, lang, INGREDIENT_NAMES[harvestedId]);
   return {
     ok: true,
     ingredientId: harvestedId,
-    message: `Colheu +2x ${INGREDIENT_NAMES[harvestedId]}! Busque mudas na floresta para replantar e regue para crescer em 2 dias.`,
+    message: en
+      ? `Harvested +2x ${ingName}! Find seedlings in the forest to replant and water to grow in 2 days.`
+      : `Colheu +2x ${ingName}! Busque mudas na floresta para replantar e regue para crescer em 2 dias.`,
   };
 }
 
 export function plantSeedInBed(
   bed: GardenBedStatus,
-  seedId: PlantIngredientId
+  seedId: PlantIngredientId,
+  lang: GameLanguage = 'pt-BR'
 ): { ok: boolean; message: string } {
+  const en = lang === 'en';
   if (bed.stage !== 'empty') {
     return {
       ok: false,
-      message: 'O canteiro precisa estar vazio para plantar uma nova muda.',
+      message: en
+        ? 'The garden bed must be empty before planting a new seedling.'
+        : 'O canteiro precisa estar vazio para plantar uma nova muda.',
     };
   }
   bed.stage = 'planted_dry';
   bed.ingredientId = seedId;
   bed.watered = false;
   bed.nightsRemaining = GARDEN_DRY_GROWTH_DAYS;
+  const ingName = getIngredientName(seedId, lang, INGREDIENT_NAMES[seedId]);
   return {
     ok: true,
-    message: `Muda de ${INGREDIENT_NAMES[seedId]} plantada! Leva ${GARDEN_DRY_GROWTH_DAYS} dias sem regar — regue com o Regador para reduzir para ${GARDEN_WATERED_GROWTH_DAYS} dias.`,
+    message: en
+      ? `Planted ${ingName} seedling! Takes ${GARDEN_DRY_GROWTH_DAYS} days unwatered — use the Watering Can to cut it to ${GARDEN_WATERED_GROWTH_DAYS} days.`
+      : `Muda de ${ingName} plantada! Leva ${GARDEN_DRY_GROWTH_DAYS} dias sem regar — regue com o Regador para reduzir para ${GARDEN_WATERED_GROWTH_DAYS} dias.`,
   };
 }
 
 export function waterGardenBed(
   bed: GardenBedStatus,
-  hasWateringCan: boolean
+  hasWateringCan: boolean,
+  lang: GameLanguage = 'pt-BR'
 ): { ok: boolean; message: string } {
+  const en = lang === 'en';
   if (bed.stage !== 'planted_dry' || !bed.ingredientId) {
     return {
       ok: false,
       message:
         bed.stage === 'growing'
-          ? 'Este canteiro já está regado e crescendo mais rápido.'
+          ? en
+            ? 'This bed is already watered and growing faster.'
+            : 'Este canteiro já está regado e crescendo mais rápido.'
+          : en
+          ? 'Plant a forest seedling before watering.'
           : 'Plante uma muda da floresta antes de regar.',
     };
   }
   if (!hasWateringCan) {
     return {
       ok: false,
-      message: 'Pegue o Regador ao lado da porta de entrada da cabana antes de regar!',
+      message: en
+        ? 'Pick up the Watering Can beside the cabin front door before watering!'
+        : 'Pegue o Regador ao lado da porta de entrada da cabana antes de regar!',
     };
   }
   bed.watered = true;
   bed.stage = 'growing';
   bed.nightsRemaining = Math.max(1, bed.nightsRemaining - 1);
+  const ingName = getIngredientName(bed.ingredientId, lang, INGREDIENT_NAMES[bed.ingredientId]);
   return {
     ok: true,
-    message: `Canteiro regado! ${INGREDIENT_NAMES[bed.ingredientId]} crescerá em ${bed.nightsRemaining} ${bed.nightsRemaining === 1 ? 'dia' : 'dias'} (2 dias no total).`,
+    message: en
+      ? `Bed watered! ${ingName} will bloom in ${bed.nightsRemaining} ${bed.nightsRemaining === 1 ? 'day' : 'days'} (2 days total).`
+      : `Canteiro regado! ${ingName} crescerá em ${bed.nightsRemaining} ${bed.nightsRemaining === 1 ? 'dia' : 'dias'} (2 dias no total).`,
   };
 }
 
@@ -125,22 +153,30 @@ export function advanceGardenBedNight(bed: GardenBedStatus): boolean {
   return false;
 }
 
-export function interactWateringCanSpot(hasWateringCan: boolean): {
+export function interactWateringCanSpot(
+  hasWateringCan: boolean,
+  lang: GameLanguage = 'pt-BR'
+): {
   hasWateringCan: boolean;
   action: 'picked_up' | 'returned';
   message: string;
 } {
+  const en = lang === 'en';
   if (hasWateringCan) {
     return {
       hasWateringCan: false,
       action: 'returned',
-      message: 'Regador devolvido ao suporte na varanda da cabana.',
+      message: en
+        ? 'Watering Can returned to its stand on the cabin porch.'
+        : 'Regador devolvido ao suporte na varanda da cabana.',
     };
   }
   return {
     hasWateringCan: true,
     action: 'picked_up',
-    message: 'Regador guardado na bolsa! Regar os canteiros reduz o crescimento de 3 para 2 dias.',
+    message: en
+      ? 'Watering Can stowed in your bag! Watering beds cuts growth from 3 to 2 days.'
+      : 'Regador guardado na bolsa! Regar os canteiros reduz o crescimento de 3 para 2 dias.',
   };
 }
 

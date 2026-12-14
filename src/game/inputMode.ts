@@ -79,30 +79,48 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\[1 \/ Esc\]/gi, 'Mochila'],
   [/aperte \[F\] ou \[E\]/gi, 'toque em Esvaziar ou Interagir'],
   [/Aperte \[F\] ou \[E\]/g, 'Toque em Esvaziar ou Interagir'],
+  [/press \[F\] or \[E\]/gi, 'tap Empty or Interact'],
+  [/Press \[F\] or \[E\]/g, 'Tap Empty or Interact'],
   [/\[F\]\s*ou\s*\[E\]/gi, 'Esvaziar ou Interagir'],
+  [/\[F\]\s*or\s*\[E\]/gi, 'Empty or Interact'],
   [/\[Aperte E repetidamente para se soltar\]/gi, '[Toque em SOLTAR! repetidamente]'],
+  [/\[Mash E repeatedly to break free\]/gi, '[Tap BREAK FREE! repeatedly]'],
   [/aperte \[E\]/gi, 'toque em Interagir'],
   [/Aperte \[E\]/g, 'Toque em Interagir'],
   [/pressione \[E\]/gi, 'toque em Interagir'],
   [/Pressione \[E\]/g, 'Toque em Interagir'],
+  [/press \[E\]/gi, 'tap Interact'],
+  [/Press \[E\]/g, 'Tap Interact'],
   [/Aperte \[5\]/g, 'Toque em Caixa'],
   [/aperte \[5\]/gi, 'toque em Caixa'],
+  [/Press \[5\]/g, 'Tap Box'],
+  [/press \[5\]/gi, 'tap Box'],
   [/Lampião \(Botão Direito\)/gi, 'Botão Lampião'],
   [/Botão Direito do mouse/gi, 'botão Lampião'],
   [/Botão Direito/gi, 'botão Lampião'],
+  [/Right-click/gi, 'tap Lantern'],
+  [/right-click/gi, 'tap Lantern'],
   [/1º clique:/gi, '1º toque:'],
   [/2º clique:/gi, '2º toque:'],
   [/3º clique:/gi, '3º toque:'],
+  [/1st click:/gi, '1st tap:'],
+  [/2nd click:/gi, '2nd tap:'],
+  [/3rd click:/gi, '3rd tap:'],
   [/\[Espaço\] sobe · \[Ctrl\] desce/gi, 'Subir / Descer altitude'],
+  [/\[Space\] ascends · \[Ctrl\] descends/gi, 'Ascend / Descend altitude'],
   [/\[WASD\]/gi, 'Analógico'],
   [/\[Espaço\]/gi, 'Subir'],
+  [/\[Space\]/gi, 'Ascend'],
   [/\[C \/ Ctrl\]/gi, 'Descer'],
   [/\[Ctrl\]/gi, 'Descer'],
   [/\[Clique\]/gi, 'Toque'],
+  [/\[Click\]/gi, 'Tap'],
   [/clique em /gi, 'toque em '],
   [/Clique em /g, 'Toque em '],
   [/Aperte \[H\]/g, 'Toque em Chá'],
   [/aperte \[H\]/gi, 'toque em Chá'],
+  [/Press \[H\]/g, 'Tap Tea'],
+  [/press \[H\]/gi, 'tap Tea'],
   [/\[E\]/gi, ''],
   [/\[R\]/gi, 'Óleo'],
   [/\[H\]/gi, 'Chá'],
@@ -113,6 +131,7 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\[5\]/gi, ''],
   [/use \[X\] para sacar a câmera e \[Z\] para abrir o Bestiário/gi, 'toque em Câmera para fotografar e em Bestiário para ler'],
   [/Use \[X\] para sacar a câmera e \[Z\] para abrir o Bestiário/g, 'Toque em Câmera para fotografar e em Bestiário para ler'],
+  [/press \[X\] for Camera and \[Z\] for Bestiary/gi, 'tap Camera to shoot and Bestiary to read'],
   [/use \[X\] para sacar a câmera/gi, 'toque em Câmera para fotografar'],
   [/Use \[X\] para sacar a câmera/g, 'Toque em Câmera para fotografar'],
   [/\[X\]/gi, 'Câmera'],
@@ -123,10 +142,26 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\[J\]/gi, ''],
 ];
 
-export function adaptControlPromptText(text: string, mode: ActiveControlMode): string {
+export function adaptControlPromptText(
+  text: string,
+  mode: ActiveControlMode,
+  lang: 'pt-BR' | 'en' = 'pt-BR'
+): string {
   if (!text || mode === 'pc') return text;
 
   let adapted = text;
+  if (lang === 'en') {
+    adapted = adapted
+      .replace(/^\s*\[E\]\s*/i, 'Interact: ')
+      .replace(/^\s*\[F\]\s*/i, 'Empty: ')
+      .replace(/\[1 \/ Esc\]/gi, 'Backpack')
+      .replace(/\[R\]/gi, 'Oil')
+      .replace(/\[H\]/gi, 'Tea')
+      .replace(/\[X\]/gi, 'Camera')
+      .replace(/\[Z\]/gi, 'Bestiary')
+      .replace(/\[C \/ Ctrl\]/gi, 'Descend')
+      .replace(/\[Ctrl\]/gi, 'Descend');
+  }
   for (const [pattern, replacement] of TOUCH_REPLACEMENTS) {
     adapted = adapted.replace(pattern, replacement);
   }

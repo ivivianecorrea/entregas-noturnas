@@ -1,3 +1,4 @@
+import type { GameLanguage } from './i18n';
 import type { WeatherKind } from './types';
 
 export interface WeatherState {
@@ -94,6 +95,12 @@ export const SNEEZE_MIN_INTERVAL_SEC = 25;
 export const SNEEZE_MAX_INTERVAL_SEC = 45;
 export const COLD_WAKEUP_TOAST =
   'Você pegou um resfriado por ficar tempo demais na chuva! Talvez seja bom tomar um chá quente...';
+
+export function getColdWakeupToast(lang: GameLanguage = 'pt-BR'): string {
+  return lang === 'en'
+    ? 'You caught a cold from staying out in the rain too long! Maybe some hot tea would help...'
+    : COLD_WAKEUP_TOAST;
+}
 
 export interface ColdExposureState {
   exposure: number; // 0..100 accumulated dampness & chill
@@ -284,7 +291,8 @@ export interface PersistedRaincoatState {
 
 export function interactRaincoatRack(
   hasRaincoat: boolean,
-  wearingRaincoat: boolean
+  wearingRaincoat: boolean,
+  lang: GameLanguage = 'pt-BR'
 ): {
   hasRaincoat: boolean;
   wearingRaincoat: boolean;
@@ -293,6 +301,7 @@ export function interactRaincoatRack(
   wasWearing: boolean;
   message: string;
 } {
+  const en = lang === 'en';
   if (!hasRaincoat) {
     return {
       hasRaincoat: true,
@@ -300,7 +309,9 @@ export function interactRaincoatRack(
       rackHasRaincoat: false,
       action: 'picked_up',
       wasWearing: false,
-      message: 'Você pegou a Capa de Chuva Amarela!',
+      message: en
+        ? 'You picked up the Yellow Raincoat!'
+        : 'Você pegou a Capa de Chuva Amarela!',
     };
   }
   const wasWearing = Boolean(wearingRaincoat);
@@ -311,7 +322,11 @@ export function interactRaincoatRack(
     action: 'hung_up',
     wasWearing,
     message: wasWearing
-      ? 'Você tirou e pendurou a Capa de Chuva Amarela no cabideiro.'
+      ? en
+        ? 'You took off and hung the Yellow Raincoat on the coat rack.'
+        : 'Você tirou e pendurou a Capa de Chuva Amarela no cabideiro.'
+      : en
+      ? 'You hung the Yellow Raincoat back on the coat rack.'
       : 'Você pendurou a Capa de Chuva Amarela de volta no cabideiro.',
   };
 }

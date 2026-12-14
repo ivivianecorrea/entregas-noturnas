@@ -76,7 +76,8 @@ export function toAccountSummary(user: User | null): AuthAccountSummary | null {
   };
 }
 
-export function mapFirebaseAuthError(error: unknown): string {
+export function mapFirebaseAuthError(error: unknown, lang: 'pt-BR' | 'en' = 'pt-BR'): string {
+  const en = lang === 'en';
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
@@ -85,30 +86,48 @@ export function mapFirebaseAuthError(error: unknown): string {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'E-mail ou palavra-passe inválidos.';
+      return en ? 'Invalid email or password.' : 'E-mail ou palavra-passe inválidos.';
     case 'auth/email-already-in-use':
-      return 'Este e-mail já está registado. Tente iniciar sessão.';
+      return en
+        ? 'This email is already registered. Try signing in.'
+        : 'Este e-mail já está registado. Tente iniciar sessão.';
     case 'auth/weak-password':
-      return 'A palavra-passe precisa de pelo menos 6 caracteres.';
+      return en
+        ? 'Password must be at least 6 characters.'
+        : 'A palavra-passe precisa de pelo menos 6 caracteres.';
     case 'auth/invalid-email':
-      return 'Informe um endereço de e-mail válido.';
+      return en ? 'Please enter a valid email address.' : 'Informe um endereço de e-mail válido.';
     case 'auth/operation-not-allowed':
-      return 'Este método de login ainda não está ativado no painel do Firebase Authentication.';
+      return en
+        ? 'This sign-in method is not enabled in Firebase Authentication yet.'
+        : 'Este método de login ainda não está ativado no painel do Firebase Authentication.';
     case 'auth/popup-closed-by-user':
-      return 'A janela de login com Google foi fechada antes de concluir.';
+      return en
+        ? 'The Google sign-in window was closed before completing.'
+        : 'A janela de login com Google foi fechada antes de concluir.';
     case 'auth/popup-blocked':
-      return 'O navegador bloqueou a janela pop-up. Permita pop-ups para continuar.';
+      return en
+        ? 'The browser blocked the popup window. Allow popups to continue.'
+        : 'O navegador bloqueou a janela pop-up. Permita pop-ups para continuar.';
     case 'auth/unauthorized-domain':
-      return 'Este domínio precisa de estar autorizado em Authentication -> Settings no painel Firebase.';
+      return en
+        ? 'This domain needs to be authorized under Authentication -> Settings in Firebase.'
+        : 'Este domínio precisa de estar autorizado em Authentication -> Settings no painel Firebase.';
     case 'auth/network-request-failed':
-      return 'Sem ligação à rede. Você pode jogar como convidado entretanto.';
+      return en
+        ? 'No network connection. You can still play as a guest.'
+        : 'Sem ligação à rede. Você pode jogar como convidado entretanto.';
     case 'auth/too-many-requests':
-      return 'Muitas tentativas seguidas. Aguarde um instante e tente novamente.';
+      return en
+        ? 'Too many attempts in a row. Please wait a moment and try again.'
+        : 'Muitas tentativas seguidas. Aguarde um instante e tente novamente.';
     default:
       if (error instanceof Error && error.message) {
         return error.message;
       }
-      return 'Não foi possível autenticar. Verifique a configuração do Firebase.';
+      return en
+        ? 'Could not authenticate. Check your Firebase configuration.'
+        : 'Não foi possível autenticar. Verifique a configuração do Firebase.';
   }
 }
 

@@ -2516,6 +2516,10 @@ export function animateNightMonsterVisual(
     const ratio = Math.max(0.05, (m.sim.dissolveTimer ?? 0) / 1.6);
     m.group.scale.setScalar(ratio);
     hoverY -= (1 - ratio) * 1.6;
+  } else if (state === 'retreating') {
+    const ratio = Math.max(0.05, Math.min(1, m.sim.timer / 1.5));
+    m.group.scale.setScalar(ratio);
+    hoverY -= (1 - ratio) * 0.85;
   } else {
     m.group.scale.setScalar(1);
   }
@@ -2527,7 +2531,7 @@ export function animateNightMonsterVisual(
   m.group.rotation.y = m.sim.yaw;
 
   // Player-locking eye tracking for unsettling gaze lock (especially Vulto Preto de Olhos Vermelhos)
-  if (m.eyeTrackGroup) {
+  if (m.eyeTrackGroup && state !== 'retreating') {
     const dx = playerEyeX - m.group.position.x;
     const dz = playerEyeZ - m.group.position.z;
     const horizDist = Math.max(0.35, Math.hypot(dx, dz));

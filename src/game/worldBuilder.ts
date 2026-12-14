@@ -42,6 +42,7 @@ import {
   getOrderBoxScaleFactor,
   getRecipePosterEntries,
 } from './alchemy';
+import { getSignpostLines, type GameLanguage } from './i18n';
 import { createPotionModelKit } from './potionModels';
 import { GARDEN_DRY_GROWTH_DAYS, GARDEN_WATERED_GROWTH_DAYS } from './garden';
 import {
@@ -101,7 +102,7 @@ export interface CrossroadsSignpost {
   inFogZone: boolean;
   revealProgress: number;
   interactable: InteractableInfo;
-  refreshSign: (fogActive: boolean, tick: number, revealProgress?: number) => void;
+  refreshSign: (fogActive: boolean, tick: number, revealProgress?: number, lang?: GameLanguage) => void;
 }
 
 export interface PlantBedVisual {
@@ -130,7 +131,8 @@ export interface WorldRefs {
   syncPhotoGalleryBoard: (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
-    scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>
+    scenicPhotos?: ReadonlyArray<ScenicPolaroidPhoto>,
+    lang?: GameLanguage
   ) => void;
   critters: ForestCritterRig[];
   deliveryVisuals: Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>;
@@ -144,18 +146,32 @@ export interface WorldRefs {
   dragonflyParcelGroup: THREE.Group;
   dragonflyRearRackGroup: THREE.Group;
   dragonflyRearParcelGroup: THREE.Group;
+  dragonflyRearParcelGroups: THREE.Group[];
   dragonflyOilBarrelGroup: THREE.Group;
   updateDragonflyParcelTexture: (
     townName: string,
     potionName: string,
     reinforced?: boolean,
-    potionCount?: number
+    potionCount?: number,
+    lang?: GameLanguage
   ) => void;
   updateDragonflyRearParcelTexture: (
     townName: string,
     potionName: string,
     reinforced?: boolean,
-    potionCount?: number
+    potionCount?: number,
+    lang?: GameLanguage,
+    slotIndex?: number
+  ) => void;
+  syncDragonflyCargoVisual: (
+    cargoLevel: number,
+    rackParcels: ReadonlyArray<{
+      townLabel: string;
+      potionLabel: string;
+      reinforced: boolean;
+      potionCount: number;
+    }>,
+    lang?: GameLanguage
   ) => void;
   dragonflyReinAnchorL: THREE.Object3D;
   dragonflyReinAnchorR: THREE.Object3D;
@@ -187,7 +203,8 @@ export interface WorldRefs {
   ) => void;
   updateRecipePoster: (
     discoveredIngredients: ReadonlySet<IngredientId>,
-    discoveredRecipes: ReadonlySet<RecipeId>
+    discoveredRecipes: ReadonlySet<RecipeId>,
+    lang?: GameLanguage
   ) => void;
   oilLevelMesh: THREE.Mesh;
   syncPotionShelf: (shelfSlots: (PotionId | null)[], highlightedSlot?: number | null) => void;
@@ -200,7 +217,8 @@ export interface WorldRefs {
     deliveries: ReadonlyArray<DeliveryOrder>,
     activeContractOrderId: string | ReadonlyArray<string> | null,
     isNight: boolean,
-    highlightedSlot?: number | null
+    highlightedSlot?: number | null,
+    lang?: GameLanguage
   ) => void;
   getOrderBoardSlipWorldPose: (
     slotIndex: number,
@@ -616,7 +634,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     ctx: CanvasRenderingContext2D,
     order: DeliveryOrder,
     isActiveContract: boolean,
-    isHighlighted: boolean
+    isHighlighted: boolean,
+    lang: GameLanguage = 'pt-BR'
   ) => {
     const W = 64;
     const H = 96;
@@ -678,7 +697,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       ctx.fillRect(9, 75, W - 18, 11);
       ctx.fillStyle = '#fff5cf';
       ctx.font = 'bold 8px monospace';
-      ctx.fillText('ATIVO', 18, 83);
+      ctx.fillText(lang === 'en' ? 'ACTIVE' : 'ATIVO', 18, 83);
     } else {
       ctx.fillStyle = '#9e2620';
       ctx.fillRect(42, 74, 10, 10);
@@ -764,7 +783,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     deliveries: ReadonlyArray<DeliveryOrder>,
     activeContractOrderIds: string | ReadonlyArray<string> | null,
     isNight: boolean,
-    highlightedSlot: number | null = null
+    highlightedSlot: number | null = null,
+    lang: GameLanguage = 'pt-BR'
   ) => {
     const activeIds = Array.isArray(activeContractOrderIds)
       ? activeContractOrderIds
@@ -804,10 +824,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       slip.pinMat.color.setHex(isActive ? 0xe8b238 : 0xb83c4c);
       slip.pinMat.emissive.setHex(isActive ? 0x7a520a : 0x3b0f14);
 
-      const drawKey = `${order.id}|${order.orderNumber}|${order.potionId}|${isActive}|${isHovered}`;
+      const drawKey = `${order.id}|${order.orderNumber}|${order.potionId}|${isActive}|${isHovered}|${lang}`;
       if (slip.lastDrawKey !== drawKey) {
         slip.lastDrawKey = drawKey;
-        drawOrderSlipTexture(slip.ctx, order, isActive, isHovered);
+        drawOrderSlipTexture(slip.ctx, order, isActive, isHovered, lang);
         slip.tex.needsUpdate = true;
       }
     }
@@ -862,7 +882,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   const updateRecipePoster = (
     discoveredIngredients: ReadonlySet<IngredientId>,
-    discoveredRecipes: ReadonlySet<RecipeId>
+    discoveredRecipes: ReadonlySet<RecipeId>,
+    lang: GameLanguage = 'pt-BR'
   ) => {
     pCtx.imageSmoothingEnabled = false;
     // Wood frame & warm aged parchment
@@ -880,13 +901,17 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     pCtx.fillRect(8, posterH - 11, 3, 3);
     pCtx.fillRect(posterW - 11, posterH - 11, 3, 3);
 
-    const entries = getRecipePosterEntries(discoveredIngredients, discoveredRecipes);
+    const entries = getRecipePosterEntries(discoveredIngredients, discoveredRecipes, lang);
     const knownCount = entries.filter((e) => e.recipeDiscovered).length;
 
     // Header
     pCtx.fillStyle = '#3c2516';
     pCtx.font = 'bold 8px monospace';
-    pCtx.fillText(`RECEITAS (${knownCount}/${entries.length})`, 16, 17);
+    pCtx.fillText(
+      lang === 'en' ? `RECIPES (${knownCount}/${entries.length})` : `RECEITAS (${knownCount}/${entries.length})`,
+      16,
+      17
+    );
     pCtx.fillStyle = '#8b6f47';
     pCtx.fillRect(12, 21, posterW - 24, 1);
 
@@ -2051,7 +2076,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     townName: string,
     potionName: string,
     reinforced = false,
-    potionCount = 1
+    potionCount = 1,
+    lang: GameLanguage = 'pt-BR'
   ) => {
     dfParcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
     dfParcelCtx.fillRect(0, 0, 96, 64);
@@ -2061,7 +2087,17 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dfParcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
     dfParcelCtx.font = 'bold 9px monospace';
     dfParcelCtx.fillText(
-      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'CAIXA DUPLA' : 'CAIXA EMBAL.',
+      lang === 'en'
+        ? reinforced
+          ? 'REINF. BOX'
+          : potionCount >= 2
+          ? 'DOUBLE BOX'
+          : 'SEALED BOX'
+        : reinforced
+        ? 'CAIXA REFORC.'
+        : potionCount >= 2
+        ? 'CAIXA DUPLA'
+        : 'CAIXA EMBAL.',
       7,
       15
     );
@@ -2106,131 +2142,289 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   dragonflyParcelGroup.add(dfCrateBody, dfStrawRim, dfTwineA, dfTwineB, dfLabelTop, dfWaxSeal);
   dragonflyGroup.add(dragonflyParcelGroup);
 
-  // Rear wooden cargo rack upgrade ("Traseira de Madeira" — holds a 2nd Caixa Embalada)
+  // Rear wooden cargo rack upgrade (3 progressive tiers: 1, 2, or 3 rear Caixa Embalada boxes)
   const dragonflyRearRackGroup = new THREE.Group();
-  dragonflyRearRackGroup.position.set(0, 0.28, -1.06);
+  dragonflyRearRackGroup.position.set(0, 0.28, -1.2);
   dragonflyRearRackGroup.visible = false;
 
   const dfRackWoodMat = mats.makeMat({ color: 0x8d5a2e, map: mats.cabinWallMat.map });
   const dfRackTrimMat = mats.makeMat({ color: 0x563218, map: mats.barkMat.map });
-  // Support crossbars anchoring the wooden rack onto the saddle & dragonfly tail segments
+
+  // Tier 1 Frame (1 rear box centered)
+  const rackFrameTier1 = new THREE.Group();
   const rackStrutL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.68)), dfRackTrimMat);
   rackStrutL.position.set(-0.24, -0.05, 0.14);
   const rackStrutR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.68)), dfRackTrimMat);
   rackStrutR.position.set(0.24, -0.05, 0.14);
-  dragonflyRearRackGroup.add(rackStrutL, rackStrutR);
+  rackFrameTier1.add(rackStrutL, rackStrutR);
 
-  // Slatted plank deck
   for (let pIdx = -1; pIdx <= 1; pIdx++) {
     const plank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.05, 0.17)), dfRackWoodMat);
     plank.position.set(0, 0.02, pIdx * 0.21);
-    dragonflyRearRackGroup.add(plank);
+    rackFrameTier1.add(plank);
   }
-  // Corner posts + wooden crate rails
   for (const sx of [-0.27, 0.27]) {
     for (const sz of [-0.29, 0.29]) {
       const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.26, 0.06)), dfRackTrimMat);
       post.position.set(sx, 0.15, sz);
-      dragonflyRearRackGroup.add(post);
+      rackFrameTier1.add(post);
     }
     const sideRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.06, 0.62)), dfRackWoodMat);
     sideRail.position.set(sx, 0.22, 0);
-    dragonflyRearRackGroup.add(sideRail);
     const sideLashing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.16, 0.055)), ropeMat);
     sideLashing.position.set(sx, 0.02, 0.25);
-    dragonflyRearRackGroup.add(sideLashing);
+    rackFrameTier1.add(sideRail, sideLashing);
   }
-  const backRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.06, 0.045)), dfRackWoodMat);
-  backRail.position.set(0, 0.22, -0.29);
-  const frontRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.05, 0.045)), dfRackWoodMat);
-  frontRail.position.set(0, 0.16, 0.29);
-  const brassLatchL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.06, 0.05)), mats.brassMat);
-  brassLatchL.position.set(-0.27, 0.25, -0.29);
-  const brassLatchR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.06, 0.05)), mats.brassMat);
-  brassLatchR.position.set(0.27, 0.25, -0.29);
-  dragonflyRearRackGroup.add(backRail, frontRail, brassLatchL, brassLatchR);
+  const t1BackRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.06, 0.045)), dfRackWoodMat);
+  t1BackRail.position.set(0, 0.22, -0.29);
+  const t1FrontRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.05, 0.045)), dfRackWoodMat);
+  t1FrontRail.position.set(0, 0.16, 0.29);
+  const t1BrassLatchL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.06, 0.05)), mats.brassMat);
+  t1BrassLatchL.position.set(-0.27, 0.25, -0.29);
+  const t1BrassLatchR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.06, 0.05)), mats.brassMat);
+  t1BrassLatchR.position.set(0.27, 0.25, -0.29);
+  rackFrameTier1.add(t1BackRail, t1FrontRail, t1BrassLatchL, t1BrassLatchR);
+  dragonflyRearRackGroup.add(rackFrameTier1);
 
-  // Rear cargo slot parcel resting inside the wooden rack
-  const dragonflyRearParcelGroup = new THREE.Group();
-  dragonflyRearParcelGroup.position.set(0, 0.16, 0);
-  dragonflyRearParcelGroup.visible = false;
+  // Shared builder for Tier 2 (2 boxes side by side) & Tier 3 (2 lower boxes + 1 elevated upper box)
+  const buildWideRackBase = (targetGroup: THREE.Group, includeUpperCradle: boolean) => {
+    for (const sx of [-0.36, 0.36]) {
+      const strut = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.7)), dfRackTrimMat);
+      strut.position.set(sx, -0.05, 0.15);
+      targetGroup.add(strut);
+    }
+    const crossBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.96, 0.07, 0.09)), dfRackTrimMat);
+    crossBeam.position.set(0, -0.04, 0.02);
+    targetGroup.add(crossBeam);
 
-  const dfRearParcelCanvas = document.createElement('canvas');
-  dfRearParcelCanvas.width = 96;
-  dfRearParcelCanvas.height = 64;
-  const dfRearParcelCtx = dfRearParcelCanvas.getContext('2d')!;
-  const dfRearParcelLabelTex = new THREE.CanvasTexture(dfRearParcelCanvas);
-  dfRearParcelLabelTex.minFilter = THREE.NearestFilter;
-  dfRearParcelLabelTex.magFilter = THREE.NearestFilter;
-  dfRearParcelLabelTex.generateMipmaps = false;
-  dfRearParcelLabelTex.colorSpace = THREE.SRGBColorSpace;
-  textures.push(dfRearParcelLabelTex);
+    for (let pIdx = -1; pIdx <= 1; pIdx++) {
+      const plank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.04, 0.05, 0.18)), dfRackWoodMat);
+      plank.position.set(0, 0.02, pIdx * 0.21);
+      targetGroup.add(plank);
+    }
+    const centerDivider = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.18, 0.6)), dfRackTrimMat);
+    centerDivider.position.set(0, 0.12, 0);
+    targetGroup.add(centerDivider);
+
+    for (const sx of [-0.51, 0.51]) {
+      for (const sz of [-0.29, 0.29]) {
+        const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.26, 0.06)), dfRackTrimMat);
+        post.position.set(sx, 0.15, sz);
+        targetGroup.add(post);
+      }
+      const sideRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.06, 0.62)), dfRackWoodMat);
+      sideRail.position.set(sx, 0.22, 0);
+      const lashing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.16, 0.06)), ropeMat);
+      lashing.position.set(sx, 0.02, 0.24);
+      const latch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.06, 0.055)), mats.brassMat);
+      latch.position.set(sx, 0.25, -0.29);
+      targetGroup.add(sideRail, lashing, latch);
+    }
+    const backRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 0.06, 0.045)), dfRackWoodMat);
+    backRail.position.set(0, 0.22, -0.29);
+    const frontRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 0.05, 0.045)), dfRackWoodMat);
+    frontRail.position.set(0, 0.16, 0.29);
+    targetGroup.add(backRail, frontRail);
+
+    if (includeUpperCradle) {
+      // Tier 3 elevated upper wooden cradle + brass brackets for the 3rd rear box
+      for (const sx of [-0.27, 0.27]) {
+        const pillarBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.28, 0.06)), dfRackTrimMat);
+        pillarBack.position.set(sx, 0.31, -0.27);
+        const pillarFront = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.22, 0.055)), dfRackTrimMat);
+        pillarFront.position.set(sx, 0.27, 0.19);
+        const upperSideRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.05, 0.52)), dfRackWoodMat);
+        upperSideRail.position.set(sx, 0.44, -0.04);
+        const brassBracket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, 0.055, 0.065)), mats.brassMat);
+        brassBracket.position.set(sx, 0.44, -0.27);
+        targetGroup.add(pillarBack, pillarFront, upperSideRail, brassBracket);
+      }
+      for (let upIdx = -1; upIdx <= 1; upIdx++) {
+        const upperPlank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.045, 0.14)), dfRackWoodMat);
+        upperPlank.position.set(0, 0.3, -0.04 + upIdx * 0.16);
+        targetGroup.add(upperPlank);
+      }
+      const upperBackRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.055, 0.045)), dfRackWoodMat);
+      upperBackRail.position.set(0, 0.44, -0.27);
+      const upperRope = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.04, 0.045)), ropeMat);
+      upperRope.position.set(0, 0.39, 0.19);
+      targetGroup.add(upperBackRail, upperRope);
+    }
+  };
+
+  const rackFrameTier2 = new THREE.Group();
+  rackFrameTier2.visible = false;
+  buildWideRackBase(rackFrameTier2, false);
+  dragonflyRearRackGroup.add(rackFrameTier2);
+
+  const rackFrameTier3 = new THREE.Group();
+  rackFrameTier3.visible = false;
+  buildWideRackBase(rackFrameTier3, true);
+  dragonflyRearRackGroup.add(rackFrameTier3);
+
+  const createRearParcelSlot = (slotIdx: number) => {
+    const group = new THREE.Group();
+    group.position.set(0, 0.16, 0);
+    group.visible = false;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    const labelTex = new THREE.CanvasTexture(canvas);
+    labelTex.minFilter = THREE.NearestFilter;
+    labelTex.magFilter = THREE.NearestFilter;
+    labelTex.generateMipmaps = false;
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    textures.push(labelTex);
+
+    const slotNumber = slotIdx + 2;
+    const updateTexture = (
+      townName: string,
+      potionName: string,
+      reinforced = false,
+      potionCount = 1,
+      lang: GameLanguage = 'pt-BR'
+    ) => {
+      ctx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
+      ctx.fillRect(0, 0, 96, 64);
+      ctx.strokeStyle = reinforced ? '#2a587a' : '#7a3525';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(2, 2, 92, 60);
+      ctx.fillStyle = reinforced ? '#1c405c' : '#631d14';
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(
+        lang === 'en'
+          ? reinforced
+            ? `REINF. #${slotNumber}`
+            : potionCount >= 2
+            ? `DOUBLE #${slotNumber}`
+            : `REAR #${slotNumber}`
+          : reinforced
+          ? `REFORC. #${slotNumber}`
+          : potionCount >= 2
+          ? `DUPLA #${slotNumber}`
+          : `TRASEIRA #${slotNumber}`,
+        7,
+        15
+      );
+      ctx.fillStyle = '#24180f';
+      ctx.font = 'bold 8px monospace';
+      ctx.fillText(townName.slice(0, 14), 7, 32);
+      ctx.fillStyle = '#385c3d';
+      const qtyLabel = potionCount >= 2 ? `${potionCount}x ${potionName}` : potionName;
+      ctx.fillText(qtyLabel.slice(0, 14), 7, 48);
+      labelTex.needsUpdate = true;
+      group.scale.setScalar(getOrderBoxScaleFactor(potionCount));
+    };
+    updateTexture('MIRANTE', 'ELIXIR', false, 1);
+
+    const crateBody = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.4, 0.24, 0.42)),
+      mats.makeMat({ color: 0xc9965d, map: mats.cabinWallMat.map })
+    );
+    const strawRim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.415, 0.034, 0.435)),
+      mats.makeMat({ color: 0xe3c26b })
+    );
+    strawRim.position.y = 0.06;
+    const twineA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.25, 0.045)), mats.barkMat);
+    const twineB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.25, 0.44)), mats.barkMat);
+    const labelMat = mats.makeMat(
+      {
+        map: labelTex,
+        emissive: 0x614e35,
+        emissiveMap: labelTex,
+        emissiveIntensity: 0.55,
+      },
+      { affineScale: 0.35 }
+    );
+    const labelTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.015, 0.2)), labelMat);
+    labelTop.position.set(0, 0.125, 0.01);
+    const waxSeal = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.046, 0.05, 0.02, 6)),
+      mats.makeMat({ color: 0xc92c3e, emissive: 0x7a1220, emissiveIntensity: 0.55 })
+    );
+    waxSeal.position.set(0.09, 0.13, -0.09);
+    group.add(crateBody, strawRim, twineA, twineB, labelTop, waxSeal);
+    dragonflyRearRackGroup.add(group);
+    return { group, updateTexture };
+  };
+
+  const rearParcelSlots = [
+    createRearParcelSlot(0),
+    createRearParcelSlot(1),
+    createRearParcelSlot(2),
+  ];
+  const dragonflyRearParcelGroups = rearParcelSlots.map((slot) => slot.group);
+  const dragonflyRearParcelGroup = dragonflyRearParcelGroups[0];
 
   const updateDragonflyRearParcelTexture = (
     townName: string,
     potionName: string,
     reinforced = false,
-    potionCount = 1
+    potionCount = 1,
+    lang: GameLanguage = 'pt-BR',
+    slotIndex = 0
   ) => {
-    dfRearParcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
-    dfRearParcelCtx.fillRect(0, 0, 96, 64);
-    dfRearParcelCtx.strokeStyle = reinforced ? '#2a587a' : '#7a3525';
-    dfRearParcelCtx.lineWidth = 3;
-    dfRearParcelCtx.strokeRect(2, 2, 92, 60);
-    dfRearParcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
-    dfRearParcelCtx.font = 'bold 9px monospace';
-    dfRearParcelCtx.fillText(
-      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'DUPLA #2' : 'TRASEIRA #2',
-      7,
-      15
-    );
-    dfRearParcelCtx.fillStyle = '#24180f';
-    dfRearParcelCtx.font = 'bold 8px monospace';
-    dfRearParcelCtx.fillText(townName.slice(0, 14), 7, 32);
-    dfRearParcelCtx.fillStyle = '#385c3d';
-    const qtyLabel = potionCount >= 2 ? `${potionCount}x ${potionName}` : potionName;
-    dfRearParcelCtx.fillText(qtyLabel.slice(0, 14), 7, 48);
-    dfRearParcelLabelTex.needsUpdate = true;
-    dragonflyRearParcelGroup.scale.setScalar(getOrderBoxScaleFactor(potionCount));
+    const slot = rearParcelSlots[slotIndex] ?? rearParcelSlots[0];
+    slot.updateTexture(townName, potionName, reinforced, potionCount, lang);
   };
-  updateDragonflyRearParcelTexture('MIRANTE', 'ELIXIR', false, 1);
 
-  const dfRearCrateBody = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.4, 0.24, 0.42)),
-    mats.makeMat({ color: 0xc9965d, map: mats.cabinWallMat.map })
-  );
-  const dfRearStrawRim = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.415, 0.034, 0.435)),
-    mats.makeMat({ color: 0xe3c26b })
-  );
-  dfRearStrawRim.position.y = 0.06;
-  const dfRearTwineA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.25, 0.045)), mats.barkMat);
-  const dfRearTwineB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.25, 0.44)), mats.barkMat);
-  const dfRearLabelMat = mats.makeMat(
-    {
-      map: dfRearParcelLabelTex,
-      emissive: 0x614e35,
-      emissiveMap: dfRearParcelLabelTex,
-      emissiveIntensity: 0.55,
-    },
-    { affineScale: 0.35 }
-  );
-  const dfRearLabelTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.015, 0.2)), dfRearLabelMat);
-  dfRearLabelTop.position.set(0, 0.125, 0.01);
-  const dfRearWaxSeal = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.046, 0.05, 0.02, 6)),
-    mats.makeMat({ color: 0xc92c3e, emissive: 0x7a1220, emissiveIntensity: 0.55 })
-  );
-  dfRearWaxSeal.position.set(0.09, 0.13, -0.09);
-  dragonflyRearParcelGroup.add(
-    dfRearCrateBody,
-    dfRearStrawRim,
-    dfRearTwineA,
-    dfRearTwineB,
-    dfRearLabelTop,
-    dfRearWaxSeal
-  );
-  dragonflyRearRackGroup.add(dragonflyRearParcelGroup);
+  const syncDragonflyCargoVisual = (
+    cargoLevel: number,
+    rackParcels: ReadonlyArray<{
+      townLabel: string;
+      potionLabel: string;
+      reinforced: boolean;
+      potionCount: number;
+    }>,
+    lang: GameLanguage = 'pt-BR'
+  ) => {
+    const level = Math.max(0, Math.min(3, Math.floor(cargoLevel)));
+    dragonflyRearRackGroup.visible = level >= 1;
+    rackFrameTier1.visible = level === 1;
+    rackFrameTier2.visible = level === 2;
+    rackFrameTier3.visible = level >= 3;
+
+    const slotCoords: ReadonlyArray<readonly [number, number, number]> =
+      level <= 1
+        ? [
+            [0, 0.16, 0],
+            [0, 0.16, 0],
+            [0, 0.44, -0.04],
+          ]
+        : level === 2
+        ? [
+            [-0.255, 0.16, 0],
+            [0.255, 0.16, 0],
+            [0, 0.44, -0.04],
+          ]
+        : [
+            [-0.255, 0.16, 0.03],
+            [0.255, 0.16, 0.03],
+            [0, 0.44, -0.04],
+          ];
+
+    for (let i = 0; i < rearParcelSlots.length; i++) {
+      const slot = rearParcelSlots[i];
+      const [px, py, pz] = slotCoords[i];
+      slot.group.position.set(px, py, pz);
+      const parcel = i < level ? rackParcels[i] : undefined;
+      if (parcel) {
+        slot.updateTexture(
+          parcel.townLabel,
+          parcel.potionLabel,
+          parcel.reinforced,
+          parcel.potionCount,
+          lang
+        );
+        slot.group.visible = true;
+      } else {
+        slot.group.visible = false;
+      }
+    }
+  };
   dragonflyGroup.add(dragonflyRearRackGroup);
 
   // Side-saddle purchased Barril de Óleo cargo (shown while transporting town barrel back to cabin)
@@ -2625,15 +2819,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     interactables.push(info);
 
     let lastRenderedKey = '';
-    const refreshSign = (fogActive: boolean, tick: number, revealProgress = 0) => {
+    const refreshSign = (
+      fogActive: boolean,
+      tick: number,
+      revealProgress = 0,
+      lang: GameLanguage = 'pt-BR'
+    ) => {
+      const baseLines = getSignpostLines(cfg.id, lang, cfg.lines);
       const reveal = fogActive ? Math.max(0, Math.min(1, revealProgress)) : 1;
       const quantReveal = Math.round(reveal * 20);
       const effectiveTick = reveal >= 0.99 ? 0 : tick;
       const displayLines =
         reveal >= 0.99
-          ? cfg.lines
-          : cfg.lines.map((l, idx) => scrambleSignText(l, effectiveTick + idx, reveal));
-      const key = `${quantReveal}:${displayLines.join('|')}`;
+          ? baseLines
+          : baseLines.map((l, idx) => scrambleSignText(l, effectiveTick + idx, reveal));
+      const key = `${lang}:${quantReveal}:${displayLines.join('|')}`;
       if (key === lastRenderedKey) return;
       lastRenderedKey = key;
 
@@ -2679,14 +2879,17 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       signFaceMat.emissiveIntensity = 0.36 + t * 0.44;
       signTex.needsUpdate = true;
       if (reveal >= 0.85) {
-        info.label = 'Placa de Direção';
-        info.hint = cfg.lines.join(' · ');
+        info.label = lang === 'en' ? 'Trail Signpost' : 'Placa de Direção';
+        info.hint = baseLines.join(' · ');
       } else {
-        info.label = 'Placa na Névoa (Aproxime com o Lampião)';
+        info.label =
+          lang === 'en'
+            ? 'Mist-Veiled Signpost (Approach with Lantern)'
+            : 'Placa na Névoa (Aproxime com o Lampião)';
         info.hint = displayLines.join(' · ');
       }
     };
-    refreshSign(isInCrossroadsFog(cfg.x, cfg.z), 0, 0);
+    refreshSign(isInCrossroadsFog(cfg.x, cfg.z), 0, 0, 'pt-BR');
 
     signposts.push({
       id: cfg.id,
@@ -3288,9 +3491,11 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dragonflyParcelGroup,
     dragonflyRearRackGroup,
     dragonflyRearParcelGroup,
+    dragonflyRearParcelGroups,
     dragonflyOilBarrelGroup,
     updateDragonflyParcelTexture,
     updateDragonflyRearParcelTexture,
+    syncDragonflyCargoVisual,
     dragonflyReinAnchorL,
     dragonflyReinAnchorR,
     dragonflyReinsGroup,

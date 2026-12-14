@@ -79,6 +79,7 @@ import {
 } from './garden';
 import {
   areHostileMonstersUnlocked,
+  CABIN_SAFE_ZONE_RADIUS,
   clampOffRoadMonsterSpawn,
   computeForwardMonsterSpawn,
   computeNightEscalation,
@@ -92,6 +93,7 @@ import {
   getReactionTimeMultiplier,
   isHostileArchetype,
   isInCrossroadsFog,
+  isPointInCabinSafeZone,
   nextLanternMode,
   ROUTE_EXCLUSIVE_MONSTER,
   stepMonsterAI,
@@ -153,6 +155,7 @@ import {
   createInitialConsumables,
   createInitialUpgrades,
   getCauldronExtraBottleChance,
+  getDragonflyCargoLevel,
   getDragonflyFlightModifiers,
   getLanternDrainMultiplier,
   getMaxActiveParcels,
@@ -215,6 +218,7 @@ import {
 } from './backpack3d';
 import { createViewmodelRig } from './viewmodel';
 import {
+  getColdWakeupToast,
   COLD_STAMINA_REGEN_MULT,
   COLD_WAKEUP_TOAST,
   COLD_WALK_SPEED_MULT,
@@ -241,12 +245,31 @@ import {
   type SerializableGameProgress,
 } from './saveData';
 import {
+  BADGE_BY_ID,
   createInitialAchievementState,
   evaluateAchievementUnlocks,
   sanitizeAchievementState,
   type AchievementAccountState,
   type AchievementStats,
 } from './achievements';
+import {
+  getBadgeCopy,
+  getFaunaCopy,
+  getHouseLabel,
+  getIngredientName,
+  getLocalizedInteractablePrompt,
+  getMonsterDisplayName,
+  getPotionName,
+  getRecipientName,
+  getShopCopy,
+  getTownName,
+  getTownShortBoxName,
+  isValidGameLanguage,
+  loadStoredLanguage,
+  saveStoredLanguage,
+  type GameLanguage,
+} from './i18n';
+import { getOrderBoardEmptyPrompt, getOrderBoardSlipPrompt } from './orderBoardLogic';
 import {
   createInactiveWakeCutsceneHud,
   createInitialWakeCutsceneState,
@@ -281,7 +304,9 @@ export function computeRaincoatReminderMessage(input: {
   hasRaincoat: boolean;
   isTouchControl: boolean;
   cooldownRemaining: number;
+  lang?: GameLanguage;
 }): { message: string | null; resetCooldown: boolean } {
+  const en = input.lang === 'en';
   if (input.inCabin || input.rainIntensity < 0.25 || input.wearingRaincoat) {
     return {
       message: null,
@@ -293,13 +318,16 @@ export function computeRaincoatReminderMessage(input: {
   }
   if (input.hasRaincoat) {
     return {
-      message: 'Está chovendo! A chuva fria reduz sua energia sem proteção.',
+      message: en
+        ? 'It is raining! The cold rain drains your stamina without protection.'
+        : 'Está chovendo! A chuva fria reduz sua energia sem proteção.',
       resetCooldown: false,
     };
   }
   return {
-    message:
-      'Está chovendo! Pegue a capa de chuva amarela no cabideiro da cabana para evitar resfriado.',
+    message: en
+      ? 'It is raining! Grab the yellow raincoat from the cabin coat rack to avoid catching a cold.'
+      : 'Está chovendo! Pegue a capa de chuva amarela no cabideiro da cabana para evitar resfriado.',
     resetCooldown: false,
   };
 }
@@ -598,6 +626,7 @@ export class VesperaEngine {
     voicesVolume: DEFAULT_AUDIO_VOLUME_SETTINGS.voicesVolume,
     difficulty: 'normal',
     inputModePreference: 'auto',
+    language: loadStoredLanguage(),
   };
   private detectedControlMode: ActiveControlMode = detectInitialControlMode();
 
@@ -788,6 +817,10 @@ export class VesperaEngine {
     this.bestiaryPhotos = loadBestiaryPhotosCache();
     this.scenicPolaroidPhotos = loadScenicPolaroidsCache();
     this.hydrateBestiaryPhotoImages();
+    this.viewmodel.setLanguage(this.settings.language);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
+    }
     this.syncPhotoGalleryBoard();
 
     this.scene = new THREE.Scene();
@@ -1030,31 +1063,59 @@ export class VesperaEngine {
     this.captureDayStartSnapshot();
 
     const matured = this.maturedBedsToastCount;
+    const coldWakeupToast = getColdWakeupToast(this.settings.language);
     let wakeToast: string;
     if (coldTransition.becameCold) {
       wakeToast = gotTutorialReward
-        ? `+${TUTORIAL_COMPLETION_COIN_REWARD} moedas de recompensa! ${COLD_WAKEUP_TOAST}`
-        : COLD_WAKEUP_TOAST;
+        ? this.t(
+            `+${TUTORIAL_COMPLETION_COIN_REWARD} moedas de recompensa! ${coldWakeupToast}`,
+            `+${TUTORIAL_COMPLETION_COIN_REWARD} reward coins! ${coldWakeupToast}`
+          )
+        : coldWakeupToast;
     } else if (gotTutorialReward) {
       wakeToast =
         matured > 0
-          ? `Tutorial concluído! +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa! (${matured} canteiro(s) cresceu(ram))`
-          : `Tutorial concluído! Você ganhou +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa!`;
+          ? this.t(
+              `Tutorial concluído! +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa! (${matured} canteiro(s) cresceu(ram))`,
+              `Tutorial complete! +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins reward! (${matured} garden bed(s) grew)`
+            )
+          : this.t(
+              `Tutorial concluído! Você ganhou +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa!`,
+              `Tutorial complete! You earned +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins reward!`
+            );
     } else if (coldTransition.recovered) {
       wakeToast =
         matured > 0
-          ? `Dia ${this.day}: você acordou curado do resfriado! (${matured} canteiro(s) cresceu(ram))`
-          : `Dia ${this.day}: uma boa noite de sono curou seu resfriado!`;
+          ? this.t(
+              `Dia ${this.day}: você acordou curado do resfriado! (${matured} canteiro(s) cresceu(ram))`,
+              `Day ${this.day}: you woke up cured of your cold! (${matured} garden bed(s) grew)`
+            )
+          : this.t(
+              `Dia ${this.day}: uma boa noite de sono curou seu resfriado!`,
+              `Day ${this.day}: a good night's sleep cured your cold!`
+            );
     } else if (this.activeContractOrderIds.length > 0) {
       wakeToast =
         matured > 0
-          ? `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Seus contratos ativos aguardam o anoitecer.`
-          : `Dia ${this.day}: seus contratos ativos continuam salvos e aguardam o anoitecer para entrega.`;
+          ? this.t(
+              `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Seus contratos ativos aguardam o anoitecer.`,
+              `Day ${this.day}: ${matured} garden bed(s) grew! Your active contracts await dusk.`
+            )
+          : this.t(
+              `Dia ${this.day}: seus contratos ativos continuam salvos e aguardam o anoitecer para entrega.`,
+              `Day ${this.day}: your active contracts remain saved and await dusk for delivery.`
+            );
     } else {
       wakeToast =
         matured > 0
-          ? `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Colete ingredientes até o anoitecer.`
-          : `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`;
+          ? this.t(
+              `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Colete ingredientes até o anoitecer.`,
+              `Day ${this.day}: ${matured} garden bed(s) grew! Gather ingredients until dusk.`
+            )
+          : this.t(
+              `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`,
+              `Day ${this.day}: quiet afternoon at the cabin — gather ingredients until dusk!`
+            );
     }
 
     this.wakeCutsceneToastOverride = wakeToast;
@@ -1139,8 +1200,14 @@ export class VesperaEngine {
     this.placeBodyBesideBed();
     if (playCutscene) {
       this.wakeCutsceneToastOverride = options?.deathRespawn
-        ? `Você caiu na escuridão e acordou na cama — Dia ${this.day} reiniciado!`
-        : `Dia ${this.day} reiniciado — recupere o fôlego na cabana!`;
+        ? this.t(
+            `Você caiu na escuridão e acordou na cama — Dia ${this.day} reiniciado!`,
+            `You fell in the darkness and woke back in bed — Day ${this.day} restarted!`
+          )
+        : this.t(
+            `Dia ${this.day} reiniciado — recupere o fôlego na cabana!`,
+            `Day ${this.day} restarted — catch your breath at the cabin!`
+          );
       this.startWakeCutscene();
     }
 
@@ -1148,7 +1215,12 @@ export class VesperaEngine {
     this.audio.startAmbience();
     this.notifyProgressChanged(true);
     if (!playCutscene) {
-      this.showToast(`Dia ${this.day} reiniciado — recupere o fôlego na cabana!`);
+      this.showToast(
+        this.t(
+          `Dia ${this.day} reiniciado — recupere o fôlego na cabana!`,
+          `Day ${this.day} restarted — catch your breath at the cabin!`
+        )
+      );
     }
   }
 
@@ -1343,7 +1415,7 @@ export class VesperaEngine {
     });
     this.world.signposts.forEach((sp) => {
       sp.revealProgress = 0;
-      sp.refreshSign(sp.inFogZone, 0, 0);
+      sp.refreshSign(sp.inFogZone, 0, 0, this.settings.language);
     });
     this.encounterPlan = generateRouteEncounterPlan(
       this.completedDeliveriesCount + 1,
@@ -1429,7 +1501,8 @@ export class VesperaEngine {
       this.deliveries,
       this.activeContractOrderIds,
       isNight,
-      this.highlightedOrderBoardSlot
+      this.highlightedOrderBoardSlot,
+      this.settings.language
     );
   }
 
@@ -1626,16 +1699,19 @@ export class VesperaEngine {
   }
 
   private syncBackpackContents() {
-    const entries = this.backpackRig.syncInventory({
-      craftedPotions: this.craftedPotions,
-      healingPotions: this.potionsCarried,
-      emptyFlasks: this.emptyFlasks,
-      ingredients: this.ingredients,
-      hasWateringCan: this.hasWateringCan,
-      hasBestiaryKit: this.hasBestiaryKit,
-      hasRaincoat: this.hasRaincoat,
-      wearingRaincoat: this.wearingRaincoat,
-    });
+    const entries = this.backpackRig.syncInventory(
+      {
+        craftedPotions: this.craftedPotions,
+        healingPotions: this.potionsCarried,
+        emptyFlasks: this.emptyFlasks,
+        ingredients: this.ingredients,
+        hasWateringCan: this.hasWateringCan,
+        hasBestiaryKit: this.hasBestiaryKit,
+        hasRaincoat: this.hasRaincoat,
+        wearingRaincoat: this.wearingRaincoat,
+      },
+      this.settings.language
+    );
     this.backpackEntries = entries;
     this.backpackEmpty = entries.length === 0;
     if (this.backpackHoveredEntry) {
@@ -1670,12 +1746,22 @@ export class VesperaEngine {
     }
     if (this.body.isMounted) {
       this.audio.playHurt();
-      this.showToast('Pouse e desça da libélula para abrir a mochila [1].');
+      this.showToast(
+        this.t(
+          'Pouse e desça da libélula para abrir a mochila [1].',
+          'Land and dismount the dragonfly to open your backpack [1].'
+        )
+      );
       return;
     }
     if (!this.body.grounded) {
       this.audio.playHurt();
-      this.showToast('Apoie os pés no chão para abrir a mochila [1].');
+      this.showToast(
+        this.t(
+          'Apoie os pés no chão para abrir a mochila [1].',
+          'Stand on solid ground to open your backpack [1].'
+        )
+      );
       return;
     }
 
@@ -1830,7 +1916,8 @@ export class VesperaEngine {
         ingredientsCount: this.getTotalIngredients(),
         maxIngredients: this.maxIngredients,
         carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
-      }
+      },
+      this.settings.language
     );
     if (!res.ok) {
       this.audio.playHurt();
@@ -1884,7 +1971,11 @@ export class VesperaEngine {
   }
 
   private syncRecipePoster() {
-    this.world.updateRecipePoster(this.discoveredIngredients, this.discoveredRecipes);
+    this.world.updateRecipePoster(
+      this.discoveredIngredients,
+      this.discoveredRecipes,
+      this.settings.language
+    );
   }
 
   private markIngredientDiscovered(id: IngredientId): boolean {
@@ -1954,6 +2045,10 @@ export class VesperaEngine {
     return this.carriedParcels.find((p) => p.slot === 'rack') ?? null;
   }
 
+  private getRackParcels(): CarriedParcel[] {
+    return this.carriedParcels.filter((p) => p.slot === 'rack');
+  }
+
   private getOrderForDeliveryInteractable(interactableId: string): DeliveryOrder | undefined {
     const spotId = interactableId.replace(/^delivery-/, '');
     const candidates = this.deliveries.filter(
@@ -1968,8 +2063,7 @@ export class VesperaEngine {
       const handMatch = candidates.find((d) => d.id === handParcel.orderId);
       if (handMatch) return handMatch;
     }
-    const rackParcel = this.getRackParcel();
-    if (rackParcel) {
+    for (const rackParcel of this.getRackParcels()) {
       const rackMatch = candidates.find((d) => d.id === rackParcel.orderId);
       if (rackMatch) return rackMatch;
     }
@@ -1981,8 +2075,17 @@ export class VesperaEngine {
       this.deliveries.some((d) => d.id === id && !d.delivered)
     );
     this.activeContractOrderId = this.activeContractOrderIds[0] ?? null;
-    if (this.carriedParcels.length === 1 && this.carriedParcels[0].slot !== 'hand') {
-      this.carriedParcels = [{ ...this.carriedParcels[0], slot: 'hand' }];
+    if (this.carriedParcels.length > 0) {
+      const handIdx = this.carriedParcels.findIndex((p) => p.slot === 'hand');
+      const resolvedHandIdx = handIdx >= 0 ? handIdx : 0;
+      const handItem: CarriedParcel = {
+        ...this.carriedParcels[resolvedHandIdx],
+        slot: 'hand',
+      };
+      const rackItems: CarriedParcel[] = this.carriedParcels
+        .filter((_, idx) => idx !== resolvedHandIdx)
+        .map((p) => ({ ...p, slot: 'rack' as const }));
+      this.carriedParcels = [handItem, ...rackItems];
     }
     this.packedBoxes = derivePackedBoxesFromParcels(this.carriedParcels);
     const hand = this.getHandParcel();
@@ -2078,9 +2181,13 @@ export class VesperaEngine {
   }
 
   public equipPotionInHand(potionId: PotionId) {
+    const lang = this.settings.language;
     if (this.craftedPotions[potionId] <= 0) {
       this.audio.playHurt();
-      this.showToast(`Sem ${POTION_NAMES[potionId]} na mochila.`);
+      const potionDisp = getPotionName(potionId, lang);
+      this.showToast(
+        this.t(`Sem ${potionDisp} na mochila.`, `No ${potionDisp} in your backpack.`)
+      );
       return;
     }
     this.leftHandItem = 'potion';
@@ -2095,9 +2202,13 @@ export class VesperaEngine {
   }
 
   public equipIngredientInHand(ingredientId: IngredientId) {
+    const lang = this.settings.language;
     if (this.ingredients[ingredientId] <= 0) {
       this.audio.playHurt();
-      this.showToast(`Sem ${INGREDIENT_NAMES[ingredientId]} na mochila.`);
+      const ingDisp = getIngredientName(ingredientId, lang, INGREDIENT_NAMES[ingredientId]);
+      this.showToast(
+        this.t(`Sem ${ingDisp} na mochila.`, `No ${ingDisp} in your backpack.`)
+      );
       return;
     }
     this.leftHandItem = 'ingredient';
@@ -2134,47 +2245,55 @@ export class VesperaEngine {
 
   private syncActiveParcelVisual() {
     this.syncDerivedParcelState();
-    this.world.dragonflyRearRackGroup.visible = this.upgrades.dragonflyDualCargo;
+    const cargoLevel = getDragonflyCargoLevel(this.upgrades);
+    const lang = this.settings.language;
 
     const handParcel = this.getHandParcel();
-    const rackParcel = this.getRackParcel();
+    const rackParcels = this.getRackParcels();
 
     if (handParcel) {
       const reinforced = handParcel.reinforced || hasFragileProtection(this.upgrades);
       const qty = Math.max(1, handParcel.potionCount ?? 1);
+      const townDisp = getTownShortBoxName(handParcel.townId, lang);
+      const potionDisp = getPotionName(handParcel.potionId, lang);
       this.viewmodel.updateParcelBoxTexture(
-        handParcel.townName,
-        handParcel.potionName,
+        townDisp,
+        potionDisp,
         reinforced,
-        qty
+        qty,
+        lang
       );
       this.world.updateDragonflyParcelTexture(
-        handParcel.townName,
-        handParcel.potionName,
+        townDisp,
+        potionDisp,
         reinforced,
-        qty
+        qty,
+        lang
       );
     }
 
-    if (rackParcel && this.upgrades.dragonflyDualCargo) {
-      const reinforced = rackParcel.reinforced || hasFragileProtection(this.upgrades);
-      const qty = Math.max(1, rackParcel.potionCount ?? 1);
-      this.world.updateDragonflyRearParcelTexture(
-        rackParcel.townName,
-        rackParcel.potionName,
-        reinforced,
-        qty
-      );
-    }
-    this.world.dragonflyRearParcelGroup.visible =
-      this.upgrades.dragonflyDualCargo && rackParcel !== null;
+    this.world.syncDragonflyCargoVisual(
+      cargoLevel,
+      rackParcels.map((rp) => ({
+        townLabel: getTownShortBoxName(rp.townId, lang),
+        potionLabel: getPotionName(rp.potionId, lang),
+        reinforced: rp.reinforced || hasFragileProtection(this.upgrades),
+        potionCount: Math.max(1, rp.potionCount ?? 1),
+      })),
+      lang
+    );
   }
 
   private handleBoxImpactBreakage(reason: 'fall' | 'pull') {
     if (this.carriedParcels.length === 0) return;
     this.fragileBreakCooldown = 2.5;
     if (hasFragileProtection(this.upgrades)) {
-      this.showToast('Caixa Reforçada protegeu sua encomenda contra o impacto!');
+      this.showToast(
+        this.t(
+          'Caixa Reforçada protegeu sua encomenda contra o impacto!',
+          'Sturdy Seal protected your parcel from the impact!'
+        )
+      );
       return;
     }
     const targetParcel = this.getHandParcel() ?? this.carriedParcels[0];
@@ -2183,22 +2302,39 @@ export class VesperaEngine {
     this.audio.playHurt();
     this.showToast(
       reason === 'pull'
-        ? 'Sua Caixa Embalada quebrou ao ser puxada! Reforce na Loja de Frascos e Rolhas.'
-        : 'Sua Caixa Embalada quebrou na queda! Reforce na Loja de Frascos e Rolhas.'
+        ? this.t(
+            'Sua Caixa Embalada quebrou ao ser puxada! Reforce na Loja de Frascos e Rolhas.',
+            'Your Packed Box shattered while being dragged! Reinforce it at the Flask & Cork Shop.'
+          )
+        : this.t(
+            'Sua Caixa Embalada quebrou na queda! Reforce na Loja de Frascos e Rolhas.',
+            'Your Packed Box shattered in the fall! Reinforce it at the Flask & Cork Shop.'
+          )
     );
     this.emitHud();
   }
 
   private deliverOrderBox(order: DeliveryOrder, keepShopOpen = false): boolean {
+    const lang = this.settings.language;
     if (!isNightPeriod(this.hourFloat)) {
       this.audio.playHurt();
-      this.showToast('As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!');
+      this.showToast(
+        this.t(
+          'As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!',
+          'Town deliveries can only be completed at night. Come back at dusk!'
+        )
+      );
       this.emitHud();
       return false;
     }
     if (!this.activeContractOrderIds.includes(order.id)) {
       this.audio.playHurt();
-      this.showToast('Este pedido não é um contrato ativo! Aceite-o no Mural da cabana antes.');
+      this.showToast(
+        this.t(
+          'Este pedido não é um contrato ativo! Aceite-o no Mural da cabana antes.',
+          'This order is not an active contract! Accept it on the cabin Order Board first.'
+        )
+      );
       this.emitHud();
       return false;
     }
@@ -2208,7 +2344,7 @@ export class VesperaEngine {
     const remainingParcels = this.carriedParcels.filter((_, i) => i !== parcelIdx);
     const hadRemaining = remainingParcels.length > 0;
     this.carriedParcels = remainingParcels.map((p, idx) =>
-      idx === 0 ? { ...p, slot: 'hand' as const } : p
+      idx === 0 ? { ...p, slot: 'hand' as const } : { ...p, slot: 'rack' as const }
     );
 
     order.delivered = true;
@@ -2243,7 +2379,7 @@ export class VesperaEngine {
     this.offRoadTravelDist = 0;
     this.lastMonsterTrackPos = null;
 
-    const reward = computeDeliveryReward(order, this.upgrades);
+    const reward = computeDeliveryReward(order, this.upgrades, lang);
     if (reward.consumedSeal && this.upgrades.fragileSeals > 0) {
       this.upgrades = {
         ...this.upgrades,
@@ -2281,11 +2417,18 @@ export class VesperaEngine {
     this.audio.playDelivery();
 
     const bonusStr = reward.bonusNote ? ` (${reward.bonusNote})` : '';
-    const dlgLines = getRecipientDialogue(order);
+    const dlgLines = getRecipientDialogue(order, lang);
+    const newTownDisp = getTownName(replenished.newOrder.townId, lang, replenished.newOrder.townName);
     this.showToast(
       hadRemaining
-        ? `${dlgLines.deliveredLine} +${reward.coins} moedas${bonusStr}! A 2ª encomenda já está em suas mãos [5].`
-        : `+${reward.coins} moedas${bonusStr}! Novo pedido #${replenished.newOrder.orderNumber} (${replenished.newOrder.townName}) disponível no Mural!`
+        ? this.t(
+            `${dlgLines.deliveredLine} +${reward.coins} moedas${bonusStr}! A próxima encomenda já está em suas mãos [5].`,
+            `${dlgLines.deliveredLine} +${reward.coins} coins${bonusStr}! Your next parcel is now in hand [5].`
+          )
+        : this.t(
+            `+${reward.coins} moedas${bonusStr}! Novo pedido #${replenished.newOrder.orderNumber} (${newTownDisp}) disponível no Mural!`,
+            `+${reward.coins} coins${bonusStr}! New order #${replenished.newOrder.orderNumber} (${newTownDisp}) pinned on the Board!`
+          )
     );
     if (!keepShopOpen) {
       this.activeDialogue = null;
@@ -2299,10 +2442,16 @@ export class VesperaEngine {
   public confirmRecipientDelivery() {
     const dlg = this.activeDialogue;
     if (!dlg) return;
+    const lang = this.settings.language;
 
     if (!isNightPeriod(this.hourFloat)) {
       this.audio.playHurt();
-      this.showToast('As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!');
+      this.showToast(
+        this.t(
+          'As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!',
+          'Town deliveries can only be completed at night. Come back at dusk!'
+        )
+      );
       this.emitHud();
       return;
     }
@@ -2343,14 +2492,22 @@ export class VesperaEngine {
     const hasMatchingParcel = this.carriedParcels.some((p) => p.orderId === order.id);
     if (!hasMatchingParcel) {
       this.audio.playHurt();
-      const boxName = getPackedBoxLabel(order.townName);
+      const townDisp = getTownName(order.townId, lang, order.townName);
+      const boxName = getPackedBoxLabel(townDisp, lang);
+      const potionDisp = getPotionName(order.potionId, lang);
       if (this.craftedPotions[order.potionId] > 0) {
         this.showToast(
-          `Poção solta não é aceita! Vá à Estação de Embalagem para gerar ${boxName}.`
+          this.t(
+            `Poção solta não é aceita! Vá à Estação de Embalagem para gerar ${boxName}.`,
+            `Loose potions aren't accepted! Visit the Packing Bench to seal ${boxName}.`
+          )
         );
       } else {
         this.showToast(
-          `Falta misturar ${order.potionName} no Caldeirão e lacrar ${boxName} na Estação de Embalagem!`
+          this.t(
+            `Falta misturar ${potionDisp} no Caldeirão e lacrar ${boxName} na Estação de Embalagem!`,
+            `Brew ${potionDisp} in the Cauldron and seal ${boxName} at the Packing Bench first!`
+          )
         );
       }
       return;
@@ -2366,7 +2523,8 @@ export class VesperaEngine {
       this.carriedParcels,
       this.droppedBoxTownId,
       isNightPeriod(this.hourFloat),
-      getMaxActiveParcels(this.upgrades)
+      getMaxActiveParcels(this.upgrades),
+      this.settings.language
     );
     this.activeContractOrderIds = res.activeContractOrderIds;
     this.activeContractOrderId = this.activeContractOrderIds[0] ?? null;
@@ -2391,7 +2549,8 @@ export class VesperaEngine {
       this.deliveries,
       this.craftedPotions,
       this.carriedParcels,
-      this.droppedBoxTownId
+      this.droppedBoxTownId,
+      this.settings.language
     );
     if (!res.ok) {
       this.audio.playHurt();
@@ -2429,7 +2588,8 @@ export class VesperaEngine {
       this.carriedParcels,
       this.activeContractOrderIds,
       getMaxActiveParcels(this.upgrades),
-      hasFragileProtection(this.upgrades)
+      hasFragileProtection(this.upgrades),
+      this.settings.language
     );
     if (!res.ok) {
       this.audio.playHurt();
@@ -2449,8 +2609,14 @@ export class VesperaEngine {
     this.audio.playDelivery();
     this.showToast(
       res.packedSlot === 'rack'
-        ? `${res.message} Alterne entre mão e traseira com [5].`
-        : `${res.message} Caixa Embalada visível [5].`
+        ? this.t(
+            `${res.message} Alterne entre mão e traseira com [5].`,
+            `${res.message} Swap between hand and rear rack with [5].`
+          )
+        : this.t(
+            `${res.message} Caixa Embalada visível [5].`,
+            `${res.message} Packed Box ready in hand [5].`
+          )
     );
     this.emitHud();
   }
@@ -2475,7 +2641,12 @@ export class VesperaEngine {
 
   public useSoundFlask() {
     if (this.consumables.soundFlasks <= 0) {
-      this.showToast('Sem Frasco de Suspiro/Som (compre na Loja de Frascos e Rolhas).');
+      this.showToast(
+        this.t(
+          'Sem Frasco de Suspiro/Som (compre na Loja de Frascos e Rolhas).',
+          'No Sigh/Sound Flasks left (buy at the Flask & Cork Shop).'
+        )
+      );
       return;
     }
     this.consumables = {
@@ -2499,15 +2670,26 @@ export class VesperaEngine {
     this.audio.playPotionConsume('sound');
     this.showToast(
       repelled > 0
-        ? `Frasco de Suspiro aberto! ${repelled} criatura(s) recuaram pelo eco!`
-        : 'Frasco de Suspiro aberto: o som ressoou pela floresta!'
+        ? this.t(
+            `Frasco de Suspiro aberto! ${repelled} criatura(s) recuaram pelo eco!`,
+            `Sigh Flask uncorked! ${repelled} creature(s) retreated from the echo!`
+          )
+        : this.t(
+            'Frasco de Suspiro aberto: o som ressoou pela floresta!',
+            'Sigh Flask uncorked: the chime echoed through the forest!'
+          )
     );
     this.emitHud();
   }
 
   public useFairySweet() {
     if (this.consumables.fairySweets <= 0) {
-      this.showToast('Sem Doces Brilhantes (compre na Botica de Viagem).');
+      this.showToast(
+        this.t(
+          'Sem Doces Brilhantes (compre na Botica de Viagem).',
+          'No Glowing Candies left (buy at the Travel Apothecary).'
+        )
+      );
       return;
     }
     this.consumables = {
@@ -2523,13 +2705,23 @@ export class VesperaEngine {
       }
     }
     this.audio.playPotionConsume('sweet');
-    this.showToast('Doce Brilhante lançado! As Fadas-Gralha estão distraídas com o açúcar.');
+    this.showToast(
+      this.t(
+        'Doce Brilhante lançado! As Fadas-Gralha estão distraídas com o açúcar.',
+        'Glowing Candy tossed! Magpie Fairies are distracted by the sugar.'
+      )
+    );
     this.emitHud();
   }
 
   public useSprintTonic() {
     if (this.consumables.sprintTonics <= 0) {
-      this.showToast('Sem Tônico de Corrida (compre na Botica de Viagem).');
+      this.showToast(
+        this.t(
+          'Sem Tônico de Corrida (compre na Botica de Viagem).',
+          'No Swift Tonics left (buy at the Travel Apothecary).'
+        )
+      );
       return;
     }
     this.consumables = {
@@ -2540,7 +2732,12 @@ export class VesperaEngine {
     this.stamina = this.maxStamina;
     this.body.staminaExhausted = false;
     this.audio.playPotionConsume('sprint');
-    this.showToast('Tônico de Corrida ativado: velocidade e vigor máximos por 20s!');
+    this.showToast(
+      this.t(
+        'Tônico de Corrida ativado: velocidade e vigor máximos por 20s!',
+        'Swift Tonic active: maximum speed & stamina for 20s!'
+      )
+    );
     this.emitHud();
   }
 
@@ -2549,7 +2746,10 @@ export class VesperaEngine {
     if (this.consumables.warmElixirs <= 0) {
       this.audio.playHurt();
       this.showToast(
-        'Sem Elixir Térmico (misture Óleo Luminoso + Folha de Cinza + Flor-de-Orvalho no Caldeirão).'
+        this.t(
+          'Sem Elixir Térmico (misture Óleo Luminoso + Folha de Cinza + Flor-de-Orvalho no Caldeirão).',
+          'No Thermal Elixir left (mix Luminous Oil + Ashleaf + Dewflower in the Cauldron).'
+        )
       );
       return;
     }
@@ -2563,7 +2763,12 @@ export class VesperaEngine {
     }
     this.persistColdState();
     this.audio.playPotionConsume('tea');
-    this.showToast('Elixir Térmico bebido! Imunidade temporária ao frio na floresta por 2 min.');
+    this.showToast(
+      this.t(
+        'Elixir Térmico bebido! Imunidade temporária ao frio na floresta por 2 min.',
+        'Thermal Elixir drunk! Temporary cold immunity in the forest for 2 min.'
+      )
+    );
     this.notifyProgressChanged(false);
     this.emitHud();
   }
@@ -2591,7 +2796,12 @@ export class VesperaEngine {
     if (this.mode !== 'playing') return;
     if (this.consumables.hotTeas <= 0) {
       this.audio.playHurt();
-      this.showToast('Sem Chá Quente na bolsa (compre na Botica de Viagem ou Loja de Frascos).');
+      this.showToast(
+        this.t(
+          'Sem Chá Quente na bolsa (compre na Botica de Viagem ou Loja de Frascos).',
+          'No Hot Tea in your bag (buy at the Travel Apothecary or Flask Shop).'
+        )
+      );
       return;
     }
     this.consumables = {
@@ -2617,8 +2827,14 @@ export class VesperaEngine {
     this.audio.playHotTeaDrink();
     this.showToast(
       hadCold
-        ? 'Chá Quente bebido! Seu resfriado foi curado na hora (+30 energia).'
-        : 'Chá Quente bebido! Corpo aquecido (+30 energia).'
+        ? this.t(
+            'Chá Quente bebido! Seu resfriado foi curado na hora (+30 energia).',
+            'Hot Tea drunk! Your cold was cured immediately (+30 stamina).'
+          )
+        : this.t(
+            'Chá Quente bebido! Corpo aquecido (+30 energia).',
+            'Hot Tea drunk! Body warmed (+30 stamina).'
+          )
     );
     this.notifyProgressChanged(false);
     this.emitHud();
@@ -2633,9 +2849,14 @@ export class VesperaEngine {
     );
     if (!check.ok) {
       if (check.reason === 'empty') {
-        this.showToast('Sem poções de cura na bolsa! Misture no Caldeirão.');
+        this.showToast(
+          this.t(
+            'Sem poções de cura na bolsa! Misture no Caldeirão.',
+            'No healing potions in your bag! Brew some in the Cauldron.'
+          )
+        );
       } else if (check.reason === 'full') {
-        this.showToast('Sua vitalidade já está cheia.');
+        this.showToast(this.t('Sua vitalidade já está cheia.', 'Your vitality is already full.'));
       }
       return;
     }
@@ -2674,7 +2895,12 @@ export class VesperaEngine {
 
   public useOilFlask() {
     if (this.oilFlasks <= 0) {
-      this.showToast('Sem frascos de óleo! Misture no Caldeirão ou use o Barril da cabana.');
+      this.showToast(
+        this.t(
+          'Sem frascos de óleo! Misture no Caldeirão ou use o Barril da cabana.',
+          'No oil flasks left! Brew in the Cauldron or use the cabin Barrel.'
+        )
+      );
       return;
     }
     if (this.lanternOil >= this.maxLanternOil - 1) {
@@ -2689,7 +2915,7 @@ export class VesperaEngine {
   }
 
   private syncCauldronVisuals() {
-    const evalMix = evaluateCauldronMix(this.cauldronIngredients);
+    const evalMix = evaluateCauldronMix(this.cauldronIngredients, this.settings.language);
     this.world.syncCauldronVisual(
       evalMix.brewHex,
       evalMix.emissiveHex,
@@ -2699,16 +2925,23 @@ export class VesperaEngine {
   }
 
   private addIngredientToCauldron(id: IngredientId) {
+    const lang = this.settings.language;
+    const ingDisp = getIngredientName(id, lang, INGREDIENT_NAMES[id]);
     if (this.ingredients[id] <= 0) {
       this.syncEquippedPotion();
       this.audio.playHurt();
-      this.showToast(`Sem ${INGREDIENT_NAMES[id]} na mochila.`);
+      this.showToast(this.t(`Sem ${ingDisp} na mochila.`, `No ${ingDisp} in your backpack.`));
       this.emitHud();
       return;
     }
     if (this.cauldronIngredients.length >= MAX_CAULDRON_INGREDIENTS) {
       this.audio.playHurt();
-      this.showToast('Caldeirão cheio (3/3). Aperte [F] para esvaziar ou engarrafe com Frasco Vazio!');
+      this.showToast(
+        this.t(
+          'Caldeirão cheio (3/3). Aperte [F] para esvaziar ou engarrafe com Frasco Vazio!',
+          'Cauldron full (3/3). Press [F] to empty or bottle with an Empty Flask!'
+        )
+      );
       return;
     }
 
@@ -2719,7 +2952,7 @@ export class VesperaEngine {
     }
 
     this.cauldronIngredients.push(id);
-    const evalMix = evaluateCauldronMix(this.cauldronIngredients);
+    const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
     this.syncCauldronVisuals();
     this.world.spawnCauldronSplash(evalMix.brewHex, evalMix.state === 'ready');
     this.audio.playCauldronBubble(evalMix.state === 'ready', evalMix.state === 'spoiled');
@@ -2728,12 +2961,21 @@ export class VesperaEngine {
       const newlyDiscovered = this.markRecipeDiscovered(evalMix.craftResult.recipeId);
       this.showToast(
         newlyDiscovered
-          ? `Nova receita descoberta no Mural: ${evalMix.craftResult.title}! Engarrafe com Frasco Vazio [E].`
-          : `${evalMix.craftResult.title} pronto no caldeirão! Engarrafe com Frasco Vazio [E].`
+          ? this.t(
+              `Nova receita descoberta no Mural: ${evalMix.craftResult.title}! Engarrafe com Frasco Vazio [E].`,
+              `New recipe discovered on the Poster: ${evalMix.craftResult.title}! Bottle with Empty Flask [E].`
+            )
+          : this.t(
+              `${evalMix.craftResult.title} pronto no caldeirão! Engarrafe com Frasco Vazio [E].`,
+              `${evalMix.craftResult.title} ready in the cauldron! Bottle with Empty Flask [E].`
+            )
       );
     } else if (evalMix.state === 'spoiled') {
       this.showToast(
-        `${INGREDIENT_NAMES[id]} estragou a mistura! Aperte [F] olhando para o caldeirão para esvaziar.`
+        this.t(
+          `${ingDisp} estragou a mistura! Aperte [F] olhando para o caldeirão para esvaziar.`,
+          `${ingDisp} spoiled the brew! Press [F] while looking at the cauldron to empty it.`
+        )
       );
     }
     this.emitHud();
@@ -2748,11 +2990,17 @@ export class VesperaEngine {
   }
 
   private bottleReadyCauldron() {
-    const evalMix = evaluateCauldronMix(this.cauldronIngredients);
+    const lang = this.settings.language;
+    const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
     if (evalMix.state !== 'ready' || !evalMix.craftResult) return;
     if (!this.isHoldingEmptyFlask()) {
       this.audio.playHurt();
-      this.showToast('Pegue um Frasco Vazio no Cesto ao lado do caldeirão [E] para engarrafar!');
+      this.showToast(
+        this.t(
+          'Pegue um Frasco Vazio no Cesto ao lado do caldeirão [E] para engarrafar!',
+          'Pick up an Empty Flask from the Basket beside the cauldron [E] to bottle it!'
+        )
+      );
       return;
     }
 
@@ -2797,12 +3045,26 @@ export class VesperaEngine {
         this.world.syncPotionShelf(this.shelfSlots, this.highlightedShelfSlot);
       }
       const bonusParts: string[] = [];
-      if (bonusOnShelf > 0) bonusParts.push(`+${bonusOnShelf} extra na Estante`);
-      if (bonusInBag > 0) bonusParts.push(`+${bonusInBag} extra na Mochila`);
+      if (bonusOnShelf > 0) {
+        bonusParts.push(
+          this.t(`+${bonusOnShelf} extra na Estante`, `+${bonusOnShelf} extra on Shelf`)
+        );
+      }
+      if (bonusInBag > 0) {
+        bonusParts.push(
+          this.t(`+${bonusInBag} extra na Mochila`, `+${bonusInBag} extra in Bag`)
+        );
+      }
       this.showToast(
         bonusParts.length > 0
-          ? `${res.title} engarrafado em mãos! (${bonusParts.join(' · ')})`
-          : `${res.title} engarrafado diretamente na mão! Leve à Estante ou Caixa de Embalagem.`
+          ? this.t(
+              `${res.title} engarrafado em mãos! (${bonusParts.join(' · ')})`,
+              `${res.title} bottled in hand! (${bonusParts.join(' · ')})`
+            )
+          : this.t(
+              `${res.title} engarrafado diretamente na mão! Leve à Estante ou Caixa de Embalagem.`,
+              `${res.title} bottled straight into hand! Take it to the Shelf or Packing Bench.`
+            )
       );
     } else if (res.kind === 'lantern_oil') {
       this.leftHandItem = 'none';
@@ -2836,8 +3098,14 @@ export class VesperaEngine {
       }
       this.showToast(
         res.oilFlaskGain && addedFlasks < res.oilFlaskGain
-          ? `${res.title} engarrafado! (+${addedFlasks} frasco; bolsa em ${this.oilFlasks}/${this.maxOilFlasks})`
-          : `${res.title} engarrafado! (${res.description})`
+          ? this.t(
+              `${res.title} engarrafado! (+${addedFlasks} frasco; bolsa em ${this.oilFlasks}/${this.maxOilFlasks})`,
+              `${res.title} bottled! (+${addedFlasks} flask; pouch at ${this.oilFlasks}/${this.maxOilFlasks})`
+            )
+          : this.t(
+              `${res.title} engarrafado! (${res.description})`,
+              `${res.title} bottled! (${res.description})`
+            )
       );
     } else {
       this.leftHandItem = 'none';
@@ -2868,7 +3136,12 @@ export class VesperaEngine {
           this.consumables.warmElixirs + res.warmElixirGain
         );
       }
-      this.showToast(`${res.title} engarrafado! (${res.description})`);
+      this.showToast(
+        this.t(
+          `${res.title} engarrafado! (${res.description})`,
+          `${res.title} bottled! (${res.description})`
+        )
+      );
     }
     this.syncBackpackContents();
     this.emitHud();
@@ -2926,10 +3199,16 @@ export class VesperaEngine {
   }
 
   private handlePackingBenchInteract() {
+    const lang = this.settings.language;
     if (this.packingBenchPotions.length === 0) {
       if (!this.isHoldingPotion() || !this.equippedPotionId) {
         this.audio.playHurt();
-        this.showToast('Segure uma poção pela Mochila [1] ou Estante para colocar na caixa aberta.');
+        this.showToast(
+          this.t(
+            'Segure uma poção pela Mochila [1] ou Estante para colocar na caixa aberta.',
+            'Hold a potion from your Backpack [1] or Shelf to place it in the open crate.'
+          )
+        );
         return;
       }
       const pid = this.equippedPotionId;
@@ -2946,10 +3225,13 @@ export class VesperaEngine {
       if (matching) {
         const req = getOrderRequiredCount(matching);
         if (req > 1) {
+          const potionDisp = getPotionName(pid, lang);
+          const houseDisp = getOrderHouseShortLabel(matching, lang);
           this.showToast(
-            `1/${req} de ${POTION_NAMES[pid]} colocada na caixa maior (${getOrderHouseShortLabel(
-              matching
-            )}). Coloque mais ${req - 1} para lacrar!`
+            this.t(
+              `1/${req} de ${potionDisp} colocada na caixa maior (${houseDisp}). Coloque mais ${req - 1} para lacrar!`,
+              `1/${req} ${potionDisp} placed in the larger crate (${houseDisp}). Add ${req - 1} more to seal!`
+            )
           );
         }
       }
@@ -2958,6 +3240,7 @@ export class VesperaEngine {
     }
 
     const benchPid = this.packingBenchPotions[0];
+    const benchPotionDisp = getPotionName(benchPid, lang);
     const activeOrders = this.getUnpackedActiveOrders();
     const matchingOrder = activeOrders.find((o) => o.potionId === benchPid);
     const maxParcels = getMaxActiveParcels(this.upgrades);
@@ -2978,8 +3261,12 @@ export class VesperaEngine {
       this.equippedIngredientId = null;
       this.syncPackingCrateVisual(false);
       this.audio.playBoxPack();
+      const potionDisp = getPotionName(pid, lang);
       this.showToast(
-        `${this.packingBenchPotions.length}/${reqCount} de ${POTION_NAMES[pid]} na caixa! Aperte [E] para lacrar.`
+        this.t(
+          `${this.packingBenchPotions.length}/${reqCount} de ${potionDisp} na caixa! Aperte [E] para lacrar.`,
+          `${this.packingBenchPotions.length}/${reqCount} ${potionDisp} in the crate! Press [E] to seal.`
+        )
       );
       this.emitHud();
       return;
@@ -2989,12 +3276,20 @@ export class VesperaEngine {
       this.retrievePotionFromPackingCrate();
       if (activeOrders.length === 0) {
         this.showToast(
-          `${POTION_NAMES[benchPid]} retirada. Aceite um pedido no Mural antes de lacrar!`
+          this.t(
+            `${benchPotionDisp} retirada. Aceite um pedido no Mural antes de lacrar!`,
+            `Took ${benchPotionDisp} out. Accept an order on the Board before sealing!`
+          )
         );
       } else if (!matchingOrder) {
-        const expectedNames = activeOrders.map((o) => o.potionName).join(' ou ');
+        const expectedNames = activeOrders
+          .map((o) => getPotionName(o.potionId, lang))
+          .join(this.t(' ou ', ' or '));
         this.showToast(
-          `${POTION_NAMES[benchPid]} retirada — contrato(s) ativo(s) pedem ${expectedNames}.`
+          this.t(
+            `${benchPotionDisp} retirada — contrato(s) ativo(s) pedem ${expectedNames}.`,
+            `Took ${benchPotionDisp} out — active contract(s) require ${expectedNames}.`
+          )
         );
       }
       return;
@@ -3003,9 +3298,14 @@ export class VesperaEngine {
     if (this.packingBenchPotions.length < reqCount) {
       this.audio.playHurt();
       this.showToast(
-        `Falta ${reqCount - this.packingBenchPotions.length}x ${POTION_NAMES[benchPid]} (${
-          this.packingBenchPotions.length
-        }/${reqCount}) para lacrar esta encomenda!`
+        this.t(
+          `Falta ${reqCount - this.packingBenchPotions.length}x ${benchPotionDisp} (${
+            this.packingBenchPotions.length
+          }/${reqCount}) para lacrar esta encomenda!`,
+          `Need ${reqCount - this.packingBenchPotions.length}x ${benchPotionDisp} (${
+            this.packingBenchPotions.length
+          }/${reqCount}) to seal this parcel!`
+        )
       );
       this.emitHud();
       return;
@@ -3022,7 +3322,8 @@ export class VesperaEngine {
       this.carriedParcels,
       this.activeContractOrderIds,
       maxParcels,
-      hasFragileProtection(this.upgrades)
+      hasFragileProtection(this.upgrades),
+      lang
     );
     if (!res.ok) {
       this.audio.playHurt();
@@ -3044,11 +3345,19 @@ export class VesperaEngine {
     }
     this.syncActiveParcelVisual();
     this.audio.playBoxSeal();
-    const houseSuffix = matchingOrder.houseNumber ? ` (${getOrderHouseShortLabel(matchingOrder)})` : '';
+    const houseSuffix = matchingOrder.houseNumber
+      ? ` (${getOrderHouseShortLabel(matchingOrder, lang)})`
+      : '';
     this.showToast(
       res.packedSlot === 'rack'
-        ? `${res.message}${houseSuffix} Use [5] para alternar com a caixa das mãos.`
-        : `${res.message}${houseSuffix} Caixa Embalada em mãos [5]!`
+        ? this.t(
+            `${res.message}${houseSuffix} Use [5] para alternar com a caixa das mãos.`,
+            `${res.message}${houseSuffix} Press [5] to swap with the box in hand.`
+          )
+        : this.t(
+            `${res.message}${houseSuffix} Caixa Embalada em mãos [5]!`,
+            `${res.message}${houseSuffix} Packed Box in hand [5]!`
+          )
     );
     this.emitHud();
   }
@@ -3121,10 +3430,11 @@ export class VesperaEngine {
 
     if (evaluated.newlyUnlocked.length > 0) {
       const newest = evaluated.newlyUnlocked[evaluated.newlyUnlocked.length - 1];
+      const badgeCopy = getBadgeCopy(newest.id, this.settings.language, newest);
       this.recentBadgeSeq += 1;
       this.recentBadgeUnlock = {
         id: newest.id,
-        title: newest.title,
+        title: badgeCopy.title,
         accentHex: newest.accentHex,
         unlockSeq: this.recentBadgeSeq,
       };
@@ -3253,6 +3563,11 @@ export class VesperaEngine {
     this.cabinOilCharges = snap.cabinOilCharges;
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
     this.settings = { ...snap.settings };
+    saveStoredLanguage(this.settings.language);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
+    }
+    this.viewmodel.setLanguage(this.settings.language);
     this.audio.setMuted(this.settings.muted);
     this.audio.setVolumeSettings({
       masterVolume: this.settings.masterVolume,
@@ -3293,7 +3608,11 @@ export class VesperaEngine {
       this.setMode('playing');
       this.audio.startAmbience();
       this.showToast(
-        options.toast ?? `Progresso da conta restaurado (Dia ${this.day})!`
+        options.toast ??
+          this.t(
+            `Progresso da conta restaurado (Dia ${this.day})!`,
+            `Account progress restored (Day ${this.day})!`
+          )
       );
     } else {
       this.emitHud();
@@ -3396,6 +3715,72 @@ export class VesperaEngine {
     this.settings.muted = false;
     this.audio.setMuted(false);
     this.setVolumeSettings({ ...DEFAULT_AUDIO_VOLUME_SETTINGS }, 'master');
+  }
+
+  private t(pt: string, en: string): string {
+    return this.settings.language === 'en' ? en : pt;
+  }
+
+  public setLanguage(lang: GameLanguage) {
+    if (!isValidGameLanguage(lang) || this.settings.language === lang) return;
+    this.settings.language = lang;
+    saveStoredLanguage(lang);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang === 'en' ? 'en' : 'pt-BR';
+    }
+    this.viewmodel.setLanguage(lang);
+    this.syncRecipePoster();
+    this.syncPhotoGalleryBoard();
+    this.refreshBestiaryView();
+    this.syncActiveParcelVisual();
+    this.syncOrderBoardVisual();
+    this.syncBackpackContents();
+    this.world.signposts.forEach((sp) => {
+      sp.refreshSign(sp.inFogZone, 0, sp.revealProgress, lang);
+    });
+    if (this.activeDialogue?.kind === 'recipient') {
+      const dlgOrderId = this.activeDialogue.orderId;
+      const order = this.deliveries.find((d) => d.id === dlgOrderId);
+      if (order) {
+        const lines = getRecipientDialogue(order, lang);
+        this.activeDialogue = {
+          ...this.activeDialogue,
+          townName: getTownName(order.townId, lang, order.townName),
+          recipientName: getRecipientName(order.recipient, lang),
+          greeting: lines.greeting,
+          deliveredLine: lines.deliveredLine,
+        };
+      }
+    } else if (this.activeDialogue?.kind === 'shop') {
+      const shop = SHOP_CATALOG[this.activeDialogue.shopId];
+      if (shop) {
+        const copy = getShopCopy(shop.id, lang, {
+          shopName: shop.name,
+          keeperName: shop.keeperName,
+          greeting: shop.greeting,
+        });
+        this.activeDialogue = {
+          ...this.activeDialogue,
+          townName: getTownName(shop.townId, lang, shop.townName),
+          shopName: copy.shopName,
+          keeperName: copy.keeperName,
+          greeting: copy.greeting,
+        };
+      }
+    }
+    if (this.recentBadgeUnlock) {
+      const fallbackBadge = BADGE_BY_ID[this.recentBadgeUnlock.id] ?? {
+        title: this.recentBadgeUnlock.title,
+        description: '',
+      };
+      const badgeCopy = getBadgeCopy(this.recentBadgeUnlock.id, lang, fallbackBadge);
+      this.recentBadgeUnlock = {
+        ...this.recentBadgeUnlock,
+        title: badgeCopy.title,
+      };
+    }
+    this.notifyProgressChanged(false);
+    this.emitHud();
   }
 
   public setDifficulty(difficulty: DifficultyId) {
@@ -3556,7 +3941,12 @@ export class VesperaEngine {
     if (item === 'watering_can') {
       if (!this.hasWateringCan) {
         this.audio.playHurt();
-        this.showToast('Pegue o Regador ao lado da porta da cabana.');
+        this.showToast(
+          this.t(
+            'Pegue o Regador ao lado da porta da cabana.',
+            'Pick up the Watering Can beside the cabin front door.'
+          )
+        );
         return;
       }
       if (this.leftHandItem === 'watering_can') {
@@ -3579,12 +3969,17 @@ export class VesperaEngine {
       return;
     }
     if (this.carriedParcels.length === 0) {
-      this.showToast('Nenhuma Caixa Embalada na bolsa. Embale na Mesa de Embalagem!');
+      this.showToast(
+        this.t(
+          'Nenhuma Caixa Embalada na bolsa. Embale na Mesa de Embalagem!',
+          'No Packed Box in your bag. Seal one at the Packing Bench!'
+        )
+      );
       return;
     }
     if (this.leftHandItem === 'parcel_box') {
       if (this.carriedParcels.length > 1) {
-        const swapped = swapCarriedParcelSlots(this.carriedParcels);
+        const swapped = swapCarriedParcelSlots(this.carriedParcels, this.settings.language);
         if (swapped.ok) {
           this.carriedParcels = swapped.parcels;
           this.syncActiveParcelVisual();
@@ -3596,11 +3991,16 @@ export class VesperaEngine {
     } else {
       if (this.activeInteractable?.kind === 'delivery_box' && this.carriedParcels.length > 1) {
         const spotId = this.activeInteractable.id.replace(/^delivery-/, '');
-        const matchingRack = this.carriedParcels.find(
-          (p) => p.slot === 'rack' && (p.houseId === spotId || p.townId === this.activeInteractable?.townId)
-        );
+        const rackParcels = this.getRackParcels();
+        const matchingRack =
+          rackParcels.find((p) => p.houseId === spotId) ??
+          rackParcels.find((p) => p.townId === this.activeInteractable?.townId);
         if (matchingRack) {
-          const swapped = swapCarriedParcelSlots(this.carriedParcels);
+          const swapped = swapCarriedParcelSlots(
+            this.carriedParcels,
+            this.settings.language,
+            matchingRack.orderId
+          );
           if (swapped.ok) this.carriedParcels = swapped.parcels;
         }
       }
@@ -3710,7 +4110,8 @@ export class VesperaEngine {
     this.world.syncPhotoGalleryBoard(
       this.bestiaryDiscoveredIds,
       this.bestiaryPhotoImages,
-      this.scenicPolaroidPhotos
+      this.scenicPolaroidPhotos,
+      this.settings.language
     );
   }
 
@@ -3720,20 +4121,31 @@ export class VesperaEngine {
     this.audio.playTone(480, 0.045, 'triangle', 0.04);
     if (creatures === 0 && scenic === 0) {
       this.showToast(
-        'Mural de Fotos: nenhuma Polaroid revelada ainda. Use a Câmera [X] na floresta!'
+        this.t(
+          'Mural de Fotos: nenhuma Polaroid revelada ainda. Use a Câmera [X] na floresta!',
+          'Photo Board: no Polaroids developed yet. Use your Camera [X] in the forest!'
+        )
       );
       return;
     }
-    const scenicPart = scenic > 0 ? ` e ${scenic} foto(s) da floresta` : '';
+    const scenicPart = scenic > 0 ? this.t(` e ${scenic} foto(s) da floresta`, ` and ${scenic} forest photo(s)`) : '';
     this.showToast(
-      `Mural de Fotos: ${creatures}/${BESTIARY_TOTAL_ENTRIES} seres${scenicPart} fixados na parede!`
+      this.t(
+        `Mural de Fotos: ${creatures}/${BESTIARY_TOTAL_ENTRIES} seres${scenicPart} fixados na parede!`,
+        `Photo Board: ${creatures}/${BESTIARY_TOTAL_ENTRIES} entries${scenicPart} pinned to the wall!`
+      )
     );
   }
 
   public equipBestiaryInHand() {
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
-      this.showToast('Colete a Câmera e o Bestiário na escrivaninha da cabana.');
+      this.showToast(
+        this.t(
+          'Colete a Câmera e o Bestiário na escrivaninha da cabana.',
+          'Pick up the Camera & Bestiary on the cabin study desk.'
+        )
+      );
       return;
     }
     if (this.polaroidViewfinderActive) {
@@ -3758,7 +4170,12 @@ export class VesperaEngine {
     if (this.mode !== 'playing' || this.wakeCutscene.active) return;
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
-      this.showToast('Colete a Câmera e o Bestiário na escrivaninha da cabana.');
+      this.showToast(
+        this.t(
+          'Colete a Câmera e o Bestiário na escrivaninha da cabana.',
+          'Pick up the Camera & Bestiary on the cabin study desk.'
+        )
+      );
       return;
     }
     if (this.leftHandItem !== 'bestiary') {
@@ -3867,12 +4284,22 @@ export class VesperaEngine {
     }
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
-      this.showToast('Colete a Câmera Polaroid e o Bestiário na escrivaninha da cabana.');
+      this.showToast(
+        this.t(
+          'Colete a Câmera Polaroid e o Bestiário na escrivaninha da cabana.',
+          'Pick up the Polaroid Camera & Bestiary on the cabin study desk.'
+        )
+      );
       return;
     }
     if (this.polaroidDevelopTimer > 0.25) {
       this.audio.playHurt();
-      this.showToast('Aguarde a foto terminar de revelar na câmera!');
+      this.showToast(
+        this.t(
+          'Aguarde a foto terminar de revelar na câmera!',
+          'Wait for the photo to finish developing!'
+        )
+      );
       return;
     }
     if (this.polaroidViewfinderActive) {
@@ -4070,7 +4497,11 @@ export class VesperaEngine {
 
     const capturedIds = selectBestiaryCaptureTargets(shotEval);
     if (capturedIds.length > 0) {
-      const reg = registerBestiaryPhotoSubjects(this.bestiaryDiscoveredIds, capturedIds);
+      const reg = registerBestiaryPhotoSubjects(
+        this.bestiaryDiscoveredIds,
+        capturedIds,
+        this.settings.language
+      );
       this.bestiaryDiscoveredIds = reg.nextIds;
       for (const id of reg.updatedPhotoIds) {
         this.bestiaryPhotoImages[id] = snapCanvas;
@@ -4080,13 +4511,14 @@ export class VesperaEngine {
       }
       saveBestiaryPhotosCache(this.bestiaryPhotos);
       this.refreshBestiaryView();
-      this.bestiaryAlertText = reg.alertMessage ?? 'Foto adicionada ao Bestiário';
+      this.bestiaryAlertText =
+        reg.alertMessage ?? this.t('Foto adicionada ao Bestiário', 'Photo added to Bestiary');
       this.bestiaryAlertTimer = 3.2;
       this.notifyProgressChanged(false);
     } else {
       const locLabel = this.isCameraInsideCabin()
-        ? `Cabana · Dia ${this.day}`
-        : `Floresta · Dia ${this.day}`;
+        ? this.t(`Cabana · Dia ${this.day}`, `Cabin · Day ${this.day}`)
+        : this.t(`Floresta · Dia ${this.day}`, `Forest · Day ${this.day}`);
       this.scenicPolaroidPhotos = [
         ...this.scenicPolaroidPhotos,
         {
@@ -4122,7 +4554,12 @@ export class VesperaEngine {
     this.studyPickupAnimTimer = STUDY_PICKUP_ANIM_DURATION;
     this.syncBackpackContents();
     this.audio.playStudyPickupClothAndStrap();
-    this.showToast('Câmera Polaroid [X] e Bestiário [Z] coletados!');
+    this.showToast(
+      this.t(
+        'Câmera Polaroid [X] e Bestiário [Z] coletados!',
+        'Polaroid Camera [X] & Bestiary [Z] collected!'
+      )
+    );
     this.notifyProgressChanged(true);
     this.emitHud();
   }
@@ -5079,7 +5516,12 @@ export class VesperaEngine {
           )
         : { targetReveal: 0, revealSpeed: 3.2 };
       sp.revealProgress = stepSignRevealProgress(sp.revealProgress, targetReveal, dt, revealSpeed);
-      sp.refreshSign(sp.inFogZone || inFog, signTick, sp.revealProgress);
+      sp.refreshSign(
+        sp.inFogZone || inFog,
+        signTick,
+        sp.revealProgress,
+        this.settings.language
+      );
     }
   }
 
@@ -5121,7 +5563,7 @@ export class VesperaEngine {
       this.body.x,
       this.body.z
     );
-    const cauldronEval = evaluateCauldronMix(this.cauldronIngredients);
+    const cauldronEval = evaluateCauldronMix(this.cauldronIngredients, this.settings.language);
     const baseBrewY = this.cauldronIngredients.length === 0 ? 1.44 : 1.54;
     this.world.cauldronBrew.position.y = baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015;
     this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex);
@@ -5255,7 +5697,10 @@ export class VesperaEngine {
 
     const toast =
       this.wakeCutsceneToastOverride ??
-      'Início da Tarde: colete ingredientes, cuide dos canteiros e descanse na cama ao anoitecer para aceitar pedidos.';
+      this.t(
+        'Início da Tarde: colete ingredientes, cuide dos canteiros e descanse na cama ao anoitecer para aceitar pedidos.',
+        'Early Afternoon: gather ingredients, tend your garden beds, and rest in bed at dusk to take orders.'
+      );
     this.wakeCutsceneToastOverride = null;
     this.showToast(toast);
     this.emitHud();
@@ -5750,13 +6195,29 @@ export class VesperaEngine {
       if (nextAtmo.phase === 'Anoitecer') {
         this.showToast(
           this.activeContractOrderIds.length > 0
-            ? 'Anoitecer chegou! Seus contratos ativos já podem ser entregues nas cidades!'
-            : 'Anoitecer chegou! Novos contratos estão disponíveis no Mural de Pedidos.'
+            ? this.t(
+                'Anoitecer chegou! Seus contratos ativos já podem ser entregues nas cidades!',
+                'Dusk has arrived! Your active contracts can now be delivered in town!'
+              )
+            : this.t(
+                'Anoitecer chegou! Novos contratos estão disponíveis no Mural de Pedidos.',
+                'Dusk has arrived! New contracts are pinned on the Order Board.'
+              )
         );
       } else if (nextAtmo.phase === 'Noite') {
-        this.showToast('Noite densa na floresta. Mantenha seu lampião aceso!');
+        this.showToast(
+          this.t(
+            'Noite densa na floresta. Mantenha seu lampião aceso!',
+            'Deep night falls over the woods. Keep your lantern lit!'
+          )
+        );
       } else if (nextAtmo.phase === 'Madrugada') {
-        this.showToast('Madrugada: volte à cabana para dormir até o próximo dia.');
+        this.showToast(
+          this.t(
+            'Madrugada: volte à cabana para dormir até o próximo dia.',
+            'Late night: return to the cabin to rest until the next day.'
+          )
+        );
       } else if (nextAtmo.phase === 'Manhã' && prevPhase === 'Madrugada') {
         this.day += 1;
         syncTownRecipientsForDay(this.world.townResidents, this.day);
@@ -5788,12 +6249,21 @@ export class VesperaEngine {
         syncTownVillagerOrders(this.world.townResidents, this.deliveries);
         this.showToast(
           coldTransition.becameCold
-            ? COLD_WAKEUP_TOAST
+            ? getColdWakeupToast(this.settings.language)
             : coldTransition.recovered
-            ? `Dia ${this.day} amanheceu! Seu resfriado passou com o amanhecer.`
+            ? this.t(
+                `Dia ${this.day} amanheceu! Seu resfriado passou com o amanhecer.`,
+                `Day ${this.day} has dawned! Your cold cleared up with the morning sun.`
+              )
             : this.activeContractOrderIds.length > 0
-            ? `Dia ${this.day} amanheceu! Seus contratos ativos aguardam o próximo anoitecer.`
-            : `Dia ${this.day} amanheceu! Aproveite o dia para coletar ingredientes na floresta.`
+            ? this.t(
+                `Dia ${this.day} amanheceu! Seus contratos ativos aguardam o próximo anoitecer.`,
+                `Day ${this.day} has dawned! Your active contracts await next dusk.`
+              )
+            : this.t(
+                `Dia ${this.day} amanheceu! Aproveite o dia para coletar ingredientes na floresta.`,
+                `Day ${this.day} has dawned! Spend the daylight foraging ingredients in the woods.`
+              )
         );
         this.persistRaincoatState();
         this.notifyProgressChanged(true);
@@ -5889,11 +6359,12 @@ export class VesperaEngine {
     this.jumpJustPressed = false;
 
     if (moveRes.hitCeiling) {
-      if (
-        this.ceilingToastCooldown <= 0 ||
-        this.toastMessage !== 'Você não consegue voar mais que isso'
-      ) {
-        this.showToast('Você não consegue voar mais que isso');
+      const ceilingMsg = this.t(
+        'Você não consegue voar mais que isso',
+        'You cannot fly any higher than this'
+      );
+      if (this.ceilingToastCooldown <= 0 || this.toastMessage !== ceilingMsg) {
+        this.showToast(ceilingMsg);
         this.ceilingToastCooldown = 1.6;
       }
     }
@@ -5923,6 +6394,7 @@ export class VesperaEngine {
     }
 
     const inCabin = Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) < 4.5;
+    const inCabinSafeZone = isPointInCabinSafeZone(this.body.x, this.body.z);
     if (
       !this.tutorialCompleted &&
       !this.tutorialReturnedToCabin &&
@@ -5987,7 +6459,12 @@ export class VesperaEngine {
     if (campfireWarmth.inWarmthZone && !wasNearCampfire && this.campfireToastCooldown <= 0) {
       this.campfireToastCooldown = 10;
       this.audio.playCampfireWarmthBoost();
-      this.showToast('Fogueira da floresta: o calor aquece você e restaura a imunidade ao frio!');
+      this.showToast(
+        this.t(
+          'Fogueira da floresta: o calor aquece você e restaura a imunidade ao frio!',
+          'Forest campfire: the warmth dries you off and restores cold immunity!'
+        )
+      );
     }
 
     const coldStep = stepRainColdExposure(
@@ -6004,8 +6481,14 @@ export class VesperaEngine {
       this.persistColdState();
       this.showToast(
         this.wearingRaincoat
-          ? 'Mesmo com a capa, você pegou frio e umidade demais na chuva...'
-          : 'Você ficou tempo demais na chuva sem proteção e pegou friagem...'
+          ? this.t(
+              'Mesmo com a capa, você pegou frio e umidade demais na chuva...',
+              'Even with the raincoat, you absorbed too much chill and dampness in the storm...'
+            )
+          : this.t(
+              'Você ficou tempo demais na chuva sem proteção e pegou friagem...',
+              'You stayed out in the rain too long unprotected and caught a chill...'
+            )
       );
     } else if (Math.abs(coldStep.ratePerSec) > 0) {
       this.coldPersistTimer += dt;
@@ -6044,7 +6527,12 @@ export class VesperaEngine {
     this.lanternOil = Math.max(0, this.lanternOil - lightProfile.oilDrainPerSec * dt);
     if (this.lanternOil <= 0 && !this.emberAnnounced) {
       this.emberAnnounced = true;
-      this.showToast('Óleo do lampião zerado! Recarregue com [R].');
+      this.showToast(
+        this.t(
+          'Óleo do lampião zerado! Recarregue com [R].',
+          'Lantern oil empty! Refill with [R].'
+        )
+      );
     }
 
     if (this.useOilFlaskJustPressed) {
@@ -6096,7 +6584,12 @@ export class VesperaEngine {
         this.health = healStep.nextHealth;
         const gained = Math.max(0, Math.round(this.health - prevHealth));
         this.syncBackpackContents();
-        this.showToast(`Poção de cura bebida (+${gained} Vitalidade · restam ${this.potionsCarried})!`);
+        this.showToast(
+          this.t(
+            `Poção de cura bebida (+${gained} Vitalidade · restam ${this.potionsCarried})!`,
+            `Drank healing potion (+${gained} Health · ${this.potionsCarried} left)!`
+          )
+        );
         this.emitHud();
       }
     }
@@ -6113,7 +6606,7 @@ export class VesperaEngine {
       dt,
       speed,
       lookDelta,
-      inCabin || inTownSanctuary,
+      inCabinSafeZone || inTownSanctuary,
       lightProfile.effectiveState,
       struggleInput
     );
@@ -6157,9 +6650,7 @@ export class VesperaEngine {
     } else {
       this.world.dragonflyGroup.scale.setScalar(1);
       this.world.dragonflyParcelGroup.visible = false;
-      this.world.dragonflyRearRackGroup.visible = this.upgrades.dragonflyDualCargo;
-      this.world.dragonflyRearParcelGroup.visible =
-        this.upgrades.dragonflyDualCargo && this.getRackParcel() !== null;
+      this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
       this.world.dragonflyReinsGroup.visible = false;
     }
 
@@ -6296,7 +6787,12 @@ export class VesperaEngine {
     );
 
     if (res.transitionedTo && isNight && this.body.isMounted && res.transitionedTo === 'heavy_rain') {
-      this.showToast('Chuva forte e relâmpagos se aproximam na escuridão!');
+      this.showToast(
+        this.t(
+          'Chuva forte e relâmpagos se aproximam na escuridão!',
+          'Heavy rain and lightning are closing in through the dark!'
+        )
+      );
     }
 
     this.raincoatReminderCooldown = Math.max(0, this.raincoatReminderCooldown - dt);
@@ -6307,6 +6803,7 @@ export class VesperaEngine {
       hasRaincoat: this.hasRaincoat,
       isTouchControl: this.getActiveControlMode() === 'touch',
       cooldownRemaining: this.raincoatReminderCooldown,
+      lang: this.settings.language,
     });
     if (raincoatCheck.resetCooldown) {
       this.raincoatReminderCooldown = 0;
@@ -6512,9 +7009,7 @@ export class VesperaEngine {
     this.world.dragonflyGroup.rotation.order = 'YXZ';
     this.world.dragonflyGroup.rotation.set(pose.rotX, pose.rotY, pose.rotZ);
     this.world.dragonflyParcelGroup.visible = this.isCarryingBox();
-    this.world.dragonflyRearRackGroup.visible = this.upgrades.dragonflyDualCargo;
-    this.world.dragonflyRearParcelGroup.visible =
-      this.upgrades.dragonflyDualCargo && this.getRackParcel() !== null;
+    this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyGroup.updateMatrixWorld(true);
 
     // Update stretched low-poly rope reins from neck harness rings to lower camera edges (zero hands)
@@ -6584,9 +7079,7 @@ export class VesperaEngine {
     this.world.dragonflyGroup.visible = true;
     this.world.dragonflyGroup.scale.setScalar(1);
     this.world.dragonflyParcelGroup.visible = false;
-    this.world.dragonflyRearRackGroup.visible = this.upgrades.dragonflyDualCargo;
-    this.world.dragonflyRearParcelGroup.visible =
-      this.upgrades.dragonflyDualCargo && this.getRackParcel() !== null;
+    this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyReinsGroup.visible = false;
     this.world.dragonflyGroup.rotation.order = 'YXZ';
 
@@ -6624,15 +7117,16 @@ export class VesperaEngine {
   }
 
   private stealOneBagItem(): string | null {
+    const lang = this.settings.language;
     if (this.oilFlasks > 0) {
       this.oilFlasks -= 1;
-      return '1 Frasco de Óleo';
+      return this.t('1 Frasco de Óleo', '1 Oil Flask');
     }
     const keys = Object.keys(this.ingredients) as IngredientId[];
     for (const k of keys) {
       if (this.ingredients[k] > 0) {
         this.ingredients[k] -= 1;
-        return INGREDIENT_NAMES[k];
+        return getIngredientName(k, lang, INGREDIENT_NAMES[k]);
       }
     }
     return null;
@@ -6661,9 +7155,14 @@ export class VesperaEngine {
 
   private completeThiefParcelRecovery(m: (typeof this.world.monsters)[number]) {
     if (this.thiefStolenTownId) {
-      this.restoreStolenParcelSafe('Encomenda recuperada intacta em mãos [5]!');
+      this.restoreStolenParcelSafe(
+        this.t(
+          'Encomenda recuperada intacta em mãos [5]!',
+          'Parcel recovered intact in your hands [5]!'
+        )
+      );
     } else {
-      this.showToast('Ladrão interceptado!');
+      this.showToast(this.t('Ladrão interceptado!', 'Thief intercepted!'));
     }
     this.audio.playItemCollect('parcel');
     m.sim.state = 'idle';
@@ -6701,8 +7200,7 @@ export class VesperaEngine {
     const forwardX = -Math.sin(this.body.yaw);
     const forwardZ = -Math.cos(this.body.yaw);
 
-    const nearCabinZone =
-      Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) < 9.5;
+    const nearCabinZone = isPointInCabinSafeZone(this.body.x, this.body.z);
     const inTownZone = TOWN_METADATA.some(
       (t) => Math.hypot(this.body.x - t.center.x, this.body.z - t.center.z) < 35.0
     );
@@ -6746,7 +7244,83 @@ export class VesperaEngine {
       this.dragIntensity = Math.max(0, this.dragIntensity - dt * 2.5);
       this.lastMonsterTrackPos = null;
       if (this.thiefStolenTownId) {
-        this.restoreStolenParcelSafe('Encomenda recuperada ao alcançar segurança!');
+        this.restoreStolenParcelSafe(
+          this.t(
+            'Encomenda recuperada ao alcançar segurança!',
+            'Parcel recovered upon reaching safety!'
+          )
+        );
+      }
+      if (isNightDanger && inSanctuary && !onSafeShortcut && this.activeEncounter) {
+        const activeM = this.world.monsters[this.activeEncounter.monsterIdx];
+        if (activeM) {
+          this.world.monsters.forEach((other, idx) => {
+            if (idx !== this.activeEncounter?.monsterIdx) {
+              other.group.visible = false;
+            }
+          });
+          activeM.phase += dt;
+          activeM.group.visible = true;
+          const evRetreat = stepMonsterAI(
+            activeM.sim,
+            {
+              x: this.body.x,
+              z: this.body.z,
+              forwardX,
+              forwardZ,
+              speed,
+              lookDelta,
+              lanternState,
+              isMounted: this.body.isMounted,
+              inCabin: true,
+              speedMult,
+              reactionMult,
+              damageMult: diff.monsterDamageMult,
+              struggleInput: false,
+              hasParcelBox: false,
+              recoverParcelInput: false,
+              playerAltitude: Math.max(0, this.body.y - floorHeightAt(this.body.x, this.body.z)),
+            },
+            dt
+          );
+          const playerEyeY =
+            this.body.y + (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : PLAYER_EYE_HEIGHT);
+          animateNightMonsterVisual(
+            activeM,
+            floorHeightAt(activeM.sim.x, activeM.sim.z),
+            this.body.x,
+            playerEyeY,
+            this.body.z,
+            this.elapsed
+          );
+          if (evRetreat.retreatedSafeZone) {
+            this.audio.playUncannyRustle();
+            this.activeEncounter.slot.resolved = true;
+            if (nearCabinZone) {
+              this.showToast(
+                this.t(
+                  'Você entrou na área segura da cabana — a criatura recuou para a floresta!',
+                  'You entered the cabin safe zone — the creature retreated into the woods!'
+                )
+              );
+            } else {
+              this.showToast(
+                this.t(
+                  'Você entrou na zona iluminada da cidade — a criatura recuou!',
+                  'You entered the lit town sanctuary — the creature backed off!'
+                )
+              );
+            }
+          }
+          const retreatDist = Math.hypot(activeM.sim.x - this.body.x, activeM.sim.z - this.body.z);
+          if (activeM.sim.state === 'passing' || retreatDist > 36) {
+            activeM.group.visible = false;
+            activeM.group.scale.setScalar(1);
+            this.activeEncounter.slot.resolved = true;
+            this.activeEncounter = null;
+          }
+          return;
+        }
       }
       if (this.activeEncounter) {
         const activeM = this.world.monsters[this.activeEncounter.monsterIdx];
@@ -7082,24 +7656,8 @@ export class VesperaEngine {
       this.elapsed
     );
 
-    const monsterLabel =
-      m.sim.archetype === 'shadow_puller'
-        ? 'Puxador das Sombras'
-        : m.sim.archetype === 'moss_statue'
-        ? 'Estátua de Musgo'
-        : m.sim.archetype === 'drowned_reflection'
-        ? 'Reflexo Afogado'
-        : m.sim.archetype === 'vine_hanged'
-        ? 'Enforcado de Cipó'
-        : m.sim.archetype === 'thorn_runner'
-        ? 'Corredor de Espinhos'
-        : m.sim.archetype === 'spore_crawler'
-        ? 'Esporo-Rastejante'
-        : m.sim.archetype === 'parcel_thief'
-        ? 'Ladrão das Sombras'
-        : m.sim.archetype === 'jumpscare_stalker'
-        ? 'Perseguidor Sombrio'
-        : 'Rastreador de Orvalho';
+    const lang = this.settings.language;
+    const monsterLabel = getMonsterDisplayName(m.sim.archetype, lang);
 
     if (ev.triggeredJumpscare) {
       const dmg = Math.round(52 * diff.monsterDamageMult);
@@ -7131,7 +7689,10 @@ export class VesperaEngine {
         this.audio.playFairyScreech();
         this.trauma = Math.max(this.trauma, 0.35);
         this.showToast(
-          'Um Ladrão das Sombras roubou sua Caixa Embalada! Corra atrás dele e aperte [E] ou encoste para recuperar!'
+          this.t(
+            'Um Ladrão das Sombras roubou sua Caixa Embalada! Corra atrás dele e aperte [E] ou encoste para recuperar!',
+            'A Parcel Thief snatched your Packed Box! Chase it and press [E] or touch it to recover!'
+          )
         );
         this.emitHud();
       }
@@ -7145,7 +7706,12 @@ export class VesperaEngine {
     // Active drag-into-forest physics & damage loop
     if (m.sim.state === 'pulling') {
       if (this.body.isMounted) {
-        this.dismountDragonfly('Arrancado da libélula para dentro da floresta escura!');
+        this.dismountDragonfly(
+          this.t(
+            'Arrancado da libélula para dentro da floresta escura!',
+            'Yanked off your dragonfly into the dark woods!'
+          )
+        );
       }
       const dragSpeed = 6.2;
       const dirX = m.sim.pullDirX ?? 1;
@@ -7187,7 +7753,10 @@ export class VesperaEngine {
     if (ev.startedPull) {
       this.audio.playPullGrab();
       this.showToast(
-        `${monsterLabel} agarrou você! Aperte [E] repetidamente para se soltar!`
+        this.t(
+          `${monsterLabel} agarrou você! Aperte [E] repetidamente para se soltar!`,
+          `${monsterLabel} grabbed you! Mash [E] rapidly to break free!`
+        )
       );
     }
     if (ev.brokeFree) {
@@ -7205,22 +7774,47 @@ export class VesperaEngine {
       this.body.y = floorHeightAt(this.body.x, this.body.z);
       this.trauma = 0.55;
       this.audio.playJump();
-      this.showToast('Você se soltou com um empurrão! Corra de volta para a estrada ou para a Libélula!');
+      this.showToast(
+        this.t(
+          'Você se soltou com um empurrão! Corra de volta para a estrada ou para a Libélula!',
+          'You shoved free! Sprint back to the road or your Dragonfly!'
+        )
+      );
     }
     if (ev.startedDissolve) {
       this.audio.playUncannyRustle();
-      this.showToast('Após 2 minutos na escuridão, a criatura começou a recuar na névoa...');
+      this.showToast(
+        this.t(
+          'Após 2 minutos na escuridão, a criatura começou a recuar na névoa...',
+          'After 2 minutes in the dark, the creature began fading back into the mist...'
+        )
+      );
     }
     if (ev.dissolvedTimeout) {
       if (this.thiefStolenTownId) {
-        this.restoreStolenParcelSafe('O ladrão desapareceu na névoa e deixou sua encomenda intacta!');
+        this.restoreStolenParcelSafe(
+          this.t(
+            'O ladrão desapareceu na névoa e deixou sua encomenda intacta!',
+            'The thief vanished into the mist and left your parcel unharmed!'
+          )
+        );
       } else {
-        this.showToast('A criatura desapareceu na névoa — passagem livre!');
+        this.showToast(
+          this.t(
+            'A criatura desapareceu na névoa — passagem livre!',
+            'The creature dissolved into the mist — path clear!'
+          )
+        );
       }
     }
     if (ev.leaptAtPlayer) {
       this.audio.playSporeLeap();
-      this.showToast('Esporo-Rastejante saltou da beira da estrada!');
+      this.showToast(
+        this.t(
+          'Esporo-Rastejante saltou da beira da estrada!',
+          'Spore Crawler leapt out from the roadside!'
+        )
+      );
     }
     if (ev.vanishedEerie) {
       this.audio.playUncannyRustle();
@@ -7229,16 +7823,32 @@ export class VesperaEngine {
       this.audio.playDirectionalAlert(ev.telegraphPan);
       this.showToast(
         m.sim.archetype === 'spore_crawler'
-          ? 'Um cogumelo na estrada tremeu! Reduza a velocidade!'
-          : 'Rugido de Corredor de Espinhos! Corra para os lados ou decole!'
+          ? this.t(
+              'Um cogumelo na estrada tremeu! Reduza a velocidade!',
+              'A roadside mushroom shivered! Slow down!'
+            )
+          : this.t(
+              'Rugido de Corredor de Espinhos! Corra para os lados ou decole!',
+              'Thorn Runner shriek! Sidestep or take flight!'
+            )
       );
     }
     if (ev.dewPassedHarmlessly) {
-      this.showToast('Você ficou imóvel na luz baixa — o Rastreador de Orvalho foi embora.');
+      this.showToast(
+        this.t(
+          'Você ficou imóvel na luz baixa — o Rastreador de Orvalho foi embora.',
+          'You stood still in dim light — the Dew Tracker moved on.'
+        )
+      );
     }
     if (ev.fairyScared) {
       this.audio.playFairyScreech();
-      this.showToast('A luz forte espantou a Fada-Gralha!');
+      this.showToast(
+        this.t(
+          'A luz forte espantou a Fada-Gralha!',
+          'Your bright beam scared off the Magpie Fairy!'
+        )
+      );
     }
     if (ev.stoleItem) {
       if (this.consumables.fairySweets > 0) {
@@ -7247,7 +7857,12 @@ export class VesperaEngine {
           fairySweets: this.consumables.fairySweets - 1,
         };
         this.audio.playInteract();
-        this.showToast('Uma Fada-Gralha se distraiu com seu Doce Brilhante e deixou sua bolsa intacta!');
+        this.showToast(
+          this.t(
+            'Uma Fada-Gralha se distraiu com seu Doce Brilhante e deixou sua bolsa intacta!',
+            'A Magpie Fairy got distracted by your Glowing Sweet and left your bag untouched!'
+          )
+        );
       } else {
         const dropTarget = this.getHandParcel() ?? this.carriedParcels[0] ?? null;
         if (dropTarget && !this.droppedBoxTownId) {
@@ -7272,14 +7887,25 @@ export class VesperaEngine {
           this.world.droppedParcelInteractable.y = dy + 0.35;
           this.world.droppedParcelInteractable.z = dz;
           this.audio.playFairyScreech();
-          this.showToast('Fada-Gralha derrubou sua Caixa Embalada no chão! Recupere [E] antes de partir!');
+          this.showToast(
+            this.t(
+              'Fada-Gralha derrubou sua Caixa Embalada no chão! Recupere [E] antes de partir!',
+              'Magpie Fairy knocked your Packed Box onto the ground! Pick it up [E] before leaving!'
+            )
+          );
         } else {
           const stolen = this.stealOneBagItem();
           this.audio.playFairyScreech();
           this.showToast(
             stolen
-              ? `Uma Fada-Gralha roubou ${stolen} no escuro! Aponte luz forte [F/Botão Dir.]!`
-              : 'Uma Fada-Gralha tentou mexer na sua bolsa no escuro!'
+              ? this.t(
+                  `Uma Fada-Gralha roubou ${stolen} no escuro! Aponte luz forte [F/Botão Dir.]!`,
+                  `A Magpie Fairy stole ${stolen} in the dark! Shine bright light [F/Right Click]!`
+                )
+              : this.t(
+                  'Uma Fada-Gralha tentou mexer na sua bolsa no escuro!',
+                  'A Magpie Fairy rummaged through your bag in the dark!'
+                )
           );
         }
       }
@@ -7292,21 +7918,39 @@ export class VesperaEngine {
       this.trauma = 0.85;
       this.hitstopTimer = 0.045;
       this.audio.playHurt();
-      const name =
+      const hitDetail =
         m.sim.archetype === 'moss_statue'
-          ? 'Estátua de Musgo (mantenha no seu campo de visão!)'
+          ? this.t(
+              'Estátua de Musgo (mantenha no seu campo de visão!)',
+              'Moss Statue (keep it in your line of sight!)'
+            )
           : m.sim.archetype === 'shadow_puller'
-          ? 'Puxador das Sombras (não desvie o olhar!)'
+          ? this.t(
+              'Puxador das Sombras (não desvie o olhar!)',
+              'Shadow Puller (do not look away!)'
+            )
           : m.sim.archetype === 'dew_tracker'
-          ? 'Rastreador de Orvalho (fique imóvel na luz baixa por 1,5s!)'
+          ? this.t(
+              'Rastreador de Orvalho (fique imóvel na luz baixa por 1,5s!)',
+              'Dew Tracker (hold still in dim light for 1.5s!)'
+            )
           : m.sim.archetype === 'spore_crawler'
-          ? 'Esporo-Rastejante (passe devagar perto dos cogumelos!)'
+          ? this.t(
+              'Esporo-Rastejante (passe devagar perto dos cogumelos!)',
+              'Spore Crawler (walk slowly past the giant caps!)'
+            )
           : m.sim.archetype === 'drowned_reflection'
-          ? 'Reflexo Afogado (evite poças e mantenha no olhar!)'
+          ? this.t(
+              'Reflexo Afogado (evite poças e mantenha no olhar!)',
+              'Drowned Reflection (avoid puddles and hold your gaze!)'
+            )
           : m.sim.archetype === 'vine_hanged'
-          ? 'Enforcado de Cipó (apague o lampião [F] sob os galhos!)'
-          : 'Corredor de Espinhos';
-      this.showToast(`Atingido por ${name}!`);
+          ? this.t(
+              'Enforcado de Cipó (apague o lampião [F] sob os galhos!)',
+              'Vine Hanged (snuff your lantern [F] beneath the branches!)'
+            )
+          : monsterLabel;
+      this.showToast(this.t(`Atingido por ${hitDetail}!`, `Hit by ${hitDetail}!`));
       if (this.health <= 0) {
         this.handlePlayerDeath();
         return;
@@ -7324,7 +7968,12 @@ export class VesperaEngine {
       (distToPlayer > despawnLimit && m.sim.state !== 'pulling' && m.sim.state !== 'dissolving')
     ) {
       if (this.thiefStolenTownId) {
-        this.restoreStolenParcelSafe('Sua encomenda perdida voltou em segurança para a bolsa!');
+        this.restoreStolenParcelSafe(
+          this.t(
+            'Sua encomenda perdida voltou em segurança para a bolsa!',
+            'Your lost parcel returned safely to your bag!'
+          )
+        );
       }
       m.group.visible = false;
       m.group.scale.setScalar(1);
@@ -7334,6 +7983,7 @@ export class VesperaEngine {
   }
 
   private updateGazeInteractables() {
+    const lang = this.settings.language;
     if (this.thiefStolenTownId !== null && this.activeEncounter) {
       const m = this.world.monsters[this.activeEncounter.monsterIdx];
       if (m && m.sim.archetype === 'parcel_thief' && m.sim.state === 'fleeing') {
@@ -7342,8 +7992,8 @@ export class VesperaEngine {
           this.activeInteractable = null;
           this.activeShelfTarget = null;
           this.activePrompt = {
-            label: 'Ladrão das Sombras',
-            hint: '[E] Recuperar Encomenda Roubada',
+            label: getMonsterDisplayName('parcel_thief', lang),
+            hint: this.t('[E] Recuperar Encomenda Roubada', '[E] Recover Stolen Parcel'),
             available: true,
           };
           return;
@@ -7458,51 +8108,49 @@ export class VesperaEngine {
         const order = this.deliveries.find((d) => d.id === this.activeOrderBoardTarget!.orderId);
         if (order) {
           const isContract = this.activeContractOrderIds.includes(order.id);
-          this.activePrompt = {
-            label: `Pedido #${order.orderNumber} · ${order.townName}`,
-            hint: isContract ? '[E] Ler Contrato Ativo' : '[E] Ler Pergaminho',
-            available: true,
-          };
+          this.activePrompt = getOrderBoardSlipPrompt(order, isContract, lang);
           return;
         }
       }
       const isNight = isNightPeriod(this.hourFloat);
       const hasOpen = this.deliveries.some((d) => !d.delivered);
-      this.activePrompt = {
-        label: 'Mural de Pedidos',
-        hint: !isNight
-          ? 'Vazio durante o dia · Volte ao anoitecer'
-          : !hasOpen
-          ? 'Todos os pedidos da noite foram entregues'
-          : 'Aponte para uma folha pregada para ler',
-        available: false,
-      };
+      this.activePrompt =
+        !isNight || !hasOpen
+          ? getOrderBoardEmptyPrompt(isNight, this.activeContractOrderIds.length > 0, lang)
+          : {
+              label: this.t('Mural de Pedidos', 'Order Board'),
+              hint: this.t(
+                'Aponte para uma folha pregada para ler',
+                'Aim at a pinned parchment to read'
+              ),
+              available: false,
+            };
       return;
     }
 
     if (this.activeShelfTarget) {
       this.activeInteractable = null;
       if (this.activeShelfTarget.kind === 'place' && this.equippedPotionId) {
-        const potionName = POTION_NAMES[this.equippedPotionId];
+        const potionName = getPotionName(this.equippedPotionId, lang);
         this.activePrompt =
           this.activeShelfTarget.slotIndex >= 0
             ? {
                 label: '',
-                hint: `[E] Guardar ${potionName}`,
+                hint: this.t(`[E] Guardar ${potionName}`, `[E] Store ${potionName}`),
                 available: true,
               }
             : {
-                label: 'Estante de Poções',
-                hint: 'Estante cheia (15/15 frascos)',
+                label: this.t('Estante de Poções', 'Potion Shelf'),
+                hint: this.t('Estante cheia (15/15 frascos)', 'Shelf full (15/15 bottles)'),
                 available: false,
               };
         return;
       }
       if (this.activeShelfTarget.kind === 'take' && this.activeShelfTarget.potionId) {
-        const potionName = POTION_NAMES[this.activeShelfTarget.potionId];
+        const potionName = getPotionName(this.activeShelfTarget.potionId, lang);
         this.activePrompt = {
           label: '',
-          hint: `[E] Pegar ${potionName}`,
+          hint: this.t(`[E] Pegar ${potionName}`, `[E] Take ${potionName}`),
           available: true,
         };
         return;
@@ -7554,13 +8202,19 @@ export class VesperaEngine {
 
     this.activeInteractable = best;
     if (best) {
+      const locPrompt = getLocalizedInteractablePrompt(best, lang);
       if (best.kind === 'plant_bed') {
         const bed = this.gardenBeds.find((b) => b.id === best!.id);
         if (bed) {
           if (bed.stage === 'ready' && bed.ingredientId) {
+            const ingDisp = getIngredientName(
+              bed.ingredientId,
+              lang,
+              INGREDIENT_NAMES[bed.ingredientId]
+            );
             this.activePrompt = {
-              label: `Canteiro · ${INGREDIENT_NAMES[bed.ingredientId]}`,
-              hint: `[E] Colher ${INGREDIENT_NAMES[bed.ingredientId]}`,
+              label: this.t(`Canteiro · ${ingDisp}`, `Garden Bed · ${ingDisp}`),
+              hint: this.t(`[E] Colher ${ingDisp}`, `[E] Harvest ${ingDisp}`),
               available: true,
             };
             return;
@@ -7569,29 +8223,54 @@ export class VesperaEngine {
             const totalSeeds =
               this.seeds.flor_orvalho + this.seeds.cogumelo_vidro + this.seeds.folha_cinza;
             this.activePrompt = {
-              label: 'Canteiro Vazio',
+              label: this.t('Canteiro Vazio', 'Empty Garden Bed'),
               hint:
                 totalSeeds > 0
-                  ? '[E] Plantar Muda da Floresta'
-                  : 'Vazio · Colete mudas silvestres na floresta',
+                  ? this.t('[E] Plantar Muda da Floresta', '[E] Plant Forest Seedling')
+                  : this.t(
+                      'Vazio · Colete mudas silvestres na floresta',
+                      'Empty · Gather wild seedlings in the woods'
+                    ),
               available: totalSeeds > 0,
             };
             return;
           }
           if (bed.stage === 'planted_dry' && bed.ingredientId) {
+            const ingDisp = getIngredientName(
+              bed.ingredientId,
+              lang,
+              INGREDIENT_NAMES[bed.ingredientId]
+            );
             this.activePrompt = {
-              label: `Muda de ${INGREDIENT_NAMES[bed.ingredientId]} (Seca · ${bed.nightsRemaining}d)`,
+              label: this.t(
+                `Muda de ${ingDisp} (Seca · ${bed.nightsRemaining}d)`,
+                `${ingDisp} Seedling (Dry · ${bed.nightsRemaining}d)`
+              ),
               hint: this.hasWateringCan
-                ? `[E] Regar para reduzir para 2 dias (sem regar: ${bed.nightsRemaining}d)`
-                : `Sem regar: falta(m) ${bed.nightsRemaining} dia(s) · Regador na porta reduz para 2d`,
+                ? this.t(
+                    `[E] Regar para reduzir para 2 dias (sem regar: ${bed.nightsRemaining}d)`,
+                    `[E] Water to cut growth to 2 days (unwatered: ${bed.nightsRemaining}d)`
+                  )
+                : this.t(
+                    `Sem regar: falta(m) ${bed.nightsRemaining} dia(s) · Regador na porta reduz para 2d`,
+                    `Unwatered: ${bed.nightsRemaining} day(s) left · Watering Can at door cuts to 2d`
+                  ),
               available: this.hasWateringCan,
             };
             return;
           }
           if (bed.stage === 'growing' && bed.ingredientId) {
+            const ingDisp = getIngredientName(
+              bed.ingredientId,
+              lang,
+              INGREDIENT_NAMES[bed.ingredientId]
+            );
             this.activePrompt = {
-              label: `${INGREDIENT_NAMES[bed.ingredientId]} Crescendo`,
-              hint: `Regado · Falta(m) ${bed.nightsRemaining} dia(s)`,
+              label: this.t(`${ingDisp} Crescendo`, `${ingDisp} Growing`),
+              hint: this.t(
+                `Regado · Falta(m) ${bed.nightsRemaining} dia(s)`,
+                `Watered · ${bed.nightsRemaining} day(s) remaining`
+              ),
               available: false,
             };
             return;
@@ -7600,19 +8279,39 @@ export class VesperaEngine {
       }
       if (best.kind === 'critter') {
         const crit = this.world.critters.find((c) => c.id === best!.id);
+        const critDisp = crit
+          ? getFaunaCopy(crit.kind, lang, {
+              label: best.label,
+              hint: best.hint,
+              dropLabel: crit.dropLabel,
+            }).label
+          : locPrompt.label;
         if (crit && crit.scaredTimer > 0) {
           this.activePrompt = {
-            label: best.label,
-            hint: 'Assustado pelo espirro!',
+            label: critDisp,
+            hint: this.t('Assustado pelo espirro!', 'Startled by your sneeze!'),
             available: false,
           };
           return;
         }
         if (crit && (crit.captured || crit.cooldown > 0)) {
           this.activePrompt = {
-            label: best.label,
-            hint: 'Descansando após coleta...',
+            label: critDisp,
+            hint: this.t('Descansando após coleta...', 'Resting after harvest...'),
             available: false,
+          };
+          return;
+        }
+        if (crit) {
+          const fc = getFaunaCopy(crit.kind, lang, {
+            label: best.label,
+            hint: best.hint,
+            dropLabel: crit.dropLabel,
+          });
+          this.activePrompt = {
+            label: fc.label,
+            hint: fc.hint,
+            available: true,
           };
           return;
         }
@@ -7629,17 +8328,40 @@ export class VesperaEngine {
             handParcel.orderId === order.id;
           const inRack =
             this.carriedParcels.some((p) => p.slot === 'rack' && p.orderId === order.id);
+          const townDisp = getTownName(order.townId, lang, order.townName);
+          const recipDisp = getRecipientName(order.recipient, lang);
+          const houseDisp = order.houseLabel
+            ? getHouseLabel(order.townId, order.houseNumber, lang, order.houseLabel)
+            : townDisp;
           this.activePrompt = {
-            label: `Destinatário · ${order.recipient} (${order.houseLabel ?? order.townName})`,
+            label: this.t(
+              `Destinatário · ${recipDisp} (${houseDisp})`,
+              `Recipient · ${recipDisp} (${houseDisp})`
+            ),
             hint: !isNight
-              ? 'Entregas bloqueadas durante o dia · Volte ao anoitecer'
+              ? this.t(
+                  'Entregas bloqueadas durante o dia · Volte ao anoitecer',
+                  'Deliveries closed during daytime · Return at dusk'
+                )
               : holdingRightBox
-              ? '[E] Entregar Caixa Embalada visível & Receber moedas'
+              ? this.t(
+                  '[E] Entregar Caixa Embalada visível & Receber moedas',
+                  '[E] Deliver Held Packed Box & Collect coins'
+                )
               : inRack
-              ? '[5] Trazer Caixa da Traseira para as Mãos ou [E] Falar'
+              ? this.t(
+                  '[5] Trazer Caixa da Traseira para as Mãos ou [E] Falar',
+                  '[5] Move Box from Rear Rack to Hands or [E] Talk'
+                )
               : hasMatchingBox
-              ? '[5] Segurar Caixa Embalada ou [E] Falar'
-              : `[E] Falar (exige encomenda #${order.orderNumber} de ${order.townName})`,
+              ? this.t(
+                  '[5] Segurar Caixa Embalada ou [E] Falar',
+                  '[5] Hold Packed Box or [E] Talk'
+                )
+              : this.t(
+                  `[E] Falar (exige encomenda #${order.orderNumber} de ${townDisp})`,
+                  `[E] Talk (requires order #${order.orderNumber} for ${townDisp})`
+                ),
             available: true,
           };
           return;
@@ -7648,10 +8370,10 @@ export class VesperaEngine {
       if (best.kind === 'bed') {
         const isNight = isNightPeriod(this.hourFloat);
         this.activePrompt = {
-          label: best.label,
+          label: locPrompt.label,
           hint: isNight
-            ? '[E] Dormir até a Tarde Seguinte'
-            : '[E] Descansar até o Anoitecer',
+            ? this.t('[E] Dormir até a Tarde Seguinte', '[E] Sleep until Next Afternoon')
+            : this.t('[E] Descansar até o Anoitecer', '[E] Rest until Dusk'),
           available: true,
         };
         return;
@@ -7662,11 +8384,14 @@ export class VesperaEngine {
           this.bestiaryDiscoveredIds.length + this.scenicPolaroidPhotos.length
         );
         this.activePrompt = {
-          label: best.label,
+          label: locPrompt.label,
           hint:
             totalPinned > 0
-              ? `${totalPinned} Polaroid(s) fixada(s) · [E] Ver Resumo`
-              : '[E] Ver Mural (fotografe com [X])',
+              ? this.t(
+                  `${totalPinned} Polaroid(s) fixada(s) · [E] Ver Resumo`,
+                  `${totalPinned} Polaroid(s) pinned · [E] View Summary`
+                )
+              : this.t('[E] Ver Mural (fotografe com [X])', '[E] View Board (snap photos with [X])'),
           available: true,
         };
         return;
@@ -7674,24 +8399,27 @@ export class VesperaEngine {
       if (best.kind === 'empty_flask_basket') {
         this.activePrompt = this.isHoldingEmptyFlask()
           ? {
-              label: 'Cesto de Frascos Vazios',
-              hint: 'Frasco vazio já em mãos · Leve ao Caldeirão',
+              label: locPrompt.label,
+              hint: this.t(
+                'Frasco vazio já em mãos · Leve ao Caldeirão',
+                'Empty flask already in hand · Take it to the Cauldron'
+              ),
               available: false,
             }
           : {
-              label: 'Cesto de Frascos Vazios',
-              hint: '[E] Pegar Frasco Vazio',
+              label: locPrompt.label,
+              hint: locPrompt.hint,
               available: true,
             };
         return;
       }
       if (best.kind === 'cauldron') {
-        const evalMix = evaluateCauldronMix(this.cauldronIngredients);
+        const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
         const count = this.cauldronIngredients.length;
         if (evalMix.state === 'spoiled') {
           this.activePrompt = {
-            label: 'Caldeirão · Mistura Estragada',
-            hint: '[F] Esvaziar Caldeirão',
+            label: this.t('Caldeirão · Mistura Estragada', 'Cauldron · Spoiled Brew'),
+            hint: this.t('[F] Esvaziar Caldeirão', '[F] Empty Cauldron'),
             available: true,
           };
           return;
@@ -7699,8 +8427,11 @@ export class VesperaEngine {
         if (evalMix.state === 'ready' && evalMix.craftResult) {
           if (this.isHoldingEmptyFlask()) {
             this.activePrompt = {
-              label: `Pronto: ${evalMix.craftResult.title}`,
-              hint: `[E] Engarrafar ${evalMix.craftResult.title} · [F] Esvaziar`,
+              label: this.t(`Pronto: ${evalMix.craftResult.title}`, `Ready: ${evalMix.craftResult.title}`),
+              hint: this.t(
+                `[E] Engarrafar ${evalMix.craftResult.title} · [F] Esvaziar`,
+                `[E] Bottle ${evalMix.craftResult.title} · [F] Empty`
+              ),
               available: true,
             };
             return;
@@ -7710,16 +8441,30 @@ export class VesperaEngine {
             this.equippedIngredientId &&
             count < MAX_CAULDRON_INGREDIENTS
           ) {
+            const ingDisp = getIngredientName(
+              this.equippedIngredientId,
+              lang,
+              INGREDIENT_NAMES[this.equippedIngredientId]
+            );
             this.activePrompt = {
-              label: `Pronto: ${evalMix.craftResult.title} (${count}/3)`,
-              hint: `[E] Adicionar ${INGREDIENT_NAMES[this.equippedIngredientId]} · Ou pegue Frasco Vazio [E]`,
+              label: this.t(
+                `Pronto: ${evalMix.craftResult.title} (${count}/3)`,
+                `Ready: ${evalMix.craftResult.title} (${count}/3)`
+              ),
+              hint: this.t(
+                `[E] Adicionar ${ingDisp} · Ou pegue Frasco Vazio [E]`,
+                `[E] Add ${ingDisp} · Or take Empty Flask [E]`
+              ),
               available: true,
             };
             return;
           }
           this.activePrompt = {
-            label: `Pronto: ${evalMix.craftResult.title}`,
-            hint: 'Pegue um Frasco Vazio no Cesto [E] para engarrafar · [F] Esvaziar',
+            label: this.t(`Pronto: ${evalMix.craftResult.title}`, `Ready: ${evalMix.craftResult.title}`),
+            hint: this.t(
+              'Pegue um Frasco Vazio no Cesto [E] para engarrafar · [F] Esvaziar',
+              'Grab an Empty Flask from Basket [E] to bottle · [F] Empty'
+            ),
             available: false,
           };
           return;
@@ -7729,16 +8474,27 @@ export class VesperaEngine {
           this.equippedIngredientId &&
           count < MAX_CAULDRON_INGREDIENTS
         ) {
+          const ingDisp = getIngredientName(
+            this.equippedIngredientId,
+            lang,
+            INGREDIENT_NAMES[this.equippedIngredientId]
+          );
           this.activePrompt = {
-            label: `Caldeirão (${count}/3)`,
-            hint: `[E] Adicionar ${INGREDIENT_NAMES[this.equippedIngredientId]}${count > 0 ? ' · [F] Esvaziar' : ''}`,
+            label: this.t(`Caldeirão (${count}/3)`, `Cauldron (${count}/3)`),
+            hint: this.t(
+              `[E] Adicionar ${ingDisp}${count > 0 ? ' · [F] Esvaziar' : ''}`,
+              `[E] Add ${ingDisp}${count > 0 ? ' · [F] Empty' : ''}`
+            ),
             available: true,
           };
           return;
         }
         this.activePrompt = {
-          label: `Caldeirão do Alquimista (${count}/3)`,
-          hint: `Equipe um ingrediente na Mochila [1]${count > 0 ? ' · [F] Esvaziar Caldeirão' : ''}`,
+          label: this.t(`Caldeirão do Alquimista (${count}/3)`, `Alchemist's Cauldron (${count}/3)`),
+          hint: this.t(
+            `Equipe um ingrediente na Mochila [1]${count > 0 ? ' · [F] Esvaziar Caldeirão' : ''}`,
+            `Equip an ingredient in Backpack [1]${count > 0 ? ' · [F] Empty Cauldron' : ''}`
+          ),
           available: false,
         };
         return;
@@ -7749,24 +8505,35 @@ export class VesperaEngine {
           if (this.isHoldingPotion() && this.equippedPotionId) {
             const heldMatch = this.getPackingBenchMatchingOrder(this.equippedPotionId);
             const req = heldMatch ? getOrderRequiredCount(heldMatch) : 1;
+            const potDisp = getPotionName(this.equippedPotionId, lang);
             this.activePrompt = {
               label:
                 req >= 2
-                  ? `Caixa Maior Aberta (0/${req} · ${getOrderHouseShortLabel(heldMatch!)})`
-                  : 'Caixa Aberta na Bancada',
-              hint: `[E] Colocar ${POTION_NAMES[this.equippedPotionId]} na Caixa`,
+                  ? this.t(
+                      `Caixa Maior Aberta (0/${req} · ${getOrderHouseShortLabel(heldMatch!, lang)})`,
+                      `Large Crate Open (0/${req} · ${getOrderHouseShortLabel(heldMatch!, lang)})`
+                    )
+                  : this.t('Caixa Aberta na Bancada', 'Open Crate on Bench'),
+              hint: this.t(
+                `[E] Colocar ${potDisp} na Caixa`,
+                `[E] Place ${potDisp} in Crate`
+              ),
               available: true,
             };
             return;
           }
           this.activePrompt = {
-            label: 'Mesa de Embalagem',
-            hint: 'Segure uma poção [1] ou pegue na Estante para colocar na caixa',
+            label: locPrompt.label,
+            hint: this.t(
+              'Segure uma poção [1] ou pegue na Estante para colocar na caixa',
+              'Hold a potion [1] or take one from Shelf to place in crate'
+            ),
             available: false,
           };
           return;
         }
         const benchPid = this.packingBenchPotions[0];
+        const benchPotDisp = getPotionName(benchPid, lang);
         const benchCount = this.packingBenchPotions.length;
         const matchingOrder = activeOrders.find((o) => o.potionId === benchPid);
         const reqCount = matchingOrder ? getOrderRequiredCount(matchingOrder) : 1;
@@ -7778,17 +8545,30 @@ export class VesperaEngine {
           benchCount < reqCount
         ) {
           this.activePrompt = {
-            label: `Caixa Maior (${benchCount}/${reqCount} · ${POTION_NAMES[benchPid]})`,
-            hint: `[E] Adicionar 2ª ${POTION_NAMES[benchPid]} · [F] Retirar Poção`,
+            label: this.t(
+              `Caixa Maior (${benchCount}/${reqCount} · ${benchPotDisp})`,
+              `Large Crate (${benchCount}/${reqCount} · ${benchPotDisp})`
+            ),
+            hint: this.t(
+              `[E] Adicionar 2ª ${benchPotDisp} · [F] Retirar Poção`,
+              `[E] Add 2nd ${benchPotDisp} · [F] Remove Potion`
+            ),
             available: true,
           };
           return;
         }
 
         if (matchingOrder && benchCount < reqCount) {
+          const townDisp = getTownName(matchingOrder.townId, lang, matchingOrder.townName);
           this.activePrompt = {
-            label: `Caixa Maior (${benchCount}/${reqCount} · ${matchingOrder.townName})`,
-            hint: `Segure mais ${reqCount - benchCount}x ${POTION_NAMES[benchPid]} [1] e aperte [E] · [F] Retirar`,
+            label: this.t(
+              `Caixa Maior (${benchCount}/${reqCount} · ${townDisp})`,
+              `Large Crate (${benchCount}/${reqCount} · ${townDisp})`
+            ),
+            hint: this.t(
+              `Segure mais ${reqCount - benchCount}x ${benchPotDisp} [1] e aperte [E] · [F] Retirar`,
+              `Hold ${reqCount - benchCount}x more ${benchPotDisp} [1] and press [E] · [F] Remove`
+            ),
             available: false,
           };
           return;
@@ -7800,22 +8580,40 @@ export class VesperaEngine {
           this.carriedParcels.length < maxParcels;
         if (canSeal && matchingOrder) {
           const slotLabel = this.carriedParcels.some((p) => p.slot === 'hand')
-            ? ' → Traseira da Libélula'
+            ? this.t(' → Traseira da Libélula', ' → Dragonfly Rear Rack')
             : '';
           const qtyPrefix = reqCount >= 2 ? `${reqCount}x ` : '';
           this.activePrompt = {
-            label: `Caixa com ${qtyPrefix}${POTION_NAMES[benchPid]} (${getOrderHouseShortLabel(matchingOrder)})`,
-            hint: `[E] Lacrar Caixa${slotLabel} · [F] Retirar Poção`,
+            label: this.t(
+              `Caixa com ${qtyPrefix}${benchPotDisp} (${getOrderHouseShortLabel(matchingOrder, lang)})`,
+              `Crate with ${qtyPrefix}${benchPotDisp} (${getOrderHouseShortLabel(matchingOrder, lang)})`
+            ),
+            hint: this.t(
+              `[E] Lacrar Caixa${slotLabel} · [F] Retirar Poção`,
+              `[E] Seal Box${slotLabel} · [F] Remove Potion`
+            ),
             available: true,
           };
           return;
         }
+        const neededNames = activeOrders
+          .map((o) => getPotionName(o.potionId, lang))
+          .join(this.t(' ou ', ' or '));
         this.activePrompt = {
-          label: `Caixa com ${benchCount}x ${POTION_NAMES[benchPid]}`,
+          label: this.t(
+            `Caixa com ${benchCount}x ${benchPotDisp}`,
+            `Crate with ${benchCount}x ${benchPotDisp}`
+          ),
           hint:
             activeOrders.length === 0
-              ? `[E] Retirar ${POTION_NAMES[benchPid]} (Aceite um contrato no Mural para lacrar)`
-              : `[E] Retirar ${POTION_NAMES[benchPid]} (Contratos pedem ${activeOrders.map((o) => o.potionName).join(' ou ')})`,
+              ? this.t(
+                  `[E] Retirar ${benchPotDisp} (Aceite um contrato no Mural para lacrar)`,
+                  `[E] Remove ${benchPotDisp} (Accept an order on Board to seal)`
+                )
+              : this.t(
+                  `[E] Retirar ${benchPotDisp} (Contratos pedem ${neededNames})`,
+                  `[E] Remove ${benchPotDisp} (Contracts need ${neededNames})`
+                ),
           available: true,
         };
         return;
@@ -7823,23 +8621,38 @@ export class VesperaEngine {
       if (best.kind === 'oil_barrel') {
         if (this.carryingPurchasedOilBarrel) {
           this.activePrompt = {
-            label: `Barril de Óleo Solar (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES})`,
-            hint: '[E] Reabastecer Barril da Cabana (Encher 10/10)',
+            label: this.t(
+              `Barril de Óleo Solar (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES})`,
+              `Solar Oil Barrel (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES})`
+            ),
+            hint: this.t(
+              '[E] Reabastecer Barril da Cabana (Encher 10/10)',
+              '[E] Refill Cabin Barrel (Fill 10/10)'
+            ),
             available: true,
           };
           return;
         }
         if (this.cabinOilCharges > 0) {
           this.activePrompt = {
-            label: 'Barril de Óleo Solar',
-            hint: `[E] Encher Lampião / Pegar Óleo (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} cargas)`,
+            label: locPrompt.label,
+            hint: this.t(
+              `[E] Encher Lampião / Pegar Óleo (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} cargas)`,
+              `[E] Refill Lantern / Take Oil (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} charges)`
+            ),
             available: true,
           };
           return;
         }
         this.activePrompt = {
-          label: `Barril de Óleo Solar (0/${MAX_CABIN_OIL_CHARGES})`,
-          hint: 'Barril vazio — compre óleo nas cidades',
+          label: this.t(
+            `Barril de Óleo Solar (0/${MAX_CABIN_OIL_CHARGES})`,
+            `Solar Oil Barrel (0/${MAX_CABIN_OIL_CHARGES})`
+          ),
+          hint: this.t(
+            'Barril vazio — compre óleo nas cidades',
+            'Barrel empty — buy oil at village shops'
+          ),
           available: false,
         };
         return;
@@ -7847,13 +8660,13 @@ export class VesperaEngine {
       if (best.kind === 'watering_can') {
         this.activePrompt = this.hasWateringCan
           ? {
-              label: 'Suporte do Regador (Vazio)',
-              hint: '[E / G] Guardar regador',
+              label: this.t('Suporte do Regador (Vazio)', 'Watering Can Rack (Empty)'),
+              hint: this.t('[E / G] Guardar regador', '[E / G] Store watering can'),
               available: true,
             }
           : {
-              label: best.label,
-              hint: best.hint,
+              label: locPrompt.label,
+              hint: locPrompt.hint,
               available: true,
             };
         return;
@@ -7861,25 +8674,25 @@ export class VesperaEngine {
       if (best.kind === 'coat_rack') {
         this.activePrompt = this.hasRaincoat
           ? {
-              label: 'Cabideiro da Cabana',
+              label: locPrompt.label,
               hint: this.wearingRaincoat
-                ? '[E] Tirar e pendurar Capa de Chuva'
-                : '[E] Pendurar Capa de Chuva no cabideiro',
+                ? this.t('[E] Tirar e pendurar Capa de Chuva', '[E] Take Off & Hang Raincoat')
+                : this.t('[E] Pendurar Capa de Chuva no cabideiro', '[E] Hang Raincoat on Rack'),
               available: true,
             }
           : {
-              label: best.label,
-              hint: best.hint,
+              label: locPrompt.label,
+              hint: locPrompt.hint,
               available: true,
             };
         return;
       }
       if (best.kind === 'lamp_cord') {
         this.activePrompt = {
-          label: best.label,
+          label: locPrompt.label,
           hint: this.cabinLampOn
-            ? '[E] Puxar Cordão (Apagar Luminária)'
-            : '[E] Puxar Cordão (Acender Luminária)',
+            ? this.t('[E] Puxar Cordão (Apagar Luminária)', '[E] Pull Cord (Turn Light Off)')
+            : this.t('[E] Puxar Cordão (Acender Luminária)', '[E] Pull Cord (Turn Light On)'),
           available: true,
         };
         return;
@@ -7888,8 +8701,10 @@ export class VesperaEngine {
         const ctrl = this.world.cabinDecor.windowControllers.get(best.id);
         const isOpen = ctrl ? ctrl.isOpen : true;
         this.activePrompt = {
-          label: best.label,
-          hint: isOpen ? '[E] Fechar Cortina' : '[E] Abrir Cortina',
+          label: locPrompt.label,
+          hint: isOpen
+            ? this.t('[E] Fechar Cortina', '[E] Close Curtain')
+            : this.t('[E] Abrir Cortina', '[E] Open Curtain'),
           available: true,
         };
         return;
@@ -7897,36 +8712,39 @@ export class VesperaEngine {
       if (best.kind === 'cabin_door') {
         const isOpen = this.world.cabinDecor.isDoorOpen();
         this.activePrompt = {
-          label: best.label,
+          label: locPrompt.label,
           hint: isOpen
-            ? '[E] Fechar Porta da Cabana'
-            : '[E] Abrir Porta da Cabana',
+            ? this.t('[E] Fechar Porta da Cabana', '[E] Close Cabin Door')
+            : this.t('[E] Abrir Porta da Cabana', '[E] Open Cabin Door'),
           available: true,
         };
         return;
       }
       if (best.kind === 'campfire') {
         this.activePrompt = {
-          label: 'Fogueira da Floresta',
-          hint: '[E] Aquecer as Mãos (Imunidade ao Frio 90s)',
+          label: locPrompt.label,
+          hint: this.t(
+            '[E] Aquecer as Mãos (Imunidade ao Frio 90s)',
+            '[E] Warm Hands (90s Cold Immunity)'
+          ),
           available: true,
         };
         return;
       }
       if (best.kind === 'dragonfly_plush') {
         this.activePrompt = {
-          label: best.label,
+          label: locPrompt.label,
           hint:
             this.getActiveControlMode() === 'touch'
-              ? 'Toque ou aperte para espremer'
-              : '[E] / Clique para apertar',
+              ? this.t('Toque ou aperte para espremer', 'Tap or press to squeeze')
+              : this.t('[E] / Clique para apertar', '[E] / Click to squeeze'),
           available: true,
         };
         return;
       }
       this.activePrompt = {
-        label: best.label,
-        hint: best.hint,
+        label: locPrompt.label,
+        hint: locPrompt.hint,
         available: true,
       };
     } else {
@@ -7943,7 +8761,7 @@ export class VesperaEngine {
   }
 
   private toggleWateringCanAtSpot() {
-    const res = interactWateringCanSpot(this.hasWateringCan);
+    const res = interactWateringCanSpot(this.hasWateringCan, this.settings.language);
     this.hasWateringCan = res.hasWateringCan;
     if (this.hasWateringCan) {
       this.leftHandItem = 'watering_can';
@@ -7965,7 +8783,7 @@ export class VesperaEngine {
 
   private returnWateringCan() {
     if (!this.hasWateringCan) return;
-    const res = interactWateringCanSpot(true);
+    const res = interactWateringCanSpot(true, this.settings.language);
     this.hasWateringCan = res.hasWateringCan;
     if (this.leftHandItem === 'watering_can') {
       this.leftHandItem = 'none';
@@ -8142,6 +8960,7 @@ export class VesperaEngine {
   }
 
   private handleInteract() {
+    const lang = this.settings.language;
     if (this.thiefStolenTownId !== null && this.activeEncounter) {
       const m = this.world.monsters[this.activeEncounter.monsterIdx];
       if (m && m.sim.archetype === 'parcel_thief' && m.sim.state === 'fleeing') {
@@ -8167,19 +8986,22 @@ export class VesperaEngine {
           if (!isNight) {
             this.audio.playHurt();
             this.showToast(
-              'As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!'
+              this.t(
+                'As entregas nas cidades só podem ser concluídas à noite. Volte ao anoitecer!',
+                'Town deliveries can only be completed at night. Return at dusk!'
+              )
             );
             return;
           }
           this.deliverOrderBox(order);
           return;
         }
-        const lines = getRecipientDialogue(order);
+        const lines = getRecipientDialogue(order, lang);
         this.openDialogue({
           kind: 'recipient',
           orderId: order.id,
-          townName: order.townName,
-          recipientName: order.recipient,
+          townName: getTownName(order.townId, lang, order.townName),
+          recipientName: getRecipientName(order.recipient, lang),
           greeting: lines.greeting,
           deliveredLine: lines.deliveredLine,
         });
@@ -8190,13 +9012,18 @@ export class VesperaEngine {
     if (this.activeInteractable?.kind === 'shop_counter' && this.activeInteractable.shopId) {
       const shop = SHOP_CATALOG[this.activeInteractable.shopId];
       if (shop) {
-        this.openDialogue({
-          kind: 'shop',
-          shopId: shop.id,
-          townName: shop.townName,
+        const shopCopy = getShopCopy(shop.id, lang, {
           shopName: shop.name,
           keeperName: shop.keeperName,
           greeting: shop.greeting,
+        });
+        this.openDialogue({
+          kind: 'shop',
+          shopId: shop.id,
+          townName: getTownName(shop.townId, lang, shop.townName),
+          shopName: shopCopy.shopName,
+          keeperName: shopCopy.keeperName,
+          greeting: shopCopy.greeting,
         });
       }
       return;
@@ -8207,7 +9034,10 @@ export class VesperaEngine {
         const alt = Math.round(this.body.y - floorHeightAt(this.body.x, this.body.z));
         this.audio.playHurt();
         this.showToast(
-          `Muito alto para desmontar (${alt}m)! Desça com [C / Ctrl] até perto do chão para pousar [E].`
+          this.t(
+            `Muito alto para desmontar (${alt}m)! Desça com [C / Ctrl] até perto do chão para pousar [E].`,
+            `Too high to dismount (${alt}m)! Descend with [C / Ctrl] near the ground to land [E].`
+          )
         );
         return;
       }
@@ -8229,14 +9059,20 @@ export class VesperaEngine {
         const slotIndex = this.activeShelfTarget.slotIndex;
         if (slotIndex < 0) {
           this.audio.playHurt();
-          this.showToast('A Estante de Poções está cheia (15/15 frascos).');
+          this.showToast(
+            this.t(
+              'A Estante de Poções está cheia (15/15 frascos).',
+              'The Potion Shelf is full (15/15 bottles).'
+            )
+          );
           return;
         }
         const res = placePotionInShelfSlot(
           slotIndex,
           this.equippedPotionId,
           this.craftedPotions,
-          this.shelfSlots
+          this.shelfSlots,
+          lang
         );
         if (!res.ok) {
           this.audio.playHurt();
@@ -8260,7 +9096,8 @@ export class VesperaEngine {
         const res = takePotionFromShelfSlot(
           this.activeShelfTarget.slotIndex,
           this.craftedPotions,
-          this.shelfSlots
+          this.shelfSlots,
+          lang
         );
         if (!res.ok || !res.potionId) {
           this.audio.playHurt();
@@ -8298,7 +9135,7 @@ export class VesperaEngine {
         break;
       }
       case 'coat_rack': {
-        const res = interactRaincoatRack(this.hasRaincoat, this.wearingRaincoat);
+        const res = interactRaincoatRack(this.hasRaincoat, this.wearingRaincoat, lang);
         this.hasRaincoat = res.hasRaincoat;
         this.wearingRaincoat = res.wearingRaincoat;
         this.world.syncRaincoatRack(res.rackHasRaincoat);
@@ -8343,7 +9180,10 @@ export class VesperaEngine {
         this.campfireToastCooldown = 8;
         this.audio.playCampfireWarmthBoost();
         this.showToast(
-          `Você se aqueceu na fogueira! Imunidade ao frio restaurada (${Math.ceil(this.coldImmunityTimer)}s).`
+          this.t(
+            `Você se aqueceu na fogueira! Imunidade ao frio restaurada (${Math.ceil(this.coldImmunityTimer)}s).`,
+            `You warmed up by the campfire! Cold immunity restored (${Math.ceil(this.coldImmunityTimer)}s).`
+          )
         );
         break;
       }
@@ -8354,7 +9194,10 @@ export class VesperaEngine {
         if (added <= 0) {
           this.audio.playHurt();
           this.showToast(
-            `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})! Amplie no Armazém de Bolsos.`
+            this.t(
+              `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})! Amplie no Armazém de Bolsos.`,
+              `Ingredient pouch full (${this.getTotalIngredients()}/${this.maxIngredients})! Upgrade at Pocket Warehouse.`
+            )
           );
           break;
         }
@@ -8375,11 +9218,14 @@ export class VesperaEngine {
           if (this.getTotalIngredients() >= this.maxIngredients) {
             this.audio.playHurt();
             this.showToast(
-              `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})! Misture no Caldeirão ou amplie no Armazém de Bolsos.`
+              this.t(
+                `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})! Misture no Caldeirão ou amplie no Armazém de Bolsos.`,
+                `Ingredient pouch full (${this.getTotalIngredients()}/${this.maxIngredients})! Brew in the Cauldron or upgrade at Pocket Warehouse.`
+              )
             );
             break;
           }
-          const res = harvestGardenBed(bed);
+          const res = harvestGardenBed(bed, lang);
           if (res.ok && res.ingredientId) {
             const added = this.addIngredientClamped(res.ingredientId, 2);
             this.recordAchievementUpdate((s) => {
@@ -8389,7 +9235,12 @@ export class VesperaEngine {
             this.syncAllGardenVisuals();
             this.audio.playItemCollect('herb');
             if (added < 2) {
-              this.showToast(`${res.message} (+${added} couberam na bolsa)`);
+              this.showToast(
+                this.t(
+                  `${res.message} (+${added} couberam na bolsa)`,
+                  `${res.message} (+${added} fit in pouch)`
+                )
+              );
             }
           }
         } else if (bed.stage === 'empty') {
@@ -8397,7 +9248,10 @@ export class VesperaEngine {
             this.seeds.flor_orvalho + this.seeds.cogumelo_vidro + this.seeds.folha_cinza;
           if (totalSeeds <= 0) {
             this.showToast(
-              'Canteiro vazio! Colete plantas na floresta para pegar mudas e replantar aqui.'
+              this.t(
+                'Canteiro vazio! Colete plantas na floresta para pegar mudas e replantar aqui.',
+                'Empty bed! Harvest wild plants in the woods to get seedlings to plant here.'
+              )
             );
           } else {
             this.activeBedId = bed.id;
@@ -8405,7 +9259,7 @@ export class VesperaEngine {
             return;
           }
         } else if (bed.stage === 'planted_dry') {
-          const res = waterGardenBed(bed, this.hasWateringCan);
+          const res = waterGardenBed(bed, this.hasWateringCan, lang);
           if (res.ok) {
             this.leftHandItem = 'watering_can';
             this.equippedPotionId = null;
@@ -8425,7 +9279,12 @@ export class VesperaEngine {
         if (!crit || crit.captured || crit.cooldown > 0) return;
         if (crit.scaredTimer > 0) {
           this.audio.playHurt();
-          this.showToast('O animal se assustou com seu espirro! Aguarde ele se acalmar.');
+          this.showToast(
+            this.t(
+              'O animal se assustou com seu espirro! Aguarde ele se acalmar.',
+              'The animal got startled by your sneeze! Wait for it to calm down.'
+            )
+          );
           break;
         }
         const added = this.addIngredientClamped(crit.ingredientId, crit.amount);
@@ -8442,7 +9301,10 @@ export class VesperaEngine {
         if (added <= 0 && !gotBonus) {
           this.audio.playHurt();
           this.showToast(
-            `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})!`
+            this.t(
+              `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})!`,
+              `Ingredient pouch full (${this.getTotalIngredients()}/${this.maxIngredients})!`
+            )
           );
           break;
         }
@@ -8469,7 +9331,7 @@ export class VesperaEngine {
         return;
       }
       case 'cauldron': {
-        const evalMix = evaluateCauldronMix(this.cauldronIngredients);
+        const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
         if (evalMix.state === 'spoiled') {
           this.emptyCauldron();
           return;
@@ -8489,12 +9351,20 @@ export class VesperaEngine {
         if (evalMix.state === 'ready' && evalMix.craftResult) {
           this.audio.playHurt();
           this.showToast(
-            `${evalMix.craftResult.title} está pronto! Pegue um Frasco Vazio no cesto [E] para engarrafar.`
+            this.t(
+              `${evalMix.craftResult.title} está pronto! Pegue um Frasco Vazio no cesto [E] para engarrafar.`,
+              `${evalMix.craftResult.title} is ready! Grab an Empty Flask from the basket [E] to bottle it.`
+            )
           );
           break;
         }
         this.audio.playHurt();
-        this.showToast('Abra a Mochila [1] e equipe um ingrediente para jogar no caldeirão!');
+        this.showToast(
+          this.t(
+            'Abra a Mochila [1] e equipe um ingrediente para jogar no caldeirão!',
+            'Open your Backpack [1] and equip an ingredient to toss into the cauldron!'
+          )
+        );
         break;
       }
       case 'packing_station': {
@@ -8509,13 +9379,21 @@ export class VesperaEngine {
           this.world.oilLevelMesh.scale.y = 1;
           this.audio.playOilBarrelRefill();
           this.showToast(
-            `Barril da cabana reabastecido completamente (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} cargas)!`
+            this.t(
+              `Barril da cabana reabastecido completamente (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} cargas)!`,
+              `Cabin oil barrel refilled completely (${this.cabinOilCharges}/${MAX_CABIN_OIL_CHARGES} charges)!`
+            )
           );
           break;
         }
         if (this.cabinOilCharges <= 0) {
           this.audio.playHurt();
-          this.showToast('Barril vazio (0/10) — compre um Barril de Óleo nas cidades!');
+          this.showToast(
+            this.t(
+              'Barril vazio (0/10) — compre um Barril de Óleo nas cidades!',
+              'Barrel empty (0/10) — buy an Oil Barrel at a town shop!'
+            )
+          );
           break;
         }
         const needsLanternOil = this.lanternOil < this.maxLanternOil - 0.5;
@@ -8553,7 +9431,8 @@ export class VesperaEngine {
       }
       case 'signpost': {
         this.audio.playInteract();
-        this.showToast(`${item.label}: ${item.hint}`);
+        const locSign = getLocalizedInteractablePrompt(item, lang);
+        this.showToast(`${locSign.label}: ${locSign.hint}`);
         break;
       }
       case 'dropped_parcel': {
@@ -8572,7 +9451,9 @@ export class VesperaEngine {
         this.world.droppedParcelGroup.visible = false;
         this.syncActiveParcelVisual();
         this.audio.playItemCollect('parcel');
-        this.showToast('Caixa Embalada recuperada [5]!');
+        this.showToast(
+          this.t('Caixa Embalada recuperada [5]!', 'Packed Box recovered [5]!')
+        );
         break;
       }
       case 'bed': {
@@ -8596,8 +9477,14 @@ export class VesperaEngine {
           this.audio.playDelivery();
           this.showToast(
             this.activeContractOrderIds.length > 0
-              ? 'Anoitecer chegou! Seus contratos ativos já podem ser entregues nas cidades!'
-              : 'Anoitecer chegou! Novos contratos estão disponíveis no Mural.'
+              ? this.t(
+                  'Anoitecer chegou! Seus contratos ativos já podem ser entregues nas cidades!',
+                  'Dusk has arrived! Your active contracts can now be delivered in town!'
+                )
+              : this.t(
+                  'Anoitecer chegou! Novos contratos estão disponíveis no Mural.',
+                  'Dusk has arrived! New contracts are available on the Order Board.'
+                )
           );
         } else {
           const deliveredCount = this.deliveries.filter((d) => d.delivered).length;
@@ -8801,9 +9688,9 @@ export class VesperaEngine {
       backpackEmpty: this.backpackEmpty,
       backpackHoveredItem,
       cauldronIngredients: [...this.cauldronIngredients],
-      cauldronState: evaluateCauldronMix(this.cauldronIngredients).state,
+      cauldronState: evaluateCauldronMix(this.cauldronIngredients, this.settings.language).state,
       cauldronReadyPotionId:
-        evaluateCauldronMix(this.cauldronIngredients).craftResult?.potionId ?? null,
+        evaluateCauldronMix(this.cauldronIngredients, this.settings.language).craftResult?.potionId ?? null,
       packingBenchPotionId: this.packingBenchPotionId,
       packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
@@ -8840,17 +9727,24 @@ export class VesperaEngine {
       carriedParcels: this.carriedParcels.map((p) => ({ ...p })),
       activeHandParcelOrderId: this.getHandParcel()?.orderId ?? null,
       deliveries: this.deliveries.map((d) => ({ ...d })),
-      faunaMarkers: this.world.critters.map((c) => ({
-        id: c.id,
-        zoneId: c.zoneId,
-        species: c.kind,
-        label: c.interactable.label,
-        dropLabel: c.dropLabel,
-        x: Math.round(c.group.position.x),
-        z: Math.round(c.group.position.z),
-        active: c.group.visible && !c.captured,
-        onCooldown: c.captured || c.cooldown > 0,
-      })),
+      faunaMarkers: this.world.critters.map((c) => {
+        const fc = getFaunaCopy(c.kind, this.settings.language, {
+          label: c.interactable.label,
+          hint: c.interactable.hint,
+          dropLabel: c.dropLabel,
+        });
+        return {
+          id: c.id,
+          zoneId: c.zoneId,
+          species: c.kind,
+          label: fc.label,
+          dropLabel: fc.dropLabel,
+          x: Math.round(c.group.position.x),
+          z: Math.round(c.group.position.z),
+          active: c.group.visible && !c.captured,
+          onCooldown: c.captured || c.cooldown > 0,
+        };
+      }),
       activePrompt: this.activePrompt,
       toastMessage: this.toastMessage,
       healAnimActive: this.healAnimTimer > 0,

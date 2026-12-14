@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TOWN_A, TOWN_B, TOWN_C } from '../game/alchemy';
 import { FAUNA_HABITAT_ZONES, FAUNA_SPECIES_META } from '../game/faunaBuilder';
 import {
+  getFaunaCopy,
+  getFaunaHabitatName,
+  getTownName,
+} from '../game/i18n';
+import {
   CABIN_POS,
   computeForestMapActorMarkers,
   MAP_CANVAS_H,
@@ -22,12 +27,6 @@ interface TornPaperMapProps {
 
 const CANVAS_W = MAP_CANVAS_W;
 const CANVAS_H = MAP_CANVAS_H;
-
-const TOWN_DISPLAY_NAMES: Record<TownId, string> = {
-  mushroom_skylight: 'Clarabóia dos Cogumelos',
-  mirror_bridge: "Ponte do Espelho d'Água",
-  willow_root: 'Raiz Oca do Salgueiro',
-};
 
 const toMapCoords = toForestMapCoords;
 
@@ -435,6 +434,9 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const backdropPointerDownRef = useRef(false);
+  const lang = hud.settings.language;
+  const en = lang === 'en';
+
   const activeOrders = useMemo(() => {
     const ids =
       hud.activeContractOrderIds && hud.activeContractOrderIds.length > 0
@@ -486,13 +488,14 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
       const totalCount = markers.length;
       const anyActive = totalCount === 0 || activeCount > 0;
       const meta = FAUNA_SPECIES_META[zone.species];
+      const faunaCopy = getFaunaCopy(zone.species, lang, meta);
       const pt = toMapCoords(zone.wx, zone.wz);
       return {
         id: zone.id,
         species: zone.species,
-        habitatName: zone.habitatName,
-        label: meta.label,
-        dropLabel: meta.dropLabel,
+        habitatName: getFaunaHabitatName(zone.habitatName, lang),
+        label: faunaCopy.label,
+        dropLabel: faunaCopy.dropLabel,
         activeCount,
         totalCount,
         active: anyActive,
@@ -500,7 +503,7 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
         py: pt.py,
       };
     });
-  }, [hud.faunaMarkers]);
+  }, [hud.faunaMarkers, lang]);
 
   const hoveredHabitat = hoveredZoneId
     ? habitatIcons.find((h) => h.id === hoveredZoneId) ?? null
@@ -510,21 +513,21 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
   const townLabels = [
     {
       id: 'mushroom_skylight' as TownId,
-      name: TOWN_DISPLAY_NAMES.mushroom_skylight,
+      name: getTownName('mushroom_skylight', lang),
       leftPct: (Math.max(18, tAPx.px - 22) / CANVAS_W) * 100,
       topPct: ((tAPx.py + 12) / CANVAS_H) * 100,
       alignClass: '',
     },
     {
       id: 'mirror_bridge' as TownId,
-      name: TOWN_DISPLAY_NAMES.mirror_bridge,
+      name: getTownName('mirror_bridge', lang),
       leftPct: (Math.min(CANVAS_W - 18, tBPx.px + 20) / CANVAS_W) * 100,
       topPct: ((tBPx.py + 12) / CANVAS_H) * 100,
       alignClass: '-translate-x-full',
     },
     {
       id: 'willow_root' as TownId,
-      name: TOWN_DISPLAY_NAMES.willow_root,
+      name: getTownName('willow_root', lang),
       leftPct: (tCPx.px / CANVAS_W) * 100,
       topPct: ((tCPx.py + 12) / CANVAS_H) * 100,
       alignClass: '-translate-x-1/2',
@@ -568,7 +571,7 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
               id="retro-map-title"
               className="text-sm font-bold uppercase tracking-wider text-[#1f1208] sm:text-xl"
             >
-              Mapa da Floresta
+              {en ? 'Forest Map' : 'Mapa da Floresta'}
             </h2>
           </div>
 
@@ -602,7 +605,7 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
               }}
               className={`absolute -translate-x-full whitespace-nowrap text-xs font-bold text-[#1f1208] sm:text-sm ${textHalo}`}
             >
-              Cabana
+              {en ? 'Cabin' : 'Cabana'}
             </div>
 
             {/* 3 Town Labels */}
@@ -672,7 +675,11 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
                   {hoveredHabitat.habitatName} ·{' '}
                   {hoveredHabitat.totalCount > 0
                     ? hoveredHabitat.activeCount > 0
-                      ? `${hoveredHabitat.activeCount}/${hoveredHabitat.totalCount} animais`
+                      ? `${hoveredHabitat.activeCount}/${hoveredHabitat.totalCount} ${
+                          en ? 'animals' : 'animais'
+                        }`
+                      : en
+                      ? 'Respawning soon'
                       : 'Reaparecendo em breve'
                     : hoveredHabitat.dropLabel}
                 </div>
@@ -682,7 +689,7 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
             {/* Green Dragonfly Marker — visible only when NOT mounted */}
             {actorMarkers.dragonfly && (
               <div
-                aria-label="Libélula"
+                aria-label={en ? 'Dragonfly' : 'Libélula'}
                 style={{
                   left: `${(actorMarkers.dragonfly.px / CANVAS_W) * 100}%`,
                   top: `${(actorMarkers.dragonfly.py / CANVAS_H) * 100}%`,
@@ -718,7 +725,7 @@ export const TornPaperMap: React.FC<TornPaperMapProps> = ({
 
             {/* Constant Player Marker — never changes shape, icon, or color when mounted */}
             <div
-              aria-label="Jogador"
+              aria-label={en ? 'Player' : 'Jogador'}
               style={{
                 left: `${(actorMarkers.player.px / CANVAS_W) * 100}%`,
                 top: `${(actorMarkers.player.py / CANVAS_H) * 100}%`,

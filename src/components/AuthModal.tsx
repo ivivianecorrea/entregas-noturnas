@@ -7,9 +7,11 @@ import {
   signInWithGoogleAccount,
   type AuthAccountSummary,
 } from '../game/cloudSave';
+import type { GameLanguage } from '../game/i18n';
 
 interface AuthModalProps {
   open: boolean;
+  language: GameLanguage;
   onClose: () => void;
   onAuthenticated: (account: AuthAccountSummary) => void;
   onPlayAsGuest: () => void;
@@ -17,6 +19,7 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
+  language,
   onClose,
   onAuthenticated,
   onPlayAsGuest,
@@ -27,6 +30,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const en = language === 'en';
 
   useEffect(() => {
     if (!open) {
@@ -50,12 +54,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     if (!firebaseEnabled) {
       setErrorMsg(
-        'Firebase não configurado. Use "Jogar como Convidado" ou preencha firebase-applet-config.json.'
+        en
+          ? 'Firebase is not configured. Use "Play as Guest" or fill in firebase-applet-config.json.'
+          : 'Firebase não configurado. Use "Jogar como Convidado" ou preencha firebase-applet-config.json.'
       );
       return;
     }
     if (!email.trim() || !password) {
-      setErrorMsg('Preencha o e-mail e a palavra-passe.');
+      setErrorMsg(en ? 'Enter your email and password.' : 'Preencha o e-mail e a palavra-passe.');
       return;
     }
 
@@ -69,7 +75,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onAuthenticated(account);
       onClose();
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapFirebaseAuthError(err, language));
     } finally {
       setBusy(false);
     }
@@ -78,7 +84,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleGoogleSignIn = async () => {
     if (!firebaseEnabled) {
       setErrorMsg(
-        'Firebase não configurado. Use "Jogar como Convidado" ou preencha firebase-applet-config.json.'
+        en
+          ? 'Firebase is not configured. Use "Play as Guest" or fill in firebase-applet-config.json.'
+          : 'Firebase não configurado. Use "Jogar como Convidado" ou preencha firebase-applet-config.json.'
       );
       return;
     }
@@ -89,7 +97,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onAuthenticated(account);
       onClose();
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapFirebaseAuthError(err, language));
     } finally {
       setBusy(false);
     }
@@ -109,10 +117,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               id="auth-modal-title"
               className="text-xl font-bold uppercase tracking-wider text-white [text-shadow:2px_2px_0px_#000000] sm:text-2xl"
             >
-              Conta do Mensageiro
+              {en ? 'Courier Account' : 'Conta do Mensageiro'}
             </h2>
             <p className="mt-1 text-xs text-white/90 sm:text-sm">
-              Guarde e sincronize o seu progresso na nuvem.
+              {en
+                ? 'Save and sync your progress in the cloud.'
+                : 'Guarde e sincronize o seu progresso na nuvem.'}
             </p>
           </div>
           <button
@@ -121,7 +131,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={onClose}
             className="ps1-wood-btn shrink-0 cursor-pointer px-3 py-1.5 text-sm font-bold text-white"
           >
-            Fechar
+            {en ? 'Close' : 'Fechar'}
           </button>
         </div>
 
@@ -139,7 +149,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               tab === 'login' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
             } cursor-pointer px-3 py-2 text-sm font-bold text-white`}
           >
-            {tab === 'login' ? '> ' : ''}Entrar
+            {tab === 'login' ? '> ' : ''}
+            {en ? 'Sign In' : 'Entrar'}
           </button>
           <button
             type="button"
@@ -154,14 +165,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               tab === 'register' ? 'ps1-wood-btn-selected' : 'ps1-wood-btn'
             } cursor-pointer px-3 py-2 text-sm font-bold text-white`}
           >
-            {tab === 'register' ? '> ' : ''}Registar
+            {tab === 'register' ? '> ' : ''}
+            {en ? 'Register' : 'Registar'}
           </button>
         </div>
 
         {!firebaseEnabled && (
           <div className="ps1-wood-box mt-3 px-3 py-2 text-xs leading-snug text-[#ffe885]">
-            Modo local ativo: preencha as chaves em <code>firebase-applet-config.json</code> ou{' '}
-            <code>.env</code> para ativar contas na nuvem.
+            {en ? (
+              <>
+                Local mode active: fill in the keys in <code>firebase-applet-config.json</code> or{' '}
+                <code>.env</code> to enable cloud accounts.
+              </>
+            ) : (
+              <>
+                Modo local ativo: preencha as chaves em <code>firebase-applet-config.json</code> ou{' '}
+                <code>.env</code> para ativar contas na nuvem.
+              </>
+            )}
           </div>
         )}
 
@@ -177,13 +198,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3">
           {tab === 'register' && (
             <label className="flex flex-col gap-1 text-xs font-bold text-white sm:text-sm">
-              <span>Nome do Mensageiro</span>
+              <span>{en ? 'Courier Name' : 'Nome do Mensageiro'}</span>
               <input
                 type="text"
                 maxLength={64}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Ex.: Lívia"
+                placeholder={en ? 'e.g. Livia' : 'Ex.: Lívia'}
                 disabled={busy}
                 className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
               />
@@ -191,21 +212,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           )}
 
           <label className="flex flex-col gap-1 text-xs font-bold text-white sm:text-sm">
-            <span>E-mail</span>
+            <span>{en ? 'Email' : 'E-mail'}</span>
             <input
               type="email"
               required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="mensageiro@exemplo.com"
+              placeholder={en ? 'courier@example.com' : 'mensageiro@exemplo.com'}
               disabled={busy}
               className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
             />
           </label>
 
           <label className="flex flex-col gap-1 text-xs font-bold text-white sm:text-sm">
-            <span>Palavra-passe</span>
+            <span>{en ? 'Password' : 'Palavra-passe'}</span>
             <input
               type="password"
               required
@@ -213,7 +234,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mínimo 6 caracteres"
+              placeholder={en ? 'Minimum 6 characters' : 'Mínimo 6 caracteres'}
               disabled={busy}
               className="border-2 border-[#7a5118] bg-[#1a1009] px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-[#ffd966] focus:outline-none"
             />
@@ -225,9 +246,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             className="ps1-wood-btn-selected mt-1 cursor-pointer px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
           >
             {busy
-              ? 'A processar...'
+              ? en
+                ? 'Processing...'
+                : 'A processar...'
               : tab === 'login'
-              ? '> Entrar com E-mail'
+              ? en
+                ? '> Sign In with Email'
+                : '> Entrar com E-mail'
+              : en
+              ? '> Create Account'
               : '> Criar Conta'}
           </button>
         </form>
@@ -239,7 +266,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={handleGoogleSignIn}
             className="ps1-wood-btn cursor-pointer px-4 py-2.5 text-sm font-bold text-[#ffd966] disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
           >
-            Entrar com Google
+            {en ? 'Sign In with Google' : 'Entrar com Google'}
           </button>
 
           <button
@@ -251,7 +278,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }}
             className="ps1-wood-btn cursor-pointer px-4 py-2 text-xs font-bold text-white/90 sm:text-sm"
           >
-            Continuar como Convidado (Local)
+            {en ? 'Continue as Guest (Local)' : 'Continuar como Convidado (Local)'}
           </button>
         </div>
       </div>

@@ -6,6 +6,10 @@ import {
   type BestiaryCategoryId,
   type BestiaryCategoryMeta,
 } from '../game/bestiary';
+import {
+  getBestiaryCategoryCopy,
+  getBestiaryEntryCopy,
+} from '../game/i18n';
 import { adaptControlPromptText } from '../game/inputMode';
 import type { BestiaryPageScreenRect, HudSnapshot } from '../game/types';
 
@@ -56,32 +60,67 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const lang = hud.settings.language;
+  const en = lang === 'en';
   const spread = hud.bestiaryBookSpread;
   const entry = spread === 0 ? null : getBestiaryEntryForSpread(spread);
   const discoveredSet = new Set(hud.bestiaryDiscoveredIds);
   const isDiscovered = entry !== null && discoveredSet.has(entry.id);
-  const categoryRows = getBestiaryCategoryIndexRows(hud.bestiaryDiscoveredIds);
-  const catMeta = entry ? CATEGORY_BY_ID[entry.category] : null;
+  const categoryRows = getBestiaryCategoryIndexRows(hud.bestiaryDiscoveredIds, lang);
+  const rawCatMeta = entry ? CATEGORY_BY_ID[entry.category] : null;
+  const catMeta = rawCatMeta
+    ? {
+        ...rawCatMeta,
+        ...getBestiaryCategoryCopy(rawCatMeta.id, lang, rawCatMeta),
+      }
+    : null;
+  const entryCopy = entry ? getBestiaryEntryCopy(entry.id, lang, entry) : null;
   const bounds = hud.bestiaryPageBounds;
 
   const habitatLabel =
-    entry?.kind === 'town' ? 'Região' : entry?.kind === 'resident' ? 'Cidade' : 'Local';
+    entry?.kind === 'town'
+      ? en
+        ? 'Region'
+        : 'Região'
+      : entry?.kind === 'resident'
+      ? en
+        ? 'Town'
+        : 'Cidade'
+      : en
+      ? 'Habitat'
+      : 'Local';
   const unknownHeading =
     entry?.kind === 'town'
-      ? 'Cidade Desconhecida'
+      ? en
+        ? 'Unknown Town'
+        : 'Cidade Desconhecida'
       : entry?.kind === 'resident'
-      ? 'Morador Desconhecido'
+      ? en
+        ? 'Unknown Resident'
+        : 'Morador Desconhecido'
+      : en
+      ? 'Unknown Species'
       : 'Espécie Desconhecida';
   const unknownPrompt =
     entry?.kind === 'town'
-      ? 'Fotografe esta cidade com a Câmera Polaroid [X] ao avistar sua placa ou construções para revelar atmosfera e encomendas.'
+      ? en
+        ? 'Photograph this town with the Polaroid Camera [X] when spotting its sign or rooftops to unveil atmosphere and orders.'
+        : 'Fotografe esta cidade com a Câmera Polaroid [X] ao avistar sua placa ou construções para revelar atmosfera e encomendas.'
       : entry?.kind === 'resident'
-      ? 'Fotografe este morador com a Câmera Polaroid [X] na cidade para revelar sua ficha, rotina e preferências.'
+      ? en
+        ? 'Photograph this resident with the Polaroid Camera [X] in town to unveil their profile, routine, and tastes.'
+        : 'Fotografe este morador com a Câmera Polaroid [X] na cidade para revelar sua ficha, rotina e preferências.'
+      : en
+      ? 'Photograph this being with the Polaroid Camera [X] to unveil its photo, behavior, and field notes.'
       : 'Fotografe este ser com a Câmera Polaroid [X] para revelar sua foto, comportamento e instruções.';
-  const unknownClue = entry?.lockedHint
-    ? `Dica: ${entry.lockedHint}.`
-    : entry
-    ? `Dica: procure em "${entry.habitat}".`
+  const unknownClue = entryCopy?.lockedHint
+    ? en
+      ? `Clue: ${entryCopy.lockedHint}.`
+      : `Dica: ${entryCopy.lockedHint}.`
+    : entryCopy
+    ? en
+      ? `Clue: search around "${entryCopy.habitat}".`
+      : `Dica: procure em "${entryCopy.habitat}".`
     : '';
   const tipTitleColor =
     entry?.category === 'hostile'
@@ -99,12 +138,14 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
       <div
         className="pointer-events-auto fixed inset-x-3 bottom-28 top-14 z-20 mx-auto flex max-w-[460px] flex-col overflow-y-auto border-4 border-[#3b2412] bg-[#f4e8cd] p-4 font-pixel text-[#1a0d05] shadow-[6px_6px_0px_#000000]"
         role="region"
-        aria-label="Bestiário da Floresta"
+        aria-label={en ? 'Forest Bestiary' : 'Bestiário da Floresta'}
       >
         <div className="mb-3 flex items-center justify-between gap-2 border-b-2 border-[#3b2412]/50 pb-2">
           <span className="text-xs font-bold uppercase tracking-wide text-[#4f3520]">
             {entry && catMeta
               ? `${catMeta.shortTitle} · #${String(entry.number).padStart(2, '0')}`
+              : en
+              ? 'Bestiary · Index'
               : 'Bestiário · Índice'}
           </span>
           <div className="flex items-center gap-2">
@@ -114,7 +155,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 onClick={onBestiaryIndex}
                 className="cursor-pointer whitespace-nowrap border-2 border-[#3b2412] bg-[#eadbb8] px-2 py-1 text-xs font-bold uppercase text-[#1a0d05]"
               >
-                Índice
+                {en ? 'Index' : 'Índice'}
               </button>
             )}
             <button
@@ -122,7 +163,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
               onClick={onBestiaryCloseBook}
               className="cursor-pointer whitespace-nowrap border-2 border-[#3b2412] bg-[#3b2412] px-2 py-1 text-xs font-bold uppercase text-[#f6edd7]"
             >
-              Fechar
+              {en ? 'Close' : 'Fechar'}
             </button>
           </div>
         </div>
@@ -130,9 +171,11 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
         {spread === 0 ? (
           <div className="flex flex-1 flex-col gap-3">
             <div>
-              <h2 className="text-lg font-bold tracking-wide text-[#1a0d05]">BESTIÁRIO</h2>
+              <h2 className="text-lg font-bold tracking-wide text-[#1a0d05]">
+                {en ? 'BESTIARY' : 'BESTIÁRIO'}
+              </h2>
               <p className="text-xs font-bold uppercase tracking-wider text-[#5a3c22]">
-                Diário da Floresta
+                {en ? 'Forest Field Journal' : 'Diário da Floresta'}
               </p>
             </div>
 
@@ -141,7 +184,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 {hud.bestiaryDiscoveredCount} / {hud.bestiaryTotalCount}
               </div>
               <div className="text-[11px] font-bold uppercase text-[#4f3520]">
-                Registros Catalogados
+                {en ? 'Cataloged Entries' : 'Registros Catalogados'}
               </div>
             </div>
 
@@ -162,11 +205,12 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                       {row.category.title}
                     </span>
                     <span className="shrink-0 text-xs font-bold text-[#4f3520]">
-                      Pág. {row.startSpread * 2}–{row.endSpread * 2 + 1}
+                      {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
                     </span>
                   </div>
                   <span className="mt-0.5 text-xs font-bold text-[#2b1a0c]">
-                    {row.discoveredCount}/{row.totalCount} descobertos
+                    {row.discoveredCount}/{row.totalCount}{' '}
+                    {en ? 'discovered' : 'descobertos'}
                   </span>
                   <span className="mt-1 text-xs leading-snug text-[#4f3520]">
                     {row.category.subtitle}
@@ -175,14 +219,14 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
               ))}
             </div>
           </div>
-        ) : entry && catMeta ? (
+        ) : entry && entryCopy && catMeta ? (
           <div className="flex flex-1 flex-col gap-3">
             <div className="mx-auto flex w-44 -rotate-1 flex-col items-center border-2 border-[#4f3822] bg-[#faf4e4] p-2 pb-3 shadow-[3px_3px_0px_rgba(0,0,0,0.28)]">
               <div className="h-28 w-full overflow-hidden border border-[#2c1e12] bg-[#0b0a0e]">
                 {isDiscovered && hud.bestiaryCurrentPhotoDataUrl ? (
                   <img
                     src={hud.bestiaryCurrentPhotoDataUrl}
-                    alt={entry.name}
+                    alt={entryCopy.name}
                     className="block h-full w-full object-cover [image-rendering:pixelated]"
                   />
                 ) : (
@@ -192,7 +236,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 )}
               </div>
               <span className="mt-2 text-center text-xs font-bold text-[#1a0d05]">
-                {isDiscovered ? entry.name : '???'}
+                {isDiscovered ? entryCopy.name : '???'}
               </span>
             </div>
 
@@ -200,15 +244,15 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
               <>
                 <div>
                   <h2 className="text-base font-bold leading-snug text-[#1a0d05]">
-                    {entry.name}
+                    {entryCopy.name}
                   </h2>
                   <p className="mt-1 text-xs font-bold text-[#4f3520]">
-                    {habitatLabel}: {entry.habitat}
+                    {habitatLabel}: {entryCopy.habitat}
                   </p>
                 </div>
 
                 <p className="border-t-2 border-[#3b2412]/40 pt-2 text-xs leading-relaxed text-[#241308]">
-                  {entry.lore}
+                  {entryCopy.lore}
                 </p>
 
                 <div className="border-2 border-[#3b2412] bg-[#eadbb8] p-2.5">
@@ -218,10 +262,10 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                       color: tipTitleColor,
                     }}
                   >
-                    {entry.survivalTitle}
+                    {entryCopy.survivalTitle}
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[#1a0d05]">
-                    {adaptControlPromptText(entry.survivalTip, hud.activeControlMode)}
+                    {adaptControlPromptText(entryCopy.survivalTip, hud.activeControlMode, lang)}
                   </p>
                 </div>
               </>
@@ -232,7 +276,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                   {unknownHeading}
                 </p>
                 <p className="text-xs leading-relaxed text-[#2b1a0c]">
-                  {adaptControlPromptText(unknownPrompt, hud.activeControlMode)}
+                  {adaptControlPromptText(unknownPrompt, hud.activeControlMode, lang)}
                 </p>
                 <div className="border-2 border-[#3b2412]/70 bg-[#eadbb8] p-2.5 text-xs text-[#3a2513]">
                   {unknownClue}
@@ -249,7 +293,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             onClick={onBestiaryPrevPage}
             className="min-h-[40px] cursor-pointer whitespace-nowrap border-2 border-[#3b2412] bg-[#eadbb8] px-3 py-1.5 text-xs font-bold text-[#1a0d05] disabled:opacity-40"
           >
-            &lt; Pág. Ant.
+            {en ? '< Prev. Pg' : '< Pág. Ant.'}
           </button>
           <span className="text-xs font-bold text-[#4f3520]">
             {spread}/{hud.bestiaryBookTotalSpreads - 1}
@@ -260,7 +304,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             onClick={onBestiaryNextPage}
             className="min-h-[40px] cursor-pointer whitespace-nowrap border-2 border-[#3b2412] bg-[#eadbb8] px-3 py-1.5 text-xs font-bold text-[#1a0d05] disabled:opacity-40"
           >
-            Próx. Pág. &gt;
+            {en ? 'Next Pg >' : 'Próx. Pág. >'}
           </button>
         </div>
       </div>
@@ -273,7 +317,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
     <div
       className="pointer-events-none fixed inset-0 z-10 overflow-hidden font-pixel text-[#1a0d05]"
       role="region"
-      aria-label="Bestiário da Floresta"
+      aria-label={en ? 'Forest Bestiary' : 'Bestiário da Floresta'}
     >
       {/* LEFT PAGE OVERLAY (aligned over 3D leftPagePlane) */}
       <div
@@ -285,10 +329,10 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             <div className="flex flex-1 flex-col justify-center gap-2.5 px-2 text-left sm:gap-3">
               <div className="border-b-2 border-[#3b2412]/70 pb-2 text-center">
                 <h2 className="text-base font-bold tracking-wider text-[#1a0d05] lg:text-xl">
-                  BESTIÁRIO
+                  {en ? 'BESTIARY' : 'BESTIÁRIO'}
                 </h2>
                 <p className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-[#4f3520] lg:text-xs">
-                  Diário da Floresta
+                  {en ? 'Forest Field Journal' : 'Diário da Floresta'}
                 </p>
               </div>
 
@@ -297,7 +341,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                   {hud.bestiaryDiscoveredCount} / {hud.bestiaryTotalCount}
                 </div>
                 <div className="mt-0.5 text-[10px] font-bold uppercase tracking-wide text-[#4f3520] lg:text-xs">
-                  Registros Catalogados
+                  {en ? 'Cataloged Entries' : 'Registros Catalogados'}
                 </div>
               </div>
 
@@ -305,27 +349,43 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 <li>
                   •{' '}
                   {adaptControlPromptText(
-                    'Use a Câmera [X] para registrar seres, cidades e moradores.',
-                    hud.activeControlMode
+                    en
+                      ? 'Use Camera [X] to photograph creatures, towns, and residents.'
+                      : 'Use a Câmera [X] para registrar seres, cidades e moradores.',
+                    hud.activeControlMode,
+                    lang
                   )}
                 </li>
-                <li>• Fotos entram no diário e vão para o mural da cabana.</li>
-                <li>• Clique nas páginas para folhear o livro.</li>
+                <li>
+                  •{' '}
+                  {en
+                    ? 'Photos enter your journal and hang on the cabin photo board.'
+                    : 'Fotos entram no diário e vão para o mural da cabana.'}
+                </li>
+                <li>
+                  •{' '}
+                  {en
+                    ? 'Click the pages to flip through the book.'
+                    : 'Clique nas páginas para folhear o livro.'}
+                </li>
                 <li>
                   •{' '}
                   {adaptControlPromptText(
-                    'Aperte [Z] para abrir ou guardar o livro.',
-                    hud.activeControlMode
+                    en
+                      ? 'Press [Z] to open or put away the book.'
+                      : 'Aperte [Z] para abrir ou guardar o livro.',
+                    hud.activeControlMode,
+                    lang
                   )}
                 </li>
               </ul>
             </div>
 
             <div className="px-2 text-[11px] font-bold text-[#4f3520] lg:text-xs">
-              Pág. 0
+              {en ? 'Pg. 0' : 'Pág. 0'}
             </div>
           </>
-        ) : entry && catMeta ? (
+        ) : entry && entryCopy && catMeta ? (
           <>
             {/* Top header clearing 3D masking tape */}
             <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-[11px] font-bold uppercase tracking-wide text-[#4f3520] lg:text-xs">
@@ -337,14 +397,14 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             <div className="relative flex-1">
               <div className="absolute left-1/2 top-[76%] w-[56%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.72deg] text-center">
                 <span className="block break-words text-[10px] font-bold leading-[1.2] text-[#1a0d05] lg:text-xs">
-                  {isDiscovered ? entry.name : '???'}
+                  {isDiscovered ? entryCopy.name : '???'}
                 </span>
               </div>
             </div>
 
             {/* Bottom page number clearing 3D Polaroid lower border */}
             <div className="px-2 text-[11px] font-bold text-[#4f3520] lg:text-xs">
-              Pág. {spread * 2}
+              {en ? 'Pg.' : 'Pág.'} {spread * 2}
             </div>
           </>
         ) : null}
@@ -360,10 +420,10 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
               <div className="shrink-0 border-b-2 border-[#3b2412]/70 pb-1 text-center">
                 <h2 className="text-sm font-bold tracking-wider text-[#1a0d05] lg:text-base">
-                  ÍNDICE
+                  {en ? 'INDEX' : 'ÍNDICE'}
                 </h2>
                 <p className="text-[9.5px] font-bold uppercase tracking-wide text-[#4f3520] lg:text-[11px]">
-                  Selecione uma Categoria
+                  {en ? 'Select a Category' : 'Selecione uma Categoria'}
                 </p>
               </div>
 
@@ -389,12 +449,13 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                         {row.category.title}
                       </span>
                       <span className="shrink-0 text-[9.5px] font-bold text-[#4f3520] lg:text-[10.5px]">
-                        Pág. {row.startSpread * 2}–{row.endSpread * 2 + 1}
+                        {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2">
                       <span className="text-[9.5px] font-bold text-[#241308] lg:text-[10.5px]">
-                        {row.discoveredCount}/{row.totalCount} descobertos
+                        {row.discoveredCount}/{row.totalCount}{' '}
+                        {en ? 'discovered' : 'descobertos'}
                       </span>
                     </div>
                     <p className="mt-0.5 truncate text-[9px] leading-tight text-[#4f3520] lg:text-[10.5px]">
@@ -408,14 +469,17 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             <div className="flex items-center justify-between gap-2 px-2 text-[10px] font-bold text-[#4f3520] lg:text-xs">
               <span className="truncate">
                 {adaptControlPromptText(
-                  'Clique na página para folhear · [Z] Fechar',
-                  hud.activeControlMode
+                  en
+                    ? 'Click page to flip · [Z] Close'
+                    : 'Clique na página para folhear · [Z] Fechar',
+                  hud.activeControlMode,
+                  lang
                 )}
               </span>
-              <span className="shrink-0">Pág. 1</span>
+              <span className="shrink-0">{en ? 'Pg. 1' : 'Pág. 1'}</span>
             </div>
           </>
-        ) : entry && catMeta ? (
+        ) : entry && entryCopy && catMeta ? (
           <>
             <div className="flex items-center justify-between gap-2 px-2 pt-0.5">
               {isDiscovered ? (
@@ -430,7 +494,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 </span>
               ) : (
                 <span className="border-2 border-[#6a5844] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#5a4128] lg:text-[11px]">
-                  Desconhecido
+                  {en ? 'Unknown' : 'Desconhecido'}
                 </span>
               )}
 
@@ -444,7 +508,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                 }}
                 className="pointer-events-auto cursor-pointer whitespace-nowrap border-2 border-[#3b2412] bg-[#eadbb8]/92 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#1a0d05] transition-colors hover:bg-[#dfc999] lg:text-[11px]"
               >
-                Índice
+                {en ? 'Index' : 'Índice'}
               </button>
             </div>
 
@@ -452,16 +516,16 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
               <div className="flex flex-1 flex-col justify-center gap-2 px-2 py-1.5">
                 <div>
                   <h2 className="text-sm font-bold leading-snug text-[#1a0d05] lg:text-base">
-                    {entry.name}
+                    {entryCopy.name}
                   </h2>
                   <p className="mt-1 text-[11px] font-bold leading-snug text-[#4f3520] lg:text-xs">
-                    {habitatLabel}: {entry.habitat}
+                    {habitatLabel}: {entryCopy.habitat}
                   </p>
                 </div>
 
                 <div className="border-t-2 border-[#3b2412]/45 pt-2">
                   <p className="text-[11px] leading-[1.44] text-[#241308] lg:text-[13px]">
-                    {entry.lore}
+                    {entryCopy.lore}
                   </p>
                 </div>
 
@@ -472,10 +536,10 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
                       color: tipTitleColor,
                     }}
                   >
-                    {entry.survivalTitle}
+                    {entryCopy.survivalTitle}
                   </div>
                   <p className="mt-1 text-[11px] leading-[1.4] text-[#1a0d05] lg:text-[12.5px]">
-                    {adaptControlPromptText(entry.survivalTip, hud.activeControlMode)}
+                    {adaptControlPromptText(entryCopy.survivalTip, hud.activeControlMode, lang)}
                   </p>
                 </div>
               </div>
@@ -490,7 +554,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
 
                 <div className="border-t-2 border-[#3b2412]/40 pt-2">
                   <p className="text-[11.5px] leading-[1.48] text-[#2b1a0c] lg:text-[13px]">
-                    {adaptControlPromptText(unknownPrompt, hud.activeControlMode)}
+                    {adaptControlPromptText(unknownPrompt, hud.activeControlMode, lang)}
                   </p>
                 </div>
 
@@ -501,7 +565,7 @@ export const BestiaryBookOverlay: React.FC<BestiaryBookOverlayProps> = ({
             )}
 
             <div className="px-2 text-right text-[11px] font-bold text-[#4f3520] lg:text-xs">
-              Pág. {spread * 2 + 1}
+              {en ? 'Pg.' : 'Pág.'} {spread * 2 + 1}
             </div>
           </>
         ) : null}

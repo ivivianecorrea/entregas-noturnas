@@ -1,3 +1,4 @@
+import { getTownName, type GameLanguage } from './i18n';
 import type { DeliveryOrder, TownId } from './types';
 
 export const MAX_ORDER_BOARD_SLIPS = 3;
@@ -65,10 +66,19 @@ export function resolveOrderBoardSlips(
 
 export function getOrderBoardSlipPrompt(
   order: DeliveryOrder,
-  accepted: boolean
+  accepted: boolean,
+  lang: GameLanguage = 'pt-BR'
 ): { label: string; hint: string; available: boolean } {
+  const townDisp = getTownName(order.townId, lang, order.townName);
+  if (lang === 'en') {
+    return {
+      label: `Order #${order.orderNumber} · ${townDisp}${accepted ? ' (Accepted)' : ''}`,
+      hint: '[E] Read Order Parchment',
+      available: true,
+    };
+  }
   return {
-    label: `Pedido #${order.orderNumber} · ${order.townName}${accepted ? ' (Aceito)' : ''}`,
+    label: `Pedido #${order.orderNumber} · ${townDisp}${accepted ? ' (Aceito)' : ''}`,
     hint: '[E] Ler Pergaminho do Pedido',
     available: true,
   };
@@ -76,8 +86,25 @@ export function getOrderBoardSlipPrompt(
 
 export function getOrderBoardEmptyPrompt(
   isNight: boolean,
-  hasActiveContract: boolean
+  hasActiveContract: boolean,
+  lang: GameLanguage = 'pt-BR'
 ): { label: string; hint: string; available: boolean } {
+  if (lang === 'en') {
+    if (!isNight) {
+      return {
+        label: 'Order Board',
+        hint: hasActiveContract
+          ? 'No new orders during daytime · Your contract awaits dusk'
+          : 'No orders available during daytime · Return at dusk',
+        available: false,
+      };
+    }
+    return {
+      label: 'Order Board',
+      hint: 'All orders completed · Rest in bed until tomorrow',
+      available: false,
+    };
+  }
   if (!isNight) {
     return {
       label: 'Mural de Pedidos',
@@ -94,17 +121,20 @@ export function getOrderBoardEmptyPrompt(
   };
 }
 
-export function getTownBoardAccentColors(townId: TownId): {
+export function getTownBoardAccentColors(
+  townId: TownId,
+  lang: GameLanguage = 'pt-BR'
+): {
   crestHex: string;
   labelShort: string;
 } {
   switch (townId) {
     case 'mushroom_skylight':
-      return { crestHex: '#7c3aed', labelShort: 'CLARABOIA' };
+      return { crestHex: '#7c3aed', labelShort: lang === 'en' ? 'SKYLIGHT' : 'CLARABOIA' };
     case 'mirror_bridge':
-      return { crestHex: '#0284c7', labelShort: 'PONTE ESP.' };
+      return { crestHex: '#0284c7', labelShort: lang === 'en' ? 'MIRROR BR.' : 'PONTE ESP.' };
     case 'willow_root':
-      return { crestHex: '#15803d', labelShort: 'RAIZ OCA' };
+      return { crestHex: '#15803d', labelShort: lang === 'en' ? 'HOLLOW ROOT' : 'RAIZ OCA' };
   }
 }
 

@@ -1,4 +1,5 @@
 import type { AchievementAccountState, BadgeId } from './achievements';
+import type { GameLanguage } from './i18n';
 import type { WakeCutsceneHudState } from './wakeCutscene';
 export type TimePhase = 'Manhã' | 'Tarde' | 'Anoitecer' | 'Noite' | 'Madrugada';
 
@@ -160,7 +161,8 @@ export interface PlayerUpgrades {
   cauldronLevel: number; // Caldeirão de Cobre: 0..3 (-tempo de preparo e chance de frasco extra)
   cameraLensLevel: number; // Lente Teleobjetiva Polaroid: 0..3 (expande zoom máximo até 5.5x)
   cameraWideAngleLevel: number; // Lente Grande-Angular Polaroid: 0..3 (expande zoom mínimo até 0.7x)
-  dragonflyDualCargo: boolean; // Traseira de Madeira na Libélula: carrega até 2 encomendas ao mesmo tempo
+  dragonflyCargoLevel: number; // Bagageiro de Madeira na Libélula: 0..3 (comporta 1..3 caixas na libélula; total 2..4 encomendas)
+  dragonflyDualCargo: boolean; // Flag de compatibilidade (>= 1 caixa no bagageiro)
 }
 
 export interface SpecialConsumables {
@@ -246,6 +248,7 @@ export interface GameSettings extends AudioVolumeSettings {
   muted: boolean;
   difficulty: DifficultyId;
   inputModePreference: InputModePreference;
+  language: GameLanguage;
 }
 
 export type ActiveStationModal =

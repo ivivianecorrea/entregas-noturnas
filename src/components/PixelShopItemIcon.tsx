@@ -24,6 +24,8 @@ export type ShopSpriteId =
   | 'warm_elixir'
   | 'wing_tuning'
   | 'dragonfly_dual_cargo'
+  | 'dragonfly_cargo_2'
+  | 'dragonfly_cargo_3'
   | 'sealed_crate'
   | 'bark_coin';
 
@@ -457,6 +459,65 @@ const SHOP_SPRITES: Record<ShopSpriteId, SpriteSpec> = {
       '..KDDKDDDDKDDK..',
       '...KKKKKKKKKK...',
       '................',
+      '................',
+      '................',
+    ],
+  },
+  dragonfly_cargo_2: {
+    palette: {
+      K: '#1a0e06',
+      D: '#593317',
+      W: '#8c552b',
+      L: '#c4834b',
+      R: '#dfc188',
+      Y: '#ffd966',
+      T: '#45a87a',
+    },
+    rows: [
+      '................',
+      '..KKKKK..KKKKK..',
+      '.KLLLLK..KLLLLK.',
+      '.KWRRRK..KWRRRK.',
+      '.KWLLLK..KWLLLK.',
+      '.KWTTWK..KWTTWK.',
+      '.KDDDDKKKKDDDDK.',
+      'KLLLLLLLLLLLLLLK',
+      'KWWYYWWWWWWYYWWK',
+      'KDDDDDDDDDDDDDDK',
+      '.KLLKDDDDDDKLLK.',
+      '.KWWKRRRRRRKWWK.',
+      '.KDDKDDDDDDKDDK.',
+      '..KKKKKKKKKKKK..',
+      '................',
+      '................',
+    ],
+  },
+  dragonfly_cargo_3: {
+    palette: {
+      K: '#1a0e06',
+      D: '#593317',
+      W: '#8c552b',
+      L: '#c4834b',
+      R: '#dfc188',
+      Y: '#ffd966',
+      G: '#ffbf3f',
+      T: '#45a87a',
+    },
+    rows: [
+      '....KKKKKKKK....',
+      '...KLLLLLLLLK...',
+      '...KWRRRRRRWK...',
+      '...KWTTTTTTWK...',
+      '..KDDDDDDDDDDK..',
+      '.KLLLKGGGGKLLLK.',
+      '.KWRRKYYYYKRRWK.',
+      '.KWTTKWWWWKTTWK.',
+      'KDDDDDDDDDDDDDDK',
+      'KGGWWWWWWWWWWGGK',
+      'KDDDDDDDDDDDDDDK',
+      '.KLLKRRRRRRKLLK.',
+      '.KWWKDDDDDDKWWK.',
+      '..KKKKKKKKKKKK..',
       '................',
       '................',
     ],

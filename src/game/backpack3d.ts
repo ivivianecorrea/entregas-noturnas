@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { INGREDIENT_NAMES, POTION_NAMES } from './alchemy';
+import { getIngredientName, getPotionName, type GameLanguage } from './i18n';
 import { drawPixelSprite, INGREDIENT_SPRITES } from './ingredientSprites';
 import { createPotionModelKit } from './potionModels';
 import { applyPs1Shader, type Ps1Uniforms } from './ps1Materials';
@@ -37,7 +38,7 @@ export interface BackpackInventoryState {
 export interface Backpack3DRig {
   root: THREE.Group;
   hitTargets: THREE.Object3D[];
-  syncInventory: (inv: BackpackInventoryState) => BackpackItemEntry[];
+  syncInventory: (inv: BackpackInventoryState, lang?: GameLanguage) => BackpackItemEntry[];
   setPose: (
     worldPos: THREE.Vector3,
     yaw: number,
@@ -164,7 +165,11 @@ export function resolveBackpackSurfaceY(sampledYs: readonly number[], fallbackY:
   return Number.isFinite(maxY) ? maxY : fallbackY;
 }
 
-export function buildBackpackInventoryEntries(inv: BackpackInventoryState): BackpackItemEntry[] {
+export function buildBackpackInventoryEntries(
+  inv: BackpackInventoryState,
+  lang: GameLanguage = 'pt-BR'
+): BackpackItemEntry[] {
+  const en = lang === 'en';
   const entries: BackpackItemEntry[] = [];
 
   const healingCount = Math.max(0, Math.floor(inv.healingPotions ?? 0));
@@ -172,7 +177,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
     entries.push({
       key: 'healing_potion',
       kind: 'healing_potion',
-      name: 'Beber Poção de Cura',
+      name: en ? 'Drink Healing Potion' : 'Beber Poção de Cura',
       count: healingCount,
     });
   }
@@ -184,7 +189,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
         key: `potion:${pid}`,
         kind: 'potion',
         potionId: pid,
-        name: POTION_NAMES[pid],
+        name: getPotionName(pid, lang) || POTION_NAMES[pid],
         count,
       });
     }
@@ -194,7 +199,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
     entries.push({
       key: 'empty_flask',
       kind: 'empty_flask',
-      name: 'Frasco Vazio',
+      name: en ? 'Empty Flask' : 'Frasco Vazio',
       count: inv.emptyFlasks,
     });
   }
@@ -203,7 +208,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
     entries.push({
       key: 'raincoat',
       kind: 'raincoat',
-      name: 'Capa de Chuva (Vestir)',
+      name: en ? 'Raincoat (Wear)' : 'Capa de Chuva (Vestir)',
       count: 1,
     });
   }
@@ -212,7 +217,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
     entries.push({
       key: 'watering_can',
       kind: 'watering_can',
-      name: 'Regador',
+      name: en ? 'Watering Can' : 'Regador',
       count: 1,
     });
   }
@@ -221,7 +226,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
     entries.push({
       key: 'bestiary',
       kind: 'bestiary',
-      name: 'Livro Bestiário',
+      name: en ? 'Bestiary Journal' : 'Livro Bestiário',
       count: 1,
     });
   }
@@ -233,7 +238,7 @@ export function buildBackpackInventoryEntries(inv: BackpackInventoryState): Back
         key: `ingredient:${id}`,
         kind: 'ingredient',
         ingredientId: id,
-        name: INGREDIENT_NAMES[id],
+        name: getIngredientName(id, lang, INGREDIENT_NAMES[id]),
         count,
       });
     }
@@ -828,7 +833,10 @@ export function createBackpack3DRig(uniforms: Ps1Uniforms): Backpack3DRig {
     coatClasp.material = hovered ? canBrassHoverMat : brassMat;
   });
 
-  const syncInventory = (inv: BackpackInventoryState): BackpackItemEntry[] => {
+  const syncInventory = (
+    inv: BackpackInventoryState,
+    lang: GameLanguage = 'pt-BR'
+  ): BackpackItemEntry[] => {
     activeEntries.length = 0;
     hitTargets.length = 0;
     entryByHitUuid.clear();
@@ -841,7 +849,7 @@ export function createBackpack3DRig(uniforms: Ps1Uniforms): Backpack3DRig {
       riser.visible = false;
     }
 
-    activeEntries.push(...buildBackpackInventoryEntries(inv));
+    activeEntries.push(...buildBackpackInventoryEntries(inv, lang));
 
     const total = activeEntries.length;
     if (total === 0) return activeEntries;

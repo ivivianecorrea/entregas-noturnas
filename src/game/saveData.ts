@@ -14,6 +14,7 @@ import {
   type BestiaryEntryId,
 } from './bestiary';
 import { createInitialGardenBeds } from './garden';
+import { isValidGameLanguage, loadStoredLanguage } from './i18n';
 import { INPUT_MODE_ORDER } from './inputMode';
 import { START_HOUR } from './timeCycle';
 import {
@@ -175,7 +176,21 @@ export function sanitizeSerializableProgress(
       3,
       intNonNeg(rawUpg.cameraWideAngleLevel, defaultUpgrades.cameraWideAngleLevel)
     ),
-    dragonflyDualCargo: Boolean(rawUpg.dragonflyDualCargo),
+    dragonflyCargoLevel: Math.min(
+      3,
+      Math.max(
+        rawUpg.dragonflyDualCargo ? 1 : 0,
+        intNonNeg(rawUpg.dragonflyCargoLevel, defaultUpgrades.dragonflyCargoLevel)
+      )
+    ),
+    dragonflyDualCargo:
+      Math.min(
+        3,
+        Math.max(
+          rawUpg.dragonflyDualCargo ? 1 : 0,
+          intNonNeg(rawUpg.dragonflyCargoLevel, defaultUpgrades.dragonflyCargoLevel)
+        )
+      ) >= 1,
   };
 
   const defaultCons = createInitialConsumables();
@@ -249,7 +264,7 @@ export function sanitizeSerializableProgress(
       ? src.activeContractOrderId
       : null;
 
-  const maxContracts = upgrades.dragonflyDualCargo ? 2 : 1;
+  const maxContracts = 1 + upgrades.dragonflyCargoLevel;
   const rawActiveIds = Array.isArray(src.activeContractOrderIds)
     ? src.activeContractOrderIds
     : activeContractOrderId
@@ -276,7 +291,9 @@ export function sanitizeSerializableProgress(
     if (!matchingOrder) continue;
     if (carriedParcels.some((existing) => existing.orderId === p.orderId)) continue;
     const slot: 'hand' | 'rack' =
-      p.slot === 'rack' && upgrades.dragonflyDualCargo && carriedParcels.some((e) => e.slot === 'hand')
+      p.slot === 'rack' &&
+      upgrades.dragonflyCargoLevel >= 1 &&
+      carriedParcels.some((e) => e.slot === 'hand')
         ? 'rack'
         : carriedParcels.some((e) => e.slot === 'hand')
         ? 'rack'
@@ -351,6 +368,9 @@ export function sanitizeSerializableProgress(
       INPUT_MODE_ORDER.includes(rawSettings.inputModePreference as InputModePreference)
         ? (rawSettings.inputModePreference as InputModePreference)
         : 'auto',
+    language: isValidGameLanguage(rawSettings.language)
+      ? rawSettings.language
+      : loadStoredLanguage(),
   };
 
   return {

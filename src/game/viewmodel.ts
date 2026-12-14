@@ -17,6 +17,7 @@ import {
   type Ps1Uniforms,
 } from './ps1Materials';
 import { getOrderBoxScaleFactor } from './alchemy';
+import type { GameLanguage } from './i18n';
 import type { BestiarySpreadScreenBounds, IngredientId, PotionId } from './types';
 
 export interface StudyPickupChoreographyPose {
@@ -175,7 +176,8 @@ export interface ViewmodelRig {
     townName: string,
     potionName: string,
     reinforced?: boolean,
-    potionCount?: number
+    potionCount?: number,
+    lang?: GameLanguage
   ) => void;
   setPolaroidCapturedImage: (source: CanvasImageSource | null) => void;
   refreshBestiarySpread: (
@@ -183,6 +185,7 @@ export interface ViewmodelRig {
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>
   ) => void;
+  setLanguage: (lang: GameLanguage) => void;
   raycastBestiaryClick: (
     ndcX: number,
     ndcY: number,
@@ -754,15 +757,16 @@ export function createViewmodelRig(): ViewmodelRig {
   );
   scene.add(polaroidCamGroup);
 
+  let currentLang: GameLanguage = 'pt-BR';
   let lastPolaroidCapturedImage: CanvasImageSource | null = null;
   let lastPolaroidRevealDrawn = -1;
-  renderPolaroidDevelopCanvas(polaroidCardCanvas, null, 0);
+  renderPolaroidDevelopCanvas(polaroidCardCanvas, null, 0, currentLang);
   polaroidCardTex.needsUpdate = true;
 
   const setPolaroidCapturedImage = (source: CanvasImageSource | null) => {
     lastPolaroidCapturedImage = source;
     lastPolaroidRevealDrawn = -1;
-    renderPolaroidDevelopCanvas(polaroidCardCanvas, source, 0.02);
+    renderPolaroidDevelopCanvas(polaroidCardCanvas, source, 0.02, currentLang);
     polaroidCardTex.needsUpdate = true;
   };
 
@@ -906,22 +910,37 @@ export function createViewmodelRig(): ViewmodelRig {
   const refreshBestiarySpread = (
     spread: number,
     discoveredIds: ReadonlyArray<string>,
-    photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>
+    photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
+    lang: GameLanguage = currentLang
   ) => {
+    currentLang = lang;
     lastBestiarySpread = spread;
     lastBestiaryDiscoveredIds = discoveredIds;
     lastBestiaryPhotoImages = photoImages;
     drawBestiarySpreadPages(leftPageCanvas, rightPageCanvas, spread, discoveredIds, photoImages, {
       drawText: false,
+      lang,
     });
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
   };
-  refreshBestiarySpread(0, [], {});
+  refreshBestiarySpread(0, [], {}, currentLang);
+
+  const setLanguage = (lang: GameLanguage) => {
+    if (currentLang === lang) return;
+    currentLang = lang;
+    drawBestiaryCoverCanvas(coverCanvas, lang);
+    coverTex.needsUpdate = true;
+    refreshBestiarySpread(lastBestiarySpread, lastBestiaryDiscoveredIds, lastBestiaryPhotoImages, lang);
+    if (lastPolaroidRevealDrawn >= 0) {
+      renderPolaroidDevelopCanvas(polaroidCardCanvas, lastPolaroidCapturedImage, lastPolaroidRevealDrawn, lang);
+      polaroidCardTex.needsUpdate = true;
+    }
+  };
 
   void ensureBestiaryPixelFontLoaded().then(() => {
     if (rigDisposed) return;
-    drawBestiaryCoverCanvas(coverCanvas);
+    drawBestiaryCoverCanvas(coverCanvas, currentLang);
     coverTex.needsUpdate = true;
     drawBestiarySpreadPages(
       leftPageCanvas,
@@ -929,7 +948,7 @@ export function createViewmodelRig(): ViewmodelRig {
       lastBestiarySpread,
       lastBestiaryDiscoveredIds,
       lastBestiaryPhotoImages,
-      { drawText: false }
+      { drawText: false, lang: currentLang }
     );
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
@@ -1029,8 +1048,10 @@ export function createViewmodelRig(): ViewmodelRig {
     townName: string,
     potionName: string,
     reinforced = false,
-    potionCount = 1
+    potionCount = 1,
+    lang: GameLanguage = currentLang
   ) => {
+    const en = lang === 'en';
     parcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
     parcelCtx.fillRect(0, 0, 96, 64);
     parcelCtx.strokeStyle = reinforced ? '#2a587a' : '#7a3525';
@@ -1039,7 +1060,17 @@ export function createViewmodelRig(): ViewmodelRig {
     parcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
     parcelCtx.font = 'bold 9px monospace';
     parcelCtx.fillText(
-      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'CAIXA DUPLA' : 'CAIXA EMBAL.',
+      reinforced
+        ? en
+          ? 'REINF. BOX'
+          : 'CAIXA REFORC.'
+        : potionCount >= 2
+        ? en
+          ? 'DOUBLE BOX'
+          : 'CAIXA DUPLA'
+        : en
+        ? 'SEALED BOX'
+        : 'CAIXA EMBAL.',
       7,
       15
     );
@@ -1053,7 +1084,7 @@ export function createViewmodelRig(): ViewmodelRig {
     currentParcelScale = getOrderBoxScaleFactor(potionCount);
     parcelBoxGroup.scale.setScalar(currentParcelScale);
   };
-  updateParcelBoxTexture('CLARABOIA', 'ELIXIR', false, 1);
+  updateParcelBoxTexture('CLARABOIA', 'ELIXIR', false, 1, 'pt-BR');
 
   const update = (
     elapsed: number,
@@ -1207,7 +1238,7 @@ export function createViewmodelRig(): ViewmodelRig {
       const developT = Math.max(0.02, Math.min(1, (p - 0.14) / 0.66));
       if (Math.abs(developT - lastPolaroidRevealDrawn) >= 0.045 || (developT >= 0.99 && lastPolaroidRevealDrawn < 0.99)) {
         lastPolaroidRevealDrawn = developT;
-        renderPolaroidDevelopCanvas(polaroidCardCanvas, lastPolaroidCapturedImage, developT);
+        renderPolaroidDevelopCanvas(polaroidCardCanvas, lastPolaroidCapturedImage, developT, currentLang);
         polaroidCardTex.needsUpdate = true;
       }
     }
@@ -1400,6 +1431,7 @@ export function createViewmodelRig(): ViewmodelRig {
     updateParcelBoxTexture,
     setPolaroidCapturedImage,
     refreshBestiarySpread,
+    setLanguage,
     raycastBestiaryClick,
     getBestiaryOpenPageBounds,
     update,
