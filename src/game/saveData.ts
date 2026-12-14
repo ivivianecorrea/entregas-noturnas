@@ -21,6 +21,7 @@ import {
   createInitialUpgrades,
   MAX_CABIN_OIL_CHARGES,
 } from './townCatalog';
+import { getDeliverySpotById } from './townLayout';
 import type {
   CarriedParcel,
   DeliveryOrder,
@@ -99,6 +100,7 @@ export interface SerializableGameProgress {
   discoveredIngredients: IngredientId[];
   discoveredRecipes: RecipeId[];
   packingBenchPotionId: PotionId | null;
+  packingBenchPotions?: PotionId[];
   cabinOilCharges: number;
   carryingPurchasedOilBarrel: boolean;
   settings: GameSettings;
@@ -207,17 +209,30 @@ export function sanitizeSerializableProgress(
       ? rawDeliveries.slice(0, 6).map((d, idx) => {
           const fallback = defaultOrders[idx % defaultOrders.length];
           const item = (typeof d === 'object' && d !== null ? d : {}) as Partial<DeliveryOrder>;
+          const townId = item.townId ?? fallback.townId;
+          const houseId = typeof item.houseId === 'string' ? item.houseId : fallback.houseId;
+          const spot = getDeliverySpotById(townId, houseId);
+          const houseNumber =
+            typeof item.houseNumber === 'number' && Number.isFinite(item.houseNumber)
+              ? Math.max(1, Math.floor(item.houseNumber))
+              : spot.houseNumber;
+          const requiredCount =
+            typeof item.requiredCount === 'number' && Number.isFinite(item.requiredCount)
+              ? Math.max(1, Math.min(2, Math.floor(item.requiredCount)))
+              : fallback.requiredCount ?? 1;
           return {
             id: typeof item.id === 'string' && item.id ? item.id : fallback.id,
             orderNumber: intNonNeg(item.orderNumber, fallback.orderNumber),
-            townId: item.townId ?? fallback.townId,
+            townId,
             townName: typeof item.townName === 'string' ? item.townName : fallback.townName,
             recipient: typeof item.recipient === 'string' ? item.recipient : fallback.recipient,
-            houseId: typeof item.houseId === 'string' ? item.houseId : fallback.houseId,
-            houseLabel: typeof item.houseLabel === 'string' ? item.houseLabel : fallback.houseLabel,
+            houseId,
+            houseNumber,
+            houseLabel: typeof item.houseLabel === 'string' ? item.houseLabel : spot.houseLabel,
             potionId: asPotionOrNull(item.potionId) ?? fallback.potionId,
             potionName:
               typeof item.potionName === 'string' ? item.potionName : fallback.potionName,
+            requiredCount,
             recipeLabel:
               typeof item.recipeLabel === 'string' ? item.recipeLabel : fallback.recipeLabel,
             tag: item.tag ?? fallback.tag,
@@ -266,15 +281,21 @@ export function sanitizeSerializableProgress(
         : carriedParcels.some((e) => e.slot === 'hand')
         ? 'rack'
         : 'hand';
+    const potionCount =
+      typeof p.potionCount === 'number' && Number.isFinite(p.potionCount)
+        ? Math.max(1, Math.min(2, Math.floor(p.potionCount)))
+        : matchingOrder.requiredCount ?? 1;
     carriedParcels.push({
       orderId: matchingOrder.id,
       townId: matchingOrder.townId,
       townName: matchingOrder.townName,
       recipient: matchingOrder.recipient,
       houseId: matchingOrder.houseId,
+      houseNumber: matchingOrder.houseNumber,
       houseLabel: matchingOrder.houseLabel,
       potionId: matchingOrder.potionId,
       potionName: matchingOrder.potionName,
+      potionCount,
       reinforced: Boolean(p.reinforced),
       slot,
     });
@@ -375,6 +396,16 @@ export function sanitizeSerializableProgress(
       ? (src.discoveredRecipes.slice(0, 16) as RecipeId[])
       : [],
     packingBenchPotionId: asPotionOrNull(src.packingBenchPotionId),
+    packingBenchPotions: (() => {
+      if (Array.isArray(src.packingBenchPotions)) {
+        return src.packingBenchPotions
+          .map((p) => asPotionOrNull(p))
+          .filter((p): p is PotionId => p !== null)
+          .slice(0, 2);
+      }
+      const single = asPotionOrNull(src.packingBenchPotionId);
+      return single ? [single] : [];
+    })(),
     cabinOilCharges: Math.min(
       MAX_CABIN_OIL_CHARGES,
       intNonNeg(src.cabinOilCharges, MAX_CABIN_OIL_CHARGES)

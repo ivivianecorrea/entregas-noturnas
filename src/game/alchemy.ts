@@ -1,5 +1,6 @@
 import { isNightPeriod } from './timeCycle';
 import {
+  getDeliverySpotById,
   TOWN_A,
   TOWN_B,
   TOWN_C,
@@ -116,6 +117,26 @@ export interface DeliveryHudStatus {
   stepLine: string;
 }
 
+export function getOrderRequiredCount(
+  order?: Pick<DeliveryOrder, 'requiredCount'> | null
+): number {
+  return Math.max(1, Math.min(2, Math.floor(order?.requiredCount ?? 1)));
+}
+
+export function getOrderBoxScaleFactor(potionCount = 1): number {
+  return potionCount >= 2 ? 1.34 : 1.0;
+}
+
+export function getOrderHouseShortLabel(
+  order: Pick<DeliveryOrder, 'townId' | 'houseId' | 'houseNumber' | 'houseLabel'>
+): string {
+  const num =
+    typeof order.houseNumber === 'number' && Number.isFinite(order.houseNumber)
+      ? Math.max(1, Math.floor(order.houseNumber))
+      : getDeliverySpotById(order.townId, order.houseId).houseNumber;
+  return `Casa Nº ${num}`;
+}
+
 export function formatDayDeliveriesHudLine(
   day: number,
   completedDeliveriesCount: number
@@ -138,37 +159,44 @@ export function getDeliveryHudStatus(
     : null;
 
   if (activeContract) {
-    const contractLine = `Contrato #${activeContract.orderNumber}: ${activeContract.potionName}`;
+    const reqCount = getOrderRequiredCount(activeContract);
+    const qtyPrefix = reqCount > 1 ? `${reqCount}x ` : '';
+    const houseShort = getOrderHouseShortLabel(activeContract);
+    const contractLine = `Contrato #${activeContract.orderNumber}: ${qtyPrefix}${activeContract.potionName}`;
 
     if ((hud.packedBoxes[activeContract.townId] ?? 0) > 0) {
       return {
         state: 3,
         contractLine,
         stepLine: isNight
-          ? `Chegue em segurança até ${activeContract.townName} e entregue o pacote.`
-          : `Aguarda o anoitecer para entregar em ${activeContract.townName}.`,
+          ? `Entregar em ${activeContract.townName} · ${houseShort}`
+          : `Aguarda o anoitecer para entregar em ${activeContract.townName} · ${houseShort}`,
       };
     }
 
-    if ((hud.craftedPotions[activeContract.potionId] ?? 0) > 0) {
+    const craftedQty = hud.craftedPotions[activeContract.potionId] ?? 0;
+    if (craftedQty > 0) {
       return {
         state: 2,
         contractLine,
-        stepLine: isNight
-          ? 'Coloque a poção na caixa da bancada [E] e lacre para entrega.'
-          : 'Aguarda o anoitecer · Coloque a poção na caixa da bancada.',
+        stepLine:
+          craftedQty >= reqCount
+            ? isNight
+              ? `Coloque ${qtyPrefix}na caixa da bancada [E] → ${houseShort}`
+              : `Aguarda o anoitecer · Embalar ${qtyPrefix}para ${houseShort}`
+            : `Falta +${reqCount - craftedQty} ${activeContract.potionName} no Caldeirão → ${houseShort}`,
       };
     }
 
     const [ingA, ingB] = POTION_RECIPES[activeContract.potionId];
-    const countA = Math.min(1, hud.ingredients[ingA] ?? 0);
-    const countB = Math.min(1, hud.ingredients[ingB] ?? 0);
+    const countA = Math.min(reqCount, hud.ingredients[ingA] ?? 0);
+    const countB = Math.min(reqCount, hud.ingredients[ingB] ?? 0);
     return {
       state: 1,
       contractLine,
       stepLine: isNight
-        ? `Caldeirão: ${activeContract.potionName} (${countA}/1x ${INGREDIENT_NAMES[ingA]}, ${countB}/1x ${INGREDIENT_NAMES[ingB]})`
-        : `Aguarda o anoitecer · Caldeirão: ${activeContract.potionName} (${countA}/1x ${INGREDIENT_NAMES[ingA]}, ${countB}/1x ${INGREDIENT_NAMES[ingB]})`,
+        ? `Caldeirão: ${qtyPrefix}${activeContract.potionName} (${countA}/${reqCount}x ${INGREDIENT_NAMES[ingA]}, ${countB}/${reqCount}x ${INGREDIENT_NAMES[ingB]})`
+        : `Aguarda o anoitecer · Caldeirão: ${qtyPrefix}${activeContract.potionName} (${countA}/${reqCount}x ${INGREDIENT_NAMES[ingA]}, ${countB}/${reqCount}x ${INGREDIENT_NAMES[ingB]})`,
     };
   }
 
@@ -1173,22 +1201,29 @@ export function packOrderIntoCarriedParcels(
           : 'Conclua ou entregue sua encomenda atual antes de embalar outra.',
     };
   }
-  if ((craftedPotions[order.potionId] ?? 0) <= 0) {
+  const reqCount = getOrderRequiredCount(order);
+  const availableCount = craftedPotions[order.potionId] ?? 0;
+  if (availableCount < reqCount) {
     return {
       ok: false,
       craftedPotions,
       carriedParcels: [...carriedParcels],
       packedBoxes: derivePackedBoxesFromParcels(carriedParcels),
       packedSlot: null,
-      message: `Falta preparar ${order.potionName} solta no Caldeirão antes de embalar.`,
+      message:
+        reqCount > 1
+          ? `Falta preparar ${reqCount}x ${order.potionName} soltas no Caldeirão (você tem ${availableCount}/${reqCount}).`
+          : `Falta preparar ${order.potionName} solta no Caldeirão antes de embalar.`,
     };
   }
 
   const hasHand = carriedParcels.some((p) => p.slot === 'hand');
   const slot: 'hand' | 'rack' = hasHand ? 'rack' : 'hand';
+  const houseNumber =
+    order.houseNumber ?? getDeliverySpotById(order.townId, order.houseId).houseNumber;
   const nextPotions: PotionInventory = {
     ...craftedPotions,
-    [order.potionId]: craftedPotions[order.potionId] - 1,
+    [order.potionId]: availableCount - reqCount,
   };
   const newParcel: CarriedParcel = {
     orderId: order.id,
@@ -1196,13 +1231,16 @@ export function packOrderIntoCarriedParcels(
     townName: order.townName,
     recipient: order.recipient,
     houseId: order.houseId,
+    houseNumber,
     houseLabel: order.houseLabel,
     potionId: order.potionId,
     potionName: order.potionName,
+    potionCount: reqCount,
     reinforced,
     slot,
   };
   const nextParcels = [...carriedParcels, newParcel];
+  const qtyText = reqCount > 1 ? ` (${reqCount}x frascos)` : '';
   return {
     ok: true,
     craftedPotions: nextPotions,
@@ -1211,8 +1249,8 @@ export function packOrderIntoCarriedParcels(
     packedSlot: slot,
     message:
       slot === 'rack'
-        ? `${getPackedBoxLabel(order.townName)} lacrada e acomodada na traseira de madeira da libélula!`
-        : `${getPackedBoxLabel(order.townName)} lacrada com palha, barbante e cera!`,
+        ? `${getPackedBoxLabel(order.townName)}${qtyText} lacrada e acomodada na traseira de madeira da libélula!`
+        : `${getPackedBoxLabel(order.townName)}${qtyText} lacrada com palha, barbante e cera!`,
   };
 }
 
@@ -1259,9 +1297,13 @@ export function abandonOrderContract(
     remainingParcels = [{ ...remainingParcels[0], slot: 'hand' }];
   }
 
+  const refundedCount = matchingParcels.reduce(
+    (sum, p) => sum + Math.max(1, p.potionCount ?? 1),
+    0
+  );
   const nextPotions: PotionInventory = { ...craftedPotions };
-  if (matchingParcels.length > 0) {
-    nextPotions[active.potionId] = (nextPotions[active.potionId] ?? 0) + matchingParcels.length;
+  if (refundedCount > 0) {
+    nextPotions[active.potionId] = (nextPotions[active.potionId] ?? 0) + refundedCount;
   }
   const nextDropped = droppedBoxTownId === active.townId ? null : droppedBoxTownId;
 
@@ -1272,10 +1314,12 @@ export function abandonOrderContract(
     carriedParcels: remainingParcels,
     packedBoxes: derivePackedBoxesFromParcels(remainingParcels),
     droppedBoxTownId: nextDropped,
-    refundedPotion: matchingParcels.length > 0,
+    refundedPotion: refundedCount > 0,
     message:
-      matchingParcels.length > 0
-        ? `Você desistiu do Pedido #${active.orderNumber}. A poção retornou solta para sua bolsa.`
+      refundedCount > 0
+        ? `Você desistiu do Pedido #${active.orderNumber}. ${
+            refundedCount > 1 ? `${refundedCount} poções retornaram` : 'A poção retornou'
+          } solta para sua bolsa.`
         : `Você desistiu do Pedido #${active.orderNumber}.`,
   };
 }
@@ -1832,6 +1876,8 @@ export function generateRandomDeliveryOrder(
   const potionId = TOWN_POTION_BY_ID[townId];
   const tag = TAG_POOL[Math.floor(clampUnitRng(rng) * TAG_POOL.length)];
   const safeNum = Math.max(1, Math.floor(orderNumber));
+  const reqRoll = clampUnitRng(rng);
+  const requiredCount = safeNum >= 4 && reqRoll > 0.55 ? 2 : 1;
 
   return {
     id: `order-${safeNum}-${spot.spotId}`,
@@ -1840,9 +1886,11 @@ export function generateRandomDeliveryOrder(
     townName: TOWN_NAMES[townId],
     recipient: spot.recipientName,
     houseId: spot.spotId,
+    houseNumber: spot.houseNumber,
     houseLabel: spot.houseLabel,
     potionId,
     potionName: POTION_NAMES[potionId],
+    requiredCount,
     recipeLabel: TOWN_RECIPE_LABEL_BY_ID[townId],
     tag,
     x: center.x + spot.standX,
@@ -1946,9 +1994,11 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       townName: TOWN_NAMES.mushroom_skylight,
       recipient: RECIPIENTS_A[idx % RECIPIENTS_A.length],
       houseId: spotA.spotId,
+      houseNumber: spotA.houseNumber,
       houseLabel: spotA.houseLabel,
       potionId: 'elixir_orvalho',
       potionName: POTION_NAMES.elixir_orvalho,
+      requiredCount: 1,
       recipeLabel: TOWN_RECIPE_LABEL_BY_ID.mushroom_skylight,
       tag: TAG_POOL[idx % TAG_POOL.length],
       x: TOWN_A.x + spotA.standX,
@@ -1962,9 +2012,11 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       townName: TOWN_NAMES.mirror_bridge,
       recipient: RECIPIENTS_B[idx % RECIPIENTS_B.length],
       houseId: spotB.spotId,
+      houseNumber: spotB.houseNumber,
       houseLabel: spotB.houseLabel,
       potionId: 'tonico_nevoa',
       potionName: POTION_NAMES.tonico_nevoa,
+      requiredCount: 1,
       recipeLabel: TOWN_RECIPE_LABEL_BY_ID.mirror_bridge,
       tag: TAG_POOL[(idx + 1) % TAG_POOL.length],
       x: TOWN_B.x + spotB.standX,
@@ -1978,9 +2030,11 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       townName: TOWN_NAMES.willow_root,
       recipient: RECIPIENTS_C[idx % RECIPIENTS_C.length],
       houseId: spotC.spotId,
+      houseNumber: spotC.houseNumber,
       houseLabel: spotC.houseLabel,
       potionId: 'essencia_cinzas',
       potionName: POTION_NAMES.essencia_cinzas,
+      requiredCount: 1,
       recipeLabel: TOWN_RECIPE_LABEL_BY_ID.willow_root,
       tag: TAG_POOL[(idx + 2) % TAG_POOL.length],
       x: TOWN_C.x + spotC.standX,

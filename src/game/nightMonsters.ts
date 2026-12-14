@@ -281,11 +281,29 @@ export type RouteEncounterPlan = Record<TownId, RouteEncounterSlot[]>;
 export interface RouteEncounterOptions {
   day?: number;
   direction?: 'outbound' | 'inbound';
+  tutorialCompleted?: boolean;
+}
+
+export function areHostileMonstersUnlocked(
+  deliveryNumber = 1,
+  options?: RouteEncounterOptions
+): boolean {
+  if (options?.tutorialCompleted === false) return false;
+  if (options?.day !== undefined) {
+    return options.day >= 3;
+  }
+  return deliveryNumber >= 3;
+}
+
+function pickHarmlessSighting(rng: () => number, day?: number): MonsterArchetype {
+  const silChance = day !== undefined && day <= 1 ? 0.58 : 0.28;
+  if (rng() < silChance) return 'distant_silhouette';
+  return UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
 }
 
 /**
  * Rolls between 0 and 3 creature encounters for a single route trip (never > 3, not always 3).
- * Escalates frequency from Entrega 3 onward (and across advancing days) toward the cap of 3.
+ * Nights 1-2 & tutorial only produce optional harmless sightings; Night 3+ unlocks real hostiles.
  */
 export function rollSingleTripEncounterCount(
   deliveryNumber = 3,
@@ -295,36 +313,37 @@ export function rollSingleTripEncounterCount(
 ): 0 | 1 | 2 | 3 {
   const r = rng();
 
+  if (options?.tutorialCompleted === false) {
+    return r < 0.55 ? 0 : 1;
+  }
+
   if (options?.day !== undefined) {
     const day = Math.max(1, options.day);
-    let pZero: number;
-    let pOne: number;
-    let pTwo: number;
     if (day === 1) {
-      pZero = 0.14;
-      pOne = 0.42;
-      pTwo = 0.86;
-    } else if (day === 2) {
-      pZero = 0.08;
-      pOne = 0.28;
-      pTwo = 0.74;
-    } else {
-      const lateRamp = Math.min(0.06, (day - 3) * 0.02);
-      pZero = Math.max(0.02, 0.04 - lateRamp);
-      pOne = Math.max(0.14, 0.2 - lateRamp);
-      pTwo = Math.max(0.5, 0.62 - lateRamp * 2);
+      if (r < 0.5) return 0;
+      return r < 0.88 ? 1 : 2;
     }
+    if (day === 2) {
+      if (r < 0.25) return 0;
+      if (r < 0.7) return 1;
+      return 2;
+    }
+
+    const lateRamp = Math.min(0.06, (day - 3) * 0.02);
+    let pZero = Math.max(0.08, 0.14 - lateRamp);
+    let pOne = Math.max(0.18, 0.26 - lateRamp);
+    let pTwo = Math.max(0.56, 0.68 - lateRamp * 2);
 
     if (aggroScale < 1) {
       const calm = 1 - aggroScale;
-      pZero = Math.min(0.4, pZero + calm * 0.26);
-      pOne = Math.min(0.45, pOne + calm * 0.14);
-      pTwo = Math.min(0.92, pTwo + calm * 0.22);
+      pZero = Math.min(0.42, pZero + calm * 0.24);
+      pOne = Math.min(0.45, pOne + calm * 0.12);
+      pTwo = Math.min(0.92, pTwo + calm * 0.2);
     } else if (aggroScale > 1) {
       const fierce = aggroScale - 1;
-      pZero = Math.max(0, pZero - fierce * 0.15);
-      pOne = Math.max(0.06, pOne - fierce * 0.2);
-      pTwo = Math.max(0.38, pTwo - fierce * 0.3);
+      pZero = Math.max(0.04, pZero - fierce * 0.1);
+      pOne = Math.max(0.1, pOne - fierce * 0.14);
+      pTwo = Math.max(0.42, pTwo - fierce * 0.25);
     }
 
     if (r < pZero) return 0;
@@ -349,7 +368,7 @@ export function rollSingleTripEncounterCount(
 
   // Entrega 3+: progressively higher odds of 2-3 hostile encounters, strictly capped at 3
   const ramp = Math.min(1, Math.max(0, deliveryNumber - 3) * 0.16);
-  const pZeroBase = Math.max(0.04, 0.16 - ramp * 0.12);
+  const pZeroBase = Math.max(0.06, 0.16 - ramp * 0.1);
   const pOneBase = Math.max(0.18, 0.44 - ramp * 0.22);
   const pTwoBase = 0.78 - ramp * 0.16;
 
@@ -364,8 +383,8 @@ export function rollSingleTripEncounterCount(
     pTwo = Math.min(0.95, pTwoBase + calm * 0.35);
   } else if (aggroScale > 1) {
     const fierce = aggroScale - 1;
-    pZero = Math.max(0, pZeroBase - fierce * 0.2);
-    pOne = Math.max(0.08, pOneBase - fierce * 0.35);
+    pZero = Math.max(0.02, pZeroBase - fierce * 0.15);
+    pOne = Math.max(0.1, pOneBase - fierce * 0.3);
     pTwo = Math.max(0.42, pTwoBase - fierce * 0.45);
   }
 
@@ -377,7 +396,8 @@ export function rollSingleTripEncounterCount(
 
 /**
  * Generates an unpredictable 0-3 encounter schedule per town route based on current delivery number,
- * advancing day severity, traversal direction (outbound/inbound), and town-specific monster exclusivity.
+ * advancing night count, traversal direction (outbound/inbound), and town-specific monster exclusivity.
+ * Hostile monsters are strictly locked until Night 3+ (after tutorial completion).
  */
 export function generateRouteEncounterPlan(
   deliveryNumber = 3,
@@ -391,7 +411,7 @@ export function generateRouteEncounterPlan(
     willow_root: [],
   };
 
-  const stage = getDeliveryStage(deliveryNumber);
+  const hostilesUnlocked = areHostileMonstersUnlocked(deliveryNumber, options);
   const townIds: TownId[] = ['mushroom_skylight', 'mirror_bridge', 'willow_root'];
   const day = options?.day;
   const dirTag = options?.direction ?? 'trip';
@@ -421,44 +441,32 @@ export function generateRouteEncounterPlan(
     picked.sort((a, b) => a - b);
 
     const exclusive = ROUTE_EXCLUSIVE_MONSTER[townId];
-    const allowJumpscareStalker = deliveryNumber >= 3;
+    const allowJumpscareStalker = hostilesUnlocked && deliveryNumber >= 3;
     plan[townId] = picked.map((triggerProgress, i) => {
       let archetype: MonsterArchetype;
 
-      if (day !== undefined) {
-        if (day <= 1) {
-          // Early night: simpler eerie sightings, magpie thieves & parcel thieves (zero jumpscare stalker)
-          const roll = rng();
-          if (roll < 0.36) {
-            archetype = 'parcel_thief';
-          } else if (roll < 0.56) {
-            archetype = 'magpie_fairy';
-          } else if (roll < 0.72) {
-            archetype = 'distant_silhouette';
-          } else {
-            archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
-          }
-        } else if (day === 2) {
-          // Mid night: parcel thieves + standard hostiles + route exclusives; stalker only if >= 3rd delivery
-          const roll = rng();
-          if (allowJumpscareStalker && roll < 0.14) {
-            archetype = 'jumpscare_stalker';
-          } else if (roll < 0.32) {
-            archetype = exclusive;
-          } else if (roll < 0.56) {
-            archetype = 'parcel_thief';
-          } else {
-            archetype = MID_NIGHT_ARCHETYPES[Math.floor(rng() * MID_NIGHT_ARCHETYPES.length)];
-          }
+      if (!hostilesUnlocked) {
+        // Tutorial and Nights 1-2: zero hostile monsters — only peaceful sightings/uncanny watchers
+        if (options?.tutorialCompleted === false || (day === undefined && deliveryNumber <= 1)) {
+          archetype = 'distant_silhouette';
+        } else if (day === undefined && deliveryNumber === 2) {
+          archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
         } else {
-          // Day 3+: aggressive & terrifying creatures; jumpscare_stalker only from 3rd delivery onward
+          archetype = pickHarmlessSighting(rng, day);
+        }
+      } else {
+        // Night 3+ (with tutorial completed): alternate organically between hostiles and uncanny sightings
+        const eerieChance = picked.length >= 2 && i === 0 ? 0.32 : 0.18;
+        if (rng() < eerieChance) {
+          archetype = pickHarmlessSighting(rng, day);
+        } else if (day !== undefined) {
           const stalkerChance = allowJumpscareStalker
-            ? Math.min(0.42, 0.24 + (day - 3) * 0.06)
+            ? Math.min(0.36, 0.18 + Math.max(0, day - 3) * 0.06)
             : 0;
           const roll = rng();
           if (allowJumpscareStalker && roll < stalkerChance) {
             archetype = 'jumpscare_stalker';
-          } else if ((i === picked.length - 1 && rng() < 0.55) || rng() < 0.32) {
+          } else if ((i === picked.length - 1 && rng() < 0.52) || rng() < 0.32) {
             archetype = exclusive;
           } else {
             const latePool = allowJumpscareStalker
@@ -466,19 +474,13 @@ export function generateRouteEncounterPlan(
               : NON_STALKER_LATE_ARCHETYPES;
             archetype = latePool[Math.floor(rng() * latePool.length)];
           }
-        }
-      } else if (stage === 'tutorial') {
-        archetype = 'distant_silhouette';
-      } else if (stage === 'uncanny') {
-        archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
-      } else {
-        // Entrega 3+: guaranteed strong presence of route-exclusive monster + shared hostiles
-        if (i === picked.length - 1 && rng() < 0.65) {
+        } else if (i === picked.length - 1 && rng() < 0.6) {
           archetype = exclusive;
-        } else if (rng() < 0.38) {
+        } else if (rng() < 0.35) {
           archetype = exclusive;
         } else {
-          archetype = COMMON_HOSTILE_ARCHETYPES[Math.floor(rng() * COMMON_HOSTILE_ARCHETYPES.length)];
+          archetype =
+            COMMON_HOSTILE_ARCHETYPES[Math.floor(rng() * COMMON_HOSTILE_ARCHETYPES.length)];
         }
       }
 
@@ -525,8 +527,8 @@ export function getNearestTownSector(x: number, z: number): TownId {
 }
 
 /**
- * Off-road exploration across the full forest yields 4 to 5 monster encounter chances
- * (higher sighting density than the 0..3 chances along the marked roads).
+ * Off-road exploration across the full forest yields 4 to 5 encounter chances from Night 3+
+ * (higher sighting density than the 0..3 chances along the marked roads), while Nights 1-2 stay non-hostile.
  */
 export function rollOffRoadEncounterCount(
   deliveryNumber = 3,
@@ -536,16 +538,12 @@ export function rollOffRoadEncounterCount(
 ): 4 | 5 {
   const day = options?.day;
   let pFive = 0.52;
-  if (day !== undefined) {
-    if (day <= 1) pFive = 0.35;
-    else if (day === 2) pFive = 0.55;
-    else pFive = Math.min(0.84, 0.68 + (day - 3) * 0.06);
-  } else if (deliveryNumber <= 1) {
-    pFive = 0.3;
-  } else if (deliveryNumber === 2) {
-    pFive = 0.45;
+  if (!areHostileMonstersUnlocked(deliveryNumber, options)) {
+    pFive = 0.22;
+  } else if (day !== undefined) {
+    pFive = Math.min(0.84, 0.66 + Math.max(0, day - 3) * 0.06);
   } else {
-    pFive = Math.min(0.8, 0.55 + (deliveryNumber - 3) * 0.08);
+    pFive = Math.min(0.8, 0.55 + Math.max(0, deliveryNumber - 3) * 0.08);
   }
 
   if (aggroScale < 1) {
@@ -564,10 +562,10 @@ export function generateOffRoadEncounterPlan(
   options?: RouteEncounterOptions
 ): OffRoadEncounterSlot[] {
   const count = rollOffRoadEncounterCount(deliveryNumber, rng, aggroScale, options);
-  const stage = getDeliveryStage(deliveryNumber);
+  const hostilesUnlocked = areHostileMonstersUnlocked(deliveryNumber, options);
   const day = options?.day;
   const dirTag = options?.direction ?? 'wild';
-  const allowJumpscareStalker = deliveryNumber >= 3;
+  const allowJumpscareStalker = hostilesUnlocked && deliveryNumber >= 3;
 
   const baseWindows =
     count === 5 ? [20, 62, 108, 156, 206] : [22, 74, 130, 188];
@@ -588,39 +586,30 @@ export function generateOffRoadEncounterPlan(
     const exclusive = ROUTE_EXCLUSIVE_MONSTER[sectorTown];
 
     let archetype: MonsterArchetype;
-    if (day !== undefined) {
-      if (day <= 1) {
-        const roll = rng();
-        if (roll < 0.32) archetype = 'parcel_thief';
-        else if (roll < 0.54) archetype = 'magpie_fairy';
-        else if (roll < 0.72) archetype = 'distant_silhouette';
-        else archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
-      } else if (day === 2) {
-        const roll = rng();
-        if (allowJumpscareStalker && roll < 0.16) archetype = 'jumpscare_stalker';
-        else if (roll < 0.34) archetype = exclusive;
-        else if (roll < 0.55) archetype = 'parcel_thief';
-        else archetype = MID_NIGHT_ARCHETYPES[Math.floor(rng() * MID_NIGHT_ARCHETYPES.length)];
+    if (!hostilesUnlocked) {
+      // Tutorial and Nights 1-2: off-road stays free of hostile monsters (only peaceful/uncanny sightings)
+      archetype =
+        options?.tutorialCompleted === false || (day === undefined && deliveryNumber <= 1)
+          ? 'distant_silhouette'
+          : pickHarmlessSighting(rng, day);
+    } else if (rng() < 0.22) {
+      // Night 3+: keep organic eerie sightings mixed into wild forest runs
+      archetype = pickHarmlessSighting(rng, day);
+    } else if (day !== undefined) {
+      const stalkerChance = allowJumpscareStalker
+        ? Math.min(0.38, 0.2 + Math.max(0, day - 3) * 0.06)
+        : 0;
+      const roll = rng();
+      if (allowJumpscareStalker && roll < stalkerChance) {
+        archetype = 'jumpscare_stalker';
+      } else if (rng() < 0.32) {
+        archetype = exclusive;
       } else {
-        const stalkerChance = allowJumpscareStalker
-          ? Math.min(0.42, 0.24 + (day - 3) * 0.06)
-          : 0;
-        const roll = rng();
-        if (allowJumpscareStalker && roll < stalkerChance) {
-          archetype = 'jumpscare_stalker';
-        } else if (rng() < 0.32) {
-          archetype = exclusive;
-        } else {
-          const latePool = allowJumpscareStalker
-            ? LATE_NIGHT_ARCHETYPES
-            : NON_STALKER_LATE_ARCHETYPES;
-          archetype = latePool[Math.floor(rng() * latePool.length)];
-        }
+        const latePool = allowJumpscareStalker
+          ? LATE_NIGHT_ARCHETYPES
+          : NON_STALKER_LATE_ARCHETYPES;
+        archetype = latePool[Math.floor(rng() * latePool.length)];
       }
-    } else if (stage === 'tutorial') {
-      archetype = 'distant_silhouette';
-    } else if (stage === 'uncanny') {
-      archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
     } else if (rng() < 0.34) {
       archetype = exclusive;
     } else {

@@ -3,6 +3,8 @@ import {
   formatDayDeliveriesHudLine,
   getDeliveryHudStatus,
   getFirstDeliveryTutorialStep,
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
   INGREDIENT_NAMES,
   POTION_NAMES,
   shouldShowContractHudBlock,
@@ -677,28 +679,29 @@ export const GameHud: React.FC<GameHudProps> = ({
               {activeContracts.map((contract) => {
                 const parcel =
                   (hud.carriedParcels ?? []).find((p) => p.orderId === contract.id) ?? null;
+                const reqCount = getOrderRequiredCount(contract);
+                const houseShort = getOrderHouseShortLabel(contract);
                 const isLegacySingle =
                   activeContracts.length === 1 && contract.id === hud.activeContractOrderId;
+                const looseHave = hud.craftedPotions[contract.potionId] ?? 0;
                 let stepText = '';
                 if (parcel) {
                   stepText = `${
                     parcel.slot === 'rack' ? 'Traseira da Libélula' : 'Em Mãos'
-                  } · ${contract.townName}${
-                    contract.houseLabel ? ` (${contract.houseLabel})` : ''
-                  }`;
+                  } · ${contract.townName} · ${houseShort}`;
                 } else if (isLegacySingle && deliveryHud.stepLine) {
                   stepText = deliveryHud.stepLine;
-                } else if ((hud.craftedPotions[contract.potionId] ?? 0) > 0) {
-                  stepText = `Embalar na Bancada [E] → ${contract.townName}`;
+                } else if (looseHave >= reqCount) {
+                  stepText = `Embalar na Bancada [E] → ${contract.townName} · ${houseShort}`;
                 } else {
-                  stepText = `Preparar no Caldeirão → ${contract.townName}${
-                    contract.houseLabel ? ` (${contract.houseLabel})` : ''
-                  }`;
+                  stepText = `Preparar no Caldeirão (${looseHave}/${reqCount}) → ${contract.townName} · ${houseShort}`;
                 }
                 return (
                   <div key={contract.id} className="flex flex-col gap-0.5">
                     <div className="text-base font-bold leading-snug sm:text-lg">
-                      Contrato #{contract.orderNumber}: {contract.potionName}
+                      Contrato #{contract.orderNumber}:{' '}
+                      {reqCount >= 2 ? `${reqCount}x ` : ''}
+                      {contract.potionName}
                     </div>
                     <div className="text-sm leading-snug sm:text-base">{stepText}</div>
                   </div>

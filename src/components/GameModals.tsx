@@ -15,7 +15,6 @@ interface GameModalsProps {
   onNextDay: () => void;
   onReturnTitle: () => void;
   onToggleHeadBob: () => void;
-  onToggleMute: () => void;
   onTogglePs1Jitter: () => void;
   onCycleInputMode: () => void;
 }
@@ -29,7 +28,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onNextDay,
   onReturnTitle,
   onToggleHeadBob,
-  onToggleMute,
   onTogglePs1Jitter,
   onCycleInputMode,
 }) => {
@@ -79,16 +77,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {hud.settings.headBobEnabled ? '> ' : ''}Balanço da Câmera{isTouch ? '' : ' ([B])'}
               </span>
               <span>{hud.settings.headBobEnabled ? '[Ligado]' : '[Desligado]'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              className="ps1-wood-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>
-                {!hud.settings.muted ? '> ' : ''}Som{isTouch ? '' : ' ([M])'}
-              </span>
-              <span>{hud.settings.muted ? '[Mudo]' : '[Ligado]'}</span>
             </button>
             <button
               type="button"

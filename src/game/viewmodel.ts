@@ -16,6 +16,7 @@ import {
   createPs1Uniforms,
   type Ps1Uniforms,
 } from './ps1Materials';
+import { getOrderBoxScaleFactor } from './alchemy';
 import type { BestiarySpreadScreenBounds, IngredientId, PotionId } from './types';
 
 export interface StudyPickupChoreographyPose {
@@ -170,7 +171,12 @@ export interface ViewmodelRig {
   polaroidCamGroup: THREE.Group;
   studyPickupGroup: THREE.Group;
   raincoatGroup: THREE.Group;
-  updateParcelBoxTexture: (townName: string, potionName: string, reinforced?: boolean) => void;
+  updateParcelBoxTexture: (
+    townName: string,
+    potionName: string,
+    reinforced?: boolean,
+    potionCount?: number
+  ) => void;
   setPolaroidCapturedImage: (source: CanvasImageSource | null) => void;
   refreshBestiarySpread: (
     spread: number,
@@ -1018,7 +1024,13 @@ export function createViewmodelRig(): ViewmodelRig {
   let dropletSpawnAccum = 0;
   const tmpRosePos = new THREE.Vector3();
 
-  const updateParcelBoxTexture = (townName: string, potionName: string, reinforced = false) => {
+  let currentParcelScale = 1;
+  const updateParcelBoxTexture = (
+    townName: string,
+    potionName: string,
+    reinforced = false,
+    potionCount = 1
+  ) => {
     parcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
     parcelCtx.fillRect(0, 0, 96, 64);
     parcelCtx.strokeStyle = reinforced ? '#2a587a' : '#7a3525';
@@ -1026,15 +1038,22 @@ export function createViewmodelRig(): ViewmodelRig {
     parcelCtx.strokeRect(2, 2, 92, 60);
     parcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
     parcelCtx.font = 'bold 9px monospace';
-    parcelCtx.fillText(reinforced ? 'CAIXA REFORC.' : 'CAIXA EMBAL.', 7, 15);
+    parcelCtx.fillText(
+      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'CAIXA DUPLA' : 'CAIXA EMBAL.',
+      7,
+      15
+    );
     parcelCtx.fillStyle = '#24180f';
     parcelCtx.font = 'bold 8px monospace';
     parcelCtx.fillText(townName.slice(0, 14), 7, 32);
     parcelCtx.fillStyle = '#385c3d';
-    parcelCtx.fillText(potionName.slice(0, 14), 7, 48);
+    const qtyLabel = potionCount >= 2 ? `${potionCount}x ${potionName}` : potionName;
+    parcelCtx.fillText(qtyLabel.slice(0, 14), 7, 48);
     parcelLabelTex.needsUpdate = true;
+    currentParcelScale = getOrderBoxScaleFactor(potionCount);
+    parcelBoxGroup.scale.setScalar(currentParcelScale);
   };
-  updateParcelBoxTexture('CLARABOIA', 'ELIXIR', false);
+  updateParcelBoxTexture('CLARABOIA', 'ELIXIR', false, 1);
 
   const update = (
     elapsed: number,
@@ -1250,7 +1269,13 @@ export function createViewmodelRig(): ViewmodelRig {
     }
 
     if (showBox) {
-      parcelBoxGroup.position.set(-0.08 + bobX, -0.24 - bobY, -0.47 + sneezeJoltZ);
+      const zPull = currentParcelScale > 1.05 ? -0.045 : 0;
+      const yDrop = currentParcelScale > 1.05 ? -0.015 : 0;
+      parcelBoxGroup.position.set(
+        -0.08 + bobX,
+        -0.24 + yDrop - bobY,
+        -0.47 + zPull + sneezeJoltZ
+      );
       parcelBoxGroup.rotation.set(-0.22 + bobY * 0.6 + sneezePitch, 0.28, -0.03 - bobX * 0.8);
     }
 

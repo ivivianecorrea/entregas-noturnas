@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
   INGREDIENT_NAMES,
   PLANT_IDS,
   POTION_RECIPES,
@@ -202,6 +204,8 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
     const maxContracts = hud.upgrades.dragonflyDualCargo ? 2 : 1;
     const isSelected = activeIds.includes(displayOrder.id) && !displayOrder.delivered;
     const reward = computeDeliveryReward(displayOrder, hud.upgrades);
+    const reqCount = getOrderRequiredCount(displayOrder);
+    const houseDisplay = displayOrder.houseLabel ?? getOrderHouseShortLabel(displayOrder);
     const carriedForThisOrder =
       hud.carriedParcels?.find((p) => p.orderId === displayOrder.id) ?? null;
     const packedCount = hud.packedBoxes[displayOrder.townId];
@@ -269,9 +273,9 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                 >
                   {displayOrder.townName}
                 </h2>
-                {displayOrder.houseLabel && (
+                {houseDisplay && (
                   <div className="mt-0.5 text-xs font-bold text-[#4a2b14]">
-                    Ponto: {displayOrder.houseLabel}
+                    Ponto: {houseDisplay}
                   </div>
                 )}
                 <div className="mt-0.5 text-sm text-[#1f1208]">
@@ -289,8 +293,14 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                       displayOrder.delivered ? 'line-through' : ''
                     }`}
                   >
+                    {reqCount >= 2 ? `${reqCount}x ` : ''}
                     {displayOrder.potionName}
                   </div>
+                  {reqCount >= 2 && (
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-[#4a2b14]">
+                      Encomenda Dupla · Caixa Maior
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -298,9 +308,9 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                     Ingredientes
                   </div>
                   <div className="mt-0.5 text-sm leading-snug text-[#1f1208]">
-                    1x {INGREDIENT_NAMES[ingA]}
+                    {reqCount}x {INGREDIENT_NAMES[ingA]}
                     <br />
-                    1x {INGREDIENT_NAMES[ingB]}
+                    {reqCount}x {INGREDIENT_NAMES[ingB]}
                   </div>
                 </div>
 

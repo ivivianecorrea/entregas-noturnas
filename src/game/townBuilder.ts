@@ -11,24 +11,50 @@ import type { Ps1MaterialSet } from './ps1Materials';
 import { SHORTCUT_TRAIL_POINTS } from './routes';
 import { SHOP_CATALOG, TOWN_METADATA } from './townCatalog';
 import {
+  getDeliveryHouseLayout,
   MIRROR_BRIDGE_Z_CENTERS,
+  NEIGHBORHOOD_HOUSE_DOORS,
   SHOP_INTERIOR_LAYOUTS,
   SHOPS_BY_TOWN,
   TOWN_BLOCK_SLOTS,
+  TOWN_CENTER_BY_ID,
   TOWN_DELIVERY_SPOTS,
   TOWN_HALF_EXTENT,
+  type DeliveryHouseInteriorLayout,
   type ShopInteriorLayout,
   type TownBlockSlot,
   type TownDeliverySpot,
 } from './townLayout';
-import type { InteractableInfo, ShopId, TownId } from './types';
+import type { DeliveryOrder, InteractableInfo, ShopId, TownId } from './types';
+
+export type VillagerRoutineState =
+  | 'inside_house'
+  | 'exiting'
+  | 'walking_street'
+  | 'plaza_pause'
+  | 'returning_home'
+  | 'entering';
 
 export interface TownResidentVisual {
-  id: ResidentBestiaryEntryId;
+  id: ResidentBestiaryEntryId | string;
   townId: TownId;
   name: string;
-  role: 'shopkeeper' | 'recipient';
+  role: 'shopkeeper' | 'recipient' | 'townsfolk';
   recipientIndex?: number;
+  spotId?: string;
+  houseNumber?: number;
+  pinnedInside?: boolean;
+  routineState: VillagerRoutineState;
+  stateTimer: number;
+  currentX: number;
+  currentZ: number;
+  doorX: number;
+  doorZ: number;
+  sidewalkX: number;
+  sidewalkZ: number;
+  waypoints: Array<{ x: number; z: number }>;
+  waypointIndex: number;
+  speed: number;
   group: THREE.Group;
   baseY: number;
   phase: number;
@@ -59,12 +85,178 @@ export function syncTownRecipientsForDay(
   townResidents: ReadonlyArray<TownResidentVisual>,
   _day: number
 ) {
-  // Recipients remain stationed at their distributed house porches across the city blocks.
+  // Delivery recipients default to resting inside their numbered houses until order sync updates them.
   for (const res of townResidents) {
     if (res.role !== 'recipient') continue;
+    res.currentX = res.homeX;
+    res.currentZ = res.homeZ;
+    res.routineState = 'inside_house';
+    res.group.visible = true;
     res.group.position.x = res.homeX;
     res.group.position.z = res.homeZ;
     res.group.rotation.y = res.homeRotY;
+  }
+}
+
+export function syncTownVillagerOrders(
+  townResidents: ReadonlyArray<TownResidentVisual>,
+  deliveries: ReadonlyArray<DeliveryOrder>
+): void {
+  for (const res of townResidents) {
+    if (res.role !== 'recipient') continue;
+    const defaultSpotId = TOWN_DELIVERY_SPOTS[res.townId][0]?.spotId;
+    const hasPendingOrder = deliveries.some(
+      (d) =>
+        !d.delivered &&
+        d.townId === res.townId &&
+        (d.houseId ?? defaultSpotId) === res.spotId
+    );
+    res.pinnedInside = hasPendingOrder;
+    if (hasPendingOrder) {
+      res.routineState = 'inside_house';
+      res.currentX = res.homeX;
+      res.currentZ = res.homeZ;
+      res.group.visible = true;
+      res.group.position.x = res.homeX;
+      res.group.position.z = res.homeZ;
+      res.group.rotation.y = res.homeRotY;
+    }
+  }
+}
+
+function moveTowardPoint(
+  res: TownResidentVisual,
+  tx: number,
+  tz: number,
+  maxDist: number
+): boolean {
+  const dx = tx - res.currentX;
+  const dz = tz - res.currentZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= Math.max(0.08, maxDist)) {
+    res.currentX = tx;
+    res.currentZ = tz;
+    return true;
+  }
+  const inv = maxDist / dist;
+  res.currentX += dx * inv;
+  res.currentZ += dz * inv;
+  res.group.rotation.y = Math.atan2(dx, dz);
+  return false;
+}
+
+export function updateTownVillagerRoutines(
+  townResidents: ReadonlyArray<TownResidentVisual>,
+  dt: number,
+  elapsed: number,
+  playerX?: number,
+  playerZ?: number
+): void {
+  const clampedDt = Math.max(0, Math.min(0.1, dt));
+  for (const res of townResidents) {
+    if (res.role === 'shopkeeper') continue;
+
+    // Pinned delivery recipients ALWAYS stay inside their numbered house waiting for delivery
+    if (res.role === 'recipient' && res.pinnedInside !== false) {
+      res.routineState = 'inside_house';
+      res.currentX = res.homeX;
+      res.currentZ = res.homeZ;
+      res.group.visible = true;
+      res.group.position.set(
+        res.homeX,
+        res.baseY + Math.sin(elapsed * 2.2 + res.phase) * 0.04,
+        res.homeZ
+      );
+      res.group.rotation.y = res.homeRotY;
+      continue;
+    }
+
+    // Distance gate so far-away city villagers stay cheap, while still advancing logical timer
+    const center = TOWN_CENTER_BY_ID[res.townId];
+    const nearTown =
+      playerX === undefined ||
+      playerZ === undefined ||
+      Math.hypot(playerX - center.x, playerZ - center.z) <= 135;
+
+    if (res.routineState === 'inside_house') {
+      res.group.visible = res.role === 'recipient';
+      res.currentX = res.homeX;
+      res.currentZ = res.homeZ;
+      res.group.position.set(res.homeX, res.baseY, res.homeZ);
+      res.group.rotation.y = res.homeRotY;
+      res.stateTimer -= clampedDt;
+      if (res.stateTimer <= 0) {
+        res.routineState = 'exiting';
+        res.group.visible = true;
+      }
+      continue;
+    }
+
+    if (res.routineState === 'exiting') {
+      res.group.visible = true;
+      const reachedDoor =
+        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25
+          ? true
+          : moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt);
+      if (reachedDoor) {
+        if (moveTowardPoint(res, res.sidewalkX, res.sidewalkZ, res.speed * clampedDt)) {
+          res.routineState = 'walking_street';
+          res.waypointIndex = 0;
+          res.stateTimer = 14 + (res.phase % 7);
+        }
+      }
+    } else if (res.routineState === 'walking_street') {
+      res.group.visible = true;
+      res.stateTimer -= clampedDt;
+      const wp = res.waypoints[res.waypointIndex % Math.max(1, res.waypoints.length)];
+      if (wp && moveTowardPoint(res, wp.x, wp.z, res.speed * clampedDt)) {
+        if (res.stateTimer <= 0) {
+          res.routineState = 'returning_home';
+        } else if (res.waypointIndex % 3 === 1) {
+          res.routineState = 'plaza_pause';
+          res.stateTimer = Math.max(2.0, 3.2 - (res.phase % 1.2));
+        } else {
+          res.waypointIndex = (res.waypointIndex + 1) % res.waypoints.length;
+        }
+      }
+    } else if (res.routineState === 'plaza_pause') {
+      res.group.visible = true;
+      res.stateTimer -= clampedDt;
+      res.group.rotation.y = res.homeRotY + Math.sin(elapsed * 0.8 + res.phase) * 0.45;
+      if (res.stateTimer <= 0) {
+        res.waypointIndex = (res.waypointIndex + 1) % Math.max(1, res.waypoints.length);
+        res.routineState = 'walking_street';
+        res.stateTimer = 11 + (res.phase % 6);
+      }
+    } else if (res.routineState === 'returning_home') {
+      res.group.visible = true;
+      if (moveTowardPoint(res, res.sidewalkX, res.sidewalkZ, res.speed * clampedDt)) {
+        res.routineState = 'entering';
+      }
+    } else if (res.routineState === 'entering') {
+      res.group.visible = true;
+      const reachedDoor =
+        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25
+          ? true
+          : moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt);
+      if (reachedDoor && moveTowardPoint(res, res.homeX, res.homeZ, res.speed * clampedDt)) {
+        res.routineState = 'inside_house';
+        res.stateTimer = 7 + (res.phase % 6);
+        res.group.visible = res.role === 'recipient';
+      }
+    }
+
+    if (nearTown) {
+      const moving =
+        res.routineState === 'exiting' ||
+        res.routineState === 'walking_street' ||
+        res.routineState === 'returning_home' ||
+        res.routineState === 'entering';
+      const bob = moving
+        ? Math.abs(Math.sin(elapsed * 8.5 + res.phase)) * 0.08
+        : Math.sin(elapsed * 2.2 + res.phase) * 0.03;
+      res.group.position.set(res.currentX, res.baseY + bob, res.currentZ);
+    }
   }
 }
 
@@ -153,47 +345,188 @@ export function buildThreeTowns(
     return g;
   };
 
-  const addBlockHouseDoorDecor = (
+  const addHouseNumberPlaque = (
     parent: THREE.Group,
-    spot: TownDeliverySpot,
-    block: TownBlockSlot,
+    houseNumber: number,
+    x: number,
+    y: number,
+    z: number,
+    rotY: number
+  ) => {
+    const plaqueMat = createReadableSign(
+      ['CASA', `Nº ${houseNumber}`],
+      '#28170c',
+      '#ffd966',
+      '#ffe885'
+    );
+    const plaque = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.96, 0.56, 0.1)),
+      plaqueMat
+    );
+    plaque.position.set(x, y, z);
+    plaque.rotation.y = rotY;
+    parent.add(plaque);
+  };
+
+  const addNeighborhoodHouseDoorDecor = (
+    parent: THREE.Group,
+    door: (typeof NEIGHBORHOOD_HOUSE_DOORS)[number],
     townAccentMat: THREE.Material
   ) => {
-    const doorFrame = new THREE.Group();
-    let dx = spot.porchX;
-    let dz = spot.porchZ;
-    let rotY = spot.rotY;
-
-    // Place framed doorway flush on the recessed house wall behind the porch
-    if (spot.porchX > block.maxX - 1.0 && spot.porchX < block.maxX + 1.0) {
-      dx = block.maxX - 1.32;
-      rotY = Math.PI * 0.5;
-    } else if (spot.porchX < block.minX + 1.0 && spot.porchX > block.minX - 1.0) {
-      dx = block.minX + 1.32;
-      rotY = -Math.PI * 0.5;
-    } else if (spot.porchZ > block.maxZ - 1.0 && spot.porchZ < block.maxZ + 1.0) {
-      dz = block.maxZ - 1.32;
-      rotY = 0;
-    } else {
-      dz = block.minZ + 1.32;
-      rotY = Math.PI;
-    }
-
-    doorFrame.position.set(dx, 0, dz);
-    doorFrame.rotation.y = rotY;
-
+    const g = new THREE.Group();
+    g.position.set(door.doorX, 0, door.doorZ);
+    g.rotation.y = door.rotY;
     const leaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 2.15, 0.14)), shopDoorMat);
     leaf.position.set(0, 1.08, 0);
-    const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.22, 0.35)), shopWallTrimMat);
-    lintel.position.set(0, 2.24, 0.1);
-    const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.7, 0.12, 0.9)), mats.roofMat);
-    awning.position.set(0, 2.48, 0.42);
-    awning.rotation.x = 0.2;
+    const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.22, 0.32)), shopWallTrimMat);
+    lintel.position.set(0, 2.24, 0.08);
     const lamp = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), townAccentMat);
-    lamp.position.set(0.75, 2.05, 0.22);
+    lamp.position.set(0.75, 2.05, 0.2);
+    g.add(leaf, lintel, lamp);
+    parent.add(g);
+    addHouseNumberPlaque(parent, door.houseNumber, door.doorX, 2.85, door.doorZ, door.rotY);
+  };
 
-    doorFrame.add(leaf, lintel, awning, lamp);
-    parent.add(doorFrame);
+  // Build walkable lit interior room for a numbered delivery house matching townLayout colliders 1:1
+  const addWalkableDeliveryHouseRoom = (
+    parent: THREE.Group,
+    spot: TownDeliverySpot,
+    layout: DeliveryHouseInteriorLayout,
+    wallMat: THREE.Material,
+    accentMat: THREE.Material
+  ) => {
+    const rg = new THREE.Group();
+    const rw = layout.roomMaxX - layout.roomMinX;
+    const rd = layout.roomMaxZ - layout.roomMinZ;
+    const rcx = (layout.roomMinX + layout.roomMaxX) * 0.5;
+    const rcz = (layout.roomMinZ + layout.roomMaxZ) * 0.5;
+    const wt = layout.wallThickness;
+    const wh = layout.wallHeight;
+
+    // Warm indoor floor + woven rug
+    const floor = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(rw - wt, rd - wt, 2, 2)),
+      shopInteriorWoodMat
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(rcx, 0.045, rcz);
+    rg.add(floor);
+
+    const rug = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.max(1.4, rw * 0.52), 0.03, Math.max(1.4, rd * 0.52))),
+      mats.roofMat
+    );
+    rug.position.set(rcx, 0.055, rcz);
+    rg.add(rug);
+
+    const ceiling = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(rw, 0.2, rd)),
+      shopInteriorWoodMat
+    );
+    ceiling.position.set(rcx, wh - 0.1, rcz);
+    rg.add(ceiling);
+
+    // Interior warm lantern + PointLight
+    const indoorLight = new THREE.PointLight(0xffbe72, 2.5, 10, 1.35);
+    indoorLight.position.set(rcx, wh - 0.65, rcz);
+    rg.add(indoorLight);
+    ambientLights.push(indoorLight);
+
+    const lampOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.18, 0)), accentMat);
+    lampOrb.position.set(rcx, wh - 0.48, rcz);
+    rg.add(lampOrb);
+
+    // Small interior wooden table & lantern prop inside corner away from doorway
+    const tableX =
+      layout.facing === 'east'
+        ? layout.roomMinX + 1.05
+        : layout.facing === 'west'
+        ? layout.roomMaxX - 1.05
+        : layout.roomMinX + 1.05;
+    const tableZ =
+      layout.facing === 'south' ? layout.roomMaxZ - 1.05 : layout.roomMinZ + 1.05;
+    const table = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 0.78, 0.9)), mats.cabinWallMat);
+    table.position.set(tableX, 0.39, tableZ);
+    const vase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.16, 0.34, 6)), accentMat);
+    vase.position.set(tableX, 0.96, tableZ);
+    rg.add(table, vase);
+
+    // Room walls + open front doorway + lintel
+    const lintelH = wh - layout.doorHeight;
+    const halfDoor = layout.doorWidth * 0.5;
+
+    if (layout.facing === 'east' || layout.facing === 'west') {
+      const frontX = layout.facing === 'east' ? layout.roomMaxX - wt * 0.5 : layout.roomMinX + wt * 0.5;
+      const backX = layout.facing === 'east' ? layout.roomMinX + wt * 0.5 : layout.roomMaxX - wt * 0.5;
+      const sidePanelLen = (rd - layout.doorWidth) * 0.5;
+
+      const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, wh, rd)), wallMat);
+      backWall.position.set(backX, wh * 0.5, rcz);
+      const northWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, wh, wt)), wallMat);
+      northWall.position.set(rcx, wh * 0.5, layout.roomMinZ + wt * 0.5);
+      const southWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, wh, wt)), wallMat);
+      southWall.position.set(rcx, wh * 0.5, layout.roomMaxZ - wt * 0.5);
+
+      const frontN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, wh, sidePanelLen)), wallMat);
+      frontN.position.set(frontX, wh * 0.5, layout.doorZ - halfDoor - sidePanelLen * 0.5);
+      const frontS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, wh, sidePanelLen)), wallMat);
+      frontS.position.set(frontX, wh * 0.5, layout.doorZ + halfDoor + sidePanelLen * 0.5);
+      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, lintelH, layout.doorWidth + 0.2)), wallMat);
+      lintel.position.set(frontX, layout.doorHeight + lintelH * 0.5, layout.doorZ);
+
+      rg.add(backWall, northWall, southWall, frontN, frontS, lintel);
+    } else {
+      const frontZ = layout.roomMinZ + wt * 0.5;
+      const backZ = layout.roomMaxZ - wt * 0.5;
+      const sidePanelLen = (rw - layout.doorWidth) * 0.5;
+
+      const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, wh, wt)), wallMat);
+      backWall.position.set(rcx, wh * 0.5, backZ);
+      const westWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, wh, rd)), wallMat);
+      westWall.position.set(layout.roomMinX + wt * 0.5, wh * 0.5, rcz);
+      const eastWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wt, wh, rd)), wallMat);
+      eastWall.position.set(layout.roomMaxX - wt * 0.5, wh * 0.5, rcz);
+
+      const frontW = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sidePanelLen, wh, wt)), wallMat);
+      frontW.position.set(layout.doorX - halfDoor - sidePanelLen * 0.5, wh * 0.5, frontZ);
+      const frontE = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sidePanelLen, wh, wt)), wallMat);
+      frontE.position.set(layout.doorX + halfDoor + sidePanelLen * 0.5, wh * 0.5, frontZ);
+      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(layout.doorWidth + 0.2, lintelH, wt)), wallMat);
+      lintel.position.set(layout.doorX, layout.doorHeight + lintelH * 0.5, frontZ);
+
+      rg.add(backWall, westWall, eastWall, frontW, frontE, lintel);
+    }
+
+    // Timber doorway trim + front porch awning + visible House Number Plaque
+    const frameGroup = new THREE.Group();
+    frameGroup.position.set(layout.doorX, 0, layout.doorZ);
+    frameGroup.rotation.y =
+      layout.facing === 'east' ? Math.PI * 0.5 : layout.facing === 'west' ? -Math.PI * 0.5 : Math.PI;
+    for (const dx of [-halfDoor, halfDoor]) {
+      const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, layout.doorHeight, wt + 0.14)), shopWallTrimMat);
+      post.position.set(dx, layout.doorHeight * 0.5, 0);
+      frameGroup.add(post);
+    }
+    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(layout.doorWidth + 0.35, 0.2, wt + 0.2)), shopWallTrimMat);
+    header.position.set(0, layout.doorHeight + 0.04, 0);
+    const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(layout.doorWidth + 0.85, 0.14, 1.0)), mats.roofMat);
+    awning.position.set(0, layout.doorHeight + 0.42, 0.46);
+    awning.rotation.x = 0.22;
+    const porchLamp = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), accentMat);
+    porchLamp.position.set(halfDoor + 0.35, 2.2, 0.18);
+    frameGroup.add(header, awning, porchLamp);
+    rg.add(frameGroup);
+
+    addHouseNumberPlaque(
+      rg,
+      spot.houseNumber,
+      layout.plaqueX,
+      layout.plaqueY,
+      layout.plaqueZ,
+      layout.plaqueRotY
+    );
+
+    parent.add(rg);
   };
 
   // Multi-story block architecture tailored per city and block footprint
@@ -201,37 +534,64 @@ export function buildThreeTowns(
     parent: THREE.Group,
     block: TownBlockSlot,
     spot: TownDeliverySpot | undefined,
+    neighborhoodDoor: (typeof NEIGHBORHOOD_HOUSE_DOORS)[number] | undefined,
     variant: number
   ) => {
     const g = new THREE.Group();
-    const minX =
-      spot && spot.porchX < block.minX + 1.0 && spot.porchX > block.minX - 1.0
-        ? block.minX + 1.4
-        : block.minX + 0.5;
-    const maxX =
-      spot && spot.porchX > block.maxX - 1.0 && spot.porchX < block.maxX + 1.0
-        ? block.maxX - 1.4
-        : block.maxX - 0.5;
-    const minZ =
-      spot && spot.porchZ < block.minZ + 1.0 && spot.porchZ > block.minZ - 1.0
-        ? block.minZ + 1.4
-        : block.minZ + 0.5;
-    const maxZ =
-      spot && spot.porchZ > block.maxZ - 1.0 && spot.porchZ < block.maxZ + 1.0
-        ? block.maxZ - 1.4
-        : block.maxZ - 0.5;
+    const usePurple = variant % 2 === 1;
+    const capMat = usePurple ? mats.mushroomCapPurpleMat : mats.mushroomCapRedMat;
+    const altCapMat = usePurple ? mats.mushroomCapRedMat : mats.mushroomCapPurpleMat;
 
+    if (spot) {
+      const h = getDeliveryHouseLayout(spot);
+      addWalkableDeliveryHouseRoom(parent, spot, h, mats.mushroomStemMat, sporeGlowMat);
+
+      // Upper 2nd floor above the walkable ground-floor room + rear mushroom tower
+      const bw = h.blockMaxX - h.blockMinX;
+      const bd = h.blockMaxZ - h.blockMinZ;
+      const upperBase = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(bw * 0.92, 2.4, bd * 0.92, 2, 1, 2)),
+        mats.mushroomStemMat
+      );
+      upperBase.position.set((h.blockMinX + h.blockMaxX) * 0.5, h.wallHeight + 1.2, (h.blockMinZ + h.blockMaxZ) * 0.5);
+      const rearMinX = h.facing === 'west' ? h.roomMaxX : h.blockMinX;
+      const rearMaxX = h.facing === 'east' ? h.roomMinX : h.blockMaxX;
+      const rearMinZ = h.facing === 'south' ? h.roomMaxZ : h.blockMinZ;
+      const rearMaxZ = h.blockMaxZ;
+      const rearW = Math.max(2.6, rearMaxX - rearMinX);
+      const rearD = Math.max(2.6, rearMaxZ - rearMinZ);
+      const rearCx = (rearMinX + rearMaxX) * 0.5;
+      const rearCz = (rearMinZ + rearMaxZ) * 0.5;
+      const rearBody = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(rearW * 0.94, h.wallHeight, rearD * 0.94, 1, 2, 1)),
+        mats.mushroomStemMat
+      );
+      rearBody.position.set(rearCx, h.wallHeight * 0.5, rearCz);
+      const stem = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(bw * 0.25, bw * 0.32, 2.4, 8)),
+        mats.mushroomStemMat
+      );
+      stem.position.set((h.blockMinX + h.blockMaxX) * 0.5, h.wallHeight + 3.2, (h.blockMinZ + h.blockMaxZ) * 0.5);
+      const cap = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(Math.max(bw, bd) * 0.52, 2.8, 9)),
+        capMat
+      );
+      cap.position.set((h.blockMinX + h.blockMaxX) * 0.5, h.wallHeight + 5.2, (h.blockMinZ + h.blockMaxZ) * 0.5);
+      g.add(upperBase, rearBody, stem, cap);
+      parent.add(g);
+      return;
+    }
+
+    const minX = block.minX + 0.5;
+    const maxX = block.maxX - 0.5;
+    const minZ = block.minZ + 0.5;
+    const maxZ = block.maxZ - 0.5;
     const cx = (minX + maxX) * 0.5;
     const cz = (minZ + maxZ) * 0.5;
     const bw = maxX - minX;
     const bd = maxZ - minZ;
-
-    const usePurple = variant % 2 === 1;
-    const capMat = usePurple ? mats.mushroomCapPurpleMat : mats.mushroomCapRedMat;
-    const altCapMat = usePurple ? mats.mushroomCapRedMat : mats.mushroomCapPurpleMat;
     const tallH = 4.2 + (variant % 3) * 1.45;
 
-    // Main tall cottage base + towering mushroom dome roof
     const base = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(bw * 0.84, tallH * 0.58, bd * 0.84, 2, 2, 2)),
       mats.mushroomStemMat
@@ -249,7 +609,6 @@ export function buildThreeTowns(
     cap.position.set(cx, tallH + 1.35, cz);
     g.add(base, stem, cap);
 
-    // Glowing spore clusters on mushroom cap
     for (let s = 0; s < 5; s++) {
       const a = (s / 5) * Math.PI * 2 + variant * 0.6;
       const r = Math.min(bw, bd) * 0.28;
@@ -258,7 +617,6 @@ export function buildThreeTowns(
       g.add(spotMesh);
     }
 
-    // Secondary corner mushroom tower for multi-level skyline silhouette
     const sx = cx + (variant % 2 === 0 ? -bw * 0.26 : bw * 0.26);
     const sz = cz + (variant % 3 === 0 ? bd * 0.22 : -bd * 0.22);
     const sideStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.45, 3.2, 7)), mats.mushroomStemMat);
@@ -267,7 +625,6 @@ export function buildThreeTowns(
     sideCap.position.set(sx, 3.85, sz);
     g.add(sideStem, sideCap);
 
-    // Warm windows on multiple faces
     const winF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.9, 0.14)), mats.warmWindowMat);
     winF.position.set(cx, 2.0, cz + bd * 0.42 + 0.04);
     const winB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.9, 0.14)), mats.warmWindowMat);
@@ -279,8 +636,8 @@ export function buildThreeTowns(
     g.add(winF, winB, winL, winR);
 
     parent.add(g);
-    if (spot) {
-      addBlockHouseDoorDecor(parent, spot, block, sporeGlowMat);
+    if (neighborhoodDoor) {
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, sporeGlowMat);
     }
   };
 
@@ -288,32 +645,54 @@ export function buildThreeTowns(
     parent: THREE.Group,
     block: TownBlockSlot,
     spot: TownDeliverySpot | undefined,
+    neighborhoodDoor: (typeof NEIGHBORHOOD_HOUSE_DOORS)[number] | undefined,
     variant: number
   ) => {
     const g = new THREE.Group();
-    const minX =
-      spot && spot.porchX < block.minX + 1.0 && spot.porchX > block.minX - 1.0
-        ? block.minX + 1.4
-        : block.minX + 0.5;
-    const maxX =
-      spot && spot.porchX > block.maxX - 1.0 && spot.porchX < block.maxX + 1.0
-        ? block.maxX - 1.4
-        : block.maxX - 0.5;
-    const minZ =
-      spot && spot.porchZ < block.minZ + 1.0 && spot.porchZ > block.minZ - 1.0
-        ? block.minZ + 1.4
-        : block.minZ + 0.5;
-    const maxZ =
-      spot && spot.porchZ > block.maxZ - 1.0 && spot.porchZ < block.maxZ + 1.0
-        ? block.maxZ - 1.4
-        : block.maxZ - 0.5;
+    if (spot) {
+      const h = getDeliveryHouseLayout(spot);
+      addWalkableDeliveryHouseRoom(parent, spot, h, mats.stoneMat, mats.warmWindowMat);
 
+      const bw = h.blockMaxX - h.blockMinX;
+      const bd = h.blockMaxZ - h.blockMinZ;
+      const cx = (h.blockMinX + h.blockMaxX) * 0.5;
+      const cz = (h.blockMinZ + h.blockMaxZ) * 0.5;
+      const rearMinX = h.facing === 'west' ? h.roomMaxX : h.blockMinX;
+      const rearMaxX = h.facing === 'east' ? h.roomMinX : h.blockMaxX;
+      const rearMinZ = h.facing === 'south' ? h.roomMaxZ : h.blockMinZ;
+      const rearMaxZ = h.blockMaxZ;
+      const rearW = Math.max(2.6, rearMaxX - rearMinX);
+      const rearD = Math.max(2.6, rearMaxZ - rearMinZ);
+      const rearBody = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(rearW * 0.95, h.wallHeight, rearD * 0.95, 1, 2, 1)),
+        mats.stoneMat
+      );
+      rearBody.position.set((rearMinX + rearMaxX) * 0.5, h.wallHeight * 0.5, (rearMinZ + rearMaxZ) * 0.5);
+      const upper = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(bw * 0.98, 3.3, bd * 0.98, 2, 2, 2)),
+        mats.townWallMat
+      );
+      upper.position.set(cx, h.wallHeight + 1.65, cz);
+      const roof = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(Math.max(bw, bd) * 0.68, 2.8, 4)),
+        mats.roofMat
+      );
+      roof.position.set(cx, h.wallHeight + 4.5, cz);
+      roof.rotation.y = Math.PI / 4;
+      g.add(rearBody, upper, roof);
+      parent.add(g);
+      return;
+    }
+
+    const minX = block.minX + 0.5;
+    const maxX = block.maxX - 0.5;
+    const minZ = block.minZ + 0.5;
+    const maxZ = block.maxZ - 0.5;
     const cx = (minX + maxX) * 0.5;
     const cz = (minZ + maxZ) * 0.5;
     const bw = maxX - minX;
     const bd = maxZ - minZ;
 
-    // Ground stone floor + overhanging 2nd story + tall 3rd-story gable/clock tower
     const groundH = 2.8;
     const upperH = 3.2 + (variant % 2) * 0.9;
     const lower = new THREE.Mesh(
@@ -334,7 +713,6 @@ export function buildThreeTowns(
     roof.rotation.y = Math.PI / 4;
     g.add(lower, upper, roof);
 
-    // Tall corner belfry / clock turret on every second block for distinct Mirror Bridge skyline
     if (variant % 2 === 0) {
       const tx = cx + bw * 0.24;
       const tz = cz - bd * 0.24;
@@ -346,7 +724,6 @@ export function buildThreeTowns(
       g.add(spireBase, spireRoof);
     }
 
-    // Upper & lower glowing windows
     for (const wy of [1.55, groundH + 1.55]) {
       const wf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 1.0, 0.14)), mats.warmWindowMat);
       wf.position.set(cx, wy, cz + bd * 0.49);
@@ -360,8 +737,8 @@ export function buildThreeTowns(
     }
 
     parent.add(g);
-    if (spot) {
-      addBlockHouseDoorDecor(parent, spot, block, mats.warmWindowMat);
+    if (neighborhoodDoor) {
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat);
     }
   };
 
@@ -369,26 +746,48 @@ export function buildThreeTowns(
     parent: THREE.Group,
     block: TownBlockSlot,
     spot: TownDeliverySpot | undefined,
+    neighborhoodDoor: (typeof NEIGHBORHOOD_HOUSE_DOORS)[number] | undefined,
     variant: number
   ) => {
     const g = new THREE.Group();
-    const minX =
-      spot && spot.porchX < block.minX + 1.0 && spot.porchX > block.minX - 1.0
-        ? block.minX + 1.4
-        : block.minX + 0.5;
-    const maxX =
-      spot && spot.porchX > block.maxX - 1.0 && spot.porchX < block.maxX + 1.0
-        ? block.maxX - 1.4
-        : block.maxX - 0.5;
-    const minZ =
-      spot && spot.porchZ < block.minZ + 1.0 && spot.porchZ > block.minZ - 1.0
-        ? block.minZ + 1.4
-        : block.minZ + 0.5;
-    const maxZ =
-      spot && spot.porchZ > block.maxZ - 1.0 && spot.porchZ < block.maxZ + 1.0
-        ? block.maxZ - 1.4
-        : block.maxZ - 0.5;
+    if (spot) {
+      const h = getDeliveryHouseLayout(spot);
+      addWalkableDeliveryHouseRoom(parent, spot, h, mats.cabinWallMat, mats.warmWindowMat);
 
+      const bw = h.blockMaxX - h.blockMinX;
+      const bd = h.blockMaxZ - h.blockMinZ;
+      const cx = (h.blockMinX + h.blockMaxX) * 0.5;
+      const cz = (h.blockMinZ + h.blockMaxZ) * 0.5;
+      const rearMinX = h.facing === 'west' ? h.roomMaxX : h.blockMinX;
+      const rearMaxX = h.facing === 'east' ? h.roomMinX : h.blockMaxX;
+      const rearMinZ = h.facing === 'south' ? h.roomMaxZ : h.blockMinZ;
+      const rearMaxZ = h.blockMaxZ;
+      const rearW = Math.max(2.6, rearMaxX - rearMinX);
+      const rearD = Math.max(2.6, rearMaxZ - rearMinZ);
+      const rearBody = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(rearW * 0.94, h.wallHeight, rearD * 0.94, 1, 2, 1)),
+        mats.cabinWallMat
+      );
+      rearBody.position.set((rearMinX + rearMaxX) * 0.5, h.wallHeight * 0.5, (rearMinZ + rearMaxZ) * 0.5);
+      const upper = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(bw * 0.9, 2.5, bd * 0.9, 2, 1, 2)),
+        mats.cabinWallMat
+      );
+      upper.position.set(cx, h.wallHeight + 1.25, cz);
+      const roof = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(Math.max(bw, bd) * 0.62, 2.6, 6)),
+        mats.roofMat
+      );
+      roof.position.set(cx, h.wallHeight + 3.6, cz);
+      g.add(rearBody, upper, roof);
+      parent.add(g);
+      return;
+    }
+
+    const minX = block.minX + 0.5;
+    const maxX = block.maxX - 0.5;
+    const minZ = block.minZ + 0.5;
+    const maxZ = block.maxZ - 0.5;
     const cx = (minX + maxX) * 0.5;
     const cz = (minZ + maxZ) * 0.5;
     const bw = maxX - minX;
@@ -407,7 +806,6 @@ export function buildThreeTowns(
     roof.position.set(cx, bodyH + 1.25, cz);
     g.add(body, roof);
 
-    // Massive arching octagonal willow root buttresses towering above roof (7-12m)
     for (let r = 0; r < 4; r++) {
       const a = (r / 4) * Math.PI * 2 + variant * 0.45;
       const rootPillar = new THREE.Mesh(
@@ -424,7 +822,6 @@ export function buildThreeTowns(
       g.add(rootPillar);
     }
 
-    // Elevated hanging willow vines around eaves (kept above 3.4m so ground movement stays clean)
     for (let v = 0; v < 2; v++) {
       const vx = cx + (v === 0 ? -bw * 0.32 : bw * 0.32);
       const vz = cz + (variant % 2 === 0 ? bd * 0.46 : -bd * 0.46);
@@ -447,8 +844,8 @@ export function buildThreeTowns(
     g.add(wf, wb, wl, wr);
 
     parent.add(g);
-    if (spot) {
-      addBlockHouseDoorDecor(parent, spot, block, mats.warmWindowMat);
+    if (neighborhoodDoor) {
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat);
     }
   };
 
@@ -660,6 +1057,17 @@ export function buildThreeTowns(
       townId: shop.townId,
       name: shop.keeperName,
       role: 'shopkeeper',
+      routineState: 'inside_house',
+      stateTimer: 0,
+      currentX: keeperX,
+      currentZ: keeperZ,
+      doorX: layout.doorX,
+      doorZ: layout.doorZ,
+      sidewalkX: layout.doorX,
+      sidewalkZ: layout.doorZ - 1.2,
+      waypoints: [],
+      waypointIndex: 0,
+      speed: 0,
       group: keeper,
       baseY: 0,
       phase: centerX * 0.31,
@@ -770,16 +1178,19 @@ export function buildThreeTowns(
     const spots = TOWN_DELIVERY_SPOTS[meta.id];
     const spotByBlock = new Map<string, TownDeliverySpot>();
     for (const s of spots) spotByBlock.set(s.blockId, s);
+    const doorByBlock = new Map<string, (typeof NEIGHBORHOOD_HOUSE_DOORS)[number]>();
+    for (const d of NEIGHBORHOOD_HOUSE_DOORS) doorByBlock.set(d.blockId, d);
 
     TOWN_BLOCK_SLOTS.forEach((block, idx) => {
       if (block.kind === 'shop_west' || block.kind === 'shop_east') return;
       const spot = spotByBlock.get(block.id);
+      const neighborhoodDoor = doorByBlock.get(block.id);
       if (meta.id === 'mushroom_skylight') {
-        addMushroomNeighborhoodBlock(townGroup, block, spot, idx);
+        addMushroomNeighborhoodBlock(townGroup, block, spot, neighborhoodDoor, idx);
       } else if (meta.id === 'mirror_bridge') {
-        addSobradoNeighborhoodBlock(townGroup, block, spot, idx);
+        addSobradoNeighborhoodBlock(townGroup, block, spot, neighborhoodDoor, idx);
       } else {
-        addWillowNeighborhoodBlock(townGroup, block, spot, idx);
+        addWillowNeighborhoodBlock(townGroup, block, spot, neighborhoodDoor, idx);
       }
     });
 
@@ -925,6 +1336,40 @@ export function buildThreeTowns(
     const parcelMat = mats.makeMat({ color: 0xd9a86c, map: mats.cabinWallMat.map });
     const waxSealMat = mats.makeMat({ color: 0xc22b3e, emissive: 0x6b111d, emissiveIntensity: 0.45 });
 
+    const buildStreetLoop = (side: 'west' | 'east', idxOffset: number) => {
+      const westSide: Array<{ x: number; z: number }> = [
+        { x: -17.6, z: -24.0 },
+        { x: -17.6, z: 0.0 },
+        { x: -2.4, z: 0.0 },
+        { x: 2.4, z: 0.0 },
+        { x: -2.4, z: 0.0 },
+        { x: -2.4, z: -12.0 },
+        { x: -2.4, z: -24.0 },
+        { x: -17.6, z: -24.0 },
+        { x: -17.6, z: 17.5 },
+        { x: -2.4, z: 17.5 },
+        { x: -2.4, z: 0.0 },
+        { x: -17.6, z: 0.0 },
+      ];
+      const eastSide: Array<{ x: number; z: number }> = [
+        { x: 17.6, z: -24.0 },
+        { x: 17.6, z: 0.0 },
+        { x: 2.4, z: 0.0 },
+        { x: -2.4, z: 0.0 },
+        { x: 2.4, z: 0.0 },
+        { x: 2.4, z: -12.0 },
+        { x: 2.4, z: -24.0 },
+        { x: 17.6, z: -24.0 },
+        { x: 17.6, z: 17.5 },
+        { x: 2.4, z: 17.5 },
+        { x: 2.4, z: 0.0 },
+        { x: 17.6, z: 0.0 },
+      ];
+      const base = side === 'west' ? westSide : eastSide;
+      const shift = idxOffset % base.length;
+      return [...base.slice(shift), ...base.slice(0, shift)];
+    };
+
     spots.forEach((spot, spotIdx) => {
       const phase = cx * 0.09 + spotIdx * 1.15;
       const villager = makeNpcFigure(cloakMat, spot.hatHex, phase);
@@ -932,26 +1377,50 @@ export function buildThreeTowns(
       villager.rotation.y = spot.rotY;
       townGroup.add(villager);
 
-      if (spot.bestiaryResidentId) {
-        townResidents.push({
-          id: spot.bestiaryResidentId,
-          townId: meta.id,
-          name: BESTIARY_ENTRY_BY_ID[spot.bestiaryResidentId].name,
-          role: 'recipient',
-          recipientIndex: spotIdx,
-          group: villager,
-          baseY: 0,
-          phase,
-          homeX: spot.porchX,
-          homeZ: spot.porchZ,
-          homeRotY: spot.rotY,
-        });
-      }
+      const houseLayout = getDeliveryHouseLayout(spot);
+      const side: 'west' | 'east' = spot.porchX < 0 ? 'west' : 'east';
+      const sidewalkX =
+        houseLayout.facing === 'east'
+          ? houseLayout.doorX + 2.0
+          : houseLayout.facing === 'west'
+          ? houseLayout.doorX - 2.0
+          : houseLayout.doorX;
+      const sidewalkZ = houseLayout.facing === 'south' ? houseLayout.doorZ - 2.2 : houseLayout.doorZ;
+
+      townResidents.push({
+        id: spot.bestiaryResidentId ?? `res_${spot.spotId}`,
+        townId: meta.id,
+        name: spot.bestiaryResidentId
+          ? BESTIARY_ENTRY_BY_ID[spot.bestiaryResidentId].name
+          : spot.recipientName,
+        role: 'recipient',
+        recipientIndex: spotIdx,
+        spotId: spot.spotId,
+        houseNumber: spot.houseNumber,
+        pinnedInside: true,
+        routineState: 'inside_house',
+        stateTimer: 4 + (spotIdx % 4) * 2.5,
+        currentX: spot.porchX,
+        currentZ: spot.porchZ,
+        doorX: houseLayout.doorX,
+        doorZ: houseLayout.doorZ,
+        sidewalkX,
+        sidewalkZ,
+        waypoints: buildStreetLoop(side, spotIdx * 2),
+        waypointIndex: 0,
+        speed: 1.55 + (spotIdx % 3) * 0.14,
+        group: villager,
+        baseY: 0,
+        phase,
+        homeX: spot.porchX,
+        homeZ: spot.porchZ,
+        homeRotY: spot.rotY,
+      });
 
       const postGroup = new THREE.Group();
       postGroup.position.set(spot.standX, 0, spot.standZ);
-      const stand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.18, 1.08, 0.95)), mats.cabinWallMat);
-      stand.position.y = 0.54;
+      const stand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 1.04, 0.88)), mats.cabinWallMat);
+      stand.position.y = 0.52;
       postGroup.add(stand);
 
       const beacon = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.32, 0)), beaconMat);
@@ -960,7 +1429,7 @@ export function buildThreeTowns(
       postGroup.add(beacon);
 
       const parcelGroup = new THREE.Group();
-      parcelGroup.position.y = 1.3;
+      parcelGroup.position.y = 1.28;
       const parcelBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.38, 0.52)), parcelMat);
       const parcelTwineA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.55, 0.41, 0.08)), mats.barkMat);
       const parcelTwineB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.41, 0.55)), mats.barkMat);
@@ -970,7 +1439,7 @@ export function buildThreeTowns(
       parcelGroup.visible = false;
       postGroup.add(parcelGroup);
 
-      const postProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.3, 2.5, 2.3)), hitProxyMat);
+      const postProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 2.6, 2.8)), hitProxyMat);
       postProxy.position.y = 1.2;
       postGroup.add(postProxy);
 
@@ -984,12 +1453,54 @@ export function buildThreeTowns(
         id: interactId,
         kind: 'delivery_box',
         townId: meta.id,
-        label: `${spot.recipientName} · ${spot.houseLabel}`,
+        label: `${spot.recipientName} · Casa Nº ${spot.houseNumber}`,
         hint: '[E] Falar e Entregar Encomenda',
         x: cx + spot.standX,
         y: ty + 1.3,
         z: cz + spot.standZ,
-        radius: 4.5,
+        radius: 5.2,
+      });
+    });
+
+    // Ambient neighborhood townsfolk with active street/house routines (some strolling, some resting inside)
+    const ambientHats = [0x9bd6a4, 0x8db6ff, 0xf5c87a, 0xd8a6ff, 0x7ee3d2, 0xf2a79b];
+    NEIGHBORHOOD_HOUSE_DOORS.slice(0, 6).forEach((door, ambIdx) => {
+      const phase = cx * 0.13 + ambIdx * 1.47;
+      const villager = makeNpcFigure(cloakMat, ambientHats[ambIdx % ambientHats.length], phase);
+      const startsOutside = ambIdx % 2 === 0;
+      const waypoints = buildStreetLoop(door.side, ambIdx * 2 + 1);
+      const startWp = waypoints[0] ?? { x: door.sidewalkX, z: door.sidewalkZ };
+      const initX = startsOutside ? startWp.x : door.doorX;
+      const initZ = startsOutside ? startWp.z : door.doorZ;
+      villager.position.set(initX, 0, initZ);
+      villager.rotation.y = door.rotY;
+      villager.visible = startsOutside;
+      townGroup.add(villager);
+
+      townResidents.push({
+        id: `townsfolk_${meta.id}_${door.houseNumber}`,
+        townId: meta.id,
+        name: `Morador da Casa Nº ${door.houseNumber}`,
+        role: 'townsfolk',
+        houseNumber: door.houseNumber,
+        pinnedInside: false,
+        routineState: startsOutside ? 'walking_street' : 'inside_house',
+        stateTimer: startsOutside ? 10 + ambIdx * 2 : 3.5 + ambIdx * 1.8,
+        currentX: initX,
+        currentZ: initZ,
+        doorX: door.doorX,
+        doorZ: door.doorZ,
+        sidewalkX: door.sidewalkX,
+        sidewalkZ: door.sidewalkZ,
+        waypoints,
+        waypointIndex: startsOutside ? 1 : 0,
+        speed: 1.45 + (ambIdx % 3) * 0.16,
+        group: villager,
+        baseY: 0,
+        phase,
+        homeX: door.doorX,
+        homeZ: door.doorZ,
+        homeRotY: door.rotY,
       });
     });
 

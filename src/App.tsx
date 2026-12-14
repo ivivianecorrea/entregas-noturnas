@@ -642,7 +642,6 @@ export default function App() {
             onNextDay={() => engineRef.current?.startNextDay()}
             onReturnTitle={() => engineRef.current?.returnToTitle()}
             onToggleHeadBob={() => engineRef.current?.toggleHeadBob()}
-            onToggleMute={() => engineRef.current?.toggleMute()}
             onTogglePs1Jitter={() => engineRef.current?.togglePs1Jitter()}
             onCycleInputMode={() => engineRef.current?.cycleInputModePreference()}
           />

@@ -37,7 +37,11 @@ import {
   INGREDIENT_SPRITES,
   RECIPE_RESULT_SPRITES,
 } from './ingredientSprites';
-import { getOrderBoardVisibleSlots, getRecipePosterEntries } from './alchemy';
+import {
+  getOrderBoardVisibleSlots,
+  getOrderBoxScaleFactor,
+  getRecipePosterEntries,
+} from './alchemy';
 import { createPotionModelKit } from './potionModels';
 import { GARDEN_DRY_GROWTH_DAYS, GARDEN_WATERED_GROWTH_DAYS } from './garden';
 import {
@@ -141,8 +145,18 @@ export interface WorldRefs {
   dragonflyRearRackGroup: THREE.Group;
   dragonflyRearParcelGroup: THREE.Group;
   dragonflyOilBarrelGroup: THREE.Group;
-  updateDragonflyParcelTexture: (townName: string, potionName: string, reinforced?: boolean) => void;
-  updateDragonflyRearParcelTexture: (townName: string, potionName: string, reinforced?: boolean) => void;
+  updateDragonflyParcelTexture: (
+    townName: string,
+    potionName: string,
+    reinforced?: boolean,
+    potionCount?: number
+  ) => void;
+  updateDragonflyRearParcelTexture: (
+    townName: string,
+    potionName: string,
+    reinforced?: boolean,
+    potionCount?: number
+  ) => void;
   dragonflyReinAnchorL: THREE.Object3D;
   dragonflyReinAnchorR: THREE.Object3D;
   dragonflyReinsGroup: THREE.Group;
@@ -166,7 +180,11 @@ export interface WorldRefs {
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
     glowHex?: number
   ) => void;
-  syncPackingCrate: (potionId: PotionId | null, sealedVisual: boolean) => void;
+  syncPackingCrate: (
+    potions: PotionId | ReadonlyArray<PotionId> | null,
+    sealedVisual: boolean,
+    requiredCount?: number
+  ) => void;
   updateRecipePoster: (
     discoveredIngredients: ReadonlySet<IngredientId>,
     discoveredRecipes: ReadonlySet<RecipeId>
@@ -1216,8 +1234,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   bedFrame.position.set(-2.4, 0.4, 1.45);
   bedGroup.add(bedFrame);
 
-  const bedProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 1.2, 2.3)), hitProxyMat);
-  bedProxy.position.set(-2.4, 0.6, 1.45);
+  const bedProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 0.62, 2.22)), hitProxyMat);
+  bedProxy.position.set(-2.4, 0.5, 1.45);
   bedGroup.add(bedProxy);
 
   tagInteractable(bedGroup, 'bed');
@@ -1245,42 +1263,49 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const twineMat = mats.makeMat({ color: 0xc9b48d });
   const waxMat = mats.makeMat({ color: 0xb82c3a, emissive: 0x5c1018, emissiveIntensity: 0.45 });
 
-  // Hollow open crate on bench at (2.38, 1.05, 1.05)
+  // Hollow open crate on bench at (2.38, 1.05, 1.05) — scales to 1.34x for 2-potion orders
+  const packingCrateGroup = new THREE.Group();
+  packingCrateGroup.position.set(2.38, 1.05, 1.05);
+  packGroup.add(packingCrateGroup);
+
   const crateBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.04, 0.48)), boxMat);
-  crateBase.position.set(2.38, 1.07, 1.05);
-  packGroup.add(crateBase);
+  crateBase.position.set(0, 0.02, 0);
+  packingCrateGroup.add(crateBase);
 
   const strawBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.045, 0.38)), strawMat);
-  strawBed.position.set(2.38, 1.11, 1.05);
-  packGroup.add(strawBed);
+  strawBed.position.set(0, 0.06, 0);
+  packingCrateGroup.add(strawBed);
 
   const crateWallNSGeo = trackGeo(new THREE.BoxGeometry(0.48, 0.28, 0.045));
   const crateWallEWGeo = trackGeo(new THREE.BoxGeometry(0.045, 0.28, 0.39));
   const wallN = new THREE.Mesh(crateWallNSGeo, boxMat);
-  wallN.position.set(2.38, 1.21, 0.8325);
+  wallN.position.set(0, 0.16, -0.2175);
   const wallS = new THREE.Mesh(crateWallNSGeo, boxMat);
-  wallS.position.set(2.38, 1.21, 1.2675);
+  wallS.position.set(0, 0.16, 0.2175);
   const wallW = new THREE.Mesh(crateWallEWGeo, boxMat);
-  wallW.position.set(2.1625, 1.21, 1.05);
+  wallW.position.set(-0.2175, 0.16, 0);
   const wallE = new THREE.Mesh(crateWallEWGeo, boxMat);
-  wallE.position.set(2.5975, 1.21, 1.05);
-  packGroup.add(wallN, wallS, wallW, wallE);
+  wallE.position.set(0.2175, 0.16, 0);
+  packingCrateGroup.add(wallN, wallS, wallW, wallE);
 
-  // Inner bottle slots inside the open crate
-  const cratePotionMeshes: Record<PotionId, THREE.Group> = {
-    elixir_orvalho: potionKit.createBottleMesh('elixir_orvalho', { scale: 0.96 }).group,
-    tonico_nevoa: potionKit.createBottleMesh('tonico_nevoa', { scale: 0.96 }).group,
-    essencia_cinzas: potionKit.createBottleMesh('essencia_cinzas', { scale: 0.96 }).group,
-  };
-  for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
-    cratePotionMeshes[pid].position.set(2.38, 1.13, 1.05);
-    cratePotionMeshes[pid].visible = false;
-    packGroup.add(cratePotionMeshes[pid]);
-  }
+  // Inner bottle slots inside the open crate (supports 1 or 2 bottles side-by-side)
+  const cratePotionSlots: Array<Record<PotionId, THREE.Group>> = [0, 1].map(() => {
+    const slotMap: Record<PotionId, THREE.Group> = {
+      elixir_orvalho: potionKit.createBottleMesh('elixir_orvalho', { scale: 0.92 }).group,
+      tonico_nevoa: potionKit.createBottleMesh('tonico_nevoa', { scale: 0.92 }).group,
+      essencia_cinzas: potionKit.createBottleMesh('essencia_cinzas', { scale: 0.92 }).group,
+    };
+    for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+      slotMap[pid].position.set(0, 0.08, 0);
+      slotMap[pid].visible = false;
+      packingCrateGroup.add(slotMap[pid]);
+    }
+    return slotMap;
+  });
 
   // Sealed lid + twine + wax overlay shown briefly when sealing
   const crateSealedOverlay = new THREE.Group();
-  crateSealedOverlay.position.set(2.38, 1.36, 1.05);
+  crateSealedOverlay.position.set(0, 0.31, 0);
   crateSealedOverlay.visible = false;
   const crateLid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.5, 0.045, 0.5)), boxMat);
   const lidTwineX = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.06, 0.045)), twineMat);
@@ -1288,12 +1313,30 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const lidWax = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.072, 0.025, 6)), waxMat);
   lidWax.position.set(0.09, 0.032, -0.09);
   crateSealedOverlay.add(crateLid, lidTwineX, lidTwineZ, lidWax);
-  packGroup.add(crateSealedOverlay);
+  packingCrateGroup.add(crateSealedOverlay);
 
-  const syncPackingCrate = (potionId: PotionId | null, sealedVisual: boolean) => {
-    for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
-      cratePotionMeshes[pid].visible = !sealedVisual && pid === potionId;
-    }
+  const syncPackingCrate = (
+    potions: PotionId | ReadonlyArray<PotionId> | null,
+    sealedVisual: boolean,
+    requiredCount = 1
+  ) => {
+    const list = Array.isArray(potions)
+      ? potions
+      : potions
+      ? [potions]
+      : [];
+    const effectiveCount = Math.max(requiredCount, list.length, 1);
+    const scaleFactor = getOrderBoxScaleFactor(effectiveCount);
+    packingCrateGroup.scale.setScalar(scaleFactor);
+    const sideBySide = effectiveCount >= 2;
+    cratePotionSlots.forEach((slotMap, slotIdx) => {
+      const slotPid = list[slotIdx] ?? null;
+      const offsetX = !sideBySide ? 0 : slotIdx === 0 ? -0.095 : 0.095;
+      for (const pid of ['elixir_orvalho', 'tonico_nevoa', 'essencia_cinzas'] as PotionId[]) {
+        slotMap[pid].position.set(offsetX, 0.08, 0);
+        slotMap[pid].visible = !sealedVisual && pid === slotPid;
+      }
+    });
     crateSealedOverlay.visible = sealedVisual;
   };
 
@@ -2004,7 +2047,12 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   dfParcelLabelTex.colorSpace = THREE.SRGBColorSpace;
   textures.push(dfParcelLabelTex);
 
-  const updateDragonflyParcelTexture = (townName: string, potionName: string, reinforced = false) => {
+  const updateDragonflyParcelTexture = (
+    townName: string,
+    potionName: string,
+    reinforced = false,
+    potionCount = 1
+  ) => {
     dfParcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
     dfParcelCtx.fillRect(0, 0, 96, 64);
     dfParcelCtx.strokeStyle = reinforced ? '#2a587a' : '#7a3525';
@@ -2012,15 +2060,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dfParcelCtx.strokeRect(2, 2, 92, 60);
     dfParcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
     dfParcelCtx.font = 'bold 9px monospace';
-    dfParcelCtx.fillText(reinforced ? 'CAIXA REFORC.' : 'CAIXA EMBAL.', 7, 15);
+    dfParcelCtx.fillText(
+      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'CAIXA DUPLA' : 'CAIXA EMBAL.',
+      7,
+      15
+    );
     dfParcelCtx.fillStyle = '#24180f';
     dfParcelCtx.font = 'bold 8px monospace';
     dfParcelCtx.fillText(townName.slice(0, 14), 7, 32);
     dfParcelCtx.fillStyle = '#385c3d';
-    dfParcelCtx.fillText(potionName.slice(0, 14), 7, 48);
+    const qtyLabel = potionCount >= 2 ? `${potionCount}x ${potionName}` : potionName;
+    dfParcelCtx.fillText(qtyLabel.slice(0, 14), 7, 48);
     dfParcelLabelTex.needsUpdate = true;
+    dragonflyParcelGroup.scale.setScalar(getOrderBoxScaleFactor(potionCount));
   };
-  updateDragonflyParcelTexture('CLARABOIA', 'ELIXIR', false);
+  updateDragonflyParcelTexture('CLARABOIA', 'ELIXIR', false, 1);
 
   const dfCrateBody = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.36, 0.22, 0.34)),
@@ -2115,7 +2169,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const updateDragonflyRearParcelTexture = (
     townName: string,
     potionName: string,
-    reinforced = false
+    reinforced = false,
+    potionCount = 1
   ) => {
     dfRearParcelCtx.fillStyle = reinforced ? '#d8e3eb' : '#eddab6';
     dfRearParcelCtx.fillRect(0, 0, 96, 64);
@@ -2124,15 +2179,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dfRearParcelCtx.strokeRect(2, 2, 92, 60);
     dfRearParcelCtx.fillStyle = reinforced ? '#1c405c' : '#631d14';
     dfRearParcelCtx.font = 'bold 9px monospace';
-    dfRearParcelCtx.fillText(reinforced ? 'CAIXA REFORC.' : 'TRASEIRA #2', 7, 15);
+    dfRearParcelCtx.fillText(
+      reinforced ? 'CAIXA REFORC.' : potionCount >= 2 ? 'DUPLA #2' : 'TRASEIRA #2',
+      7,
+      15
+    );
     dfRearParcelCtx.fillStyle = '#24180f';
     dfRearParcelCtx.font = 'bold 8px monospace';
     dfRearParcelCtx.fillText(townName.slice(0, 14), 7, 32);
     dfRearParcelCtx.fillStyle = '#385c3d';
-    dfRearParcelCtx.fillText(potionName.slice(0, 14), 7, 48);
+    const qtyLabel = potionCount >= 2 ? `${potionCount}x ${potionName}` : potionName;
+    dfRearParcelCtx.fillText(qtyLabel.slice(0, 14), 7, 48);
     dfRearParcelLabelTex.needsUpdate = true;
+    dragonflyRearParcelGroup.scale.setScalar(getOrderBoxScaleFactor(potionCount));
   };
-  updateDragonflyRearParcelTexture('MIRANTE', 'ELIXIR', false);
+  updateDragonflyRearParcelTexture('MIRANTE', 'ELIXIR', false, 1);
 
   const dfRearCrateBody = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.4, 0.24, 0.42)),

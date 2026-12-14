@@ -151,10 +151,86 @@ export interface CabinWindowController {
   bounceLight: THREE.PointLight;
 }
 
+export const PLUSH_SQUISH_DURATION = 0.48;
+
+export interface DragonflyPlushSquishState {
+  squishTimer: number;
+  duration: number;
+  squeezeCount: number;
+}
+
+export interface DragonflyPlushPose {
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  wingFlutter: number;
+  bobY: number;
+  headNod: number;
+}
+
+export function createDragonflyPlushSquishState(): DragonflyPlushSquishState {
+  return {
+    squishTimer: 0,
+    duration: PLUSH_SQUISH_DURATION,
+    squeezeCount: 0,
+  };
+}
+
+export function triggerDragonflyPlushSquish(state: DragonflyPlushSquishState): void {
+  state.squishTimer = state.duration;
+  state.squeezeCount += 1;
+}
+
+export function stepDragonflyPlushSquish(
+  state: DragonflyPlushSquishState,
+  dt: number
+): void {
+  const safeDt = Math.min(Math.max(dt, 0), 0.1);
+  if (state.squishTimer > 0) {
+    state.squishTimer = Math.max(0, state.squishTimer - safeDt);
+  }
+}
+
+export function evaluateDragonflyPlushPose(
+  state: DragonflyPlushSquishState
+): DragonflyPlushPose {
+  if (state.squishTimer <= 0 || state.duration <= 0) {
+    return {
+      scaleX: 1,
+      scaleY: 1,
+      scaleZ: 1,
+      wingFlutter: 0,
+      bobY: 0,
+      headNod: 0,
+    };
+  }
+  const t = Math.max(0, Math.min(1, 1 - state.squishTimer / state.duration));
+  // Rapid cozy downward squeeze peaking at t ~ 0.17 followed by soft cotton rebound
+  const decay = Math.exp(-4.6 * t);
+  const pulse = Math.sin(t * Math.PI * 2.65) * decay;
+  const squashEnvelope = Math.sin(Math.min(1, t / 0.34) * Math.PI) * Math.max(0, 1 - t * 1.45);
+  const offset = -0.32 * squashEnvelope + 0.11 * Math.max(0, -pulse);
+  const scaleY = Math.max(0.66, Math.min(1.16, 1 + offset));
+  const horizExpand = Math.max(0.92, Math.min(1.28, 1 - offset * 0.72));
+  const wingFlutter = Math.sin(t * Math.PI * 5.2) * (1 - t) * 0.28;
+  const bobY = Math.max(0, Math.sin(t * Math.PI * 2.1 - 0.5)) * (1 - t) * 0.022;
+  const headNod = Math.sin(t * Math.PI * 3.0) * (1 - t) * 0.16;
+
+  return {
+    scaleX: horizExpand,
+    scaleY,
+    scaleZ: horizExpand * 0.98 + 0.02,
+    wingFlutter,
+    bobY,
+    headNod,
+  };
+}
+
 export interface CabinDecorRefs {
   cabinLights: THREE.PointLight[];
   windowControllers: Map<string, CabinWindowController>;
   triggerLampPull: () => void;
+  triggerPlushSqueeze: () => number;
   toggleWindowCurtain: (windowId: string) => boolean | null;
   toggleDoor: () => boolean;
   isDoorOpen: () => boolean;
@@ -1650,7 +1726,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const doorPhys = createCabinDoorAndKeychainPhysics(false);
 
   // =========================================================================
-  // 9. COZY DRAGONFLY PLUSHIE ON THE BED QUILT (Non-blocking decor)
+  // 9. COZY DRAGONFLY PLUSHIE ON THE BED QUILT (Interactive squish + squeak)
   // =========================================================================
   const plushBodyTex = makePixelTex(
     24,
@@ -1709,9 +1785,15 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const plushBlushMat = mats.makeMat({ color: 0xe68a8a });
 
   const dragonflyPlushGroup = new THREE.Group();
-  // Nestled snugly on the folded blanket at the foot-corner of the bed (inside existing bed bounds)
-  dragonflyPlushGroup.position.set(-2.06, 0.85, 0.78);
+  // Nestled snugly on the folded blanket at the front corner of the bed (bedGroup offset +0.78 Z -> 1.56 Z)
+  const plushWorldLocalX = -2.06;
+  const plushWorldLocalY = 0.85;
+  const plushWorldLocalZ = 1.56;
+  dragonflyPlushGroup.position.set(plushWorldLocalX, plushWorldLocalY, plushWorldLocalZ);
   dragonflyPlushGroup.rotation.set(0.08, 0.74, -0.06);
+
+  const plushSquishPivot = new THREE.Group();
+  dragonflyPlushGroup.add(plushSquishPivot);
 
   // Chubby plush thorax & upturned plush segmented tail
   const plushThorax = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.11, 0)), plushMat);
@@ -1730,41 +1812,47 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const plushTailTip = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.055, 0)), plushMat);
   plushTailTip.position.set(0, 0.165, -0.29);
 
-  // Cute round plush head + button eyes + rosy cheeks + stubby felt antennae
+  // Cute round plush head pivot + button eyes + rosy cheeks + stubby felt antennae
+  const plushHeadPivot = new THREE.Group();
+  plushHeadPivot.position.set(0, 0.165, 0.135);
   const plushHead = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.115, 0)), plushMat);
-  plushHead.position.set(0, 0.165, 0.135);
+  plushHeadPivot.add(plushHead);
 
   const pEyeGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.042, 0.025));
   const pGlintGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.014, 0.01));
   const pBlushGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.018, 0.018));
   for (const sx of [-1, 1]) {
     const eye = new THREE.Mesh(pEyeGeo, plushEyeMat);
-    eye.position.set(sx * 0.056, 0.185, 0.225);
+    eye.position.set(sx * 0.056, 0.02, 0.09);
     const glint = new THREE.Mesh(pGlintGeo, plushEyeGlintMat);
-    glint.position.set(sx * 0.05 + 0.006, 0.195, 0.236);
+    glint.position.set(sx * 0.05 + 0.006, 0.03, 0.101);
     const blush = new THREE.Mesh(pBlushGeo, plushBlushMat);
-    blush.position.set(sx * 0.072, 0.145, 0.205);
+    blush.position.set(sx * 0.072, -0.02, 0.07);
     const antStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.01, 0.075, 4)), plushBellyMat);
-    antStem.position.set(sx * 0.042, 0.275, 0.155);
+    antStem.position.set(sx * 0.042, 0.11, 0.02);
     antStem.rotation.set(0.32, 0, -sx * 0.35);
     const antTip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.022, 0.022)), plushMat);
-    antTip.position.set(sx * 0.06, 0.31, 0.175);
-    dragonflyPlushGroup.add(eye, glint, blush, antStem, antTip);
+    antTip.position.set(sx * 0.06, 0.145, 0.04);
+    plushHeadPivot.add(eye, glint, blush, antStem, antTip);
   }
 
   // 4 quilted plush felt wings splayed softly on the back
   const plushWingGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.018, 0.11));
-  for (const [wx, wy, wz, ry, rz] of [
-    [-0.17, 0.17, 0.03, 0.22, 0.24],
-    [0.17, 0.17, 0.03, -0.22, -0.24],
-    [-0.15, 0.15, -0.09, -0.2, 0.18],
-    [0.15, 0.15, -0.09, 0.2, -0.18],
-  ]) {
+  const plushWingRefs: Array<{ mesh: THREE.Mesh; baseRotZ: number; side: number; pairIdx: number }> = [];
+  (
+    [
+      [-0.17, 0.17, 0.03, 0.22, 0.24, -1, 0],
+      [0.17, 0.17, 0.03, -0.22, -0.24, 1, 0],
+      [-0.15, 0.15, -0.09, -0.2, 0.18, -1, 1],
+      [0.15, 0.15, -0.09, 0.2, -0.18, 1, 1],
+    ] as const
+  ).forEach(([wx, wy, wz, ry, rz, side, pairIdx]) => {
     const pw = new THREE.Mesh(plushWingGeo, plushWingMat);
     pw.position.set(wx, wy, wz);
     pw.rotation.set(0.08, ry, rz);
-    dragonflyPlushGroup.add(pw);
-  }
+    plushSquishPivot.add(pw);
+    plushWingRefs.push({ mesh: pw, baseRotZ: rz, side, pairIdx });
+  });
 
   // Tiny stubby stuffed plush legs tucked beneath
   const pLegGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.045, 0.055));
@@ -1776,18 +1864,161 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   ]) {
     const leg = new THREE.Mesh(pLegGeo, plushBellyMat);
     leg.position.set(lx, 0.02, lz);
-    dragonflyPlushGroup.add(leg);
+    plushSquishPivot.add(leg);
   }
 
-  dragonflyPlushGroup.add(
+  plushSquishPivot.add(
     plushThorax,
     plushBellyPatch,
     plushTailSeg1,
     plushTailSeg2,
     plushTailTip,
-    plushHead
+    plushHeadPivot
   );
-  bedGroup.add(dragonflyPlushGroup);
+
+  // Dedicated generous hit proxy seated above the bed mattress hitbox so bed sleep stays unobstructed
+  const plushHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.46, 0.36, 0.52)),
+    hitProxyMat
+  );
+  plushHitProxy.position.set(0, 0.17, -0.02);
+  dragonflyPlushGroup.add(plushHitProxy);
+
+  tagObj(dragonflyPlushGroup, 'dragonfly_plush');
+  cabinGroup.add(dragonflyPlushGroup);
+  interactableTargets.push(dragonflyPlushGroup);
+  interactables.push({
+    id: 'dragonfly_plush',
+    kind: 'dragonfly_plush',
+    label: 'Pelúcia de Libélula',
+    hint: '[E] Apertar',
+    x: plushWorldLocalX,
+    y: baseY + plushWorldLocalY + 0.16,
+    z: plushWorldLocalZ,
+    radius: 2.8,
+  });
+
+  // Pooled tiny pixel-art heart & warm sparkle sprites rising softly on squeeze
+  const plushHeartTex = makePixelTex(
+    9,
+    8,
+    (ctx) => {
+      const rows = [
+        '.RR...RR.',
+        'RLLR.RLLR',
+        'RPPPRRPRR',
+        'RPPPPPPPR',
+        '.RPPPPPR.',
+        '..RPPPR..',
+        '...RPR...',
+        '....R....',
+      ];
+      rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          const ch = row[x];
+          if (ch === '.') continue;
+          ctx.fillStyle = ch === 'R' ? '#7a1f3d' : ch === 'L' ? '#ffd1e0' : '#ff6f9c';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      });
+    },
+    textures,
+    true
+  );
+  const plushSparkTex = makePixelTex(
+    7,
+    7,
+    (ctx) => {
+      const rows = [
+        '...W...',
+        '..WYW..',
+        '.WYYYW.',
+        'WYYYYYW',
+        '.WYYYW.',
+        '..WYW..',
+        '...W...',
+      ];
+      rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          const ch = row[x];
+          if (ch === '.') continue;
+          ctx.fillStyle = ch === 'W' ? '#fff7d6' : '#ffd25a';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      });
+    },
+    textures,
+    true
+  );
+
+  interface PlushBurstSprite {
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    life: number;
+    maxLife: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    phase: number;
+    baseScale: number;
+  }
+  const plushParticles: PlushBurstSprite[] = [];
+  for (let i = 0; i < 6; i++) {
+    const isHeart = i % 2 === 0;
+    const mat = trackMat(
+      new THREE.SpriteMaterial({
+        map: isHeart ? plushHeartTex : plushSparkTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    const sprite = new THREE.Sprite(mat);
+    sprite.visible = false;
+    const baseScale = isHeart ? 0.115 : 0.082;
+    sprite.scale.set(baseScale, baseScale, 1);
+    cabinGroup.add(sprite);
+    plushParticles.push({
+      sprite,
+      mat,
+      life: 0,
+      maxLife: 0.85,
+      vx: 0,
+      vy: 0.32,
+      vz: 0,
+      phase: i * 1.7,
+      baseScale,
+    });
+  }
+
+  let nextPlushParticleSlot = 0;
+  const plushSquishState = createDragonflyPlushSquishState();
+  const triggerPlushSqueeze = (): number => {
+    triggerDragonflyPlushSquish(plushSquishState);
+    // Spawn 1 tiny pixel heart + 1 subtle warm sparkle drifting upward
+    for (let k = 0; k < 2; k++) {
+      const slot = (nextPlushParticleSlot + k * 2) % plushParticles.length;
+      const p = plushParticles[slot];
+      const ang = Math.random() * Math.PI * 2;
+      const spread = 0.04 + Math.random() * 0.06;
+      p.maxLife = k === 0 ? 0.92 : 0.72;
+      p.life = p.maxLife;
+      p.vx = Math.cos(ang) * (0.045 + Math.random() * 0.05);
+      p.vy = k === 0 ? 0.34 + Math.random() * 0.06 : 0.42 + Math.random() * 0.08;
+      p.vz = Math.sin(ang) * (0.045 + Math.random() * 0.05);
+      p.phase = Math.random() * Math.PI * 2;
+      p.sprite.position.set(
+        plushWorldLocalX + Math.cos(ang) * spread,
+        plushWorldLocalY + 0.28 + k * 0.03,
+        plushWorldLocalZ + Math.sin(ang) * spread
+      );
+      p.sprite.visible = true;
+      p.mat.opacity = 1;
+    }
+    nextPlushParticleSlot = (nextPlushParticleSlot + 1) % plushParticles.length;
+    return plushSquishState.squeezeCount;
+  };
 
   // =========================================================================
   // 10. POLAROID PHOTO GALLERY BOARD (Mural de Fotos Acima da Cama - Parede Oeste)
@@ -2071,6 +2302,33 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     doorPivot.rotation.y = -doorPhys.openProgress * 1.62;
     keychainPivot.rotation.set(doorPhys.keychainAngleX, 0, doorPhys.keychainAngleZ);
 
+    // 1c. Dragonfly Plushie elastic squish & rising pixel heart/sparkle particles
+    stepDragonflyPlushSquish(plushSquishState, dt);
+    const plushPose = evaluateDragonflyPlushPose(plushSquishState);
+    plushSquishPivot.scale.set(plushPose.scaleX, plushPose.scaleY, plushPose.scaleZ);
+    plushSquishPivot.position.y = plushPose.bobY;
+    plushHeadPivot.rotation.x = plushPose.headNod;
+    for (const wr of plushWingRefs) {
+      wr.mesh.rotation.z =
+        wr.baseRotZ + wr.side * plushPose.wingFlutter * (wr.pairIdx === 0 ? 1 : 0.75);
+    }
+    for (const p of plushParticles) {
+      if (p.life <= 0) continue;
+      p.life = Math.max(0, p.life - dt);
+      if (p.life <= 0) {
+        p.sprite.visible = false;
+        p.mat.opacity = 0;
+        continue;
+      }
+      const norm = 1 - p.life / p.maxLife;
+      p.sprite.position.x += (p.vx + Math.sin(elapsed * 7 + p.phase) * 0.045) * dt;
+      p.sprite.position.y += p.vy * (1 - norm * 0.45) * dt;
+      p.sprite.position.z += (p.vz + Math.cos(elapsed * 6.5 + p.phase) * 0.045) * dt;
+      p.mat.opacity = norm < 0.2 ? norm / 0.2 : Math.max(0, 1 - (norm - 0.2) / 0.8);
+      const pop = 0.85 + Math.sin(Math.min(1, norm * 2.2) * Math.PI) * 0.25;
+      p.sprite.scale.set(p.baseScale * pop, p.baseScale * pop, 1);
+    }
+
     // 2. Gentle sway on hanging dried herbs
     for (const h of hangingHerbPivots) {
       h.pivot.rotation.z = Math.sin(elapsed * 1.35 + h.phase) * 0.038;
@@ -2175,6 +2433,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     cabinLights,
     windowControllers,
     triggerLampPull,
+    triggerPlushSqueeze,
     toggleWindowCurtain,
     toggleDoor,
     isDoorOpen,

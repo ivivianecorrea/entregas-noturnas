@@ -61,18 +61,68 @@ export interface ShopInteriorLayout {
 export interface TownDeliverySpot {
   spotId: string;
   townId: TownId;
+  houseNumber: number;
   houseLabel: string;
   recipientName: string;
   bestiaryResidentId?: ResidentBestiaryEntryId;
   hatHex: number;
   blockId: string;
-  // Porch & villager local offsets relative to town center
+  // Interior villager position & porch stand local offsets relative to town center
   porchX: number;
   porchZ: number;
   standX: number;
   standZ: number;
   rotY: number;
 }
+
+export type HouseDoorFacing = 'east' | 'west' | 'south';
+
+export interface DeliveryHouseInteriorLayout {
+  spotId: string;
+  houseNumber: number;
+  blockId: string;
+  facing: HouseDoorFacing;
+  blockMinX: number;
+  blockMaxX: number;
+  blockMinZ: number;
+  blockMaxZ: number;
+  roomMinX: number;
+  roomMaxX: number;
+  roomMinZ: number;
+  roomMaxZ: number;
+  doorX: number;
+  doorZ: number;
+  doorWidth: number;
+  doorHeight: number;
+  wallHeight: number;
+  wallThickness: number;
+  plaqueX: number;
+  plaqueY: number;
+  plaqueZ: number;
+  plaqueRotY: number;
+}
+
+export interface NeighborhoodHouseDoor {
+  houseNumber: number;
+  blockId: string;
+  doorX: number;
+  doorZ: number;
+  sidewalkX: number;
+  sidewalkZ: number;
+  rotY: number;
+  side: 'west' | 'east';
+}
+
+export const NEIGHBORHOOD_HOUSE_DOORS: ReadonlyArray<NeighborhoodHouseDoor> = [
+  { houseNumber: 7, blockId: 'b_0_0', doorX: -20.0, doorZ: -24.0, sidewalkX: -17.8, sidewalkZ: -24.0, rotY: Math.PI * 0.5, side: 'west' },
+  { houseNumber: 8, blockId: 'b_3_0', doorX: 20.0, doorZ: -24.0, sidewalkX: 17.8, sidewalkZ: -24.0, rotY: -Math.PI * 0.5, side: 'east' },
+  { houseNumber: 9, blockId: 'b_0_1', doorX: -20.0, doorZ: -9.8, sidewalkX: -17.8, sidewalkZ: -9.8, rotY: Math.PI * 0.5, side: 'west' },
+  { houseNumber: 10, blockId: 'b_3_2', doorX: 20.0, doorZ: 9.8, sidewalkX: 17.8, sidewalkZ: 9.8, rotY: -Math.PI * 0.5, side: 'east' },
+  { houseNumber: 11, blockId: 'b_0_3', doorX: -20.0, doorZ: 24.0, sidewalkX: -17.8, sidewalkZ: 24.0, rotY: Math.PI * 0.5, side: 'west' },
+  { houseNumber: 12, blockId: 'b_3_3', doorX: 20.0, doorZ: 24.0, sidewalkX: 17.8, sidewalkZ: 24.0, rotY: -Math.PI * 0.5, side: 'east' },
+  { houseNumber: 13, blockId: 'b_1_0', doorX: -4.5, doorZ: -24.0, sidewalkX: -2.4, sidewalkZ: -24.0, rotY: Math.PI * 0.5, side: 'west' },
+  { houseNumber: 14, blockId: 'b_2_0', doorX: 4.5, doorZ: -24.0, sidewalkX: 2.4, sidewalkZ: -24.0, rotY: -Math.PI * 0.5, side: 'east' },
+];
 
 const GRID_BANDS: ReadonlyArray<readonly [number, number]> = [
   [-28.5, -19.5],
@@ -189,81 +239,87 @@ export const TOWN_DELIVERY_SPOTS: Record<TownId, ReadonlyArray<TownDeliverySpot>
     {
       spotId: 'moss_h1',
       townId: 'mushroom_skylight',
-      houseLabel: 'Casa dos Esporos Baixos (Av. Sul)',
+      houseNumber: 1,
+      houseLabel: 'Casa Nº 1 — Esporos Baixos (Av. Sul)',
       recipientName: 'Boticária Elara',
       bestiaryResidentId: 'res_elara',
       hatHex: 0x62f5c0,
       blockId: 'b_1_1',
-      porchX: -4.45,
+      porchX: -7.5,
       porchZ: -9.8,
       standX: -4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'moss_h2',
       townId: 'mushroom_skylight',
-      houseLabel: 'Torre do Píleo Roxo (Av. Sul)',
+      houseNumber: 2,
+      houseLabel: 'Casa Nº 2 — Píleo Roxo (Av. Sul)',
       recipientName: 'Esporólogo Milo',
       bestiaryResidentId: 'res_milo',
       hatHex: 0x68d8ff,
       blockId: 'b_2_1',
-      porchX: 4.45,
+      porchX: 7.5,
       porchZ: -9.8,
       standX: 4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'moss_h3',
       townId: 'mushroom_skylight',
-      houseLabel: 'Cabana do Líquen Oeste (Rua Oeste)',
+      houseNumber: 3,
+      houseLabel: 'Casa Nº 3 — Líquen Oeste (Rua Oeste)',
       recipientName: 'Guardião Ivo',
       bestiaryResidentId: 'res_ivo',
       hatHex: 0x9fe88d,
       blockId: 'b_0_2',
-      porchX: -19.8,
+      porchX: -22.7,
       porchZ: 9.8,
       standX: -19.9,
-      standZ: 8.3,
+      standZ: 8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'moss_h4',
       townId: 'mushroom_skylight',
-      houseLabel: 'Estufa das Micélias (Rua Leste)',
+      houseNumber: 4,
+      houseLabel: 'Casa Nº 4 — Micélias (Rua Leste)',
       recipientName: 'Tecelã Clara',
       hatHex: 0xf4a8ff,
       blockId: 'b_3_1',
-      porchX: 19.8,
+      porchX: 22.7,
       porchZ: -9.8,
       standX: 19.9,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'moss_h5',
       townId: 'mushroom_skylight',
-      houseLabel: 'Mirante da Clarabóia (Rua Norte)',
+      houseNumber: 5,
+      houseLabel: 'Casa Nº 5 — Mirante da Clarabóia (Rua Norte)',
       recipientName: 'Ferreiro Breno',
       hatHex: 0xffc978,
       blockId: 'b_1_3',
       porchX: -9.8,
-      porchZ: 19.8,
-      standX: -8.3,
+      porchZ: 22.7,
+      standX: -8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
     {
       spotId: 'moss_h6',
       townId: 'mushroom_skylight',
-      houseLabel: 'Casa das Lanternas Verdes (Rua Norte)',
+      houseNumber: 6,
+      houseLabel: 'Casa Nº 6 — Lanternas Verdes (Rua Norte)',
       recipientName: 'Botânica Fia',
       hatHex: 0x7ef7d4,
       blockId: 'b_2_3',
       porchX: 9.8,
-      porchZ: 19.8,
-      standX: 8.3,
+      porchZ: 22.7,
+      standX: 8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
@@ -272,81 +328,87 @@ export const TOWN_DELIVERY_SPOTS: Record<TownId, ReadonlyArray<TownDeliverySpot>
     {
       spotId: 'mirror_h1',
       townId: 'mirror_bridge',
-      houseLabel: 'Sobrado do Cais Oeste (Av. Sul)',
+      houseNumber: 1,
+      houseLabel: 'Casa Nº 1 — Cais Oeste (Av. Sul)',
       recipientName: 'Faroleiro Orin',
       bestiaryResidentId: 'res_orin',
       hatHex: 0x99b8ff,
       blockId: 'b_1_1',
-      porchX: -4.45,
+      porchX: -7.5,
       porchZ: -9.8,
       standX: -4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'mirror_h2',
       townId: 'mirror_bridge',
-      houseLabel: 'Casa da Maré Mansa (Av. Sul)',
+      houseNumber: 2,
+      houseLabel: 'Casa Nº 2 — Maré Mansa (Av. Sul)',
       recipientName: 'Barqueira Selene',
       bestiaryResidentId: 'res_selene',
       hatHex: 0x7de2d1,
       blockId: 'b_2_1',
-      porchX: 4.45,
+      porchX: 7.5,
       porchZ: -9.8,
       standX: 4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'mirror_h3',
       townId: 'mirror_bridge',
-      houseLabel: 'Vidraçaria do Beco (Rua Oeste)',
+      houseNumber: 3,
+      houseLabel: 'Casa Nº 3 — Vidraçaria do Beco (Rua Oeste)',
       recipientName: 'Vidraceiro Bram',
       bestiaryResidentId: 'res_bram',
       hatHex: 0xd4dcff,
       blockId: 'b_0_2',
-      porchX: -19.8,
+      porchX: -22.7,
       porchZ: 9.8,
       standX: -19.9,
-      standZ: 8.3,
+      standZ: 8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'mirror_h4',
       townId: 'mirror_bridge',
-      houseLabel: 'Torre dos Relógios (Rua Leste)',
+      houseNumber: 4,
+      houseLabel: 'Casa Nº 4 — Relógios (Rua Leste)',
       recipientName: 'Relojoeiro Caio',
       hatHex: 0xffd07a,
       blockId: 'b_3_1',
-      porchX: 19.8,
+      porchX: 22.7,
       porchZ: -9.8,
       standX: 19.9,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'mirror_h5',
       townId: 'mirror_bridge',
-      houseLabel: 'Pensão das Pontes (Rua Norte)',
+      houseNumber: 5,
+      houseLabel: 'Casa Nº 5 — Pensão das Pontes (Rua Norte)',
       recipientName: 'Cartomante Lia',
       hatHex: 0xd79eff,
       blockId: 'b_1_3',
       porchX: -9.8,
-      porchZ: 19.8,
-      standX: -8.3,
+      porchZ: 22.7,
+      standX: -8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
     {
       spotId: 'mirror_h6',
       townId: 'mirror_bridge',
-      houseLabel: 'Ateliê do Reflexo (Rua Norte)',
+      houseNumber: 6,
+      houseLabel: 'Casa Nº 6 — Ateliê do Reflexo (Rua Norte)',
       recipientName: 'Pintora Nara',
       hatHex: 0x8cc9ff,
       blockId: 'b_2_3',
       porchX: 9.8,
-      porchZ: 19.8,
-      standX: 8.3,
+      porchZ: 22.7,
+      standX: 8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
@@ -355,86 +417,205 @@ export const TOWN_DELIVERY_SPOTS: Record<TownId, ReadonlyArray<TownDeliverySpot>
     {
       spotId: 'willow_h1',
       townId: 'willow_root',
-      houseLabel: 'Casa da Raiz Alta (Av. Sul)',
+      houseNumber: 1,
+      houseLabel: 'Casa Nº 1 — Raiz Alta (Av. Sul)',
       recipientName: 'Tecelã Nori',
       bestiaryResidentId: 'res_nori',
       hatHex: 0xffb869,
       blockId: 'b_1_1',
-      porchX: -4.45,
+      porchX: -7.5,
       porchZ: -9.8,
       standX: -4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'willow_h2',
       townId: 'willow_root',
-      houseLabel: 'Oficina de Casca Esculpida (Av. Sul)',
+      houseNumber: 2,
+      houseLabel: 'Casa Nº 2 — Casca Esculpida (Av. Sul)',
       recipientName: 'Escultor Tarek',
       bestiaryResidentId: 'res_tarek',
       hatHex: 0xe68c5c,
       blockId: 'b_2_1',
-      porchX: 4.45,
+      porchX: 7.5,
       porchZ: -9.8,
       standX: 4.65,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'willow_h3',
       townId: 'willow_root',
-      houseLabel: 'Posto da Vigia (Rua Oeste)',
+      houseNumber: 3,
+      houseLabel: 'Casa Nº 3 — Posto da Vigia (Rua Oeste)',
       recipientName: 'Vigia Lira',
       bestiaryResidentId: 'res_lira',
       hatHex: 0xedd377,
       blockId: 'b_0_2',
-      porchX: -19.8,
+      porchX: -22.7,
       porchZ: 9.8,
       standX: -19.9,
-      standZ: 8.3,
+      standZ: 8.2,
       rotY: Math.PI * 0.5,
     },
     {
       spotId: 'willow_h4',
       townId: 'willow_root',
-      houseLabel: 'Serraria das Raízes (Rua Leste)',
+      houseNumber: 4,
+      houseLabel: 'Casa Nº 4 — Serraria das Raízes (Rua Leste)',
       recipientName: 'Lenheiro Otto',
       hatHex: 0xc28a58,
       blockId: 'b_3_1',
-      porchX: 19.8,
+      porchX: 22.7,
       porchZ: -9.8,
       standX: 19.9,
-      standZ: -8.3,
+      standZ: -8.2,
       rotY: -Math.PI * 0.5,
     },
     {
       spotId: 'willow_h5',
       townId: 'willow_root',
-      houseLabel: 'Casa dos Vimes (Rua Norte)',
+      houseNumber: 5,
+      houseLabel: 'Casa Nº 5 — Casa dos Vimes (Rua Norte)',
       recipientName: 'Cesteira Gaia',
       hatHex: 0x8fd67c,
       blockId: 'b_1_3',
       porchX: -9.8,
-      porchZ: 19.8,
-      standX: -8.3,
+      porchZ: 22.7,
+      standX: -8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
     {
       spotId: 'willow_h6',
       townId: 'willow_root',
-      houseLabel: 'Apiário do Salgueiro (Rua Norte)',
+      houseNumber: 6,
+      houseLabel: 'Casa Nº 6 — Apiário do Salgueiro (Rua Norte)',
       recipientName: 'Apicultor Theo',
       hatHex: 0xffd359,
       blockId: 'b_2_3',
       porchX: 9.8,
-      porchZ: 19.8,
-      standX: 8.3,
+      porchZ: 22.7,
+      standX: 8.2,
       standZ: 19.9,
       rotY: Math.PI,
     },
   ],
 };
+
+export function getDeliveryHouseLayout(spot: TownDeliverySpot): DeliveryHouseInteriorLayout {
+  const block = TOWN_BLOCK_SLOTS.find((b) => b.id === spot.blockId) ?? TOWN_BLOCK_SLOTS[0];
+  const blockMinX = block.minX + 0.45;
+  const blockMaxX = block.maxX - 0.45;
+  const blockMinZ = block.minZ + 0.45;
+  const blockMaxZ = block.maxZ - 0.45;
+  const wallThickness = 0.45;
+  const doorWidth = 2.1;
+  const doorHeight = 2.65;
+  const wallHeight = 3.45;
+
+  // Determine which street edge this house opens onto
+  if (spot.standX > block.maxX - 1.2 && spot.standX < block.maxX + 1.2) {
+    // Facing East (+X)
+    const doorX = blockMaxX;
+    const doorZ = spot.porchZ;
+    const roomMinX = Math.max(blockMinX + 0.8, doorX - 4.5);
+    const roomMaxX = doorX;
+    const roomMinZ = doorZ - 2.35;
+    const roomMaxZ = doorZ + 2.35;
+    return {
+      spotId: spot.spotId,
+      houseNumber: spot.houseNumber,
+      blockId: spot.blockId,
+      facing: 'east',
+      blockMinX,
+      blockMaxX,
+      blockMinZ,
+      blockMaxZ,
+      roomMinX,
+      roomMaxX,
+      roomMinZ,
+      roomMaxZ,
+      doorX,
+      doorZ,
+      doorWidth,
+      doorHeight,
+      wallHeight,
+      wallThickness,
+      plaqueX: doorX + 0.06,
+      plaqueY: 2.95,
+      plaqueZ: doorZ,
+      plaqueRotY: Math.PI * 0.5,
+    };
+  }
+
+  if (spot.standX < block.minX + 1.2 && spot.standX > block.minX - 1.2) {
+    // Facing West (-X)
+    const doorX = blockMinX;
+    const doorZ = spot.porchZ;
+    const roomMinX = doorX;
+    const roomMaxX = Math.min(blockMaxX - 0.8, doorX + 4.5);
+    const roomMinZ = doorZ - 2.35;
+    const roomMaxZ = doorZ + 2.35;
+    return {
+      spotId: spot.spotId,
+      houseNumber: spot.houseNumber,
+      blockId: spot.blockId,
+      facing: 'west',
+      blockMinX,
+      blockMaxX,
+      blockMinZ,
+      blockMaxZ,
+      roomMinX,
+      roomMaxX,
+      roomMinZ,
+      roomMaxZ,
+      doorX,
+      doorZ,
+      doorWidth,
+      doorHeight,
+      wallHeight,
+      wallThickness,
+      plaqueX: doorX - 0.06,
+      plaqueY: 2.95,
+      plaqueZ: doorZ,
+      plaqueRotY: -Math.PI * 0.5,
+    };
+  }
+
+  // Facing South (-Z)
+  const doorX = spot.porchX;
+  const doorZ = blockMinZ;
+  const roomMinX = doorX - 2.35;
+  const roomMaxX = doorX + 2.35;
+  const roomMinZ = doorZ;
+  const roomMaxZ = Math.min(blockMaxZ - 0.8, doorZ + 4.5);
+  return {
+    spotId: spot.spotId,
+    houseNumber: spot.houseNumber,
+    blockId: spot.blockId,
+    facing: 'south',
+    blockMinX,
+    blockMaxX,
+    blockMinZ,
+    blockMaxZ,
+    roomMinX,
+    roomMaxX,
+    roomMinZ,
+    roomMaxZ,
+    doorX,
+    doorZ,
+    doorWidth,
+    doorHeight,
+    wallHeight,
+    wallThickness,
+    plaqueX: doorX,
+    plaqueY: 2.95,
+    plaqueZ: doorZ - 0.06,
+    plaqueRotY: Math.PI,
+  };
+}
 
 export const MIRROR_BRIDGE_Z_CENTERS = [-24, -12, 0, 12, 24] as const;
 
@@ -461,6 +642,29 @@ export function isPointInsideShopInterior(x: number, z: number): ShopInteriorLay
         lz <= shop.interiorMaxZ + 0.15
       ) {
         return shop;
+      }
+    }
+  }
+  return null;
+}
+
+export function isPointInsideDeliveryHouseInterior(
+  x: number,
+  z: number
+): { townId: TownId; spot: TownDeliverySpot; layout: DeliveryHouseInteriorLayout } | null {
+  for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
+    const center = TOWN_CENTER_BY_ID[townId];
+    const lx = x - center.x;
+    const lz = z - center.z;
+    for (const spot of TOWN_DELIVERY_SPOTS[townId]) {
+      const layout = getDeliveryHouseLayout(spot);
+      if (
+        lx >= layout.roomMinX + layout.wallThickness * 0.5 &&
+        lx <= layout.roomMaxX - layout.wallThickness * 0.5 &&
+        lz >= layout.roomMinZ + layout.wallThickness * 0.5 &&
+        lz <= layout.roomMaxZ - layout.wallThickness * 0.5
+      ) {
+        return { townId, spot, layout };
       }
     }
   }
@@ -583,7 +787,7 @@ export function addTownStaticColliders(out: AabbCollider[], townId: TownId): voi
     );
   }
 
-  // 2. Remaining 14 blocks (delivery houses recessed slightly on porch edge, neighborhood blocks recessed 0.45m inside block lines)
+  // 2. Remaining 14 blocks (6 walkable numbered delivery houses + 8 solid neighborhood blocks)
   const spotByBlock = new Map<string, TownDeliverySpot>();
   for (const spot of spots) {
     spotByBlock.set(spot.blockId, spot);
@@ -592,35 +796,202 @@ export function addTownStaticColliders(out: AabbCollider[], townId: TownId): voi
   for (const block of TOWN_BLOCK_SLOTS) {
     if (block.kind === 'shop_west' || block.kind === 'shop_east') continue;
 
-    let minX = block.minX + 0.45;
-    let maxX = block.maxX - 0.45;
-    let minZ = block.minZ + 0.45;
-    let maxZ = block.maxZ - 0.45;
-
-    // Trim porch side so delivery villager + crate stand sit cleanly outside wall without blocking street
+    const height = (block.col + block.row) % 2 === 0 ? 10.5 : 8.5;
     const spot = spotByBlock.get(block.id);
-    if (spot) {
-      if (spot.porchX > block.maxX - 1.0 && spot.porchX < block.maxX + 1.0) {
-        maxX = block.maxX - 1.35;
-      } else if (spot.porchX < block.minX + 1.0 && spot.porchX > block.minX - 1.0) {
-        minX = block.minX + 1.35;
-      } else if (spot.porchZ < block.minZ + 1.0 && spot.porchZ > block.minZ - 1.0) {
-        minZ = block.minZ + 1.35;
-      } else if (spot.porchZ > block.maxZ - 1.0 && spot.porchZ < block.maxZ + 1.0) {
-        maxZ = block.maxZ - 1.35;
-      }
 
-      // Small delivery crate stand collider at the porch
+    if (spot) {
+      const h = getDeliveryHouseLayout(spot);
+      const wt = h.wallThickness;
+      const halfDoor = h.doorWidth * 0.5;
+
+      // Exterior crate stand beside doorway
       out.push({
-        minX: cx + spot.standX - 0.65,
-        maxX: cx + spot.standX + 0.65,
-        minZ: cz + spot.standZ - 0.5,
-        maxZ: cz + spot.standZ + 0.5,
+        minX: cx + spot.standX - 0.55,
+        maxX: cx + spot.standX + 0.55,
+        minZ: cz + spot.standZ - 0.45,
+        maxZ: cz + spot.standZ + 0.45,
         maxY: 1.15,
       });
+
+      if (h.facing === 'east') {
+        // Solid rear half behind room
+        out.push({
+          minX: cx + h.blockMinX,
+          maxX: cx + h.roomMinX + wt,
+          minZ: cz + h.blockMinZ,
+          maxZ: cz + h.blockMaxZ,
+          maxY: height,
+          isWall: true,
+        });
+        // Solid North & South flanking wings beside room
+        out.push(
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.blockMinZ,
+            maxZ: cz + h.roomMinZ + wt,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.roomMaxZ - wt,
+            maxZ: cz + h.blockMaxZ,
+            maxY: height,
+            isWall: true,
+          }
+        );
+        // Front (East) wall jambs + lintel above open doorway
+        out.push(
+          {
+            minX: cx + h.roomMaxX - wt,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + (h.doorZ - halfDoor),
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMaxX - wt,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + (h.doorZ + halfDoor),
+            maxZ: cz + h.roomMaxZ,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMaxX - wt,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + (h.doorZ - halfDoor - 0.1),
+            maxZ: cz + (h.doorZ + halfDoor + 0.1),
+            minY: h.doorHeight,
+            maxY: height,
+            isWall: true,
+          }
+        );
+      } else if (h.facing === 'west') {
+        // Solid rear half behind room
+        out.push({
+          minX: cx + h.roomMaxX - wt,
+          maxX: cx + h.blockMaxX,
+          minZ: cz + h.blockMinZ,
+          maxZ: cz + h.blockMaxZ,
+          maxY: height,
+          isWall: true,
+        });
+        // Solid North & South flanking wings beside room
+        out.push(
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.blockMinZ,
+            maxZ: cz + h.roomMinZ + wt,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.roomMaxZ - wt,
+            maxZ: cz + h.blockMaxZ,
+            maxY: height,
+            isWall: true,
+          }
+        );
+        // Front (West) wall jambs + lintel above open doorway
+        out.push(
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMinX + wt,
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + (h.doorZ - halfDoor),
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMinX + wt,
+            minZ: cz + (h.doorZ + halfDoor),
+            maxZ: cz + h.roomMaxZ,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + h.roomMinX + wt,
+            minZ: cz + (h.doorZ - halfDoor - 0.1),
+            maxZ: cz + (h.doorZ + halfDoor + 0.1),
+            minY: h.doorHeight,
+            maxY: height,
+            isWall: true,
+          }
+        );
+      } else {
+        // Facing South (-Z): solid rear half behind room
+        out.push({
+          minX: cx + h.blockMinX,
+          maxX: cx + h.blockMaxX,
+          minZ: cz + h.roomMaxZ - wt,
+          maxZ: cz + h.blockMaxZ,
+          maxY: height,
+          isWall: true,
+        });
+        // Solid West & East flanking wings beside room
+        out.push(
+          {
+            minX: cx + h.blockMinX,
+            maxX: cx + h.roomMinX + wt,
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + h.roomMaxZ,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + h.roomMaxX - wt,
+            maxX: cx + h.blockMaxX,
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + h.roomMaxZ,
+            maxY: height,
+            isWall: true,
+          }
+        );
+        // Front (-Z) wall jambs + lintel above open doorway
+        out.push(
+          {
+            minX: cx + h.roomMinX,
+            maxX: cx + (h.doorX - halfDoor),
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + h.roomMinZ + wt,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + (h.doorX + halfDoor),
+            maxX: cx + h.roomMaxX,
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + h.roomMinZ + wt,
+            maxY: height,
+            isWall: true,
+          },
+          {
+            minX: cx + (h.doorX - halfDoor - 0.1),
+            maxX: cx + (h.doorX + halfDoor + 0.1),
+            minZ: cz + h.roomMinZ,
+            maxZ: cz + h.roomMinZ + wt,
+            minY: h.doorHeight,
+            maxY: height,
+            isWall: true,
+          }
+        );
+      }
+      continue;
     }
 
-    const height = (block.col + block.row) % 2 === 0 ? 10.5 : 8.5;
+    const minX = block.minX + 0.45;
+    const maxX = block.maxX - 0.45;
+    const minZ = block.minZ + 0.45;
+    const maxZ = block.maxZ - 0.45;
     out.push({
       minX: cx + minX,
       maxX: cx + maxX,

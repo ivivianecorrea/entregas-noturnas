@@ -23,6 +23,9 @@ import {
   getDeliveryHudStatus,
   getFirstDeliveryTutorialStep,
   getOrderBoardVisibleSlots,
+  getOrderBoxScaleFactor,
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
   getPackedBoxLabel,
   getRecipePosterEntries,
   HEAL_ANIM_DURATION,
@@ -46,7 +49,10 @@ import {
   TUTORIAL_COMPLETION_COIN_REWARD,
 } from './alchemy';
 import {
+  addTownStaticColliders,
+  getDeliveryHouseLayout,
   getDeliverySpotById,
+  isPointInsideDeliveryHouseInterior,
   isPointInsideShopInterior,
   isPointOnMirrorCityBridge,
   MIRROR_BRIDGE_Z_CENTERS,
@@ -56,6 +62,11 @@ import {
   TOWN_DELIVERY_SPOTS,
   TOWN_HALF_EXTENT,
 } from './townLayout';
+import {
+  syncTownVillagerOrders,
+  updateTownVillagerRoutines,
+  type TownResidentVisual,
+} from './townBuilder';
 import {
   CAMPFIRE_COUNT,
   CAMPFIRE_PROXIMITY_IMMUNITY_CAP,
@@ -101,11 +112,17 @@ import {
 import {
   createCabinDoorAndKeychainPhysics,
   createCabinLampPullPhysics,
+  createDragonflyPlushSquishState,
+  evaluateDragonflyPlushPose,
   impulseCabinLampPull,
+  PLUSH_SQUISH_DURATION,
   stepCabinDoorAndKeychainPhysics,
   stepCabinLampPullPhysics,
+  stepDragonflyPlushSquish,
+  triggerDragonflyPlushSquish,
 } from './cabinDecorBuilder';
 import {
+  areHostileMonstersUnlocked,
   checkForcedLandingZone,
   computeForwardMonsterSpawn,
   computeNightEscalation,
@@ -198,6 +215,7 @@ import {
   computeDragonflyFlightAudioParams,
   computeDragonflyWingBeatParams,
   computeNightAmbienceProfile,
+  computePlushSqueezeAudioParams,
   computeRainAudioProfile,
   computeScatteredNaturePosition,
   computeThunder3DAudioParams,
@@ -1805,7 +1823,7 @@ test('HUD delivery tracker transitions cleanly through states 0 -> 1 -> 2 -> 3 -
   });
   assert.equal(s2.state, 2);
   assert.equal(s2.contractLine, `Contrato #1: ${firstOrder.potionName}`);
-  assert.equal(s2.stepLine, 'Coloque a poção na caixa da bancada [E] e lacre para entrega.');
+  assert.equal(s2.stepLine, 'Coloque na caixa da bancada [E] → Casa Nº 1');
 
   // Estado 3: Caixa embalada pronta/carregada
   const s3 = getDeliveryHudStatus({
@@ -1819,7 +1837,7 @@ test('HUD delivery tracker transitions cleanly through states 0 -> 1 -> 2 -> 3 -
   assert.equal(s3.contractLine, `Contrato #1: ${firstOrder.potionName}`);
   assert.equal(
     s3.stepLine,
-    `Chegue em segurança até ${firstOrder.townName} e entregue o pacote.`
+    `Entregar em ${firstOrder.townName} · Casa Nº 1`
   );
 
   // Estado 4: Entrega concluída na cidade (até dormir e resetar para o Estado 0)
@@ -4267,34 +4285,51 @@ test('computeForwardMonsterSpawn never places monsters behind the player travel 
   }
 });
 
-test('day progression escalates threat pools across days 1, 2, and 3+ and resets up to 3 chances outbound/inbound', () => {
+test('day progression locks hostiles on tutorial and days 1-2, and unlocks mixed threats + eerie sightings on day 3+', () => {
   let seed = 4242;
   const rng = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  // Day 1: early threats only (distant_silhouette / magpie_fairy / parcel_thief), no jumpscare_stalker
-  const day1Seen = new Set<string>();
-  for (let i = 0; i < 60; i++) {
-    const dir = i % 2 === 0 ? 'outbound' : 'inbound';
-    const plan = generateRouteEncounterPlan(4, rng, 1, { day: 1, direction: dir });
-    for (const tid of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
-      assert.ok(plan[tid].length >= 0 && plan[tid].length <= 3);
-      for (const slot of plan[tid]) {
-        day1Seen.add(slot.archetype);
-        assert.notEqual(slot.archetype, 'jumpscare_stalker');
+  // Days 1 and 2 (plus unfinished tutorial on any day): strictly zero hostile monsters
+  for (const [label, opts] of [
+    ['day 1', { day: 1, tutorialCompleted: true }],
+    ['day 2', { day: 2, tutorialCompleted: true }],
+    ['unfinished tutorial on day 4', { day: 4, tutorialCompleted: false }],
+  ] as const) {
+    assert.equal(areHostileMonstersUnlocked(4, opts), false, `${label} must lock hostiles`);
+    for (let i = 0; i < 60; i++) {
+      const dir = i % 2 === 0 ? 'outbound' : 'inbound';
+      const plan = generateRouteEncounterPlan(4, rng, 1, { ...opts, direction: dir });
+      for (const tid of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
+        assert.ok(plan[tid].length >= 0 && plan[tid].length <= 3);
+        for (const slot of plan[tid]) {
+          assert.equal(
+            isHostileArchetype(slot.archetype),
+            false,
+            `${label} spawned hostile ${slot.archetype}`
+          );
+        }
       }
     }
   }
-  assert.ok(day1Seen.has('parcel_thief'));
 
-  // Day 3+: intense threats including jumpscare_stalker on both outbound and inbound
+  // Day 3+ with tutorial completed: intense threats including jumpscare_stalker mixed with eerie sightings
+  assert.equal(areHostileMonstersUnlocked(4, { day: 3, tutorialCompleted: true }), true);
   const day3Outbound = new Set<string>();
   const day3Inbound = new Set<string>();
-  for (let i = 0; i < 100; i++) {
-    const outPlan = generateRouteEncounterPlan(4, rng, 1, { day: 3, direction: 'outbound' });
-    const inPlan = generateRouteEncounterPlan(4, rng, 1, { day: 3, direction: 'inbound' });
+  for (let i = 0; i < 120; i++) {
+    const outPlan = generateRouteEncounterPlan(4, rng, 1, {
+      day: 3,
+      direction: 'outbound',
+      tutorialCompleted: true,
+    });
+    const inPlan = generateRouteEncounterPlan(4, rng, 1, {
+      day: 3,
+      direction: 'inbound',
+      tutorialCompleted: true,
+    });
     for (const tid of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
       assert.ok(outPlan[tid].length <= 3);
       assert.ok(inPlan[tid].length <= 3);
@@ -4304,6 +4339,12 @@ test('day progression escalates threat pools across days 1, 2, and 3+ and resets
   }
   assert.ok(day3Outbound.has('jumpscare_stalker'), 'Day 3 outbound should include jumpscare_stalker');
   assert.ok(day3Inbound.has('jumpscare_stalker'), 'Day 3 inbound should include jumpscare_stalker');
+  assert.ok(
+    [...day3Outbound, ...day3Inbound].some((a) =>
+      ['distant_silhouette', 'peeking_gnome', 'tall_big_eyes', 'smooth_watcher'].includes(a)
+    ),
+    'Day 3+ should mix uncanny harmless sightings alongside hostiles'
+  );
 });
 
 test('jumpscare_stalker catches player and GameAudio scream/cry runs continuously until stopped', () => {
@@ -5940,8 +5981,10 @@ test('dragonfly dual cargo upgrade enables 2 simultaneous contracts, wooden rear
   assert.equal(sel2.ok, true);
   assert.deepEqual(sel2.activeContractOrderIds, [sameTownOrder1.id, sameTownOrder2.id]);
 
-  // Pack 1st order -> hand slot; pack 2nd order -> rear wooden rack slot ('rack')
-  let craftedPotions = { ...createEmptyPotions(), elixir_orvalho: 2 };
+  // Pack 1st order -> hand slot; pack 2nd order (2x potions at rng=0.85) -> rear wooden rack slot ('rack')
+  assert.equal(getOrderRequiredCount(sameTownOrder1), 1);
+  assert.equal(getOrderRequiredCount(sameTownOrder2), 2);
+  let craftedPotions = { ...createEmptyPotions(), elixir_orvalho: 3 };
   const pack1 = packOrderIntoCarriedParcels(
     sameTownOrder1,
     craftedPotions,
@@ -5953,6 +5996,7 @@ test('dragonfly dual cargo upgrade enables 2 simultaneous contracts, wooden rear
   assert.equal(pack1.ok, true);
   assert.equal(pack1.packedSlot, 'hand');
   assert.equal(pack1.carriedParcels.length, 1);
+  assert.equal(pack1.carriedParcels[0].potionCount, 1);
   craftedPotions = pack1.craftedPotions;
 
   const pack2 = packOrderIntoCarriedParcels(
@@ -5970,6 +6014,7 @@ test('dragonfly dual cargo upgrade enables 2 simultaneous contracts, wooden rear
   assert.equal(pack2.carriedParcels[0].slot, 'hand');
   assert.equal(pack2.carriedParcels[1].orderId, sameTownOrder2.id);
   assert.equal(pack2.carriedParcels[1].slot, 'rack');
+  assert.equal(pack2.carriedParcels[1].potionCount, 2);
   assert.equal(pack2.carriedParcels[1].reinforced, true);
 
   // Swap hand <-> rear wooden rack parcels ([5])
@@ -6094,10 +6139,232 @@ test('forest map keeps player marker constant when mounted and toggles green dra
   assert.equal(mounted.dragonfly, null);
 });
 
+test('dragonfly plush squish animation compresses vertically, widens horizontally, flutters wings, and returns smoothly to neutral', () => {
+  const plush = createDragonflyPlushSquishState();
+  const neutral = evaluateDragonflyPlushPose(plush);
+  assert.equal(neutral.scaleX, 1);
+  assert.equal(neutral.scaleY, 1);
+  assert.equal(neutral.scaleZ, 1);
+  assert.equal(neutral.wingFlutter, 0);
 
+  triggerDragonflyPlushSquish(plush);
+  assert.equal(plush.squeezeCount, 1);
+  assert.equal(plush.squishTimer, PLUSH_SQUISH_DURATION);
 
+  // Advance ~0.08s into peak elastic compression (t ~ 0.17)
+  stepDragonflyPlushSquish(plush, 0.08);
+  const peakSquish = evaluateDragonflyPlushPose(plush);
+  assert.ok(peakSquish.scaleY < 0.85, `Expected vertical squash < 0.85, got ${peakSquish.scaleY}`);
+  assert.ok(peakSquish.scaleX > 1.1, `Expected horizontal bulge > 1.1, got ${peakSquish.scaleX}`);
+  assert.ok(peakSquish.scaleZ > 1.1, `Expected depth bulge > 1.1, got ${peakSquish.scaleZ}`);
+  assert.ok(Math.abs(peakSquish.wingFlutter) > 0.05, 'Expected wing wiggle during squish');
 
+  // Step through remaining duration in realistic dt chunks until settled
+  for (let i = 0; i < 12; i++) {
+    stepDragonflyPlushSquish(plush, 0.05);
+  }
+  assert.equal(plush.squishTimer, 0);
+  const settled = evaluateDragonflyPlushPose(plush);
+  assert.equal(settled.scaleX, 1);
+  assert.equal(settled.scaleY, 1);
+  assert.equal(settled.scaleZ, 1);
+  assert.equal(settled.wingFlutter, 0);
+});
 
+test('dragonfly plush squeeze audio parameters stay soft/muffled and vary pitch naturally across squeezes', () => {
+  const s1 = computePlushSqueezeAudioParams(1, 0.1);
+  const s2 = computePlushSqueezeAudioParams(2, 0.85);
+  const s3 = computePlushSqueezeAudioParams(3, 0.45);
 
+  assert.notEqual(s1.squeakPeakHz, s2.squeakPeakHz);
+  assert.notEqual(s2.squeakPeakHz, s3.squeakPeakHz);
+  assert.ok(s1.squeakStartHz >= 420 && s1.squeakPeakHz <= 960);
+  assert.ok(s2.squeakStartHz >= 420 && s2.squeakPeakHz <= 960);
+  assert.ok(s1.reboundHz < s1.squeakStartHz);
+  assert.ok(s1.durationSec > 0.15 && s1.durationSec < 0.4);
+});
 
+test('numbered delivery houses 1..6 are walkable inside, keep active recipients pinned indoors, and transition ambient townsfolk safely', () => {
+  const colliders: ReturnType<typeof createStaticColliders> = [];
+  for (const townId of TOWN_IDS) {
+    addTownStaticColliders(colliders, townId);
+    const spots = TOWN_DELIVERY_SPOTS[townId];
+    assert.deepEqual(
+      spots.map((s) => s.houseNumber),
+      [1, 2, 3, 4, 5, 6]
+    );
+    const center = TOWN_CENTER_BY_ID[townId];
+    for (const spot of spots) {
+      const layout = getDeliveryHouseLayout(spot);
+      const interiorX = center.x + (layout.roomMinX + layout.roomMaxX) * 0.5;
+      const interiorZ = center.z + (layout.roomMinZ + layout.roomMaxZ) * 0.5;
+      assert.equal(isPointInsideDeliveryHouseInterior(interiorX, interiorZ)?.spot.spotId, spot.spotId);
+
+      // Verify open doorway lets player walk cleanly inside without hitting wall colliders
+      const stepOutside = 1.6;
+      const dirX = layout.facing === 'east' ? 1 : layout.facing === 'west' ? -1 : 0;
+      const dirZ = layout.facing === 'south' ? -1 : 0;
+      const startX = center.x + layout.doorX + dirX * stepOutside;
+      const startZ = center.z + layout.doorZ + dirZ * stepOutside;
+      const resolved = resolveHorizontalCollision(
+        startX - dirX * 2.4,
+        0,
+        startZ - dirZ * 2.4,
+        PLAYER_RADIUS,
+        colliders
+      );
+      assert.ok(
+        isPointInsideDeliveryHouseInterior(resolved.x, resolved.z)?.spot.spotId === spot.spotId,
+        `Doorway of ${spot.spotId} (${layout.facing}) should allow entry into numbered room`
+      );
+    }
+  }
+
+  // Recipient with pending order stays pinned inside; ambient townsfolk transitions from inside -> street -> home
+  const spotA = TOWN_DELIVERY_SPOTS.mushroom_skylight[0];
+  const centerA = TOWN_CENTER_BY_ID.mushroom_skylight;
+  const recipientRes: TownResidentVisual = {
+    id: `recipient_${spotA.spotId}`,
+    role: 'recipient',
+    townId: 'mushroom_skylight',
+    spotId: spotA.spotId,
+    houseNumber: spotA.houseNumber,
+    name: spotA.recipientName,
+    group: new THREE.Group(),
+    baseY: 0,
+    phase: 0,
+    homeX: centerA.x + spotA.porchX,
+    homeZ: centerA.z + spotA.porchZ,
+    homeRotY: spotA.rotY,
+    doorX: centerA.x + spotA.porchX,
+    doorZ: centerA.z + spotA.porchZ,
+    sidewalkX: centerA.x + spotA.standX,
+    sidewalkZ: centerA.z + spotA.standZ,
+    currentX: centerA.x + spotA.standX,
+    currentZ: centerA.z + spotA.standZ,
+    routineState: 'walking_street',
+    stateTimer: 0,
+    waypointIndex: 0,
+    speed: 1.6,
+    waypoints: [{ x: centerA.x, z: centerA.z }],
+    pinnedInside: false,
+  };
+  const townfolkRes: TownResidentVisual = {
+    id: 'townfolk_test_1',
+    role: 'townsfolk',
+    townId: 'mushroom_skylight',
+    houseNumber: 7,
+    name: 'Aldeão Teste',
+    group: new THREE.Group(),
+    baseY: 0,
+    phase: 0.2,
+    homeX: centerA.x - 20.8,
+    homeZ: centerA.z - 24,
+    homeRotY: Math.PI * 0.5,
+    doorX: centerA.x - 20,
+    doorZ: centerA.z - 24,
+    sidewalkX: centerA.x - 17.8,
+    sidewalkZ: centerA.z - 24,
+    currentX: centerA.x - 20.8,
+    currentZ: centerA.z - 24,
+    routineState: 'inside_house',
+    stateTimer: 0.05,
+    waypointIndex: 0,
+    speed: 2.0,
+    waypoints: [{ x: centerA.x - 17.8, z: centerA.z }, { x: centerA.x, z: centerA.z }],
+  };
+
+  const pendingOrder = createOrdersForDay(1, 1)[0];
+  syncTownVillagerOrders([recipientRes, townfolkRes], [pendingOrder]);
+  assert.equal(recipientRes.pinnedInside, true);
+  assert.equal(recipientRes.routineState, 'inside_house');
+
+  // Step simulation: recipient stays locked inside home while townsfolk exits onto the street
+  for (let i = 0; i < 35; i++) {
+    updateTownVillagerRoutines([recipientRes, townfolkRes], 0.1, i * 0.1, centerA.x, centerA.z);
+  }
+  assert.equal(recipientRes.currentX, recipientRes.homeX);
+  assert.equal(recipientRes.currentZ, recipientRes.homeZ);
+  assert.equal(recipientRes.routineState, 'inside_house');
+  assert.notEqual(townfolkRes.routineState, 'inside_house');
+});
+
+test('multi-potion orders scale box 1.34x, consume & refund exact bottle count, grant bonus coins, and persist cleanly in saveData', () => {
+  assert.ok(getOrderBoxScaleFactor(1) === 1);
+  assert.ok(getOrderBoxScaleFactor(2) > 1.3);
+
+  const single = generateRandomDeliveryOrder(4, () => 0.1, 'willow_root');
+  const double = generateRandomDeliveryOrder(4, () => 0.9, 'willow_root');
+  assert.equal(getOrderRequiredCount(single), 1);
+  assert.equal(getOrderRequiredCount(double), 2);
+  assert.equal(getOrderHouseShortLabel(double), `Casa Nº ${double.houseNumber}`);
+
+  // Packing requires 2 potions; fails with 1, succeeds with 2 into 1 CarriedParcel
+  let inv = { ...createEmptyPotions(), essencia_cinzas: 1 };
+  const failPack = packOrderIntoCarriedParcels(double, inv, [], [double.id], 1, false);
+  assert.equal(failPack.ok, false);
+
+  inv = { ...createEmptyPotions(), essencia_cinzas: 2 };
+  const okPack = packOrderIntoCarriedParcels(double, inv, [], [double.id], 1, false);
+  assert.equal(okPack.ok, true);
+  assert.equal(okPack.craftedPotions.essencia_cinzas, 0);
+  assert.equal(okPack.carriedParcels.length, 1);
+  assert.equal(okPack.carriedParcels[0].potionCount, 2);
+
+  // Abandoning refunds both loose potions
+  const abandoned = abandonOrderContract(
+    double.id,
+    [double.id],
+    [double],
+    okPack.craftedPotions,
+    okPack.carriedParcels,
+    null
+  );
+  assert.equal(abandoned.ok, true);
+  assert.equal(abandoned.refundedPotion, true);
+  assert.equal(abandoned.craftedPotions.essencia_cinzas, 2);
+  assert.equal(abandoned.carriedParcels.length, 0);
+
+  // Delivery reward grants bonus coins & score for 2-potion boxes
+  const upgrades = createInitialUpgrades();
+  const rSingle = computeDeliveryReward(single, upgrades);
+  const rDouble = computeDeliveryReward(double, upgrades);
+  assert.ok(rDouble.coins > rSingle.coins);
+  assert.ok(rDouble.score > rSingle.score);
+  const dlg = getRecipientDialogue(double);
+  assert.ok(dlg.greeting.includes(`Casa Nº ${double.houseNumber}`));
+  assert.ok(dlg.greeting.includes('2x'));
+
+  // saveData preserves multi-potion bench, requiredCount, houseNumber, and potionCount
+  const saved = sanitizeSerializableProgress({
+    day: 4,
+    hourFloat: START_HOUR,
+    score: 100,
+    bestScore: 200,
+    barkCoins: 50,
+    upgrades,
+    activeContractOrderIds: [double.id],
+    carriedParcels: okPack.carriedParcels,
+    packingBenchPotions: ['essencia_cinzas'],
+    deliveries: [double],
+  });
+  assert.ok(saved);
+  assert.deepEqual(saved.packingBenchPotions, ['essencia_cinzas']);
+  assert.equal(saved.deliveries[0].requiredCount, 2);
+  assert.equal(saved.deliveries[0].houseNumber, double.houseNumber);
+  assert.equal(saved.carriedParcels?.[0].potionCount, 2);
+});
+
+test('WAKE_STAND_POS keeps player standing cleanly beside the bed without clipping the bed collider', () => {
+  const colliders = createStaticColliders();
+  const resolved = resolveHorizontalCollision(
+    WAKE_STAND_POS.x,
+    floorHeightAt(WAKE_STAND_POS.x, WAKE_STAND_POS.z),
+    WAKE_STAND_POS.z,
+    PLAYER_RADIUS,
+    colliders
+  );
+  assert.ok(Math.abs(resolved.x - WAKE_STAND_POS.x) < 0.001);
+  assert.ok(Math.abs(resolved.z - WAKE_STAND_POS.z) < 0.001);
+});
 

@@ -14,6 +14,9 @@ import {
   evaluateCauldronMix,
   findFirstEmptyShelfSlot,
   getOrderBoardVisibleSlots,
+  getOrderBoxScaleFactor,
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
   getPackedBoxLabel,
   HEAL_ANIM_DURATION,
   INGREDIENT_NAMES,
@@ -41,6 +44,7 @@ import {
   getBestiaryEntryForSpread,
   getCameraFovForZoom,
   getCameraZoomBounds,
+  isValidBestiaryEntryId,
   loadBestiaryPhotosCache,
   loadScenicPolaroidsCache,
   MAX_SCENIC_POLAROID_PHOTOS,
@@ -53,7 +57,11 @@ import {
   type CameraSubjectCandidate,
   type ScenicPolaroidPhoto,
 } from './bestiary';
-import { syncTownRecipientsForDay } from './townBuilder';
+import {
+  syncTownRecipientsForDay,
+  syncTownVillagerOrders,
+  updateTownVillagerRoutines,
+} from './townBuilder';
 import { scareFaunaOnSneeze, updateForestFaunaAnimations } from './faunaBuilder';
 import {
   CAMPFIRE_COUNT,
@@ -70,6 +78,7 @@ import {
   waterGardenBed,
 } from './garden';
 import {
+  areHostileMonstersUnlocked,
   clampOffRoadMonsterSpawn,
   computeForwardMonsterSpawn,
   computeNightEscalation,
@@ -81,6 +90,7 @@ import {
   getMonsterSpeedMultiplier,
   getNearestTownSector,
   getReactionTimeMultiplier,
+  isHostileArchetype,
   isInCrossroadsFog,
   nextLanternMode,
   ROUTE_EXCLUSIVE_MONSTER,
@@ -519,6 +529,7 @@ export class VesperaEngine {
   private discoveredIngredients = new Set<IngredientId>();
   private discoveredRecipes = new Set<RecipeId>();
   private packingBenchPotionId: PotionId | null = null;
+  private packingBenchPotions: PotionId[] = [];
   private packingSealedFlashTimer = 0;
   private cabinOilCharges = MAX_CABIN_OIL_CHARGES;
   private carryingPurchasedOilBarrel = false;
@@ -531,6 +542,7 @@ export class VesperaEngine {
   private carriedParcels: CarriedParcel[] = [];
   private nextOrderSequence = 4;
   private recentlyDeliveredSpots = new Set<string>();
+  private recentlyDeliveredScale = new Map<string, number>();
   private deliveries: DeliveryOrder[] = createOrdersForDay(1, 1);
   private score = 0;
   private bestScore = 0;
@@ -569,6 +581,7 @@ export class VesperaEngine {
     discoveredIngredients: IngredientId[];
     discoveredRecipes: RecipeId[];
     packingBenchPotionId: PotionId | null;
+    packingBenchPotions?: PotionId[];
     cabinOilCharges: number;
     carryingPurchasedOilBarrel: boolean;
   } | null = null;
@@ -942,12 +955,14 @@ export class VesperaEngine {
     this.activeContractOrderId = null;
     this.nextOrderSequence = 4;
     this.recentlyDeliveredSpots.clear();
+    this.recentlyDeliveredScale.clear();
     this.droppedParcel = null;
     this.stolenParcel = null;
     this.cauldronIngredients = [];
     this.discoveredIngredients = new Set<IngredientId>();
     this.discoveredRecipes = new Set<RecipeId>();
     this.packingBenchPotionId = null;
+    this.packingBenchPotions = [];
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = MAX_CABIN_OIL_CHARGES;
     this.carryingPurchasedOilBarrel = false;
@@ -1011,41 +1026,41 @@ export class VesperaEngine {
     this.persistColdState();
     this.persistRaincoatState();
     this.resetForNewDay(true, true);
+    this.placeBodyBesideBed();
     this.captureDayStartSnapshot();
-    this.setMode('playing');
-    this.notifyProgressChanged(true);
+
     const matured = this.maturedBedsToastCount;
+    let wakeToast: string;
     if (coldTransition.becameCold) {
-      this.showToast(
-        gotTutorialReward
-          ? `+${TUTORIAL_COMPLETION_COIN_REWARD} moedas de recompensa! ${COLD_WAKEUP_TOAST}`
-          : COLD_WAKEUP_TOAST
-      );
+      wakeToast = gotTutorialReward
+        ? `+${TUTORIAL_COMPLETION_COIN_REWARD} moedas de recompensa! ${COLD_WAKEUP_TOAST}`
+        : COLD_WAKEUP_TOAST;
     } else if (gotTutorialReward) {
-      this.showToast(
+      wakeToast =
         matured > 0
           ? `Tutorial concluído! +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa! (${matured} canteiro(s) cresceu(ram))`
-          : `Tutorial concluído! Você ganhou +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa!`
-      );
+          : `Tutorial concluído! Você ganhou +${TUTORIAL_COMPLETION_COIN_REWARD} moedas de casca de recompensa!`;
     } else if (coldTransition.recovered) {
-      this.showToast(
+      wakeToast =
         matured > 0
           ? `Dia ${this.day}: você acordou curado do resfriado! (${matured} canteiro(s) cresceu(ram))`
-          : `Dia ${this.day}: uma boa noite de sono curou seu resfriado!`
-      );
+          : `Dia ${this.day}: uma boa noite de sono curou seu resfriado!`;
     } else if (this.activeContractOrderIds.length > 0) {
-      this.showToast(
+      wakeToast =
         matured > 0
           ? `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Seus contratos ativos aguardam o anoitecer.`
-          : `Dia ${this.day}: seus contratos ativos continuam salvos e aguardam o anoitecer para entrega.`
-      );
+          : `Dia ${this.day}: seus contratos ativos continuam salvos e aguardam o anoitecer para entrega.`;
     } else {
-      this.showToast(
+      wakeToast =
         matured > 0
           ? `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Colete ingredientes até o anoitecer.`
-          : `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`
-      );
+          : `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`;
     }
+
+    this.wakeCutsceneToastOverride = wakeToast;
+    this.startWakeCutscene();
+    this.setMode('playing');
+    this.notifyProgressChanged(true);
   }
 
   public restartCurrentDay(options?: { playWakeCutscene?: boolean; deathRespawn?: boolean }) {
@@ -1109,15 +1124,20 @@ export class VesperaEngine {
     this.cauldronIngredients = [...snap.cauldronIngredients];
     this.discoveredIngredients = new Set<IngredientId>(snap.discoveredIngredients);
     this.discoveredRecipes = new Set<RecipeId>(snap.discoveredRecipes);
-    this.packingBenchPotionId = snap.packingBenchPotionId;
+    this.packingBenchPotions = snap.packingBenchPotions
+      ? [...snap.packingBenchPotions]
+      : snap.packingBenchPotionId
+      ? [snap.packingBenchPotionId]
+      : [];
+    this.packingBenchPotionId = this.packingBenchPotions[0] ?? null;
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = snap.cabinOilCharges;
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
     this.resetForNewDay(false, this.activeContractOrderIds.length > 0);
 
     const playCutscene = Boolean(options?.playWakeCutscene || options?.deathRespawn);
+    this.placeBodyBesideBed();
     if (playCutscene) {
-      this.placeBodyBesideBed();
       this.wakeCutsceneToastOverride = options?.deathRespawn
         ? `Você caiu na escuridão e acordou na cama — Dia ${this.day} reiniciado!`
         : `Dia ${this.day} reiniciado — recupere o fôlego na cabana!`;
@@ -1177,6 +1197,7 @@ export class VesperaEngine {
       discoveredIngredients: [...this.discoveredIngredients],
       discoveredRecipes: [...this.discoveredRecipes],
       packingBenchPotionId: this.packingBenchPotionId,
+      packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
     };
@@ -1239,7 +1260,7 @@ export class VesperaEngine {
     this.syncRecipePoster();
     this.refreshBestiaryView();
     this.syncPhotoGalleryBoard();
-    this.world.syncPackingCrate(this.packingBenchPotionId, false);
+    this.syncPackingCrateVisual(false);
     this.world.oilLevelMesh.scale.y = Math.max(0.06, this.cabinOilCharges / MAX_CABIN_OIL_CHARGES);
     this.world.dragonflyOilBarrelGroup.visible = this.carryingPurchasedOilBarrel;
     this.activeParcelTownId = null;
@@ -1254,6 +1275,7 @@ export class VesperaEngine {
     this.thiefStolenTownId = null;
     this.stolenParcel = null;
     this.recentlyDeliveredSpots.clear();
+    this.recentlyDeliveredScale.clear();
     this.traversalLeg = 'cabin';
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
@@ -1313,6 +1335,7 @@ export class VesperaEngine {
     });
 
     this.syncDeliveryVisuals();
+    syncTownVillagerOrders(this.world.townResidents, this.deliveries);
     this.world.critters.forEach((c) => {
       c.cooldown = 0;
       c.captured = false;
@@ -1326,13 +1349,13 @@ export class VesperaEngine {
       this.completedDeliveriesCount + 1,
       Math.random,
       DIFFICULTY_PROFILES[this.settings.difficulty].monsterEncounterAggro,
-      { day: this.day, direction: 'outbound' }
+      { day: this.day, direction: 'outbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadEncounterPlan = generateOffRoadEncounterPlan(
       this.completedDeliveriesCount + 1,
       Math.random,
       DIFFICULTY_PROFILES[this.settings.difficulty].monsterEncounterAggro,
-      { day: this.day, direction: 'outbound' }
+      { day: this.day, direction: 'outbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadTravelDist = 0;
     this.lastMonsterTrackPos = null;
@@ -1357,22 +1380,7 @@ export class VesperaEngine {
       m.group.visible = false;
     });
 
-    this.body = {
-      x: 0.2,
-      y: floorHeightAt(0.2, -0.3),
-      z: -0.3,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      yaw: Math.PI * 0.94,
-      pitch: -0.04,
-      grounded: true,
-      coyoteTimer: 0.1,
-      jumpBufferTimer: 0,
-      walkDistance: 0,
-      isMounted: false,
-    };
-    this.lastStepDist = 0;
+    this.placeBodyBesideBed();
     this.dragonflyBankAngle = 0;
     this.dragonflyParkBaseY = this.world.dragonflyRestPos.y;
     this.world.dragonflyGroup.visible = true;
@@ -1949,7 +1957,10 @@ export class VesperaEngine {
   private getOrderForDeliveryInteractable(interactableId: string): DeliveryOrder | undefined {
     const spotId = interactableId.replace(/^delivery-/, '');
     const candidates = this.deliveries.filter(
-      (d) => !d.delivered && this.getOrderSpotId(d) === spotId
+      (d) =>
+        !d.delivered &&
+        this.activeContractOrderIds.includes(d.id) &&
+        this.getOrderSpotId(d) === spotId
     );
     if (candidates.length === 0) return undefined;
     const handParcel = this.getHandParcel();
@@ -1962,8 +1973,7 @@ export class VesperaEngine {
       const rackMatch = candidates.find((d) => d.id === rackParcel.orderId);
       if (rackMatch) return rackMatch;
     }
-    const activeMatch = candidates.find((d) => this.activeContractOrderIds.includes(d.id));
-    return activeMatch ?? candidates[0];
+    return candidates[0];
   }
 
   private syncDerivedParcelState() {
@@ -1984,11 +1994,20 @@ export class VesperaEngine {
 
   private syncDeliveryVisuals() {
     this.world.deliveryVisuals.forEach((vis, spotId) => {
-      const hasPending = this.deliveries.some(
-        (d) => !d.delivered && this.getOrderSpotId(d) === spotId
+      const hasActive = this.deliveries.some(
+        (d) =>
+          !d.delivered &&
+          this.activeContractOrderIds.includes(d.id) &&
+          this.getOrderSpotId(d) === spotId
       );
-      vis.beacon.visible = hasPending;
-      vis.parcel.visible = !hasPending && this.recentlyDeliveredSpots.has(spotId);
+      vis.beacon.visible = hasActive;
+      const showDelivered = !hasActive && this.recentlyDeliveredSpots.has(spotId);
+      vis.parcel.visible = showDelivered;
+      if (showDelivered) {
+        vis.parcel.scale.setScalar(this.recentlyDeliveredScale.get(spotId) ?? 1);
+      } else {
+        vis.parcel.scale.setScalar(1);
+      }
     });
   }
 
@@ -2122,24 +2141,29 @@ export class VesperaEngine {
 
     if (handParcel) {
       const reinforced = handParcel.reinforced || hasFragileProtection(this.upgrades);
+      const qty = Math.max(1, handParcel.potionCount ?? 1);
       this.viewmodel.updateParcelBoxTexture(
         handParcel.townName,
         handParcel.potionName,
-        reinforced
+        reinforced,
+        qty
       );
       this.world.updateDragonflyParcelTexture(
         handParcel.townName,
         handParcel.potionName,
-        reinforced
+        reinforced,
+        qty
       );
     }
 
     if (rackParcel && this.upgrades.dragonflyDualCargo) {
       const reinforced = rackParcel.reinforced || hasFragileProtection(this.upgrades);
+      const qty = Math.max(1, rackParcel.potionCount ?? 1);
       this.world.updateDragonflyRearParcelTexture(
         rackParcel.townName,
         rackParcel.potionName,
-        reinforced
+        reinforced,
+        qty
       );
     }
     this.world.dragonflyRearParcelGroup.visible =
@@ -2172,11 +2196,13 @@ export class VesperaEngine {
       this.emitHud();
       return false;
     }
-    const exactIdx = this.carriedParcels.findIndex((p) => p.orderId === order.id);
-    const parcelIdx =
-      exactIdx >= 0
-        ? exactIdx
-        : this.carriedParcels.findIndex((p) => p.townId === order.townId);
+    if (!this.activeContractOrderIds.includes(order.id)) {
+      this.audio.playHurt();
+      this.showToast('Este pedido não é um contrato ativo! Aceite-o no Mural da cabana antes.');
+      this.emitHud();
+      return false;
+    }
+    const parcelIdx = this.carriedParcels.findIndex((p) => p.orderId === order.id);
     if (order.delivered || parcelIdx < 0) return false;
 
     const remainingParcels = this.carriedParcels.filter((_, i) => i !== parcelIdx);
@@ -2189,6 +2215,10 @@ export class VesperaEngine {
     this.completedDeliveriesCount += 1;
     const spotId = this.getOrderSpotId(order);
     this.recentlyDeliveredSpots.add(spotId);
+    this.recentlyDeliveredScale.set(
+      spotId,
+      getOrderBoxScaleFactor(getOrderRequiredCount(order))
+    );
     const rainingNow = this.weatherState.kind !== 'clear';
     this.recordAchievementUpdate((s) => {
       s.totalDeliveries += 1;
@@ -2202,13 +2232,13 @@ export class VesperaEngine {
       this.completedDeliveriesCount + 1,
       Math.random,
       DIFFICULTY_PROFILES[this.settings.difficulty].monsterEncounterAggro,
-      { day: this.day, direction: 'inbound' }
+      { day: this.day, direction: 'inbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadEncounterPlan = generateOffRoadEncounterPlan(
       this.completedDeliveriesCount + 1,
       Math.random,
       DIFFICULTY_PROFILES[this.settings.difficulty].monsterEncounterAggro,
-      { day: this.day, direction: 'inbound' }
+      { day: this.day, direction: 'inbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadTravelDist = 0;
     this.lastMonsterTrackPos = null;
@@ -2234,6 +2264,7 @@ export class VesperaEngine {
     const newSpotId = this.getOrderSpotId(replenished.newOrder);
     if (newSpotId !== spotId) {
       this.recentlyDeliveredSpots.delete(newSpotId);
+      this.recentlyDeliveredScale.delete(newSpotId);
     }
 
     if (hadRemaining) {
@@ -2243,8 +2274,10 @@ export class VesperaEngine {
     }
 
     this.syncDeliveryVisuals();
+    syncTownVillagerOrders(this.world.townResidents, this.deliveries);
     this.syncActiveParcelVisual();
     this.syncOrderBoardVisual();
+    this.syncPackingCrateVisual(false);
     this.audio.playDelivery();
 
     const bonusStr = reward.bonusNote ? ` (${reward.bonusNote})` : '';
@@ -2276,17 +2309,28 @@ export class VesperaEngine {
 
     let order: DeliveryOrder | undefined;
     if (dlg.kind === 'recipient') {
-      order = this.deliveries.find((d) => d.id === dlg.orderId);
+      order = this.deliveries.find(
+        (d) => d.id === dlg.orderId && this.activeContractOrderIds.includes(d.id)
+      );
     } else {
       const shopTownId = SHOP_CATALOG[dlg.shopId]?.townId;
       if (shopTownId) {
         const carriedForTown =
-          this.carriedParcels.find((p) => p.slot === 'hand' && p.townId === shopTownId) ??
-          this.carriedParcels.find((p) => p.townId === shopTownId);
+          this.carriedParcels.find(
+            (p) =>
+              p.slot === 'hand' &&
+              p.townId === shopTownId &&
+              this.activeContractOrderIds.includes(p.orderId)
+          ) ??
+          this.carriedParcels.find(
+            (p) =>
+              p.townId === shopTownId &&
+              this.activeContractOrderIds.includes(p.orderId)
+          );
         order =
-          (carriedForTown &&
-            this.deliveries.find((d) => !d.delivered && d.id === carriedForTown.orderId)) ||
-          this.deliveries.find((d) => !d.delivered && d.townId === shopTownId);
+          carriedForTown
+            ? this.deliveries.find((d) => !d.delivered && d.id === carriedForTown.orderId)
+            : undefined;
       }
     }
 
@@ -2332,7 +2376,9 @@ export class VesperaEngine {
       this.audio.playInteract();
     }
     this.showToast(res.message);
+    this.syncDeliveryVisuals();
     this.syncOrderBoardVisual();
+    this.syncPackingCrateVisual(false);
     this.notifyProgressChanged(false);
     this.emitHud();
     return { ok: res.ok, message: res.message };
@@ -2363,9 +2409,11 @@ export class VesperaEngine {
       this.droppedParcel = null;
       this.world.droppedParcelGroup.visible = false;
     }
+    this.syncDeliveryVisuals();
     this.syncActiveParcelVisual();
     this.syncEquippedPotion();
     this.syncOrderBoardVisual();
+    this.syncPackingCrateVisual(false);
     this.audio.playInteract();
     this.showToast(res.message);
     this.notifyProgressChanged(false);
@@ -2826,13 +2874,48 @@ export class VesperaEngine {
     this.emitHud();
   }
 
+  private getUnpackedActiveOrders(): DeliveryOrder[] {
+    return this.activeContractOrderIds
+      .map((id) => this.deliveries.find((d) => d.id === id && !d.delivered))
+      .filter(
+        (o): o is DeliveryOrder =>
+          Boolean(o) && !this.carriedParcels.some((p) => p.orderId === o!.id)
+      );
+  }
+
+  private getPackingBenchMatchingOrder(potionId?: PotionId | null): DeliveryOrder | undefined {
+    const pid = potionId ?? this.packingBenchPotions[0] ?? null;
+    if (!pid) return undefined;
+    return this.getUnpackedActiveOrders().find((o) => o.potionId === pid);
+  }
+
+  private getPackingBenchRequiredCount(): number {
+    const benchOrder = this.getPackingBenchMatchingOrder();
+    if (benchOrder) return getOrderRequiredCount(benchOrder);
+    if (this.packingBenchPotions.length >= 2) return this.packingBenchPotions.length;
+    if (this.isHoldingPotion() && this.equippedPotionId) {
+      const heldOrder = this.getPackingBenchMatchingOrder(this.equippedPotionId);
+      if (heldOrder) return getOrderRequiredCount(heldOrder);
+    }
+    return 1;
+  }
+
+  private syncPackingCrateVisual(sealedVisual = false) {
+    this.packingBenchPotionId = this.packingBenchPotions[0] ?? null;
+    this.world.syncPackingCrate(
+      this.packingBenchPotions,
+      sealedVisual,
+      this.getPackingBenchRequiredCount()
+    );
+  }
+
   private retrievePotionFromPackingCrate() {
-    if (!this.packingBenchPotionId) return;
-    const pid = this.packingBenchPotionId;
-    this.packingBenchPotionId = null;
+    if (this.packingBenchPotions.length === 0) return;
+    const pid = this.packingBenchPotions.pop()!;
+    this.packingBenchPotionId = this.packingBenchPotions[0] ?? null;
     this.packingSealedFlashTimer = 0;
     this.craftedPotions[pid] += 1;
-    this.world.syncPackingCrate(null, false);
+    this.syncPackingCrateVisual(false);
     if (this.leftHandItem === 'none') {
       this.leftHandItem = 'potion';
       this.equippedPotionId = pid;
@@ -2843,7 +2926,7 @@ export class VesperaEngine {
   }
 
   private handlePackingBenchInteract() {
-    if (this.packingBenchPotionId === null) {
+    if (this.packingBenchPotions.length === 0) {
       if (!this.isHoldingPotion() || !this.equippedPotionId) {
         this.audio.playHurt();
         this.showToast('Segure uma poção pela Mochila [1] ou Estante para colocar na caixa aberta.');
@@ -2851,27 +2934,56 @@ export class VesperaEngine {
       }
       const pid = this.equippedPotionId;
       this.craftedPotions[pid] -= 1;
+      this.packingBenchPotions = [pid];
       this.packingBenchPotionId = pid;
       this.packingSealedFlashTimer = 0;
       this.leftHandItem = 'none';
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
-      this.world.syncPackingCrate(pid, false);
+      this.syncPackingCrateVisual(false);
       this.audio.playBoxPack();
+      const matching = this.getPackingBenchMatchingOrder(pid);
+      if (matching) {
+        const req = getOrderRequiredCount(matching);
+        if (req > 1) {
+          this.showToast(
+            `1/${req} de ${POTION_NAMES[pid]} colocada na caixa maior (${getOrderHouseShortLabel(
+              matching
+            )}). Coloque mais ${req - 1} para lacrar!`
+          );
+        }
+      }
       this.emitHud();
       return;
     }
 
-    const benchPid = this.packingBenchPotionId;
-    const activeOrders = this.activeContractOrderIds
-      .map((id) => this.deliveries.find((d) => d.id === id && !d.delivered))
-      .filter((o): o is DeliveryOrder => Boolean(o));
-    const matchingOrder = activeOrders.find(
-      (o) =>
-        o.potionId === benchPid &&
-        !this.carriedParcels.some((p) => p.orderId === o.id)
-    );
+    const benchPid = this.packingBenchPotions[0];
+    const activeOrders = this.getUnpackedActiveOrders();
+    const matchingOrder = activeOrders.find((o) => o.potionId === benchPid);
     const maxParcels = getMaxActiveParcels(this.upgrades);
+    const reqCount = matchingOrder ? getOrderRequiredCount(matchingOrder) : 1;
+
+    // Allow placing a 2nd matching potion into the larger crate
+    if (
+      this.isHoldingPotion() &&
+      this.equippedPotionId === benchPid &&
+      this.packingBenchPotions.length < reqCount
+    ) {
+      const pid = this.equippedPotionId;
+      this.craftedPotions[pid] -= 1;
+      this.packingBenchPotions = [...this.packingBenchPotions, pid];
+      this.packingSealedFlashTimer = 0;
+      this.leftHandItem = 'none';
+      this.equippedPotionId = null;
+      this.equippedIngredientId = null;
+      this.syncPackingCrateVisual(false);
+      this.audio.playBoxPack();
+      this.showToast(
+        `${this.packingBenchPotions.length}/${reqCount} de ${POTION_NAMES[pid]} na caixa! Aperte [E] para lacrar.`
+      );
+      this.emitHud();
+      return;
+    }
 
     if (!matchingOrder || this.carriedParcels.length >= maxParcels) {
       this.retrievePotionFromPackingCrate();
@@ -2888,9 +3000,21 @@ export class VesperaEngine {
       return;
     }
 
+    if (this.packingBenchPotions.length < reqCount) {
+      this.audio.playHurt();
+      this.showToast(
+        `Falta ${reqCount - this.packingBenchPotions.length}x ${POTION_NAMES[benchPid]} (${
+          this.packingBenchPotions.length
+        }/${reqCount}) para lacrar esta encomenda!`
+      );
+      this.emitHud();
+      return;
+    }
+
+    const benchCount = this.packingBenchPotions.length;
     const tempPotions = {
       ...this.craftedPotions,
-      [benchPid]: this.craftedPotions[benchPid] + 1,
+      [benchPid]: this.craftedPotions[benchPid] + benchCount,
     };
     const res = packOrderIntoCarriedParcels(
       matchingOrder,
@@ -2909,9 +3033,10 @@ export class VesperaEngine {
     this.craftedPotions = res.craftedPotions;
     this.carriedParcels = res.carriedParcels;
     this.packedBoxes = res.packedBoxes;
+    this.packingBenchPotions = [];
     this.packingBenchPotionId = null;
     this.packingSealedFlashTimer = 1.05;
-    this.world.syncPackingCrate(null, true);
+    this.world.syncPackingCrate([], true, reqCount);
     if (res.packedSlot === 'hand') {
       this.leftHandItem = 'parcel_box';
       this.equippedPotionId = null;
@@ -2919,10 +3044,11 @@ export class VesperaEngine {
     }
     this.syncActiveParcelVisual();
     this.audio.playBoxSeal();
+    const houseSuffix = matchingOrder.houseNumber ? ` (${getOrderHouseShortLabel(matchingOrder)})` : '';
     this.showToast(
       res.packedSlot === 'rack'
-        ? `${res.message} Use [5] para alternar com a caixa das mãos.`
-        : `${res.message} Caixa Embalada em mãos [5]!`
+        ? `${res.message}${houseSuffix} Use [5] para alternar com a caixa das mãos.`
+        : `${res.message}${houseSuffix} Caixa Embalada em mãos [5]!`
     );
     this.emitHud();
   }
@@ -3053,6 +3179,7 @@ export class VesperaEngine {
       discoveredIngredients: [...this.discoveredIngredients],
       discoveredRecipes: [...this.discoveredRecipes],
       packingBenchPotionId: this.packingBenchPotionId,
+      packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
       settings: { ...this.settings },
@@ -3116,7 +3243,12 @@ export class VesperaEngine {
     this.cauldronIngredients = [...snap.cauldronIngredients];
     this.discoveredIngredients = new Set<IngredientId>(snap.discoveredIngredients);
     this.discoveredRecipes = new Set<RecipeId>(snap.discoveredRecipes);
-    this.packingBenchPotionId = snap.packingBenchPotionId;
+    this.packingBenchPotions = snap.packingBenchPotions
+      ? [...snap.packingBenchPotions]
+      : snap.packingBenchPotionId
+      ? [snap.packingBenchPotionId]
+      : [];
+    this.packingBenchPotionId = this.packingBenchPotions[0] ?? null;
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = snap.cabinOilCharges;
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
@@ -3151,8 +3283,10 @@ export class VesperaEngine {
       snap.nextOrderSequence ??
       Math.max(4, this.deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0) + 1);
     this.syncDeliveryVisuals();
+    syncTownVillagerOrders(this.world.townResidents, this.deliveries);
     this.syncActiveParcelVisual();
     this.syncOrderBoardVisual();
+    this.syncPackingCrateVisual(false);
     this.captureDayStartSnapshot();
 
     if (options?.enterGame) {
@@ -3353,7 +3487,7 @@ export class VesperaEngine {
     } else if (
       !this.body.isMounted &&
       this.activeInteractable?.kind === 'packing_station' &&
-      this.packingBenchPotionId !== null
+      this.packingBenchPotions.length > 0
     ) {
       this.retrievePotionFromPackingCrate();
     }
@@ -3828,7 +3962,7 @@ export class VesperaEngine {
     }
 
     for (const res of this.world.townResidents) {
-      if (!res.group.visible) continue;
+      if (!res.group.visible || !isValidBestiaryEntryId(res.id)) continue;
       res.group.getWorldPosition(this._v1);
       candidates.push({
         id: res.id,
@@ -4547,6 +4681,9 @@ export class VesperaEngine {
     if (e.button === 0 && !this.isPointerLocked && this.tryDirectOrderBoardClick(e.clientX, e.clientY)) {
       return;
     }
+    if (e.button === 0 && !this.isPointerLocked && this.tryDirectDragonflyPlushClick(e.clientX, e.clientY)) {
+      return;
+    }
     if (e.button === 0 && this.activeOrderBoardTarget?.orderId) {
       this.openOrderBoardSlip(this.activeOrderBoardTarget.slotIndex);
       return;
@@ -4555,7 +4692,8 @@ export class VesperaEngine {
       e.button === 0 &&
       (this.activeInteractable?.kind === 'lamp_cord' ||
         this.activeInteractable?.kind === 'window_curtain' ||
-        this.activeInteractable?.kind === 'cabin_door')
+        this.activeInteractable?.kind === 'cabin_door' ||
+        this.activeInteractable?.kind === 'dragonfly_plush')
     ) {
       this.handleInteract();
       return;
@@ -4976,6 +5114,13 @@ export class VesperaEngine {
     this.world.npcGroups.forEach((npc) => {
       npc.group.position.y = npc.baseY + Math.sin(this.elapsed * 2.1 + npc.phase) * 0.04;
     });
+    updateTownVillagerRoutines(
+      this.world.townResidents,
+      dt,
+      this.elapsed,
+      this.body.x,
+      this.body.z
+    );
     const cauldronEval = evaluateCauldronMix(this.cauldronIngredients);
     const baseBrewY = this.cauldronIngredients.length === 0 ? 1.44 : 1.54;
     this.world.cauldronBrew.position.y = baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015;
@@ -4989,7 +5134,7 @@ export class VesperaEngine {
     if (this.packingSealedFlashTimer > 0) {
       this.packingSealedFlashTimer = Math.max(0, this.packingSealedFlashTimer - dt);
       if (this.packingSealedFlashTimer === 0) {
-        this.world.syncPackingCrate(this.packingBenchPotionId, false);
+        this.syncPackingCrateVisual(false);
       }
     }
   }
@@ -5638,7 +5783,9 @@ export class VesperaEngine {
         this.deliveries = rolled.deliveries;
         this.nextOrderSequence = Math.max(this.nextOrderSequence, rolled.nextOrderSequence);
         this.recentlyDeliveredSpots.clear();
+        this.recentlyDeliveredScale.clear();
         this.syncDeliveryVisuals();
+        syncTownVillagerOrders(this.world.townResidents, this.deliveries);
         this.showToast(
           coldTransition.becameCold
             ? COLD_WAKEUP_TOAST
@@ -6571,13 +6718,13 @@ export class VesperaEngine {
         deliveryNumber,
         Math.random,
         diff.monsterEncounterAggro,
-        { day: this.day, direction: nextDirection }
+        { day: this.day, direction: nextDirection, tutorialCompleted: this.tutorialCompleted }
       );
       this.offRoadEncounterPlan = generateOffRoadEncounterPlan(
         deliveryNumber,
         Math.random,
         diff.monsterEncounterAggro,
-        { day: this.day, direction: nextDirection }
+        { day: this.day, direction: nextDirection, tutorialCompleted: this.tutorialCompleted }
       );
       this.offRoadTravelDist = 0;
       this.lastMonsterTrackPos = { x: this.body.x, z: this.body.z };
@@ -6624,6 +6771,11 @@ export class VesperaEngine {
       : 0;
     this.lastMonsterTrackPos = { x: this.body.x, z: this.body.z };
 
+    const hostilesUnlocked = areHostileMonstersUnlocked(deliveryNumber, {
+      day: this.day,
+      tutorialCompleted: this.tutorialCompleted,
+    });
+
     if (!this.activeEncounter) {
       const zoneMode = getEncounterZoneMode(this.body.x, this.body.z);
       if (zoneMode === 'off_road') {
@@ -6643,8 +6795,11 @@ export class VesperaEngine {
           ) {
             chosenArchetype = ROUTE_EXCLUSIVE_MONSTER[getNearestTownSector(this.body.x, this.body.z)];
           }
-          if (chosenArchetype === 'jumpscare_stalker' && (deliveryNumber < 3 || this.day <= 1)) {
+          if (chosenArchetype === 'jumpscare_stalker' && (deliveryNumber < 3 || this.day <= 2)) {
             chosenArchetype = 'shadow_puller';
+          }
+          if (!hostilesUnlocked && isHostileArchetype(chosenArchetype)) {
+            chosenArchetype = 'distant_silhouette';
           }
           const monsterIdx = this.world.monsters.findIndex((m) => m.sim.archetype === chosenArchetype);
           if (monsterIdx >= 0) {
@@ -6742,8 +6897,11 @@ export class VesperaEngine {
               candidate.archetype === 'magpie_fairy' && this.body.isMounted
                 ? 'parcel_thief'
                 : candidate.archetype;
-            if (chosenArchetype === 'jumpscare_stalker' && (deliveryNumber < 3 || this.day <= 1)) {
+            if (chosenArchetype === 'jumpscare_stalker' && (deliveryNumber < 3 || this.day <= 2)) {
               chosenArchetype = 'shadow_puller';
+            }
+            if (!hostilesUnlocked && isHostileArchetype(chosenArchetype)) {
+              chosenArchetype = 'distant_silhouette';
             }
             const monsterIdx = this.world.monsters.findIndex((m) => m.sim.archetype === chosenArchetype);
             if (monsterIdx >= 0) {
@@ -7106,6 +7264,9 @@ export class VesperaEngine {
           const dz = this.body.z + (Math.random() - 0.5) * 4.5;
           const dy = floorHeightAt(dx, dz);
           this.world.droppedParcelGroup.position.set(dx, dy, dz);
+          this.world.droppedParcelGroup.scale.setScalar(
+            getOrderBoxScaleFactor(dropTarget.potionCount ?? 1)
+          );
           this.world.droppedParcelGroup.visible = true;
           this.world.droppedParcelInteractable.x = dx;
           this.world.droppedParcelInteractable.y = dy + 0.35;
@@ -7269,7 +7430,12 @@ export class VesperaEngine {
       const candidate = this.world.interactables.find((it) => it.id === id);
       if (!candidate) continue;
       if (this.isInteractableSkipped(candidate)) continue;
-      const hitReachBonus = candidate.kind === 'lamp_cord' ? 0.1 : 1.4;
+      const hitReachBonus =
+        candidate.kind === 'lamp_cord'
+          ? 0.1
+          : candidate.kind === 'dragonfly_plush'
+          ? 0.3
+          : 1.4;
       if (hit.distance <= candidate.radius + hitReachBonus) {
         best = candidate;
         break;
@@ -7348,6 +7514,7 @@ export class VesperaEngine {
       this.camera.getWorldDirection(this._forward);
       let bestScore = -1;
       for (const item of this.world.interactables) {
+        if (item.kind === 'dragonfly_plush') continue;
         if (this.isInteractableSkipped(item)) continue;
         this._v1.set(
           item.x - this.camera.position.x,
@@ -7577,10 +7744,16 @@ export class VesperaEngine {
         return;
       }
       if (best.kind === 'packing_station') {
-        if (this.packingBenchPotionId === null) {
+        const activeOrders = this.getUnpackedActiveOrders();
+        if (this.packingBenchPotions.length === 0) {
           if (this.isHoldingPotion() && this.equippedPotionId) {
+            const heldMatch = this.getPackingBenchMatchingOrder(this.equippedPotionId);
+            const req = heldMatch ? getOrderRequiredCount(heldMatch) : 1;
             this.activePrompt = {
-              label: 'Caixa Aberta na Bancada',
+              label:
+                req >= 2
+                  ? `Caixa Maior Aberta (0/${req} · ${getOrderHouseShortLabel(heldMatch!)})`
+                  : 'Caixa Aberta na Bancada',
               hint: `[E] Colocar ${POTION_NAMES[this.equippedPotionId]} na Caixa`,
               available: true,
             };
@@ -7593,30 +7766,52 @@ export class VesperaEngine {
           };
           return;
         }
-        const benchPid = this.packingBenchPotionId;
-        const activeOrders = this.activeContractOrderIds
-          .map((id) => this.deliveries.find((d) => d.id === id && !d.delivered))
-          .filter((o): o is DeliveryOrder => Boolean(o));
-        const matchingOrder = activeOrders.find(
-          (o) =>
-            o.potionId === benchPid &&
-            !this.carriedParcels.some((p) => p.orderId === o.id)
-        );
+        const benchPid = this.packingBenchPotions[0];
+        const benchCount = this.packingBenchPotions.length;
+        const matchingOrder = activeOrders.find((o) => o.potionId === benchPid);
+        const reqCount = matchingOrder ? getOrderRequiredCount(matchingOrder) : 1;
         const maxParcels = getMaxActiveParcels(this.upgrades);
-        const canSeal = Boolean(matchingOrder) && this.carriedParcels.length < maxParcels;
+
+        if (
+          this.isHoldingPotion() &&
+          this.equippedPotionId === benchPid &&
+          benchCount < reqCount
+        ) {
+          this.activePrompt = {
+            label: `Caixa Maior (${benchCount}/${reqCount} · ${POTION_NAMES[benchPid]})`,
+            hint: `[E] Adicionar 2ª ${POTION_NAMES[benchPid]} · [F] Retirar Poção`,
+            available: true,
+          };
+          return;
+        }
+
+        if (matchingOrder && benchCount < reqCount) {
+          this.activePrompt = {
+            label: `Caixa Maior (${benchCount}/${reqCount} · ${matchingOrder.townName})`,
+            hint: `Segure mais ${reqCount - benchCount}x ${POTION_NAMES[benchPid]} [1] e aperte [E] · [F] Retirar`,
+            available: false,
+          };
+          return;
+        }
+
+        const canSeal =
+          Boolean(matchingOrder) &&
+          benchCount >= reqCount &&
+          this.carriedParcels.length < maxParcels;
         if (canSeal && matchingOrder) {
           const slotLabel = this.carriedParcels.some((p) => p.slot === 'hand')
             ? ' → Traseira da Libélula'
             : '';
+          const qtyPrefix = reqCount >= 2 ? `${reqCount}x ` : '';
           this.activePrompt = {
-            label: `Caixa com ${POTION_NAMES[benchPid]} (${matchingOrder.townName})`,
+            label: `Caixa com ${qtyPrefix}${POTION_NAMES[benchPid]} (${getOrderHouseShortLabel(matchingOrder)})`,
             hint: `[E] Lacrar Caixa${slotLabel} · [F] Retirar Poção`,
             available: true,
           };
           return;
         }
         this.activePrompt = {
-          label: `Caixa com ${POTION_NAMES[benchPid]}`,
+          label: `Caixa com ${benchCount}x ${POTION_NAMES[benchPid]}`,
           hint:
             activeOrders.length === 0
               ? `[E] Retirar ${POTION_NAMES[benchPid]} (Aceite um contrato no Mural para lacrar)`
@@ -7718,6 +7913,17 @@ export class VesperaEngine {
         };
         return;
       }
+      if (best.kind === 'dragonfly_plush') {
+        this.activePrompt = {
+          label: best.label,
+          hint:
+            this.getActiveControlMode() === 'touch'
+              ? 'Toque ou aperte para espremer'
+              : '[E] / Clique para apertar',
+          available: true,
+        };
+        return;
+      }
       this.activePrompt = {
         label: best.label,
         hint: best.hint,
@@ -7784,6 +7990,7 @@ export class VesperaEngine {
       if (!crit || crit.captured || crit.cooldown > 0) return true;
     }
     if (item.kind === 'dragonfly' && this.body.isMounted) return true;
+    if (item.kind === 'dragonfly_plush' && this.body.isMounted) return true;
     if (item.kind === 'cabin_door' && this.body.isMounted) return true;
     if (item.kind === 'campfire' && this.body.isMounted) return true;
     if (item.kind === 'study_desk' && this.hasBestiaryKit) return true;
@@ -7813,6 +8020,40 @@ export class VesperaEngine {
     );
     this.audio.playCabinDoorToggle(isOpen);
     this.emitHud();
+  }
+
+  private squeezeDragonflyPlush() {
+    const count = this.world.cabinDecor.triggerPlushSqueeze();
+    const plushInfo = this.world.interactables.find((it) => it.id === 'dragonfly_plush');
+    const px = plushInfo ? plushInfo.x : CABIN_CENTER.x - 2.06;
+    const py = plushInfo
+      ? plushInfo.y
+      : groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + 1.01;
+    const pz = plushInfo ? plushInfo.z : CABIN_CENTER.z + 1.56;
+    this.audio.playPlushSqueeze(count, px, py, pz);
+  }
+
+  private tryDirectDragonflyPlushClick(clientX: number, clientY: number): boolean {
+    if (this.body.isMounted || !this.isCameraInsideCabin()) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this._tapNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this._tapNdc, this.camera);
+    this.raycaster.far = 3.6;
+    const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
+    for (const hit of hits) {
+      const id = hit.object.userData.interactableId as string | undefined;
+      if (!id) continue;
+      if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
+        this.squeezeDragonflyPlush();
+        return true;
+      }
+      break;
+    }
+    return false;
   }
 
   private tryDirectOrderBoardClick(clientX: number, clientY: number): boolean {
@@ -7890,6 +8131,10 @@ export class VesperaEngine {
       }
       if (id === 'photo_gallery_board' && hit.distance <= 3.1) {
         this.inspectPhotoGalleryBoard();
+        return;
+      }
+      if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
+        this.squeezeDragonflyPlush();
         return;
       }
       break;
@@ -8077,6 +8322,10 @@ export class VesperaEngine {
       }
       case 'cabin_door': {
         this.toggleCabinDoor();
+        break;
+      }
+      case 'dragonfly_plush': {
+        this.squeezeDragonflyPlush();
         break;
       }
       case 'campfire': {
@@ -8332,6 +8581,14 @@ export class VesperaEngine {
         this.body.staminaExhausted = false;
         if (transition.kind === 'to_night') {
           this.hourFloat = transition.nextHourFloat;
+          this.placeBodyBesideBed();
+          this.camera.position.set(
+            this.body.x,
+            this.body.y + PLAYER_EYE_HEIGHT,
+            this.body.z
+          );
+          this.camera.rotation.set(this.body.pitch, this.body.yaw, 0, 'YXZ');
+          this.camera.updateMatrixWorld();
           this.relocateCampfiresForNight();
           this.prevNightPeriodForCampfires = true;
           this.syncOrderBoardVisual();
@@ -8340,7 +8597,7 @@ export class VesperaEngine {
           this.showToast(
             this.activeContractOrderIds.length > 0
               ? 'Anoitecer chegou! Seus contratos ativos já podem ser entregues nas cidades!'
-              : 'Anoitecer chegou! Os pedidos da noite já estão disponíveis no Mural.'
+              : 'Anoitecer chegou! Novos contratos estão disponíveis no Mural.'
           );
         } else {
           const deliveredCount = this.deliveries.filter((d) => d.delivered).length;
@@ -8548,6 +8805,7 @@ export class VesperaEngine {
       cauldronReadyPotionId:
         evaluateCauldronMix(this.cauldronIngredients).craftResult?.potionId ?? null,
       packingBenchPotionId: this.packingBenchPotionId,
+      packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
       maxCabinOilCharges: MAX_CABIN_OIL_CHARGES,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,

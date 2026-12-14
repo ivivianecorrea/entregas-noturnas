@@ -657,21 +657,26 @@ export function getRecipientDialogue(order: DeliveryOrder): {
   greeting: string;
   deliveredLine: string;
 } {
-  const houseSuffix = order.houseLabel ? ` aqui em ${order.houseLabel}` : '';
+  const houseTag = order.houseNumber
+    ? `Casa Nº ${order.houseNumber}${order.houseLabel ? ` (${order.houseLabel})` : ''}`
+    : order.houseLabel ?? '';
+  const houseSuffix = houseTag ? ` aqui na ${houseTag}` : '';
+  const qtyPrefix = (order.requiredCount ?? 1) > 1 ? `${order.requiredCount}x ` : '';
+  const potionDisplay = `${qtyPrefix}${order.potionName}`;
   if (order.townId === 'mushroom_skylight') {
     return {
-      greeting: `Olha só, ${order.recipient} esperando sob os esporos${houseSuffix}! Trouxe meu ${order.potionName} (${order.tag})?`,
+      greeting: `Olha só, ${order.recipient} esperando sob os esporos${houseSuffix}! Trouxe meu ${potionDisplay} (${order.tag})?`,
       deliveredLine: `Perfeito! Meus cogumelos de estimação já estavam suspirando de melancolia. Tome suas moedas de casca!`,
     };
   }
   if (order.townId === 'mirror_bridge') {
     return {
-      greeting: `O canal refletiu a luz do seu lampião antes mesmo de você chegar${houseSuffix}. Trouxe o ${order.potionName}?`,
-      deliveredLine: `Que brilho macabro e adorável neste frasco! A ponte dorme tranquila hoje. Aqui estão suas moedas de casca.`,
+      greeting: `O canal refletiu a luz do seu lampião antes mesmo de você chegar${houseSuffix}. Trouxe ${potionDisplay}?`,
+      deliveredLine: `Que brilho macabro e adorável neste pedido! A ponte dorme tranquila hoje. Aqui estão suas moedas de casca.`,
     };
   }
   return {
-    greeting: `As raízes do salgueiro sussurraram seu nome${houseSuffix}. A entrega de ${order.potionName} veio inteira?`,
+    greeting: `As raízes do salgueiro sussurraram seu nome${houseSuffix}. A entrega de ${potionDisplay} veio inteira?`,
     deliveredLine: `Cheirinho de cinza fresca e sobrevivência! O salgueiro agradece com um punhado de moedas de casca.`,
   };
 }
@@ -688,29 +693,38 @@ export function computeDeliveryReward(
   let coins = 55;
   let score = 300;
   let consumedSeal = false;
-  let bonusNote = '';
+  const notes: string[] = [];
 
   if (order.tag === 'entrega urgente') {
     coins += 20;
     score += 75;
-    bonusNote = '+20 moedas (urgência)';
+    notes.push('+20 moedas (urgência)');
   } else if (order.tag === 'frasco frágil') {
     if (upgrades.fragileSeals > 0) {
       coins += 25;
       score += 100;
       consumedSeal = true;
-      bonusNote = '+25 moedas (Lacre Resistente)';
+      notes.push('+25 moedas (Lacre Resistente)');
     } else if (upgrades.bagLevel > 0) {
       coins += 18;
       score += 60;
-      bonusNote = '+18 moedas (Mochila Acolchoada)';
+      notes.push('+18 moedas (Mochila Acolchoada)');
     } else {
       coins += 8;
-      bonusNote = '+8 moedas (frasco frágil)';
+      notes.push('+8 moedas (frasco frágil)');
     }
   } else {
     coins += 12;
   }
 
-  return { coins, score, consumedSeal, bonusNote };
+  const reqCount = Math.max(1, Math.min(2, order.requiredCount ?? 1));
+  if (reqCount >= 2) {
+    const extraCoins = 32 * (reqCount - 1);
+    const extraScore = 150 * (reqCount - 1);
+    coins += extraCoins;
+    score += extraScore;
+    notes.push(`+${extraCoins} moedas (caixa dupla ${reqCount}x)`);
+  }
+
+  return { coins, score, consumedSeal, bonusNote: notes.join(' · ') };
 }

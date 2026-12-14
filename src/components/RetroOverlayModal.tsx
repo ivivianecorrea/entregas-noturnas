@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getPackedBoxLabel, POTION_NAMES } from '../game/alchemy';
+import {
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
+  getPackedBoxLabel,
+  POTION_NAMES,
+} from '../game/alchemy';
 import {
   computeSingleScrollState,
   LIST_SCROLL_CLOSE_MS,
@@ -228,6 +233,8 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
             <div className="mt-3.5 space-y-3">
               {activeOrders.map((ord) => {
                 const ordReward = computeDeliveryReward(ord, hud.upgrades);
+                const ordReqCount = getOrderRequiredCount(ord);
+                const ordHouseDisplay = ord.houseLabel ?? getOrderHouseShortLabel(ord);
                 const ordLoose = hud.craftedPotions[ord.potionId];
                 const ordParcel =
                   hud.carriedParcels?.find((p) => p.orderId === ord.id) ?? null;
@@ -247,9 +254,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                     <h3 className="font-map-title mt-1.5 text-xl font-bold text-[#1f1208] sm:text-2xl">
                       Destino: {ord.townName}
                     </h3>
-                    {ord.houseLabel && (
+                    {ordHouseDisplay && (
                       <div className="mt-0.5 text-base font-bold text-[#4a2b14]">
-                        Local: {ord.houseLabel}
+                        Local: {ordHouseDisplay}
                       </div>
                     )}
 
@@ -258,8 +265,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                         <span className="font-bold">Destinatário:</span> {ord.recipient}
                       </div>
                       <div>
-                        <span className="font-bold">Poção Pedida:</span> {ord.potionName}{' '}
-                        <span className="italic">({ord.recipeLabel})</span>
+                        <span className="font-bold">Poção Pedida:</span>{' '}
+                        {ordReqCount >= 2 ? `${ordReqCount}x ` : ''}
+                        {ord.potionName} <span className="italic">({ord.recipeLabel})</span>
                       </div>
                       <div className="text-sm italic">({ord.tag})</div>
                     </div>
@@ -275,9 +283,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                           })`
                         : legacyPacked > 0
                         ? `Encomenda lacrada: ${getPackedBoxLabel(ord.townName)} (${legacyPacked}x)`
-                        : ordLoose > 0
-                        ? `Poção preparada (${ordLoose}x) — embale na Bancada da cabana`
-                        : 'Prepare os ingredientes no Caldeirão da cabana'}
+                        : ordLoose >= ordReqCount
+                        ? `Poções prontas (${ordLoose}/${ordReqCount}) — embale na Bancada da cabana`
+                        : `Prepare ${ordReqCount}x no Caldeirão da cabana (${ordLoose}/${ordReqCount})`}
                     </div>
                   </div>
                 );
@@ -317,9 +325,13 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                     className="completed-delivery-slide font-map-hand flex flex-col items-center justify-center gap-1.5 border border-[#5c3a1d]/55 bg-[#e6cf9d]/40 px-4 py-3 text-center text-[#1f1208]"
                   >
                     <div className="text-lg font-bold line-through decoration-[#1f1208] decoration-2">
-                      Contrato Nº {done.orderNumber} · {done.townName}
+                      Contrato Nº {done.orderNumber} · {done.townName} ·{' '}
+                      {getOrderHouseShortLabel(done)}
                     </div>
                     <div className="text-base line-through decoration-[#1f1208] decoration-2">
+                      {getOrderRequiredCount(done) >= 2
+                        ? `${getOrderRequiredCount(done)}x `
+                        : ''}
                       {done.potionName} — {done.recipient}
                     </div>
                     <span className="font-map-title mt-0.5 inline-block -rotate-2 border-2 border-[#1f1208] bg-[#1f1208]/10 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-[#1f1208]">

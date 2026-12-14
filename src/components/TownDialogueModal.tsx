@@ -1,5 +1,9 @@
 import React from 'react';
-import { getPackedBoxLabel } from '../game/alchemy';
+import {
+  getOrderHouseShortLabel,
+  getOrderRequiredCount,
+  getPackedBoxLabel,
+} from '../game/alchemy';
 import { isNightPeriod } from '../game/timeCycle';
 import { computeDeliveryReward, SHOP_CATALOG } from '../game/townCatalog';
 import type { HudSnapshot, ShopId } from '../game/types';
@@ -24,20 +28,26 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
   const isNight = isNightPeriod(hud.hourFloat);
   const isTouch = hud.activeControlMode === 'touch';
 
+  const activeIds =
+    hud.activeContractOrderIds && hud.activeContractOrderIds.length > 0
+      ? hud.activeContractOrderIds
+      : hud.activeContractOrderId
+      ? [hud.activeContractOrderId]
+      : [];
+
   if (dlg.kind === 'shop') {
     const shop = SHOP_CATALOG[dlg.shopId];
-    const townParcels = (hud.carriedParcels ?? []).filter((p) => p.townId === shop.townId);
+    const townParcels = (hud.carriedParcels ?? []).filter(
+      (p) => p.townId === shop.townId && activeIds.includes(p.orderId)
+    );
     const preferredParcel =
       townParcels.find((p) => p.slot === 'hand') ?? townParcels[0] ?? null;
     const townOrder = preferredParcel
-      ? hud.deliveries.find((d) => !d.delivered && d.id === preferredParcel.orderId) ?? null
-      : hud.deliveries.find((d) => !d.delivered && d.townId === shop.townId) ?? null;
-    const hasPackedBoxForTown = Boolean(
-      townOrder &&
-        (preferredParcel !== null ||
-          (!(hud.carriedParcels && hud.carriedParcels.length > 0) &&
-            hud.packedBoxes[shop.townId] > 0))
-    );
+      ? hud.deliveries.find(
+          (d) => !d.delivered && d.id === preferredParcel.orderId && activeIds.includes(d.id)
+        ) ?? null
+      : null;
+    const hasPackedBoxForTown = Boolean(townOrder && preferredParcel !== null);
     const deliveryReward = townOrder
       ? computeDeliveryReward(townOrder, hud.upgrades)
       : null;
@@ -92,9 +102,12 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                     {preferredParcel?.slot === 'rack' ? ' (Traseira da Libélula)' : ''}
                   </div>
                   <div className="text-sm font-bold text-white">
-                    Contrato #{townOrder.orderNumber} · {townOrder.potionName} (+
-                    {deliveryReward.coins} moedas de casca)
-                    {townOrder.houseLabel ? ` · ${townOrder.houseLabel}` : ''}
+                    Contrato #{townOrder.orderNumber} ·{' '}
+                    {getOrderRequiredCount(townOrder) >= 2
+                      ? `${getOrderRequiredCount(townOrder)}x `
+                      : ''}
+                    {townOrder.potionName} (+{deliveryReward.coins} moedas de casca)
+                    {` · ${townOrder.houseLabel ?? getOrderHouseShortLabel(townOrder)}`}
                   </div>
                   {!isNight && (
                     <div className="mt-1 text-xs font-bold text-[#ffd966]">
@@ -243,19 +256,18 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
   }
 
   // Diálogo direto com o destinatário da encomenda na cidade
-  const order = hud.deliveries.find((d) => d.id === dlg.orderId);
+  const order = hud.deliveries.find(
+    (d) => d.id === dlg.orderId && activeIds.includes(d.id)
+  );
   const matchingParcel = order
     ? (hud.carriedParcels ?? []).find((p) => p.orderId === order.id) ?? null
     : null;
   const looseCount = order ? hud.craftedPotions[order.potionId] : 0;
-  const hasMatchingParcel = Boolean(
-    order &&
-      (matchingParcel !== null ||
-        (!(hud.carriedParcels && hud.carriedParcels.length > 0) &&
-          hud.packedBoxes[order.townId] > 0))
-  );
+  const reqCount = order ? getOrderRequiredCount(order) : 1;
+  const hasMatchingParcel = Boolean(order && matchingParcel !== null);
   const canDeliver = Boolean(order && !order.delivered && hasMatchingParcel && isNight);
   const packedLabel = order ? getPackedBoxLabel(order.townName) : 'Caixa Embalada';
+  const houseDisplay = order ? order.houseLabel ?? getOrderHouseShortLabel(order) : '';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -269,7 +281,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
           <div>
             <div className="text-base font-bold text-white">
               {dlg.townName}
-              {order?.houseLabel ? ` · ${order.houseLabel}` : ''} · Entrega #{order?.orderNumber ?? ''}
+              {houseDisplay ? ` · ${houseDisplay}` : ''} · Entrega #{order?.orderNumber ?? ''}
             </div>
             <h2 id="recipient-dialogue-title" className="mt-0.5 text-2xl font-bold text-white">
               {dlg.recipientName}
@@ -299,16 +311,17 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                 <span>{order.tag}</span>
               </div>
               <div className="mt-1 text-base font-bold">
-                Conteúdo: {order.potionName} ({order.recipeLabel})
+                Conteúdo: {reqCount >= 2 ? `${reqCount}x ` : ''}
+                {order.potionName} ({order.recipeLabel})
               </div>
               <div className="mt-1 text-sm">
                 {!isNight
                   ? 'Entregas bloqueadas durante o dia — este pedido aguarda o anoitecer para ser concluído.'
                   : hasMatchingParcel
                   ? `Lacrada e pronta (${matchingParcel?.slot === 'rack' ? 'na Traseira da Libélula' : 'em Mãos'}) — entregue abaixo.`
-                  : looseCount > 0
-                  ? `Poção solta na bolsa (${looseCount}x) — embale e lacre na cabana antes de entregar.`
-                  : 'Misture a poção no Caldeirão e lacre a caixa na Bancada.'}
+                  : looseCount >= reqCount
+                  ? `Poções prontas na bolsa (${looseCount}/${reqCount}) — embale e lacre na cabana antes de entregar.`
+                  : `Misture ${reqCount}x ${order.potionName} no Caldeirão e lacre a caixa na Bancada.`}
               </div>
             </div>
           </div>

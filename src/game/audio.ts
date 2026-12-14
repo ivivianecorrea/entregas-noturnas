@@ -563,6 +563,34 @@ export function computeAudioBusGains(input: AudioBusGainsInput): AudioBusGains {
   };
 }
 
+export interface PlushSqueezeAudioParams {
+  pitchMult: number;
+  squeakStartHz: number;
+  squeakPeakHz: number;
+  squeakEndHz: number;
+  reboundHz: number;
+  noiseCenterHz: number;
+  durationSec: number;
+}
+
+export function computePlushSqueezeAudioParams(
+  squeezeCount = 0,
+  pitchJitter = 0.5
+): PlushSqueezeAudioParams {
+  const safeJitter = clamp(Number.isFinite(pitchJitter) ? pitchJitter : 0.5, 0, 1);
+  const stepOffset = ((Math.max(0, Math.floor(squeezeCount)) % 3) - 1) * 0.035;
+  const pitchMult = clamp(0.93 + safeJitter * 0.16 + stepOffset, 0.85, 1.18);
+  return {
+    pitchMult,
+    squeakStartHz: Math.round(520 * pitchMult),
+    squeakPeakHz: Math.round(790 * pitchMult),
+    squeakEndHz: Math.round(610 * pitchMult),
+    reboundHz: Math.round(415 * pitchMult),
+    noiseCenterHz: Math.round(780 * pitchMult),
+    durationSec: 0.24,
+  };
+}
+
 export type NightForestSoundVariant =
   | 'whisper_distant'
   | 'ghostly_sigh'
@@ -3451,6 +3479,110 @@ export class GameAudio {
       thudGain.connect(this.getBus(ctx, 'sfx'));
       thudOsc.start(thudT);
       thudOsc.stop(thudT + 0.105);
+    }
+  }
+
+  public playPlushSqueeze(
+    squeezeCount = 0,
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const p = computePlushSqueezeAudioParams(squeezeCount, Math.random());
+
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.4, 7.5, 0.9, 0)
+        : this.getBus(ctx, 'sfx');
+
+    // 1. Soft fabric & cotton stuffing puff as plush compresses
+    const clothSrc = ctx.createBufferSource();
+    clothSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.12);
+    const clothBp = ctx.createBiquadFilter();
+    clothBp.type = 'bandpass';
+    clothBp.frequency.setValueAtTime(p.noiseCenterHz, now);
+    clothBp.frequency.exponentialRampToValueAtTime(
+      Math.max(260, p.noiseCenterHz * 0.62),
+      now + 0.075
+    );
+    clothBp.Q.value = 1.35;
+
+    const clothGain = ctx.createGain();
+    clothGain.gain.setValueAtTime(0.0005, now);
+    clothGain.gain.linearRampToValueAtTime(0.024, now + 0.012);
+    clothGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.085);
+
+    clothSrc.connect(clothBp);
+    clothBp.connect(clothGain);
+    clothGain.connect(dest);
+    clothSrc.start(now);
+    clothSrc.stop(now + 0.095);
+
+    // 2. Warm muffled cloth-toy reed squeak (soft sine + gentle harmonic through warm lowpass)
+    const sqFilter = ctx.createBiquadFilter();
+    sqFilter.type = 'lowpass';
+    sqFilter.frequency.setValueAtTime(1480 * p.pitchMult, now);
+    sqFilter.frequency.exponentialRampToValueAtTime(980 * p.pitchMult, now + 0.16);
+    sqFilter.Q.value = 0.85;
+
+    const sqGain = ctx.createGain();
+    sqGain.gain.setValueAtTime(0.0006, now);
+    sqGain.gain.linearRampToValueAtTime(0.044, now + 0.018);
+    sqGain.gain.linearRampToValueAtTime(0.032, now + 0.068);
+    sqGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.155);
+
+    const oscMain = ctx.createOscillator();
+    oscMain.type = 'sine';
+    oscMain.frequency.setValueAtTime(p.squeakStartHz, now);
+    oscMain.frequency.exponentialRampToValueAtTime(p.squeakPeakHz, now + 0.046);
+    oscMain.frequency.exponentialRampToValueAtTime(p.squeakEndHz, now + 0.145);
+
+    const oscHarm = ctx.createOscillator();
+    oscHarm.type = 'triangle';
+    oscHarm.frequency.setValueAtTime(p.squeakStartHz * 1.5, now);
+    oscHarm.frequency.exponentialRampToValueAtTime(p.squeakPeakHz * 1.48, now + 0.046);
+    oscHarm.frequency.exponentialRampToValueAtTime(p.squeakEndHz * 1.45, now + 0.145);
+
+    const harmGain = ctx.createGain();
+    harmGain.gain.value = 0.18;
+
+    oscMain.connect(sqFilter);
+    oscHarm.connect(harmGain);
+    harmGain.connect(sqFilter);
+    sqFilter.connect(sqGain);
+    sqGain.connect(dest);
+
+    oscMain.start(now);
+    oscMain.stop(now + 0.165);
+    oscHarm.start(now);
+    oscHarm.stop(now + 0.165);
+
+    // 3. Delicate plush rebound chirp as cotton springs back
+    const rebT = now + 0.115;
+    const rebOsc = ctx.createOscillator();
+    rebOsc.type = 'sine';
+    rebOsc.frequency.setValueAtTime(p.reboundHz, rebT);
+    rebOsc.frequency.exponentialRampToValueAtTime(p.reboundHz * 1.24, rebT + 0.068);
+
+    const rebGain = ctx.createGain();
+    rebGain.gain.setValueAtTime(0.0005, rebT);
+    rebGain.gain.linearRampToValueAtTime(0.018, rebT + 0.014);
+    rebGain.gain.exponentialRampToValueAtTime(0.0005, rebT + 0.088);
+
+    rebOsc.connect(rebGain);
+    rebGain.connect(dest);
+    rebOsc.start(rebT);
+    rebOsc.stop(rebT + 0.095);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 320);
+    } else {
+      this.scheduleDisconnect(clothGain, 320);
+      this.scheduleDisconnect(sqGain, 320);
+      this.scheduleDisconnect(rebGain, 320);
     }
   }
 

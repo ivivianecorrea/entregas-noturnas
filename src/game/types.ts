@@ -122,9 +122,11 @@ export interface DeliveryOrder {
   townName: string;
   recipient: string;
   houseId?: string;
+  houseNumber?: number;
   houseLabel?: string;
   potionId: PotionId;
   potionName: string;
+  requiredCount?: number;
   recipeLabel: string;
   tag: OrderTag;
   x: number;
@@ -138,9 +140,11 @@ export interface CarriedParcel {
   townName: string;
   recipient: string;
   houseId?: string;
+  houseNumber?: number;
   houseLabel?: string;
   potionId: PotionId;
   potionName: string;
+  potionCount?: number;
   reinforced: boolean;
   slot: 'hand' | 'rack';
 }
@@ -207,6 +211,7 @@ export type InteractableKind =
   | 'cabin_door'
   | 'study_desk'
   | 'photo_gallery'
+  | 'dragonfly_plush'
   | 'campfire';
 
 export interface InteractableInfo {
@@ -360,6 +365,7 @@ export interface HudSnapshot {
   cauldronState: 'empty' | 'brewing' | 'ready' | 'spoiled';
   cauldronReadyPotionId: PotionId | null;
   packingBenchPotionId: PotionId | null;
+  packingBenchPotions?: PotionId[];
   cabinOilCharges: number;
   maxCabinOilCharges: number;
   carryingPurchasedOilBarrel: boolean;
