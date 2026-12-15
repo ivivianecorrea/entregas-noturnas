@@ -6,6 +6,12 @@ import {
   type ResidentBestiaryEntryId,
   type TownBestiaryEntryId,
 } from './bestiary';
+import {
+  getShopSignLines,
+  getTownAlleySignLines,
+  getTownEntranceSignLines,
+  type GameLanguage,
+} from './i18n';
 import { groundHeightAt } from './physics';
 import type { Ps1MaterialSet } from './ps1Materials';
 import { SHORTCUT_TRAIL_POINTS } from './routes';
@@ -123,6 +129,7 @@ export interface TownAnimatedRefs {
   townResidents: TownResidentVisual[];
   townPhotoLandmarks: TownPhotoLandmark[];
   shortcutMarkersGroup: THREE.Group;
+  syncTownSignsLanguage: (lang: GameLanguage) => void;
 }
 
 export function syncTownRecipientsForDay(
@@ -197,8 +204,18 @@ export function updateTownVillagerRoutines(
   playerZ?: number
 ): void {
   const clampedDt = Math.max(0, Math.min(0.1, dt));
+  const nearTownDistSq = 78 * 78;
   for (const res of townResidents) {
     if (res.role === 'shopkeeper') continue;
+
+    // Distance gate so far-away city villagers stay cheap, while still advancing logical timer
+    const center = TOWN_CENTER_BY_ID[res.townId];
+    const nearTown =
+      playerX === undefined ||
+      playerZ === undefined ||
+      ((playerX - center.x) * (playerX - center.x) +
+        (playerZ - center.z) * (playerZ - center.z) <=
+        nearTownDistSq);
 
     // Pinned delivery recipients ALWAYS stay inside their numbered house waiting for delivery
     if (res.role === 'recipient' && res.pinnedInside !== false) {
@@ -206,28 +223,25 @@ export function updateTownVillagerRoutines(
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
       res.group.visible = true;
-      res.group.position.set(
-        res.homeX,
-        res.baseY + Math.sin(elapsed * 2.2 + res.phase) * 0.04,
-        res.homeZ
-      );
-      res.group.rotation.y = res.homeRotY;
+      if (nearTown) {
+        res.group.position.set(
+          res.homeX,
+          res.baseY + Math.sin(elapsed * 2.2 + res.phase) * 0.04,
+          res.homeZ
+        );
+        res.group.rotation.y = res.homeRotY;
+      }
       continue;
     }
-
-    // Distance gate so far-away city villagers stay cheap, while still advancing logical timer
-    const center = TOWN_CENTER_BY_ID[res.townId];
-    const nearTown =
-      playerX === undefined ||
-      playerZ === undefined ||
-      Math.hypot(playerX - center.x, playerZ - center.z) <= 135;
 
     if (res.routineState === 'inside_house') {
       res.group.visible = res.role === 'recipient';
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
-      res.group.position.set(res.homeX, res.baseY, res.homeZ);
-      res.group.rotation.y = res.homeRotY;
+      if (nearTown) {
+        res.group.position.set(res.homeX, res.baseY, res.homeZ);
+        res.group.rotation.y = res.homeRotY;
+      }
       res.stateTimer -= clampedDt;
       if (res.stateTimer <= 0) {
         res.routineState = 'exiting';
@@ -335,16 +349,16 @@ export function buildThreeTowns(
   const shopDoorMat = mats.makeMat({ color: 0x3a2313, map: mats.barkMat.map });
   const shopWallTrimMat = mats.makeMat({ color: 0x2c1b10, map: mats.barkMat.map });
 
-  const createReadableSign = (
+  const signRefreshers: Array<(lang: GameLanguage) => void> = [];
+  let lastSyncedSignsLang: GameLanguage | null = null;
+
+  const paintSignCanvas = (
+    ctx: CanvasRenderingContext2D,
     lines: string[],
-    bgHex = '#4b3421',
-    borderHex = '#2a1b10',
-    textHex = '#f5e6c8'
+    bgHex: string,
+    borderHex: string,
+    textHex: string
   ) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 160;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = bgHex;
     ctx.fillRect(0, 0, 160, 96);
     ctx.strokeStyle = borderHex;
@@ -356,12 +370,29 @@ export function buildThreeTowns(
     lines.slice(0, 3).forEach((line, idx) => {
       ctx.fillText(line.slice(0, 20), 80, 28 + idx * 24);
     });
+  };
+
+  const createReadableSign = (
+    getLines: (lang: GameLanguage) => string[],
+    bgHex = '#4b3421',
+    borderHex = '#2a1b10',
+    textHex = '#f5e6c8'
+  ) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    paintSignCanvas(ctx, getLines('pt-BR'), bgHex, borderHex, textHex);
     const tex = new THREE.CanvasTexture(canvas);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
     tex.colorSpace = THREE.SRGBColorSpace;
     textures.push(tex);
+    signRefreshers.push((lang) => {
+      paintSignCanvas(ctx, getLines(lang), bgHex, borderHex, textHex);
+      tex.needsUpdate = true;
+    });
     return mats.makeMat(
       {
         map: tex,
@@ -1125,7 +1156,12 @@ export function buildThreeTowns(
     sg.add(headerBeam, roof, ceilingSlab, frontAwning);
 
     // Readable exterior shop sign hanging above the open front doorway
-    const signMat = createReadableSign(shop.signLines, '#3a2719', '#1e120a', '#ffe8be');
+    const signMat = createReadableSign(
+      (lang) => getShopSignLines(shop.id, lang, shop.signLines),
+      '#3a2719',
+      '#1e120a',
+      '#ffe8be'
+    );
     const signMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.35, 0.92, 0.12)), signMat);
     signMesh.position.set(doorX, doorHeight + 1.25, doorZ - 0.22);
     signMesh.rotation.y = Math.PI; // readable when looking south (+Z) from plaza into shop door
@@ -1433,7 +1469,12 @@ export function buildThreeTowns(
     sBoard.position.y = entSign.boardCenterY;
     const sFrontFace = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(entSign.textWidth, entSign.textHeight)),
-      createReadableSign(meta.signMainLines, '#4a321f', '#26170c', '#f5e4c3')
+      createReadableSign(
+        (lang) => getTownEntranceSignLines(meta.id, lang, meta.signMainLines),
+        '#4a321f',
+        '#26170c',
+        '#f5e4c3'
+      )
     );
     sFrontFace.position.set(0, entSign.boardCenterY, entSign.textOffsetZ);
     sFrontFace.renderOrder = 1;
@@ -1480,7 +1521,12 @@ export function buildThreeTowns(
     aBoard.position.y = alSign.boardCenterY;
     const aFrontFace = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(alSign.textWidth, alSign.textHeight)),
-      createReadableSign(alleyLines, '#46301d', '#24160b', '#f8e6c6')
+      createReadableSign(
+        (lang) => getTownAlleySignLines(meta.id, lang, alleyLines),
+        '#46301d',
+        '#24160b',
+        '#f8e6c6'
+      )
     );
     aFrontFace.position.set(0, alSign.boardCenterY, alSign.textOffsetZ);
     aFrontFace.renderOrder = 1;
@@ -1756,12 +1802,21 @@ export function buildThreeTowns(
   }
   root.add(shortcutMarkersGroup);
 
+  const syncTownSignsLanguage = (lang: GameLanguage) => {
+    if (lastSyncedSignsLang === lang) return;
+    lastSyncedSignsLang = lang;
+    for (const refresh of signRefreshers) {
+      refresh(lang);
+    }
+  };
+
   return {
     deliveryVisuals,
     npcGroups,
     townResidents,
     townPhotoLandmarks,
     shortcutMarkersGroup,
+    syncTownSignsLanguage,
   };
 }
 

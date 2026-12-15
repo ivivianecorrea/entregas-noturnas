@@ -2,6 +2,7 @@ import { TOWN_A, TOWN_B, TOWN_C } from './alchemy';
 import { CABIN_CENTER, WORLD_RADIUS } from './physics';
 import { CANOPY_LANDING_ZONES, distanceToAnyRoad, ROUTE_CROSSROADS } from './routes';
 import { normalizeHour } from './timeCycle';
+import type { GameLanguage } from './i18n';
 import type { LanternMode, MonsterArchetype, TownId } from './types';
 
 export const CROSSROADS_FOG_CENTER = { x: 0, z: 32 };
@@ -859,14 +860,16 @@ export function getLanternLightProfile(
   atmosphereWarmth: number,
   isInCabin = false,
   drainMultiplier = 1,
-  lanternLevel = 0
+  lanternLevel = 0,
+  lang: GameLanguage = 'pt-BR'
 ): LanternLightProfile {
+  const en = lang === 'en';
   const radiusMult = 1 + Math.max(0, Math.min(3, lanternLevel)) * 0.22;
 
   if (oil <= 0.01) {
     return {
       effectiveState: 'ember',
-      label: 'Brasa no Pavio',
+      label: en ? 'Ember Glow' : 'Brasa no Pavio',
       radius: 4.8,
       intensity: 0.52 * Math.max(0.8, atmosphereWarmth),
       oilDrainPerSec: 0,
@@ -875,7 +878,7 @@ export function getLanternLightProfile(
   if (mode === 'off') {
     return {
       effectiveState: 'off',
-      label: 'Apagado',
+      label: en ? 'Off' : 'Apagado',
       radius: 1.5,
       intensity: 0.03,
       oilDrainPerSec: 0,
@@ -884,7 +887,7 @@ export function getLanternLightProfile(
   if (mode === 'low') {
     return {
       effectiveState: 'low',
-      label: 'Luz Baixa',
+      label: en ? 'Low Light' : 'Luz Baixa',
       radius: Number((12.5 * radiusMult).toFixed(2)),
       intensity: 2.15 * atmosphereWarmth,
       oilDrainPerSec: (isInCabin ? 0.06 : 0.30) * drainMultiplier,
@@ -892,7 +895,7 @@ export function getLanternLightProfile(
   }
   return {
     effectiveState: 'strong',
-    label: 'Luz Forte',
+    label: en ? 'Strong Light' : 'Luz Forte',
     radius: Number((28 * radiusMult).toFixed(2)),
     intensity: 5.55 * atmosphereWarmth,
     oilDrainPerSec: (isInCabin ? 0.15 : 1.15) * drainMultiplier,

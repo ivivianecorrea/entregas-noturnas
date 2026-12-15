@@ -359,6 +359,8 @@ const BESTIARY_COVER_OPEN_DURATION = 0.34;
 const BESTIARY_COVER_CLOSE_DURATION = 0.28;
 const BESTIARY_PAGE_FLIP_DURATION = 0.24;
 const WARM_ELIXIR_DURATION = 120;
+const EMPTY_FAUNA_MARKERS: HudSnapshot['faunaMarkers'] = [];
+type CauldronEvalResult = ReturnType<typeof evaluateCauldronMix>;
 
 export function computeRaincoatReminderMessage(input: {
   rainIntensity: number;
@@ -477,7 +479,8 @@ export class VesperaEngine {
   private encounterPlan: RouteEncounterPlan = generateRouteEncounterPlan(1);
   private offRoadEncounterPlan: OffRoadEncounterSlot[] = generateOffRoadEncounterPlan(1);
   private offRoadTravelDist = 0;
-  private lastMonsterTrackPos: { x: number; z: number } | null = null;
+  private readonly _monsterTrackPos = { x: 0, z: 0 };
+  private hasMonsterTrackPos = false;
   private activeEncounter: {
     slot: RouteEncounterSlot;
     monsterIdx: number;
@@ -824,6 +827,17 @@ export class VesperaEngine {
   private readonly _sunDir = new THREE.Vector3();
   private readonly _groundRayOrigin = new THREE.Vector3();
   private readonly _downDir = new THREE.Vector3(0, -1, 0);
+  private readonly _topLights: (THREE.PointLight | null)[] = new Array(PS1_WORLD_LIGHT_COUNT).fill(null);
+  private readonly _topLightDistSq = new Float64Array(PS1_WORLD_LIGHT_COUNT);
+  private readonly _reinUpAxis = new THREE.Vector3(0, 1, 0);
+  private readonly _reinCamRight = new THREE.Vector3();
+  private readonly _reinStartPt = new THREE.Vector3();
+  private readonly _reinEndPt = new THREE.Vector3();
+  private readonly _reinPrevPt = new THREE.Vector3();
+  private readonly _reinCurrPt = new THREE.Vector3();
+  private readonly _reinDiff = new THREE.Vector3();
+  private readonly pendingTimeoutIds = new Set<number>();
+  private cauldronEvalCache: { key: string; lang: GameLanguage; result: CauldronEvalResult } | null = null;
 
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void, autostart = false) {
     this.container = container;
@@ -934,6 +948,10 @@ export class VesperaEngine {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
     }
+    this.world.syncTownSignsLanguage(this.settings.language);
+    this.world.signposts.forEach((sp) => {
+      sp.refreshSign(sp.inFogZone, 0, sp.revealProgress, this.settings.language);
+    });
     this.syncPhotoGalleryBoard();
 
     this.scene = new THREE.Scene();
@@ -1083,6 +1101,7 @@ export class VesperaEngine {
   }
 
   public startNewGame() {
+    this.clearPendingTimeouts();
     this.resetRoadGiantEncounter(true);
     this.day = 1;
     syncTownRecipientsForDay(this.world.townResidents, this.day);
@@ -1645,6 +1664,7 @@ export class VesperaEngine {
     });
     // [Morcegos Noturnos] Reseta morcegos espalhados nas clareiras da floresta
     this.world.resetWorldBats();
+    this.world.syncTownSignsLanguage(this.settings.language);
     this.world.signposts.forEach((sp) => {
       sp.revealProgress = 0;
       sp.refreshSign(sp.inFogZone, 0, 0, this.settings.language);
@@ -1662,7 +1682,7 @@ export class VesperaEngine {
       { day: this.day, direction: 'outbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadTravelDist = 0;
-    this.lastMonsterTrackPos = null;
+    this.hasMonsterTrackPos = false;
     this.activeEncounter = null;
     this.world.monsters.forEach((m) => {
       m.sim.x = m.sim.homeX;
@@ -2856,7 +2876,7 @@ export class VesperaEngine {
       { day: this.day, direction: 'inbound', tutorialCompleted: this.tutorialCompleted }
     );
     this.offRoadTravelDist = 0;
-    this.lastMonsterTrackPos = null;
+    this.hasMonsterTrackPos = false;
 
     const reward = computeDeliveryReward(order, this.upgrades, lang);
     if (reward.consumedSeal && this.upgrades.fragileSeals > 0) {
@@ -3444,7 +3464,7 @@ export class VesperaEngine {
   }
 
   private syncCauldronVisuals() {
-    const evalMix = evaluateCauldronMix(this.cauldronIngredients, this.settings.language);
+    const evalMix = this.getCachedCauldronEval(this.settings.language);
     this.world.syncCauldronVisual(
       evalMix.brewHex,
       evalMix.emissiveHex,
@@ -4312,6 +4332,38 @@ export class VesperaEngine {
     return this.settings.language === 'en' ? en : pt;
   }
 
+  private scheduleTimeout(fn: () => void, delayMs: number): number {
+    const id = window.setTimeout(() => {
+      this.pendingTimeoutIds.delete(id);
+      if (!this.disposed) {
+        fn();
+      }
+    }, delayMs);
+    this.pendingTimeoutIds.add(id);
+    return id;
+  }
+
+  private clearPendingTimeouts() {
+    for (const id of this.pendingTimeoutIds) {
+      window.clearTimeout(id);
+    }
+    this.pendingTimeoutIds.clear();
+  }
+
+  private getCachedCauldronEval(lang: GameLanguage): CauldronEvalResult {
+    const key = this.cauldronIngredients.join('|');
+    if (
+      this.cauldronEvalCache &&
+      this.cauldronEvalCache.key === key &&
+      this.cauldronEvalCache.lang === lang
+    ) {
+      return this.cauldronEvalCache.result;
+    }
+    const result = evaluateCauldronMix(this.cauldronIngredients, lang);
+    this.cauldronEvalCache = { key, lang, result };
+    return result;
+  }
+
   public setLanguage(lang: GameLanguage) {
     if (!isValidGameLanguage(lang) || this.settings.language === lang) return;
     this.settings.language = lang;
@@ -4330,6 +4382,7 @@ export class VesperaEngine {
     this.syncActiveParcelVisual();
     this.syncOrderBoardVisual();
     this.syncBackpackContents();
+    this.world.syncTownSignsLanguage(lang);
     this.world.signposts.forEach((sp) => {
       sp.refreshSign(sp.inFogZone, 0, sp.revealProgress, lang);
     });
@@ -5510,10 +5563,8 @@ export class VesperaEngine {
     this.polaroidDevelopTimer = POLAROID_DEVELOP_ANIM_DURATION;
     this.pendingGalleryPinSync = true;
     this.audio.playPolaroidShutter();
-    window.setTimeout(() => {
-      if (!this.disposed) {
-        this.audio.playPolaroidDevelop();
-      }
+    this.scheduleTimeout(() => {
+      this.audio.playPolaroidDevelop();
     }, 150);
     this.emitHud();
   }
@@ -6367,22 +6418,40 @@ export class VesperaEngine {
       ? this.world.cabinLights
       : this.world.ambientLights;
 
-    // Sort ambient world lights by squared distance to camera so all 3 towns' low streetlamps light up smoothly
-    const sortedLights = activeLightPool
-      .map((pl) => {
-        pl.getWorldPosition(this._v2);
-        return { pl, distSq: this._v2.distanceToSquared(this.camera.position) };
-      })
-      .sort((a, b) => a.distSq - b.distSq);
+    // Select closest PS1_WORLD_LIGHT_COUNT lights without per-frame array/object allocations
+    const topLights = this._topLights;
+    const topDistSq = this._topLightDistSq;
+    let selectedCount = 0;
+
+    for (let i = 0; i < activeLightPool.length; i++) {
+      const pl = activeLightPool[i];
+      pl.getWorldPosition(this._v2);
+      const distSq = this._v2.distanceToSquared(this.camera.position);
+
+      if (selectedCount < PS1_WORLD_LIGHT_COUNT || distSq < topDistSq[selectedCount - 1]) {
+        let insertAt = selectedCount < PS1_WORLD_LIGHT_COUNT ? selectedCount : PS1_WORLD_LIGHT_COUNT - 1;
+        while (insertAt > 0 && distSq < topDistSq[insertAt - 1]) {
+          topLights[insertAt] = topLights[insertAt - 1];
+          topDistSq[insertAt] = topDistSq[insertAt - 1];
+          insertAt--;
+        }
+        topLights[insertAt] = pl;
+        topDistSq[insertAt] = distSq;
+        if (selectedCount < PS1_WORLD_LIGHT_COUNT) {
+          selectedCount++;
+        }
+      }
+    }
 
     for (let i = 0; i < PS1_WORLD_LIGHT_COUNT; i++) {
-      if (i < sortedLights.length) {
-        const pl = sortedLights[i].pl;
+      const pl = i < selectedCount ? topLights[i] : null;
+      if (pl) {
         pl.getWorldPosition(this._v2).applyMatrix4(viewMatrix);
         this.ps1Uniforms.uWorldLightViewPos.value[i].copy(this._v2);
         this.ps1Uniforms.uWorldLightColors.value[i].copy(pl.color);
         this.ps1Uniforms.uWorldLightIntensities.value[i] = pl.intensity;
         this.ps1Uniforms.uWorldLightRadii.value[i] = pl.distance;
+        topLights[i] = null;
       } else {
         this.ps1Uniforms.uWorldLightIntensities.value[i] = 0;
         this.ps1Uniforms.uWorldLightRadii.value[i] = 0;
@@ -6609,9 +6678,10 @@ export class VesperaEngine {
       this.fog.near = Math.max(this.fog.near, 7.5);
     }
 
-    const nearCabin =
-      insideCabin ||
-      Math.hypot(this.camera.position.x - CABIN_CENTER.x, this.camera.position.z - CABIN_CENTER.z) < 8.5;
+    const dxCabin = this.camera.position.x - CABIN_CENTER.x;
+    const dzCabin = this.camera.position.z - CABIN_CENTER.z;
+    const cabinDistSq = dxCabin * dxCabin + dzCabin * dzCabin;
+    const nearCabin = insideCabin || cabinDistSq < 8.5 * 8.5;
     this.world.cabinDecor.updateCabinAtmosphere({
       dt,
       elapsed: this.elapsed,
@@ -6619,6 +6689,7 @@ export class VesperaEngine {
       rainIntensity: rainVal,
       lightningFlash: flash,
       isInCabin: nearCabin,
+      animateProps: insideCabin || cabinDistSq < 38 * 38,
       lampBrightness: this.cabinLampBrightness,
       cauldronActive: this.cauldronIngredients.length > 0,
     });
@@ -6663,6 +6734,7 @@ export class VesperaEngine {
     this.world.firefliesUniforms.uTime.value = this.elapsed;
     this.world.firefliesUniforms.uNightFactor.value = nightFactor;
     this.world.firefliesUniforms.uPixelRatio.value = 1;
+    this.world.firefliesPoints.visible = nightFactor > 0.015;
 
     const dayFireflyVisibility = computeDayFlowerFireflyVisibility(
       nightFactor,
@@ -6693,7 +6765,8 @@ export class VesperaEngine {
             atmo.lanternWarmth,
             false,
             getLanternDrainMultiplier(this.upgrades),
-            this.upgrades.lanternLevel
+            this.upgrades.lanternLevel,
+            this.settings.language
           )
         : null;
 
@@ -6763,7 +6836,7 @@ export class VesperaEngine {
       this.body.x,
       this.body.z
     );
-    const cauldronEval = evaluateCauldronMix(this.cauldronIngredients, this.settings.language);
+    const cauldronEval = this.getCachedCauldronEval(this.settings.language);
     const baseBrewY = this.cauldronIngredients.length === 0 ? 1.44 : 1.54;
     this.world.cauldronBrew.position.y = baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015;
     this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex);
@@ -6774,7 +6847,7 @@ export class VesperaEngine {
       Math.min(1, Math.max(0, atmoForCampfires.starAlpha))
     );
     // Anima vitórias-régias, queda das frutas e partículas da flora
-    this.world.updateFloraEffects(dt, this.elapsed);
+    this.world.updateFloraEffects(dt, this.elapsed, this.body.x, this.body.z);
     if (this.packingSealedFlashTimer > 0) {
       this.packingSealedFlashTimer = Math.max(0, this.packingSealedFlashTimer - dt);
       if (this.packingSealedFlashTimer === 0) {
@@ -6987,7 +7060,8 @@ export class VesperaEngine {
       atmo.lanternWarmth,
       true,
       getLanternDrainMultiplier(this.upgrades),
-      this.upgrades.lanternLevel
+      this.upgrades.lanternLevel,
+      this.settings.language
     );
     this.playerLanternLight.position.set(WAKE_STAND_POS.x, 1.25, WAKE_STAND_POS.z);
     this.playerLanternLight.distance = cabinProfile.radius;
@@ -7130,7 +7204,8 @@ export class VesperaEngine {
         atmoBoard.lanternWarmth,
         true,
         getLanternDrainMultiplier(this.upgrades),
-        this.upgrades.lanternLevel
+        this.upgrades.lanternLevel,
+        this.settings.language
       );
       const flickerBoard = 0.92 + Math.sin(this.elapsed * 14) * 0.08;
       this.playerLanternLight.position.set(
@@ -7283,7 +7358,8 @@ export class VesperaEngine {
         atmoBag.lanternWarmth,
         inCabinBag,
         getLanternDrainMultiplier(this.upgrades),
-        this.upgrades.lanternLevel
+        this.upgrades.lanternLevel,
+        this.settings.language
       );
       const flickerBag = 0.92 + Math.sin(this.elapsed * 14) * 0.08;
       this.playerLanternLight.position.set(
@@ -7947,7 +8023,8 @@ export class VesperaEngine {
       nextAtmo.lanternWarmth,
       inCabin,
       effectiveOilMult,
-      this.upgrades.lanternLevel
+      this.upgrades.lanternLevel,
+      this.settings.language
     );
 
     this.lanternOil = Math.max(0, this.lanternOil - lightProfile.oilDrainPerSec * dt);
@@ -8291,7 +8368,8 @@ export class VesperaEngine {
       nextAtmo.lanternWarmth,
       inCabin,
       getLanternDrainMultiplier(this.upgrades),
-      this.upgrades.lanternLevel
+      this.upgrades.lanternLevel,
+      this.settings.language
     );
     const oilRatio = this.lanternOil / this.maxLanternOil;
     const flicker = 0.92 + Math.sin(this.elapsed * 14) * 0.08;
@@ -8783,46 +8861,42 @@ export class VesperaEngine {
     this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyGroup.updateMatrixWorld(true);
 
-    // Update stretched low-poly rope reins from neck harness rings to lower camera edges (zero hands)
+    // Update stretched low-poly rope reins from neck harness rings to lower camera edges (zero hands, zero allocs)
     this.world.dragonflyReinsGroup.visible = true;
-    const upAxis = new THREE.Vector3(0, 1, 0);
-    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    const upAxis = this._reinUpAxis;
+    const camRight = this._reinCamRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
     const updateReinChain = (
       anchor: THREE.Object3D,
       segments: THREE.Mesh[],
       side: -1 | 1
     ) => {
-      const startPt = new THREE.Vector3();
-      anchor.getWorldPosition(startPt);
+      anchor.getWorldPosition(this._reinStartPt);
       const steerPull = Math.max(-0.04, Math.min(0.04, this.dragonflyBankAngle * side * 0.28));
-      const endPt = new THREE.Vector3(
-        side * 0.19,
-        -0.25 - steerPull * 0.4,
-        -0.18 + steerPull
-      ).applyMatrix4(this.camera.matrixWorld);
+      this._reinEndPt
+        .set(side * 0.19, -0.25 - steerPull * 0.4, -0.18 + steerPull)
+        .applyMatrix4(this.camera.matrixWorld);
 
       const sagAmp = Math.max(0.02, 0.055 - steerPull * 0.5);
       const wingFlutter = Math.sin(this.elapsed * 38 + side * 0.7) * 0.008;
       const turnSway = -this.dragonflyBankAngle * 0.24;
+      const segCount = segments.length;
 
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= segments.length; i++) {
-        const t = i / segments.length;
-        const p = new THREE.Vector3().lerpVectors(startPt, endPt, t);
+      this._reinPrevPt.copy(this._reinStartPt);
+      for (let i = 0; i < segCount; i++) {
+        const t = (i + 1) / segCount;
+        this._reinCurrPt.lerpVectors(this._reinStartPt, this._reinEndPt, t);
         const arc = Math.sin(t * Math.PI);
-        p.y += (-sagAmp + wingFlutter) * arc;
-        p.addScaledVector(camRight, turnSway * arc);
-        pts.push(p);
-      }
-      for (let i = 0; i < segments.length; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const diff = new THREE.Vector3().subVectors(b, a);
-        const len = Math.max(0.001, diff.length());
+        this._reinCurrPt.y += (-sagAmp + wingFlutter) * arc;
+        this._reinCurrPt.addScaledVector(camRight, turnSway * arc);
+
+        this._reinDiff.subVectors(this._reinCurrPt, this._reinPrevPt);
+        const len = Math.max(0.001, this._reinDiff.length());
         const seg = segments[i];
-        seg.position.copy(a).addScaledVector(diff, 0.5);
+        seg.position.copy(this._reinPrevPt).addScaledVector(this._reinDiff, 0.5);
         seg.scale.set(1, len + 0.012, 1);
-        seg.quaternion.setFromUnitVectors(upAxis, diff.divideScalar(len));
+        seg.quaternion.setFromUnitVectors(upAxis, this._reinDiff.divideScalar(len));
+
+        this._reinPrevPt.copy(this._reinCurrPt);
       }
     };
 
@@ -8996,7 +9070,9 @@ export class VesperaEngine {
         { day: this.day, direction: nextDirection, tutorialCompleted: this.tutorialCompleted }
       );
       this.offRoadTravelDist = 0;
-      this.lastMonsterTrackPos = { x: this.body.x, z: this.body.z };
+      this._monsterTrackPos.x = this.body.x;
+      this._monsterTrackPos.z = this.body.z;
+      this.hasMonsterTrackPos = true;
       if (this.activeEncounter) {
         const oldM = this.world.monsters[this.activeEncounter.monsterIdx];
         if (oldM) {
@@ -9013,7 +9089,7 @@ export class VesperaEngine {
       this.activeDragStruggle = 0;
       this.activeDragMonsterName = null;
       this.dragIntensity = Math.max(0, this.dragIntensity - dt * 2.5);
-      this.lastMonsterTrackPos = null;
+      this.hasMonsterTrackPos = false;
       if (this.thiefStolenTownId) {
         this.restoreStolenParcelSafe(
           this.t(
@@ -9108,13 +9184,15 @@ export class VesperaEngine {
       return;
     }
 
-    const stepDist = this.lastMonsterTrackPos
+    const stepDist = this.hasMonsterTrackPos
       ? Math.min(
           18,
-          Math.hypot(this.body.x - this.lastMonsterTrackPos.x, this.body.z - this.lastMonsterTrackPos.z)
+          Math.hypot(this.body.x - this._monsterTrackPos.x, this.body.z - this._monsterTrackPos.z)
         )
       : 0;
-    this.lastMonsterTrackPos = { x: this.body.x, z: this.body.z };
+    this._monsterTrackPos.x = this.body.x;
+    this._monsterTrackPos.z = this.body.z;
+    this.hasMonsterTrackPos = true;
 
     const hostilesUnlocked = areHostileMonstersUnlocked(deliveryNumber, {
       day: this.day,
@@ -10268,7 +10346,7 @@ export class VesperaEngine {
         return;
       }
       if (best.kind === 'cauldron') {
-        const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
+        const evalMix = this.getCachedCauldronEval(lang);
         const count = this.cauldronIngredients.length;
         if (evalMix.state === 'spoiled') {
           this.activePrompt = {
@@ -11882,9 +11960,9 @@ export class VesperaEngine {
       backpackEmpty: this.backpackEmpty,
       backpackHoveredItem,
       cauldronIngredients: [...this.cauldronIngredients],
-      cauldronState: evaluateCauldronMix(this.cauldronIngredients, this.settings.language).state,
+      cauldronState: this.getCachedCauldronEval(this.settings.language).state,
       cauldronReadyPotionId:
-        evaluateCauldronMix(this.cauldronIngredients, this.settings.language).craftResult?.potionId ?? null,
+        this.getCachedCauldronEval(this.settings.language).craftResult?.potionId ?? null,
       discoveredIngredients: [...this.discoveredIngredients],
       discoveredRecipes: [...this.discoveredRecipes],
       packingBenchPotionId: this.packingBenchPotionId,
@@ -11927,24 +12005,27 @@ export class VesperaEngine {
       carriedParcels: this.carriedParcels.map((p) => ({ ...p })),
       activeHandParcelOrderId: this.getHandParcel()?.orderId ?? null,
       deliveries: this.deliveries.map((d) => ({ ...d })),
-      faunaMarkers: this.world.critters.map((c) => {
-        const fc = getFaunaCopy(c.kind, this.settings.language, {
-          label: c.interactable.label,
-          hint: c.interactable.hint,
-          dropLabel: c.dropLabel,
-        });
-        return {
-          id: c.id,
-          zoneId: c.zoneId,
-          species: c.kind,
-          label: fc.label,
-          dropLabel: fc.dropLabel,
-          x: Math.round(c.group.position.x),
-          z: Math.round(c.group.position.z),
-          active: c.group.visible && !c.captured,
-          onCooldown: c.captured || c.cooldown > 0,
-        };
-      }),
+      faunaMarkers:
+        this.activeOverlay === 'map'
+          ? this.world.critters.map((c) => {
+              const fc = getFaunaCopy(c.kind, this.settings.language, {
+                label: c.interactable.label,
+                hint: c.interactable.hint,
+                dropLabel: c.dropLabel,
+              });
+              return {
+                id: c.id,
+                zoneId: c.zoneId,
+                species: c.kind,
+                label: fc.label,
+                dropLabel: fc.dropLabel,
+                x: Math.round(c.group.position.x),
+                z: Math.round(c.group.position.z),
+                active: c.group.visible && !c.captured,
+                onCooldown: c.captured || c.cooldown > 0,
+              };
+            })
+          : EMPTY_FAUNA_MARKERS,
       activePrompt: this.activePrompt,
       toastMessage: this.toastMessage,
       healAnimActive: this.healAnimTimer > 0,
@@ -11974,6 +12055,7 @@ export class VesperaEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.clearPendingTimeouts();
 
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);

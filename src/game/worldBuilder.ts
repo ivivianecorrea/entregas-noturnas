@@ -352,7 +352,8 @@ export interface WorldRefs {
   ) => { fruitType: TreeFruitType; x: number; y: number; z: number } | null;
   resetNatureInteractables: () => void;
   spawnNatureBurst: (x: number, y: number, z: number, colorHex: number) => void;
-  updateFloraEffects: (dt: number, elapsed: number) => void;
+  updateFloraEffects: (dt: number, elapsed: number, playerX?: number, playerZ?: number) => void;
+  syncTownSignsLanguage: (lang: GameLanguage) => void;
   dispose: () => void;
 }
 
@@ -3867,23 +3868,46 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     burstGeo.attributes.color.needsUpdate = true;
   };
 
+  let lilyPadsSyncedOnce = false;
+
   // Atualiza animação suave das vitórias-régias, física das frutas caídas e partículas naturais
-  const updateFloraEffects = (dt: number, elapsed: number) => {
-    // Leve balanço das vitórias-régias na superfície dos lagos (sem alocação de objetos por quadro)
-    for (let i = 0; i < LAKE_AQUATIC_FLORA.lilyPads.length; i++) {
-      const pad = LAKE_AQUATIC_FLORA.lilyPads[i];
-      const bob = Math.sin(elapsed * 1.45 + pad.x * 0.7 + pad.z * 0.5) * 0.018;
-      aqDummy.position.set(pad.x, pad.y + bob, pad.z);
-      aqDummy.rotation.set(
-        Math.sin(elapsed * 1.1 + i) * 0.03,
-        pad.rotY,
-        Math.cos(elapsed * 0.95 + i) * 0.03
-      );
-      aqDummy.scale.set(pad.radius, 1, pad.radius);
-      aqDummy.updateMatrix();
-      lilyPadsInstanced.setMatrixAt(i, aqDummy.matrix);
+  const updateFloraEffects = (dt: number, elapsed: number, playerX?: number, playerZ?: number) => {
+    let shouldAnimateLilyPads = !lilyPadsSyncedOnce;
+    if (!shouldAnimateLilyPads) {
+      if (playerX === undefined || playerZ === undefined || !Number.isFinite(playerX) || !Number.isFinite(playerZ)) {
+        shouldAnimateLilyPads = true;
+      } else {
+        const maxDistSq = 78 * 78;
+        for (let i = 0; i < FOREST_LAKES.length; i++) {
+          const lake = FOREST_LAKES[i];
+          const dx = playerX - lake.x;
+          const dz = playerZ - lake.z;
+          if (dx * dx + dz * dz <= maxDistSq) {
+            shouldAnimateLilyPads = true;
+            break;
+          }
+        }
+      }
     }
-    lilyPadsInstanced.instanceMatrix.needsUpdate = true;
+
+    if (shouldAnimateLilyPads && LAKE_AQUATIC_FLORA.lilyPads.length > 0) {
+      lilyPadsSyncedOnce = true;
+      // Leve balanço das vitórias-régias na superfície dos lagos (sem alocação de objetos por quadro)
+      for (let i = 0; i < LAKE_AQUATIC_FLORA.lilyPads.length; i++) {
+        const pad = LAKE_AQUATIC_FLORA.lilyPads[i];
+        const bob = Math.sin(elapsed * 1.45 + pad.x * 0.7 + pad.z * 0.5) * 0.018;
+        aqDummy.position.set(pad.x, pad.y + bob, pad.z);
+        aqDummy.rotation.set(
+          Math.sin(elapsed * 1.1 + i) * 0.03,
+          pad.rotY,
+          Math.cos(elapsed * 0.95 + i) * 0.03
+        );
+        aqDummy.scale.set(pad.radius, 1, pad.radius);
+        aqDummy.updateMatrix();
+        lilyPadsInstanced.setMatrixAt(i, aqDummy.matrix);
+      }
+      lilyPadsInstanced.instanceMatrix.needsUpdate = true;
+    }
 
     // Queda com quique das frutas derrubadas das árvores
     for (const slot of fallenFruitPool) {
@@ -4110,6 +4134,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     townResidents,
     townPhotoLandmarks,
     shortcutMarkersGroup,
+    syncTownSignsLanguage,
   } = buildThreeTowns(
     root,
     mats,
@@ -5537,6 +5562,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     resetNatureInteractables,
     spawnNatureBurst,
     updateFloraEffects,
+    syncTownSignsLanguage,
     dispose: () => {
       potionKit.dispose();
       geometries.forEach((g) => g.dispose());

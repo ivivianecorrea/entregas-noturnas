@@ -62,7 +62,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
       : null;
     const hasPackedBoxForTown = Boolean(townOrder && preferredParcel !== null);
     const deliveryReward = townOrder
-      ? computeDeliveryReward(townOrder, hud.upgrades)
+      ? computeDeliveryReward(townOrder, hud.upgrades, lang)
       : null;
     const townOrderTownName = townOrder
       ? getTownName(townOrder.townId, lang, townOrder.townName)

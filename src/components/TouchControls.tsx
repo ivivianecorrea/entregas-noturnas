@@ -151,7 +151,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   return (
     <div
       className="pointer-events-none fixed inset-0 z-15 touch-none select-none"
-      aria-label={en ? 'Touch controls' : 'Controlos táteis'}
+      aria-label={en ? 'Touch controls' : 'Controles táteis'}
     >
       {/* Left Thumb: Virtual Movement / Flight Joystick */}
       <div className="pointer-events-auto fixed bottom-36 left-4 flex flex-col items-center gap-1.5 sm:bottom-40 sm:left-6">

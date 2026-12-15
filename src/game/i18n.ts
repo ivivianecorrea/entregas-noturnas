@@ -890,6 +890,92 @@ export function getSignpostLines(
   return fallbackPt;
 }
 
+const TOWN_ENTRANCE_SIGN_LINES_EN: Record<TownId, string[]> = {
+  mushroom_skylight: ['MUSHROOM', 'SKYLIGHT', '< ATELIER | STORAGE >'],
+  mirror_bridge: ['MIRRORWATER', 'CANALS & BRIDGES', '< FLASKS | MAPS >'],
+  willow_root: ["WILLOW'S", 'HOLLOW ROOT', '< APOTHECARY | FLY >'],
+};
+
+const TOWN_ALLEY_SIGN_LINES_EN: Record<TownId, string[]> = {
+  mushroom_skylight: ['SPORE PLAZA', '< LANTERN ATELIER', 'POCKET WAREHOUSE >'],
+  mirror_bridge: ['CANAL PLAZA', '< FLASKS & CORKS', 'MAP STALL >'],
+  willow_root: ['WILLOW PLAZA', '< TRAVEL APOTHECARY', 'DRAGONFLY SHOP >'],
+};
+
+const TOWN_ALLEY_SIGN_LINES_PT: Record<TownId, string[]> = {
+  mushroom_skylight: ['PRACA DOS ESPOROS', '< ATELIE LANTERNAS', 'ARMAZEM BOLSOS >'],
+  mirror_bridge: ['PRACA DO CANAL', '< FRASCOS & ROLHAS', 'BANCA DE MAPAS >'],
+  willow_root: ['PRACA DO SALGUEIRO', '< BOTICA DE VIAGEM', 'OFICINA LIBELULA >'],
+};
+
+const SHOP_SIGN_LINES_EN: Record<ShopId, string[]> = {
+  lantern_atelier: ['LANTERN', 'ATELIER', 'OIL & WICK'],
+  pocket_warehouse: ['POCKET', 'WAREHOUSE', 'BAGS & CLOAKS'],
+  flask_cork_shop: ['FLASKS &', 'CAULDRON', 'COPPER & CORKS'],
+  map_stall: ['MAPS &', 'LENSES', 'SHORTCUTS & ZOOM'],
+  travel_apothecary: ['TRAVEL', 'APOTHECARY', 'SAP & OIL'],
+  dragonfly_workshop: ['DRAGONFLY', 'WORKSHOP', 'FLIGHT HARNESS'],
+};
+
+export function getTownEntranceSignLines(
+  townId: TownId,
+  lang: GameLanguage,
+  fallbackPt: string[]
+): string[] {
+  if (lang === 'en') return TOWN_ENTRANCE_SIGN_LINES_EN[townId] ?? fallbackPt;
+  return fallbackPt;
+}
+
+export function getTownAlleySignLines(
+  townId: TownId,
+  lang: GameLanguage,
+  fallbackPt?: string[]
+): string[] {
+  if (lang === 'en') {
+    return TOWN_ALLEY_SIGN_LINES_EN[townId] ?? fallbackPt ?? [];
+  }
+  return TOWN_ALLEY_SIGN_LINES_PT[townId] ?? fallbackPt ?? [];
+}
+
+export function getShopSignLines(
+  shopId: ShopId,
+  lang: GameLanguage,
+  fallbackPt: string[]
+): string[] {
+  if (lang === 'en') return SHOP_SIGN_LINES_EN[shopId] ?? fallbackPt;
+  return fallbackPt;
+}
+
+export function getTownSignInteractableCopy(
+  signId: string,
+  lang: GameLanguage,
+  fallbackLabel: string,
+  fallbackHint: string
+): { label: string; hint: string } {
+  if (lang !== 'en') {
+    return { label: fallbackLabel, hint: fallbackHint };
+  }
+  if (signId.startsWith('sign-town-')) {
+    const townId = signId.slice('sign-town-'.length) as TownId;
+    if (townId in TOWN_ENTRANCE_SIGN_LINES_EN) {
+      return {
+        label: `Sign · ${getTownName(townId, 'en')}`,
+        hint: TOWN_ENTRANCE_SIGN_LINES_EN[townId].join(' · '),
+      };
+    }
+  }
+  if (signId.startsWith('sign-alley-')) {
+    const townId = signId.slice('sign-alley-'.length) as TownId;
+    if (townId in TOWN_ALLEY_SIGN_LINES_EN) {
+      return {
+        label: `Plaza Sign · ${getTownName(townId, 'en')}`,
+        hint: TOWN_ALLEY_SIGN_LINES_EN[townId].join(' · '),
+      };
+    }
+  }
+  return { label: fallbackLabel, hint: fallbackHint };
+}
+
 // =========================================================================
 // BESTIARY (5 CATEGORIES + ALL 40 ENTRIES + LENS LABELS)
 // =========================================================================
@@ -1515,15 +1601,37 @@ export function getLocalizedInteractablePrompt(
         hint: '[E] Talk & Browse Shop',
       };
     case 'signpost':
+      return getTownSignInteractableCopy(item.id, 'en', item.label, item.hint);
+    case 'delivery_box':
       return {
-        label: item.label,
-        hint: item.hint,
+        label: item.townId ? getTownName(item.townId, 'en', item.label) : 'Delivery Box',
+        hint: '[E] Speak with Recipient',
       };
-    case 'berry_bush':
+    case 'berry_bush': {
+      const lower = item.label.toLowerCase();
+      if (lower.includes('veloz')) {
+        return {
+          label: 'Swift Berry Bush',
+          hint: '[E] Eat Berry (+Speed Boost)',
+        };
+      }
+      if (lower.includes('revig') || lower.includes('vital')) {
+        return {
+          label: 'Vitality Berry Bush',
+          hint: '[E] Eat Berry (+HP & Stamina Regen)',
+        };
+      }
+      if (lower.includes('salto') || lower.includes('pulo')) {
+        return {
+          label: 'Spring Berry Bush',
+          hint: '[E] Eat Berry (+Leap Boost)',
+        };
+      }
       return {
         label: 'Wild Berry Bush',
         hint: '[E] Eat Berry (Speed / Regen / Leap Buff)',
       };
+    }
     case 'fruit_tree':
       return {
         label: 'Fruit Tree',

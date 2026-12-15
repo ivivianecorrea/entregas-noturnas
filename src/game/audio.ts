@@ -1800,24 +1800,56 @@ export class GameAudio {
   // Controle anti-spam para os sons procedurais dos animais do mundo
   private activeAnimalVoices = 0;
   private lastAnimalSoundMs = 0;
+  private disposed = false;
+  private pendingTimeouts = new Set<number>();
+  private pinkNoiseCache = new Map<string, AudioBuffer>();
+  private stormNoiseCache = new Map<string, AudioBuffer>();
+  private noiseVariantCounter = 0;
+  private sfxCooldownMap = new Map<string, number>();
+
+  private scheduleTimeout(fn: () => void, delayMs: number): void {
+    if (this.disposed) return;
+    if (typeof window === 'undefined') {
+      const id = setTimeout(() => {
+        this.pendingTimeouts.delete(id as unknown as number);
+        if (!this.disposed) fn();
+      }, delayMs) as unknown as number;
+      this.pendingTimeouts.add(id);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      this.pendingTimeouts.delete(id);
+      if (!this.disposed) fn();
+    }, delayMs);
+    this.pendingTimeouts.add(id);
+  }
+
+  private canPlaySfxCooldown(key: string, minIntervalMs: number): boolean {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const last = this.sfxCooldownMap.get(key) ?? -Infinity;
+    if (now - last < minIntervalMs) return false;
+    this.sfxCooldownMap.set(key, now);
+    return true;
+  }
 
   /**
    * Retorna o AudioContext apenas se já estiver ativo após interação do usuário,
    * evitando avisos/erros de autoplay no console antes do jogador interagir.
    */
   private getRunningContext(): AudioContext | null {
-    if (this.muted || !this.ctx) return null;
+    if (this.disposed || this.muted || !this.ctx) return null;
     if (this.ctx.state !== 'running') return null;
     return this.ctx;
   }
 
   private tryReserveAnimalVoice(durationMs: number, minGapMs = 620, maxConcurrent = 3): boolean {
+    if (this.disposed) return false;
     const nowMs = Date.now();
     if (this.activeAnimalVoices >= maxConcurrent) return false;
     if (nowMs - this.lastAnimalSoundMs < minGapMs) return false;
     this.activeAnimalVoices += 1;
     this.lastAnimalSoundMs = nowMs;
-    setTimeout(() => {
+    this.scheduleTimeout(() => {
       this.activeAnimalVoices = Math.max(0, this.activeAnimalVoices - 1);
     }, Math.max(250, durationMs));
     return true;
@@ -1948,7 +1980,7 @@ export class GameAudio {
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.disposed || this.muted) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -1967,7 +1999,23 @@ export class GameAudio {
   }
 
   private createPinkNoiseBuffer(ctx: AudioContext, seconds = 3): AudioBuffer {
-    const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const safeSec = Math.max(0.05, seconds);
+    const isShort = safeSec <= 1.4;
+    const bucketSec = !isShort
+      ? Math.round(safeSec * 100) / 100
+      : safeSec <= 0.16
+      ? 0.16
+      : safeSec <= 0.35
+      ? 0.35
+      : safeSec <= 0.72
+      ? 0.72
+      : 1.4;
+    const variant = isShort ? (this.noiseVariantCounter++ & 1) : 0;
+    const key = `${ctx.sampleRate}:${bucketSec}:${variant}`;
+    const cached = this.pinkNoiseCache.get(key);
+    if (cached) return cached;
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * bucketSec));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     let b0 = 0;
@@ -1986,11 +2034,17 @@ export class GameAudio {
       data[i] *= w;
       data[len - 1 - i] *= w;
     }
+    this.pinkNoiseCache.set(key, buffer);
     return buffer;
   }
 
   private createStormNoiseBuffer(ctx: AudioContext, seconds = 3.5): AudioBuffer {
-    const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const bucketSec = Math.max(0.5, Math.ceil(Math.max(0.25, seconds) * 2) / 2);
+    const key = `${ctx.sampleRate}:${bucketSec}`;
+    const cached = this.stormNoiseCache.get(key);
+    if (cached) return cached;
+
+    const len = Math.max(1, Math.floor(ctx.sampleRate * bucketSec));
     const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     let b0 = 0;
@@ -2015,6 +2069,7 @@ export class GameAudio {
       else if (i >= len - fade) env *= (len - 1 - i) / fade;
       data[i] *= env;
     }
+    this.stormNoiseCache.set(key, buffer);
     return buffer;
   }
 
@@ -2745,7 +2800,7 @@ export class GameAudio {
   }
 
   private scheduleDisconnect(node: AudioNode, delayMs: number) {
-    setTimeout(() => {
+    this.scheduleTimeout(() => {
       try {
         node.disconnect();
       } catch {
@@ -4525,7 +4580,7 @@ export class GameAudio {
 
   public playFootstep(surface: FootstepSurface = 'grass', intensity = 1.0) {
     const ctx = this.ensureContext();
-    if (!ctx || this.muted) return;
+    if (!ctx || this.muted || !this.canPlaySfxCooldown('footstep', 85)) return;
     const now = ctx.currentTime;
     const scale = clamp(intensity, 0.55, 1.5);
     const parity = this.stepParity;
@@ -4705,13 +4760,13 @@ export class GameAudio {
 
   public playInteract() {
     this.playTone(440, 0.11, 'triangle', 0.15, 'sfx');
-    setTimeout(() => this.playTone(587, 0.14, 'triangle', 0.13, 'sfx'), 65);
+    this.scheduleTimeout(() => this.playTone(587, 0.14, 'triangle', 0.13, 'sfx'), 65);
   }
 
   public playDelivery() {
     this.playTone(523.25, 0.14, 'triangle', 0.16, 'voices');
-    setTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.16, 'voices'), 90);
-    setTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.18, 'voices'), 180);
+    this.scheduleTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.16, 'voices'), 90);
+    this.scheduleTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.18, 'voices'), 180);
   }
 
   public playHurt() {
@@ -5062,7 +5117,7 @@ export class GameAudio {
 
   public playFairyScreech() {
     this.playTone(840, 0.16, 'sine', 0.14, 'voices');
-    setTimeout(() => this.playTone(1080, 0.14, 'triangle', 0.105, 'voices'), 60);
+    this.scheduleTimeout(() => this.playTone(1080, 0.14, 'triangle', 0.105, 'voices'), 60);
   }
 
   public playDirectionalAlert(pan: number) {
@@ -5112,55 +5167,59 @@ export class GameAudio {
 
   public playUncannyRustle() {
     this.playTone(170, 0.08, 'triangle', 0.085);
-    setTimeout(() => this.playTone(135, 0.09, 'sine', 0.075), 55);
+    this.scheduleTimeout(() => this.playTone(135, 0.09, 'sine', 0.075), 55);
   }
 
   public playSporeLeap() {
     this.playTone(280, 0.14, 'sawtooth', 0.15);
-    setTimeout(() => this.playTone(190, 0.12, 'triangle', 0.125), 60);
+    this.scheduleTimeout(() => this.playTone(190, 0.12, 'triangle', 0.125), 60);
   }
 
   public playCauldronBubble(ready: boolean, spoiled: boolean) {
+    if (!this.canPlaySfxCooldown('cauldronBubble', 70)) return;
     if (spoiled) {
       this.playTone(170, 0.16, 'sawtooth', 0.15);
-      setTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.14), 80);
+      this.scheduleTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.14), 80);
       return;
     }
     this.playTone(320, 0.09, 'sine', 0.125);
-    setTimeout(() => this.playTone(430, 0.09, 'sine', 0.115), 70);
-    setTimeout(() => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.135), 145);
+    this.scheduleTimeout(() => this.playTone(430, 0.09, 'sine', 0.115), 70);
+    this.scheduleTimeout(
+      () => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.135),
+      145
+    );
     if (ready) {
-      setTimeout(() => this.playTone(860, 0.2, 'sine', 0.125), 240);
+      this.scheduleTimeout(() => this.playTone(860, 0.2, 'sine', 0.125), 240);
     }
   }
 
   public playCauldronEmpty() {
     this.playTone(240, 0.1, 'triangle', 0.115);
-    setTimeout(() => this.playTone(175, 0.14, 'sine', 0.115), 65);
-    setTimeout(() => this.playTone(125, 0.18, 'sine', 0.095), 140);
+    this.scheduleTimeout(() => this.playTone(175, 0.14, 'sine', 0.115), 65);
+    this.scheduleTimeout(() => this.playTone(125, 0.18, 'sine', 0.095), 140);
   }
 
   public playBottlingPotion() {
     this.playTone(540, 0.08, 'sine', 0.125);
-    setTimeout(() => this.playTone(680, 0.11, 'triangle', 0.135), 75);
-    setTimeout(() => this.playTone(910, 0.16, 'sine', 0.145), 160);
+    this.scheduleTimeout(() => this.playTone(680, 0.11, 'triangle', 0.135), 75);
+    this.scheduleTimeout(() => this.playTone(910, 0.16, 'sine', 0.145), 160);
   }
 
   public playBoxPack() {
     this.playTone(260, 0.07, 'square', 0.095);
-    setTimeout(() => this.playTone(390, 0.09, 'triangle', 0.105), 65);
+    this.scheduleTimeout(() => this.playTone(390, 0.09, 'triangle', 0.105), 65);
   }
 
   public playBoxSeal() {
     this.playTone(310, 0.08, 'triangle', 0.125);
-    setTimeout(() => this.playTone(440, 0.09, 'triangle', 0.125), 75);
-    setTimeout(() => this.playTone(620, 0.14, 'sine', 0.145), 160);
+    this.scheduleTimeout(() => this.playTone(440, 0.09, 'triangle', 0.125), 75);
+    this.scheduleTimeout(() => this.playTone(620, 0.14, 'sine', 0.145), 160);
   }
 
   public playOilBarrelRefill() {
     const notes = [210, 260, 320, 410];
     notes.forEach((f, idx) => {
-      setTimeout(() => this.playTone(f, 0.12, 'sine', 0.135), idx * 85);
+      this.scheduleTimeout(() => this.playTone(f, 0.12, 'sine', 0.135), idx * 85);
     });
   }
 
@@ -5200,22 +5259,23 @@ export class GameAudio {
 
     const dropNotes = [610, 760, 640, 840, 560];
     dropNotes.forEach((freq, i) => {
-      setTimeout(() => this.playTone(freq, 0.065, 'sine', 0.052, 'sfx'), 110 + i * 130);
+      this.scheduleTimeout(() => this.playTone(freq, 0.065, 'sine', 0.052, 'sfx'), 110 + i * 130);
     });
   }
 
   public playBackpackOpen() {
     this.playTone(210, 0.09, 'triangle', 0.115, 'sfx');
-    setTimeout(() => this.playTone(340, 0.08, 'sine', 0.095, 'sfx'), 65);
-    setTimeout(() => this.playTone(480, 0.06, 'triangle', 0.085, 'sfx'), 140);
+    this.scheduleTimeout(() => this.playTone(340, 0.08, 'sine', 0.095, 'sfx'), 65);
+    this.scheduleTimeout(() => this.playTone(480, 0.06, 'triangle', 0.085, 'sfx'), 140);
   }
 
   public playBackpackClose() {
     this.playTone(410, 0.06, 'triangle', 0.095, 'sfx');
-    setTimeout(() => this.playTone(250, 0.09, 'triangle', 0.105, 'sfx'), 75);
+    this.scheduleTimeout(() => this.playTone(250, 0.09, 'triangle', 0.105, 'sfx'), 75);
   }
 
   public playBackpackHover() {
+    if (!this.canPlaySfxCooldown('backpackHover', 55)) return;
     this.playTone(580, 0.035, 'sine', 0.045, 'sfx');
   }
 
@@ -5227,7 +5287,7 @@ export class GameAudio {
       { freq: 1046.5, dur: 0.24, delay: 250 },
     ];
     fanfare.forEach((n) => {
-      setTimeout(() => this.playTone(n.freq, n.dur, 'square', 0.115, 'voices'), n.delay);
+      this.scheduleTimeout(() => this.playTone(n.freq, n.dur, 'square', 0.115, 'voices'), n.delay);
     });
   }
 
@@ -5238,7 +5298,7 @@ export class GameAudio {
       { freq: 587.33, dur: 0.24, delay: 230 },
     ];
     notes.forEach((n) => {
-      setTimeout(() => this.playTone(n.freq, n.dur, 'triangle', 0.085, 'voices'), n.delay);
+      this.scheduleTimeout(() => this.playTone(n.freq, n.dur, 'triangle', 0.085, 'voices'), n.delay);
     });
   }
 
@@ -5403,8 +5463,8 @@ export class GameAudio {
     this.scheduleDisconnect(g, 380);
 
     this.playTone(329.63, 0.13, 'sine', 0.078, 'sfx');
-    setTimeout(() => this.playTone(440.0, 0.14, 'sine', 0.082, 'sfx'), 85);
-    setTimeout(() => this.playTone(554.37, 0.2, 'triangle', 0.074, 'sfx'), 175);
+    this.scheduleTimeout(() => this.playTone(440.0, 0.14, 'sine', 0.082, 'sfx'), 85);
+    this.scheduleTimeout(() => this.playTone(554.37, 0.2, 'triangle', 0.074, 'sfx'), 175);
   }
 
   public playLampCordPull(turnedOn: boolean) {
@@ -5580,7 +5640,7 @@ export class GameAudio {
     worldZ?: number
   ) {
     const ctx = this.ensureContext();
-    if (!ctx || this.muted) return;
+    if (!ctx || this.muted || !this.canPlaySfxCooldown('plushSqueeze', 80)) return;
     const now = ctx.currentTime;
     const p = computePlushSqueezeAudioParams(squeezeCount, Math.random());
 
@@ -5764,7 +5824,7 @@ export class GameAudio {
     this.scheduleDisconnect(settleGain, 1520);
 
     this.playTone(440, 0.09, 'triangle', 0.072, 'sfx');
-    setTimeout(() => this.playTone(587.33, 0.14, 'sine', 0.078, 'sfx'), 420);
+    this.scheduleTimeout(() => this.playTone(587.33, 0.14, 'sine', 0.078, 'sfx'), 420);
   }
 
   public playPolaroidEquip(raising: boolean) {
@@ -6391,6 +6451,20 @@ export class GameAudio {
   }
 
   public dispose() {
+    this.disposed = true;
+    for (const id of this.pendingTimeouts) {
+      if (typeof window !== 'undefined') {
+        window.clearTimeout(id);
+      } else {
+        clearTimeout(id);
+      }
+    }
+    this.pendingTimeouts.clear();
+    this.pinkNoiseCache.clear();
+    this.stormNoiseCache.clear();
+    this.sfxCooldownMap.clear();
+    this.activeAnimalVoices = 0;
+
     this.stopJumpscareScreamCry();
     this.stopAndDisconnect(this.droneOsc);
     this.droneOsc = null;

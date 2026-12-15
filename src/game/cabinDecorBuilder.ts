@@ -266,6 +266,7 @@ export interface CabinDecorRefs {
     isInCabin: boolean;
     lampBrightness: number;
     cauldronActive: boolean;
+    animateProps?: boolean;
   }) => void;
 }
 
@@ -2868,6 +2869,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
 
   const getDoorOpenProgress = (): number => doorPhys.openProgress;
 
+  let cabinPropsInitialized = false;
+
   const updateCabinAtmosphere = (params: {
     dt: number;
     elapsed: number;
@@ -2877,6 +2880,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     isInCabin: boolean;
     lampBrightness: number;
     cauldronActive: boolean;
+    animateProps?: boolean;
   }) => {
     const {
       dt,
@@ -2887,198 +2891,207 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       isInCabin,
       lampBrightness,
       cauldronActive,
+      animateProps,
     } = params;
+
+    const fullInteriorAnim = !cabinPropsInitialized || isInCabin || animateProps !== false;
+    cabinPropsInitialized = true;
 
     const dayNightBalance = computeCabinLightDayNightBalance(hourFloat, rainIntensity);
 
     // 1. Luz Central: balanço físico, núcleo luminoso, halo e poça suave no tapete
     stepCabinLampPullPhysics(lampPhysics, dt, elapsed);
-    centerLampGroup.rotation.set(lampPhysics.lampAngleX, 0, lampPhysics.lampAngleZ);
-    lampCordPivot.rotation.set(lampPhysics.cordAngleX, 0, lampPhysics.cordAngleZ);
-    cordSlideGroup.position.y = lampPhysics.cordPullOffset;
-
     const lb = Math.max(0, Math.min(1, lampBrightness));
-    const lampBreath = 0.97 + Math.sin(elapsed * 4.2) * 0.03;
-    tmpColor.copy(lampOffColor).lerp(lampOnColor, lb);
-    lampCoreMat.color.copy(tmpColor);
-    cabinLight.color.copy(lampDayColor).lerp(lampNightColor, dayNightBalance.nightFactor);
 
-    lampHaloSprite.visible = lb > 0.015;
-    lampHaloMat.opacity = lb * (0.42 + dayNightBalance.nightFactor * 0.22) * lampBreath;
-    const haloScale = 0.82 + lb * 0.44 * lampBreath;
-    lampHaloSprite.scale.set(haloScale, haloScale, 1);
+    if (fullInteriorAnim) {
+      centerLampGroup.rotation.set(lampPhysics.lampAngleX, 0, lampPhysics.lampAngleZ);
+      lampCordPivot.rotation.set(lampPhysics.cordAngleX, 0, lampPhysics.cordAngleZ);
+      cordSlideGroup.position.y = lampPhysics.cordPullOffset;
 
-    lampShadeGlow.visible = lb > 0.015;
-    lampShadeGlowMat.opacity = lb * 0.36 * lampBreath;
+      const lampBreath = 0.97 + Math.sin(elapsed * 4.2) * 0.03;
+      tmpColor.copy(lampOffColor).lerp(lampOnColor, lb);
+      lampCoreMat.color.copy(tmpColor);
+      cabinLight.color.copy(lampDayColor).lerp(lampNightColor, dayNightBalance.nightFactor);
 
-    centerFloorPool.visible = lb > 0.015;
-    centerFloorPoolMat.opacity = lb * (0.09 + dayNightBalance.nightFactor * 0.09) * lampBreath;
-    centerFloorPool.position.set(
-      lampPhysics.lampAngleZ * -1.4,
-      0.21,
-      0.08 + lampPhysics.lampAngleX * 1.4
-    );
+      lampHaloSprite.visible = lb > 0.015;
+      lampHaloMat.opacity = lb * (0.42 + dayNightBalance.nightFactor * 0.22) * lampBreath;
+      const haloScale = 0.82 + lb * 0.44 * lampBreath;
+      lampHaloSprite.scale.set(haloScale, haloScale, 1);
+
+      lampShadeGlow.visible = lb > 0.015;
+      lampShadeGlowMat.opacity = lb * 0.36 * lampBreath;
+
+      centerFloorPool.visible = lb > 0.015;
+      centerFloorPoolMat.opacity = lb * (0.09 + dayNightBalance.nightFactor * 0.09) * lampBreath;
+      centerFloorPool.position.set(
+        lampPhysics.lampAngleZ * -1.4,
+        0.21,
+        0.08 + lampPhysics.lampAngleX * 1.4
+      );
+    }
 
     // 1b. Cabin Door Hinge Swing & Keychain Pendulum Inertia
     stepCabinDoorAndKeychainPhysics(doorPhys, dt, elapsed);
     doorPivot.rotation.y = -doorPhys.openProgress * 1.62;
-    keychainPivot.rotation.set(doorPhys.keychainAngleX, 0, doorPhys.keychainAngleZ);
+    if (fullInteriorAnim) {
+      keychainPivot.rotation.set(doorPhys.keychainAngleX, 0, doorPhys.keychainAngleZ);
 
-    // 1c. Dragonfly Plushie elastic squish & rising pixel heart/sparkle particles
-    stepDragonflyPlushSquish(plushSquishState, dt);
-    const plushPose = evaluateDragonflyPlushPose(plushSquishState);
-    plushSquishPivot.scale.set(plushPose.scaleX, plushPose.scaleY, plushPose.scaleZ);
-    plushSquishPivot.position.y = plushPose.bobY;
-    plushHeadPivot.rotation.x = plushPose.headNod;
-    for (const wr of plushWingRefs) {
-      wr.mesh.rotation.z =
-        wr.baseRotZ + wr.side * plushPose.wingFlutter * (wr.pairIdx === 0 ? 1 : 0.75);
-    }
-    for (const p of plushParticles) {
-      if (p.life <= 0) continue;
-      p.life = Math.max(0, p.life - dt);
-      if (p.life <= 0) {
-        p.sprite.visible = false;
-        p.mat.opacity = 0;
-        continue;
+      // 1c. Dragonfly Plushie elastic squish & rising pixel heart/sparkle particles
+      stepDragonflyPlushSquish(plushSquishState, dt);
+      const plushPose = evaluateDragonflyPlushPose(plushSquishState);
+      plushSquishPivot.scale.set(plushPose.scaleX, plushPose.scaleY, plushPose.scaleZ);
+      plushSquishPivot.position.y = plushPose.bobY;
+      plushHeadPivot.rotation.x = plushPose.headNod;
+      for (const wr of plushWingRefs) {
+        wr.mesh.rotation.z =
+          wr.baseRotZ + wr.side * plushPose.wingFlutter * (wr.pairIdx === 0 ? 1 : 0.75);
       }
-      const norm = 1 - p.life / p.maxLife;
-      p.sprite.position.x += (p.vx + Math.sin(elapsed * 7 + p.phase) * 0.045) * dt;
-      p.sprite.position.y += p.vy * (1 - norm * 0.45) * dt;
-      p.sprite.position.z += (p.vz + Math.cos(elapsed * 6.5 + p.phase) * 0.045) * dt;
-      p.mat.opacity = norm < 0.2 ? norm / 0.2 : Math.max(0, 1 - (norm - 0.2) / 0.8);
-      const pop = 0.85 + Math.sin(Math.min(1, norm * 2.2) * Math.PI) * 0.25;
-      p.sprite.scale.set(p.baseScale * pop, p.baseScale * pop, 1);
-    }
+      for (const p of plushParticles) {
+        if (p.life <= 0) continue;
+        p.life = Math.max(0, p.life - dt);
+        if (p.life <= 0) {
+          p.sprite.visible = false;
+          p.mat.opacity = 0;
+          continue;
+        }
+        const norm = 1 - p.life / p.maxLife;
+        p.sprite.position.x += (p.vx + Math.sin(elapsed * 7 + p.phase) * 0.045) * dt;
+        p.sprite.position.y += p.vy * (1 - norm * 0.45) * dt;
+        p.sprite.position.z += (p.vz + Math.cos(elapsed * 6.5 + p.phase) * 0.045) * dt;
+        p.mat.opacity = norm < 0.2 ? norm / 0.2 : Math.max(0, 1 - (norm - 0.2) / 0.8);
+        const pop = 0.85 + Math.sin(Math.min(1, norm * 2.2) * Math.PI) * 0.25;
+        p.sprite.scale.set(p.baseScale * pop, p.baseScale * pop, 1);
+      }
 
-    // 2. Gentle sway on hanging dried herbs
-    for (const h of hangingHerbPivots) {
-      h.pivot.rotation.z = Math.sin(elapsed * 1.35 + h.phase) * 0.038;
-      h.pivot.rotation.x = Math.cos(elapsed * 1.05 + h.phase * 1.3) * 0.025;
-    }
+      // 2. Gentle sway on hanging dried herbs
+      for (const h of hangingHerbPivots) {
+        h.pivot.rotation.z = Math.sin(elapsed * 1.35 + h.phase) * 0.038;
+        h.pivot.rotation.x = Math.cos(elapsed * 1.05 + h.phase * 1.3) * 0.025;
+      }
 
-    // 3. Fogão / Lareira + 4 Velas com oscilação quente ajustada ao ciclo dia/noite
-    const hearthPulse = 0.86 + Math.sin(elapsed * 8.6) * 0.08 + Math.sin(elapsed * 14.3) * 0.06;
-    const hearthStrength =
-      (cauldronActive ? 1.85 : 1.48) * dayNightBalance.artificialWarmBoost * hearthPulse;
-    hearthLight.intensity = hearthStrength;
-    emberGlowMat.emissiveIntensity = (1.15 + hearthPulse * 0.62) * (cauldronActive ? 1.15 : 1.0);
-    hearthHaloMat.opacity =
-      (0.38 + dayNightBalance.nightFactor * 0.22 + (cauldronActive ? 0.14 : 0)) * hearthPulse;
-    const hHaloS = 0.92 + (cauldronActive ? 0.18 : 0) + (hearthPulse - 0.86) * 0.55;
-    hearthHaloSprite.scale.set(hHaloS, hHaloS * 0.74, 1);
-    hearthFloorPoolMat.opacity =
-      (0.14 + dayNightBalance.nightFactor * 0.14 + (cauldronActive ? 0.06 : 0)) * hearthPulse;
+      // 3. Fogão / Lareira + 4 Velas com oscilação quente ajustada ao ciclo dia/noite
+      const hearthPulse = 0.86 + Math.sin(elapsed * 8.6) * 0.08 + Math.sin(elapsed * 14.3) * 0.06;
+      const hearthStrength =
+        (cauldronActive ? 1.85 : 1.48) * dayNightBalance.artificialWarmBoost * hearthPulse;
+      hearthLight.intensity = hearthStrength;
+      emberGlowMat.emissiveIntensity = (1.15 + hearthPulse * 0.62) * (cauldronActive ? 1.15 : 1.0);
+      hearthHaloMat.opacity =
+        (0.38 + dayNightBalance.nightFactor * 0.22 + (cauldronActive ? 0.14 : 0)) * hearthPulse;
+      const hHaloS = 0.92 + (cauldronActive ? 0.18 : 0) + (hearthPulse - 0.86) * 0.55;
+      hearthHaloSprite.scale.set(hHaloS, hHaloS * 0.74, 1);
+      hearthFloorPoolMat.opacity =
+        (0.14 + dayNightBalance.nightFactor * 0.14 + (cauldronActive ? 0.06 : 0)) * hearthPulse;
 
-    for (let i = 0; i < hearthFlames.length; i++) {
-      const hf = hearthFlames[i];
-      const fWave = Math.sin(elapsed * 10.5 + hf.phase * 2.3) * 0.14 + Math.cos(elapsed * 16.2 + hf.phase) * 0.08;
-      const activeBoost = cauldronActive ? 1.24 : 1.0;
-      hf.mesh.scale.set(0.88 - fWave * 0.25, (1.35 + fWave * 1.1) * activeBoost, 0.65);
-      hf.mesh.position.set(
-        hf.baseX + Math.sin(elapsed * 6.5 + hf.phase) * 0.012,
-        hf.baseY + fWave * 0.04,
-        hf.mesh.position.z
-      );
-    }
+      for (let i = 0; i < hearthFlames.length; i++) {
+        const hf = hearthFlames[i];
+        const fWave = Math.sin(elapsed * 10.5 + hf.phase * 2.3) * 0.14 + Math.cos(elapsed * 16.2 + hf.phase) * 0.08;
+        const activeBoost = cauldronActive ? 1.24 : 1.0;
+        hf.mesh.scale.set(0.88 - fWave * 0.25, (1.35 + fWave * 1.1) * activeBoost, 0.65);
+        hf.mesh.position.set(
+          hf.baseX + Math.sin(elapsed * 6.5 + hf.phase) * 0.012,
+          hf.baseY + fWave * 0.04,
+          hf.mesh.position.z
+        );
+      }
 
-    // Oscilação orgânica das 4 velas (chama externa, núcleo, halo aditivo e PointLight)
-    for (let i = 0; i < candleFlames.length; i++) {
-      const f = candleFlames[i];
-      const wave =
-        Math.sin(elapsed * 7.8 + f.phase * 2.1) * 0.09 +
-        Math.cos(elapsed * 13.1 + f.phase) * 0.05 +
-        Math.sin(elapsed * 21.4 + f.phase * 0.7) * 0.02;
-      const swayX = Math.sin(elapsed * 5.2 + f.phase * 1.7) * 0.004;
-      const swayZ = Math.cos(elapsed * 4.6 + f.phase * 1.3) * 0.004;
+      // Oscilação orgânica das 4 velas (chama externa, núcleo, halo aditivo e PointLight)
+      for (let i = 0; i < candleFlames.length; i++) {
+        const f = candleFlames[i];
+        const wave =
+          Math.sin(elapsed * 7.8 + f.phase * 2.1) * 0.09 +
+          Math.cos(elapsed * 13.1 + f.phase) * 0.05 +
+          Math.sin(elapsed * 21.4 + f.phase * 0.7) * 0.02;
+        const swayX = Math.sin(elapsed * 5.2 + f.phase * 1.7) * 0.004;
+        const swayZ = Math.cos(elapsed * 4.6 + f.phase * 1.3) * 0.004;
 
-      f.outerMesh.scale.set(0.84 - wave * 0.28, 1.36 + wave * 0.95, 0.84 - wave * 0.28);
-      f.outerMesh.position.set(swayX, f.baseY + wave * 0.028, swayZ);
-      f.coreMesh.scale.set(0.68 - wave * 0.2, 1.22 + wave * 0.85, 0.68 - wave * 0.2);
-      f.coreMesh.position.set(swayX * 0.6, f.baseY - 0.004 + wave * 0.02, swayZ * 0.6);
+        f.outerMesh.scale.set(0.84 - wave * 0.28, 1.36 + wave * 0.95, 0.84 - wave * 0.28);
+        f.outerMesh.position.set(swayX, f.baseY + wave * 0.028, swayZ);
+        f.coreMesh.scale.set(0.68 - wave * 0.2, 1.22 + wave * 0.85, 0.68 - wave * 0.2);
+        f.coreMesh.position.set(swayX * 0.6, f.baseY - 0.004 + wave * 0.02, swayZ * 0.6);
 
-      const haloPulse = 0.94 + wave * 0.45;
-      f.haloMat.opacity = (0.42 + dayNightBalance.nightFactor * 0.24) * haloPulse;
-      const hs = (0.34 + dayNightBalance.nightFactor * 0.08) * haloPulse;
-      f.haloSprite.scale.set(hs, hs, 1);
+        const haloPulse = 0.94 + wave * 0.45;
+        f.haloMat.opacity = (0.42 + dayNightBalance.nightFactor * 0.24) * haloPulse;
+        const hs = (0.34 + dayNightBalance.nightFactor * 0.08) * haloPulse;
+        f.haloSprite.scale.set(hs, hs, 1);
 
-      f.light.intensity =
-        f.baseIntensity * dayNightBalance.artificialWarmBoost * (0.92 + wave * 0.48);
-      f.light.color.copy(candleWarmLow).lerp(candleWarmHigh, Math.max(0, Math.min(1, 0.5 + wave * 2.2)));
-    }
+        f.light.intensity =
+          f.baseIntensity * dayNightBalance.artificialWarmBoost * (0.92 + wave * 0.48);
+        f.light.color.copy(candleWarmLow).lerp(candleWarmHigh, Math.max(0, Math.min(1, 0.5 + wave * 2.2)));
+      }
 
-    // 3b. Caldeirão, visor solar e lampião da varanda harmonizados com dia/noite
-    if (cauldronBrewMat) {
-      const brewGlow = Math.max(0, cauldronBrewMat.emissiveIntensity - 0.35);
-      cauldronLight.color.copy(cauldronBrewMat.emissive);
-      cauldronLight.intensity =
-        brewGlow > 0.05
-          ? Math.min(1.25, brewGlow * 0.65) *
-            (0.92 + Math.sin(elapsed * 4.4) * 0.08) *
-            (0.85 + dayNightBalance.nightFactor * 0.35)
-          : 0;
-      cauldronGlowSprite.visible = brewGlow > 0.05;
-      cauldronGlowMat.color.copy(cauldronBrewMat.emissive);
-      cauldronGlowMat.opacity = Math.min(0.45, brewGlow * 0.24) * (0.9 + Math.sin(elapsed * 3.8) * 0.1);
-    }
+      // 3b. Caldeirão, visor solar e lampião da varanda harmonizados com dia/noite
+      if (cauldronBrewMat) {
+        const brewGlow = Math.max(0, cauldronBrewMat.emissiveIntensity - 0.35);
+        cauldronLight.color.copy(cauldronBrewMat.emissive);
+        cauldronLight.intensity =
+          brewGlow > 0.05
+            ? Math.min(1.25, brewGlow * 0.65) *
+              (0.92 + Math.sin(elapsed * 4.4) * 0.08) *
+              (0.85 + dayNightBalance.nightFactor * 0.35)
+            : 0;
+        cauldronGlowSprite.visible = brewGlow > 0.05;
+        cauldronGlowMat.color.copy(cauldronBrewMat.emissive);
+        cauldronGlowMat.opacity = Math.min(0.45, brewGlow * 0.24) * (0.9 + Math.sin(elapsed * 3.8) * 0.1);
+      }
 
-    if (oilGlassMat) {
-      const oilPulse = 0.92 + Math.sin(elapsed * 2.6) * 0.08;
-      oilGlassMat.emissiveIntensity = (0.95 + dayNightBalance.nightFactor * 0.35) * oilPulse;
-      oilGaugeHaloMat.opacity = (0.28 + dayNightBalance.nightFactor * 0.24) * oilPulse;
-    }
+      if (oilGlassMat) {
+        const oilPulse = 0.92 + Math.sin(elapsed * 2.6) * 0.08;
+        oilGlassMat.emissiveIntensity = (0.95 + dayNightBalance.nightFactor * 0.35) * oilPulse;
+        oilGaugeHaloMat.opacity = (0.28 + dayNightBalance.nightFactor * 0.24) * oilPulse;
+      }
 
-    researchVialHaloMat.opacity = 0.22 + dayNightBalance.nightFactor * 0.24;
-    porchLanternHaloMat.opacity = (0.16 + dayNightBalance.nightFactor * 0.44) * (0.96 + Math.sin(elapsed * 5.1) * 0.04);
+      researchVialHaloMat.opacity = 0.22 + dayNightBalance.nightFactor * 0.24;
+      porchLanternHaloMat.opacity = (0.16 + dayNightBalance.nightFactor * 0.44) * (0.96 + Math.sin(elapsed * 5.1) * 0.04);
 
-    // 4. Janelas + vitrais da porta refletem dia/noite, chuva, relâmpagos e cortinas
-    const doorGlassApp = computeCabinWindowAppearance(
-      hourFloat,
-      rainIntensity,
-      true,
-      lightningFlash
-    );
-    sidelightGlassMat.color.setHex(doorGlassApp.glassColorHex);
-    sidelightGlassMat.emissive.setHex(doorGlassApp.glassEmissiveHex);
-    sidelightGlassMat.emissiveIntensity = doorGlassApp.glassEmissiveIntensity * 0.65;
-
-    windowControllers.forEach((ctrl) => {
-      const targetProgress = ctrl.isOpen ? 0 : 1;
-      ctrl.curtainProgress +=
-        (targetProgress - ctrl.curtainProgress) * (1 - Math.exp(-9.5 * dt));
-
-      const p = ctrl.curtainProgress;
-      const sx = 0.36 + p * 0.64;
-      const offsetX = 0.44 - p * 0.185;
-      ctrl.leftCurtain.scale.x = sx;
-      ctrl.leftCurtain.position.x = -offsetX;
-      ctrl.rightCurtain.scale.x = sx;
-      ctrl.rightCurtain.position.x = offsetX;
-
-      const app = computeCabinWindowAppearance(
+      // 4. Janelas + vitrais da porta refletem dia/noite, chuva, relâmpagos e cortinas
+      const doorGlassApp = computeCabinWindowAppearance(
         hourFloat,
         rainIntensity,
-        p < 0.5,
+        true,
         lightningFlash
       );
-      const openFactor = 1 - p * 0.92;
-      ctrl.paneMat.color.setHex(app.glassColorHex);
-      ctrl.paneMat.emissive.setHex(app.glassEmissiveHex);
-      ctrl.paneMat.emissiveIntensity = app.glassEmissiveIntensity;
-      ctrl.bounceLight.color.setHex(app.bounceColorHex);
-      ctrl.bounceLight.intensity = app.bounceIntensity;
+      sidelightGlassMat.color.setHex(doorGlassApp.glassColorHex);
+      sidelightGlassMat.emissive.setHex(doorGlassApp.glassEmissiveHex);
+      sidelightGlassMat.emissiveIntensity = doorGlassApp.glassEmissiveIntensity * 0.65;
 
-      ctrl.beamMat.color.setHex(app.beamColorHex);
-      ctrl.beamMat.opacity = app.beamOpacity * openFactor;
-      ctrl.beamMesh.visible = ctrl.beamMat.opacity > 0.008;
+      for (const ctrl of windowControllers.values()) {
+        const targetProgress = ctrl.isOpen ? 0 : 1;
+        ctrl.curtainProgress +=
+          (targetProgress - ctrl.curtainProgress) * (1 - Math.exp(-9.5 * dt));
 
-      ctrl.poolMat.color.setHex(app.beamColorHex);
-      ctrl.poolMat.opacity = app.beamOpacity * 0.82 * openFactor;
-      ctrl.poolMesh.visible = ctrl.poolMat.opacity > 0.008;
+        const p = ctrl.curtainProgress;
+        const sx = 0.36 + p * 0.64;
+        const offsetX = 0.44 - p * 0.185;
+        ctrl.leftCurtain.scale.x = sx;
+        ctrl.leftCurtain.position.x = -offsetX;
+        ctrl.rightCurtain.scale.x = sx;
+        ctrl.rightCurtain.position.x = offsetX;
 
-      ctrl.sillGlowMat.color.setHex(app.bounceColorHex);
-      ctrl.sillGlowMat.opacity = (0.08 + app.beamOpacity * 0.72) * openFactor;
-    });
+        const app = computeCabinWindowAppearance(
+          hourFloat,
+          rainIntensity,
+          p < 0.5,
+          lightningFlash
+        );
+        const openFactor = 1 - p * 0.92;
+        ctrl.paneMat.color.setHex(app.glassColorHex);
+        ctrl.paneMat.emissive.setHex(app.glassEmissiveHex);
+        ctrl.paneMat.emissiveIntensity = app.glassEmissiveIntensity;
+        ctrl.bounceLight.color.setHex(app.bounceColorHex);
+        ctrl.bounceLight.intensity = app.bounceIntensity;
+
+        ctrl.beamMat.color.setHex(app.beamColorHex);
+        ctrl.beamMat.opacity = app.beamOpacity * openFactor;
+        ctrl.beamMesh.visible = ctrl.beamMat.opacity > 0.008;
+
+        ctrl.poolMat.color.setHex(app.beamColorHex);
+        ctrl.poolMat.opacity = app.beamOpacity * 0.82 * openFactor;
+        ctrl.poolMesh.visible = ctrl.poolMat.opacity > 0.008;
+
+        ctrl.sillGlowMat.color.setHex(app.bounceColorHex);
+        ctrl.sillGlowMat.opacity = (0.08 + app.beamOpacity * 0.72) * openFactor;
+      }
+    }
 
     // 5. Interior dust motes, hearth embers & kettle steam (animated when inside/near cabin)
     dustPoints.visible = isInCabin;

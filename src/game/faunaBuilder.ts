@@ -2381,8 +2381,14 @@ export function stepForestFaunaSounds(
   for (const c of critters) {
     if (c.captured) continue;
     c.soundCooldown = Math.max(0, c.soundCooldown - params.dt);
+    if (c.soundCooldown > 0) continue;
 
     const maxDist = computeWorldAnimalMaxDistance(c.kind);
+    const dx = c.interactable.x - params.playerX;
+    const dy = c.interactable.y - params.playerY;
+    const dz = c.interactable.z - params.playerZ;
+    if (dx * dx + dy * dy + dz * dz > maxDist * maxDist) continue;
+
     const spatial = computeAnimalSoundSpatialParams({
       animalX: c.interactable.x,
       animalY: c.interactable.y,
@@ -2395,7 +2401,7 @@ export function stepForestFaunaSounds(
       maxDistance: maxDist,
       indoors: params.indoors,
     });
-    if (!spatial.audible || c.soundCooldown > 0) continue;
+    if (!spatial.audible) continue;
 
     const water = getWaterProximity(c.interactable.x, c.interactable.z);
     const waterNear = water.insideWater || water.edgeDist <= 5.5;
@@ -2431,6 +2437,8 @@ export function stepForestFaunaSounds(
   };
 }
 
+const initializedCritterPoseSet = new WeakSet<ForestCritterRig>();
+
 export function updateForestFaunaAnimations(
   critters: ForestCritterRig[],
   elapsed: number,
@@ -2442,6 +2450,8 @@ export function updateForestFaunaAnimations(
 ) {
   void isNightWindow;
   stepFaunaRespawns(critters, playerX, playerZ, dt);
+  const hasPlayerPos = Number.isFinite(playerX) && Number.isFinite(playerZ);
+  const cullRadiusSq = 75 * 75;
 
   for (const c of critters) {
     c.phase += dt;
@@ -2472,6 +2482,15 @@ export function updateForestFaunaAnimations(
       c.fleeOffsetX = 0;
       c.fleeOffsetZ = 0;
     }
+
+    if (hasPlayerPos && !isScared && initializedCritterPoseSet.has(c)) {
+      const dx = playerX - c.homeX;
+      const dz = playerZ - c.homeZ;
+      if (dx * dx + dz * dz > cullRadiusSq) {
+        continue;
+      }
+    }
+    initializedCritterPoseSet.add(c);
 
     if (c.kind === 'owl') {
       // Perched owl stays on its tree branch / bough and swivels head vigilantly (or ruffles when startled)

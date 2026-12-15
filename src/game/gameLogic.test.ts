@@ -377,9 +377,12 @@ import {
   getLocalizedInteractablePrompt,
   getShopCopy,
   getShopOfferCopy,
+  getShopSignLines,
   getSignpostLines,
   getStalkerJumpscarePhrases,
   getStalkerPrimaryPhrase,
+  getTownAlleySignLines,
+  getTownEntranceSignLines,
   hasStoredLanguage,
   isValidGameLanguage,
   LANGUAGE_STORAGE_KEY,
@@ -452,6 +455,7 @@ import {
   findPhotoGalleryPinIndexAtPoint,
   formatDefaultPolaroidDateStamp,
   formatRealCalendarDateStamp,
+  localizeScenicLabel,
   POLAROID_DATE_STAMP_MAX_LENGTH,
   POLAROID_HANDWRITING_FONT_FAMILY,
   POLAROID_MEMO_MAX_LENGTH,
@@ -9640,6 +9644,170 @@ test('recipe book desk pickup gating, backpack bestiary exclusion, and key [6] u
   assert.equal(hasAnyHandOrUiToUnequip({ ...emptyHandsState, hasDialogue: true }), true);
   assert.equal(hasAnyHandOrUiToUnequip({ ...emptyHandsState, backpackPhase: 'open' }), true);
 });
+
+test('EN localization covers town/alley/shop 3D signs, berry/box/sign prompts, scenic labels, lantern modes, alchemy ops, and 100-coin reward cap', () => {
+  // 1. 3D Town entrance, alley, and shop exterior signboards in EN (no Portuguese text leakage)
+  for (const townId of TOWN_IDS) {
+    const entranceEn = getTownEntranceSignLines(townId, 'en', ['Fallback']);
+    assert.ok(entranceEn.length >= 2);
+    assert.ok(entranceEn.every((line) => line.length > 0 && !/[ãõçáéíóú]/i.test(line)));
+
+    const alleyEn = getTownAlleySignLines(townId, 'en', ['Fallback']);
+    assert.ok(alleyEn.some((line) => line.includes('PLAZA')));
+    assert.ok(alleyEn.every((line) => !/\b(PRACA|ATELIE|ARMAZEM|FRASCOS|OFICINA)\b/i.test(line)));
+  }
+
+  for (const shopId of [
+    'lantern_atelier',
+    'pocket_warehouse',
+    'flask_cork_shop',
+    'map_stall',
+    'travel_apothecary',
+    'dragonfly_workshop',
+  ] as const) {
+    const shopLinesEn = getShopSignLines(shopId, 'en', ['Fallback A', 'Fallback B', 'Fallback C']);
+    assert.equal(shopLinesEn.length, 3);
+    assert.ok(shopLinesEn.every((line) => line.length > 0 && !/[ãõçáéíóú]/i.test(line)));
+  }
+
+  // 2. Interactable prompts in EN for signposts, delivery boxes, and all berry bush variants
+  const townSignEn = getLocalizedInteractablePrompt(
+    {
+      id: 'sign-town-mushroom_skylight',
+      kind: 'signpost',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Placa',
+      hint: '[E] Ler',
+    },
+    'en'
+  );
+  assert.match(townSignEn.label, /Sign/i);
+  assert.match(townSignEn.hint, /MUSHROOM|SKYLIGHT/i);
+
+  const alleySignEn = getLocalizedInteractablePrompt(
+    {
+      id: 'sign-alley-willow_root',
+      kind: 'signpost',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Placa',
+      hint: '[E] Ler',
+    },
+    'en'
+  );
+  assert.match(alleySignEn.label, /Plaza/i);
+
+  const boxPromptEn = getLocalizedInteractablePrompt(
+    {
+      id: 'box-1',
+      kind: 'delivery_box',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Caixa',
+      hint: '[E] Entregar',
+    },
+    'en'
+  );
+  assert.match(boxPromptEn.label, /Delivery/i);
+  assert.match(boxPromptEn.hint, /Speak with Recipient/i);
+
+  for (const [id, ptLabel, expected] of [
+    ['berry-bush-veloz-0', 'Arbusto Veloz', /Swift/i],
+    ['berry-bush-revig-1', 'Arbusto Revigorante', /Vitality/i],
+    ['berry-bush-salto-2', 'Arbusto de Salto', /Spring/i],
+  ] as const) {
+    const berryEn = getLocalizedInteractablePrompt(
+      {
+        id,
+        kind: 'berry_bush',
+        x: 0,
+        y: 0,
+        z: 0,
+        radius: 2,
+        label: ptLabel,
+        hint: '[E] Colher',
+      },
+      'en'
+    );
+    assert.match(berryEn.label, expected);
+    assert.match(berryEn.hint, /Eat Berry/i);
+  }
+
+  // 3. Scenic Polaroid labels localize cleanly both directions
+  assert.equal(localizeScenicLabel('Cabana · Dia 2', 'en'), 'Cabin · Day 2');
+  assert.equal(localizeScenicLabel('Floresta · Dia 4', 'en'), 'Forest · Day 4');
+  assert.equal(localizeScenicLabel('Cabin · Day 3', 'pt-BR'), 'Cabana · Dia 3');
+
+  // 4. Lantern light profile labels in EN
+  assert.equal(getLanternLightProfile('off', 50, 1, false, 1, 0, 'en').label, 'Off');
+  assert.equal(getLanternLightProfile('low', 50, 1, false, 1, 0, 'en').label, 'Low Light');
+  assert.equal(getLanternLightProfile('strong', 50, 1, false, 1, 0, 'en').label, 'Strong Light');
+  assert.equal(getLanternLightProfile('low', 0, 1, false, 1, 0, 'en').label, 'Ember Glow');
+
+  // 5. Alchemy inventory/contract helper messages in EN
+  const inv = createEmptyPotions();
+  const shelf = createEmptyPotions();
+  const storeFail = storePotionInShelf('elixir_orvalho', inv, shelf, 'en');
+  assert.equal(storeFail.ok, false);
+  assert.match(storeFail.message, /do not have/i);
+
+  const takeFail = takePotionFromShelfInventory('elixir_orvalho', inv, shelf, 'en');
+  assert.equal(takeFail.ok, false);
+  assert.match(takeFail.message, /stored on the Shelf/i);
+
+  const orders = createOrdersForDay(4, 8);
+  const picked = selectOrderContract(
+    orders[0].id,
+    null,
+    orders,
+    createEmptyPackedBoxes(),
+    null,
+    true,
+    'en'
+  );
+  assert.equal(picked.ok, true);
+  assert.match(picked.message, /accepted/i);
+  const abandoned = abandonActiveOrder(
+    orders[0].id,
+    orders,
+    inv,
+    createEmptyPackedBoxes(),
+    null,
+    'en'
+  );
+  assert.equal(abandoned.ok, true);
+  assert.match(abandoned.message, /Canceled Order/i);
+
+  const packed = packPotionIntoBox(orders[0], inv, createEmptyPackedBoxes(), orders[0].id, 'en');
+  assert.equal(packed.ok, false);
+  assert.match(packed.message, /Brew loose .* before packing/i);
+
+  // 6. Delivery coin reward never exceeds the 100-coin cap even on high complex orders with full upgrades
+  const maxUpgrades = {
+    ...createInitialUpgrades(),
+    reputationLevel: 3,
+    fragileSeals: 3,
+  };
+  const expensiveOrder = {
+    ...orders[0],
+    potionId: 'salto_estelar' as PotionId,
+    requiredCount: 3,
+    isFragile: true,
+    isExpress: true,
+    rewardCoins: 180,
+  };
+  const reward = computeDeliveryReward(expensiveOrder, maxUpgrades, 'en');
+  assert.ok(reward.coins <= 100 && reward.coins >= 1);
+  assert.ok(!/[ãõçáéíóú]/i.test(reward.bonusNote));
+});
+
 
 
 

@@ -2418,11 +2418,12 @@ export function buildPhotoGalleryPinEntries(
     const dateStamp = sanitizePolaroidDateStampText(
       meta?.dateStamp ?? scenic.dateStamp ?? fallbackStamp
     );
+    const localizedScenicLabel = localizeScenicLabel(scenic.label, lang);
     pins.push({
       kind: 'scenic',
       id: scenic.id,
-      caption: customMemo || scenic.label,
-      defaultCaption: scenic.label,
+      caption: customMemo || localizedScenicLabel,
+      defaultCaption: localizedScenicLabel,
       customMemo,
       dateStamp,
       isCustomMemo: customMemo.length > 0,
@@ -2434,6 +2435,17 @@ export function buildPhotoGalleryPinEntries(
   });
 
   return pins.slice(0, PHOTO_GALLERY_MAX_SLOTS);
+}
+
+export function localizeScenicLabel(label: string, lang: GameLanguage): string {
+  if (lang === 'en') {
+    return label
+      .replace(/^Cabana · Dia (\d+)$/, 'Cabin · Day $1')
+      .replace(/^Floresta · Dia (\d+)$/, 'Forest · Day $1');
+  }
+  return label
+    .replace(/^Cabin · Day (\d+)$/, 'Cabana · Dia $1')
+    .replace(/^Forest · Day (\d+)$/, 'Floresta · Dia $1');
 }
 
 export function computePhotoGallerySlotLayouts(

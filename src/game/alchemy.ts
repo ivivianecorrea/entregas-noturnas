@@ -1011,19 +1011,24 @@ export function createEmptyPotions(): PotionInventory {
 export function storePotionInShelf(
   potionId: PotionId,
   craftedPotions: PotionInventory,
-  shelfPotions: PotionInventory
+  shelfPotions: PotionInventory,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
   shelfPotions: PotionInventory;
   message: string;
 } {
+  const en = lang === 'en';
+  const potionDisp = getPotionName(potionId, lang);
   if ((craftedPotions[potionId] ?? 0) <= 0) {
     return {
       ok: false,
       craftedPotions,
       shelfPotions,
-      message: `Você não tem ${POTION_NAMES[potionId]} na mochila para guardar.`,
+      message: en
+        ? `You do not have ${potionDisp} in your backpack to store.`
+        : `Você não tem ${potionDisp} na mochila para guardar.`,
     };
   }
   return {
@@ -1036,26 +1041,33 @@ export function storePotionInShelf(
       ...shelfPotions,
       [potionId]: shelfPotions[potionId] + 1,
     },
-    message: `${POTION_NAMES[potionId]} guardada na Estante da Cabana.`,
+    message: en
+      ? `${potionDisp} stored on the Cabin Shelf.`
+      : `${potionDisp} guardada na Estante da Cabana.`,
   };
 }
 
 export function takePotionFromShelfInventory(
   potionId: PotionId,
   craftedPotions: PotionInventory,
-  shelfPotions: PotionInventory
+  shelfPotions: PotionInventory,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
   shelfPotions: PotionInventory;
   message: string;
 } {
+  const en = lang === 'en';
+  const potionDisp = getPotionName(potionId, lang);
   if ((shelfPotions[potionId] ?? 0) <= 0) {
     return {
       ok: false,
       craftedPotions,
       shelfPotions,
-      message: `Não há ${POTION_NAMES[potionId]} guardada na Estante.`,
+      message: en
+        ? `No ${potionDisp} stored on the Shelf.`
+        : `Não há ${potionDisp} guardada na Estante.`,
     };
   }
   return {
@@ -1068,7 +1080,9 @@ export function takePotionFromShelfInventory(
       ...shelfPotions,
       [potionId]: shelfPotions[potionId] - 1,
     },
-    message: `${POTION_NAMES[potionId]} retirada para sua mochila.`,
+    message: en
+      ? `Took ${potionDisp} into your backpack.`
+      : `${potionDisp} retirada para sua mochila.`,
   };
 }
 
@@ -1333,17 +1347,21 @@ export function selectOrderContract(
   deliveries: DeliveryOrder[],
   packedBoxes: PackedBoxInventory,
   droppedBoxTownId: TownId | null = null,
-  isNight = true
+  isNight = true,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   activeContractOrderId: string | null;
   message: string;
 } {
+  const en = lang === 'en';
   if (!isNight) {
     return {
       ok: false,
       activeContractOrderId,
-      message: 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.',
+      message: en
+        ? 'No orders available during the day. Return at dusk.'
+        : 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.',
     };
   }
 
@@ -1352,14 +1370,14 @@ export function selectOrderContract(
     return {
       ok: false,
       activeContractOrderId,
-      message: 'Pedido não encontrado no Mural.',
+      message: en ? 'Order not found on the Board.' : 'Pedido não encontrado no Mural.',
     };
   }
   if (target.delivered) {
     return {
       ok: false,
       activeContractOrderId,
-      message: 'Esta entrega já foi concluída hoje!',
+      message: en ? 'This delivery was already completed today!' : 'Esta entrega já foi concluída hoje!',
     };
   }
 
@@ -1373,29 +1391,40 @@ export function selectOrderContract(
     return {
       ok: false,
       activeContractOrderId: currentActive.id,
-      message: 'Conclua ou embale sua entrega atual primeiro.',
+      message: en
+        ? 'Finish or deliver your current order first.'
+        : 'Conclua ou embale sua entrega atual primeiro.',
     };
   }
   if (!currentActive && hasPackedOrDroppedBox) {
     return {
       ok: false,
       activeContractOrderId: null,
-      message: 'Conclua ou embale sua entrega atual primeiro.',
+      message: en
+        ? 'Finish or deliver your current order first.'
+        : 'Conclua ou embale sua entrega atual primeiro.',
     };
   }
+
+  const townDisp = getTownName(target.townId, lang, target.townName);
+  const potionDisp = getPotionName(target.potionId, lang);
 
   if (currentActive && currentActive.id === target.id) {
     return {
       ok: true,
       activeContractOrderId: target.id,
-      message: `Contrato ativo: Entrega #${target.orderNumber} (${target.townName}).`,
+      message: en
+        ? `Active contract: Delivery #${target.orderNumber} (${townDisp}).`
+        : `Contrato ativo: Entrega #${target.orderNumber} (${townDisp}).`,
     };
   }
 
   return {
     ok: true,
     activeContractOrderId: target.id,
-    message: `Contrato aceito: ${target.potionName} para ${target.townName}!`,
+    message: en
+      ? `Contract accepted: ${potionDisp} for ${townDisp}!`
+      : `Contrato aceito: ${potionDisp} para ${townDisp}!`,
   };
 }
 
@@ -1404,7 +1433,8 @@ export function abandonActiveOrder(
   deliveries: DeliveryOrder[],
   craftedPotions: PotionInventory,
   packedBoxes: PackedBoxInventory,
-  droppedBoxTownId: TownId | null = null
+  droppedBoxTownId: TownId | null = null,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   activeContractOrderId: null;
@@ -1414,6 +1444,7 @@ export function abandonActiveOrder(
   refundedPotion: boolean;
   message: string;
 } {
+  const en = lang === 'en';
   const active = activeContractOrderId
     ? deliveries.find((d) => d.id === activeContractOrderId && !d.delivered) ?? null
     : null;
@@ -1426,7 +1457,7 @@ export function abandonActiveOrder(
       packedBoxes,
       droppedBoxTownId,
       refundedPotion: false,
-      message: 'Nenhum contrato ativo para cancelar.',
+      message: en ? 'No active contract to cancel.' : 'Nenhum contrato ativo para cancelar.',
     };
   }
 
@@ -1451,7 +1482,11 @@ export function abandonActiveOrder(
     refundedPotion: boxCount > 0,
     message:
       boxCount > 0
-        ? `Você desistiu do Pedido #${active.orderNumber}. A poção retornou solta para sua bolsa.`
+        ? en
+          ? `Canceled Order #${active.orderNumber}. The loose potion returned to your bag.`
+          : `Você desistiu do Pedido #${active.orderNumber}. A poção retornou solta para sua bolsa.`
+        : en
+        ? `Canceled Order #${active.orderNumber}.`
         : `Você desistiu do Pedido #${active.orderNumber}.`,
   };
 }
@@ -1879,20 +1914,26 @@ export function packPotionIntoBox(
   order: DeliveryOrder,
   craftedPotions: PotionInventory,
   packedBoxes: PackedBoxInventory,
-  activeContractOrderId?: string | null
+  activeContractOrderId?: string | null,
+  lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
   packedBoxes: PackedBoxInventory;
   message: string;
 } {
+  const en = lang === 'en';
+  const potionDisp = getPotionName(order.potionId, lang);
+  const townDisp = getTownName(order.townId, lang, order.townName);
   if (activeContractOrderId !== undefined) {
     if (!activeContractOrderId) {
       return {
         ok: false,
         craftedPotions,
         packedBoxes,
-        message: 'Escolha primeiro 1 pedido ativo no Mural de Pedidos.',
+        message: en
+          ? 'Pick 1 active order on the Order Board first.'
+          : 'Escolha primeiro 1 pedido ativo no Mural de Pedidos.',
       };
     }
     if (order.id !== activeContractOrderId) {
@@ -1900,7 +1941,9 @@ export function packPotionIntoBox(
         ok: false,
         craftedPotions,
         packedBoxes,
-        message: 'Apenas a poção do pedido selecionado no Mural pode ser embalada para esta viagem.',
+        message: en
+          ? 'Only the potion for the selected Order Board contract can be packed for this trip.'
+          : 'Apenas a poção do pedido selecionado no Mural pode ser embalada para esta viagem.',
       };
     }
     if ((Object.values(packedBoxes) as number[]).some((n) => n > 0)) {
@@ -1908,7 +1951,9 @@ export function packPotionIntoBox(
         ok: false,
         craftedPotions,
         packedBoxes,
-        message: 'Conclua ou embale sua entrega atual primeiro.',
+        message: en
+          ? 'Finish or deliver your current order first.'
+          : 'Conclua ou embale sua entrega atual primeiro.',
       };
     }
   }
@@ -1917,7 +1962,9 @@ export function packPotionIntoBox(
       ok: false,
       craftedPotions,
       packedBoxes,
-      message: `Falta preparar ${order.potionName} solta no Caldeirão antes de embalar.`,
+      message: en
+        ? `Brew loose ${potionDisp} in the Cauldron before packing.`
+        : `Falta preparar ${potionDisp} solta no Caldeirão antes de embalar.`,
     };
   }
   const nextPotions: PotionInventory = {
@@ -1932,7 +1979,9 @@ export function packPotionIntoBox(
     ok: true,
     craftedPotions: nextPotions,
     packedBoxes: nextBoxes,
-    message: `${getPackedBoxLabel(order.townName)} lacrada com palha, barbante e cera!`,
+    message: en
+      ? `${getPackedBoxLabel(townDisp, 'en')} sealed with straw, twine, and wax!`
+      : `${getPackedBoxLabel(townDisp, 'pt-BR')} lacrada com palha, barbante e cera!`,
   };
 }
 
