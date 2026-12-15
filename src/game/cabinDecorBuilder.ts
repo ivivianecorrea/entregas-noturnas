@@ -236,6 +236,21 @@ export function evaluateDragonflyPlushPose(
   };
 }
 
+export const STUDY_DESK_BOOK_STACK_LAYOUT = {
+  blotterTopLocalY: 0.782,
+  bestiaryDeskX: -0.14,
+  bestiaryDeskY: 0.81,
+  bestiaryDeskZ: 0.12,
+  bestiaryRotationY: 0.22,
+  bestiaryTopLocalOffsetY: 0.032, // dbEmblem top (+0.028 + 0.004)
+  recipeBookDeskX: -0.14,
+  recipeBookStackedDeskY: 0.868,
+  recipeBookUnstackedDeskY: 0.808,
+  recipeBookDeskZ: 0.12,
+  recipeBookRotationY: 0.22,
+  recipeBookBottomLocalOffsetY: -0.026, // rbCoverBottom bottom (-0.02 - 0.006)
+} as const;
+
 export interface CabinDecorRefs {
   cabinLights: THREE.PointLight[];
   windowControllers: Map<string, CabinWindowController>;
@@ -1253,8 +1268,12 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
 
   // 2) Bestiary Book resting right beside the Polaroid camera
   const deskBookGroup = new THREE.Group();
-  deskBookGroup.position.set(-0.15, 0.028, 0.01);
-  deskBookGroup.rotation.y = 0.22;
+  deskBookGroup.position.set(
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskX - 0.01,
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskY - STUDY_DESK_BOOK_STACK_LAYOUT.blotterTopLocalY,
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskZ - 0.11
+  );
+  deskBookGroup.rotation.y = STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryRotationY;
   const dbCoverMat = mats.makeMat({
     color: 0x472917,
     emissive: 0x1a0d05,
@@ -1270,12 +1289,17 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   deskBookGroup.add(dbCoverBottom, dbPages, dbCoverTop, dbEmblem);
 
   const studyDeskKitProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.6, 0.2, 0.24)),
+    trackGeo(new THREE.BoxGeometry(0.54, 0.075, 0.28)),
     hitProxyMat
   );
-  studyDeskKitProxy.position.set(0, 0.07, 0.01);
+  studyDeskKitProxy.position.set(0, 0.0205, 0.01);
+  const camKitProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.22, 0.125, 0.2)),
+    hitProxyMat
+  );
+  camKitProxy.position.set(0.15, 0.06, 0.01);
 
-  studyDeskKitGroup.add(deskCamGroup, deskBookGroup, studyDeskKitProxy);
+  studyDeskKitGroup.add(deskCamGroup, deskBookGroup, studyDeskKitProxy, camKitProxy);
   studyDeskGroup.add(studyDeskKitGroup);
 
   const studyDeskProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.35, 0.78, 0.85)), hitProxyMat);
@@ -1296,10 +1320,16 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     radius: 3.0,
   });
 
-  // 3) Collectible Recipe Book resting on the upper blotter with forest-green leather & brass corners
+  // 3) Collectible Recipe Book stacked cleanly on top of the Bestiary book (same orientation, flush without clipping)
+  const RECIPE_BOOK_STACKED_Y = STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookStackedDeskY;
+  const RECIPE_BOOK_DESK_Y = STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookUnstackedDeskY;
   const deskRecipeBookGroup = new THREE.Group();
-  deskRecipeBookGroup.position.set(0.01, 0.81, -0.11);
-  deskRecipeBookGroup.rotation.y = -0.1;
+  deskRecipeBookGroup.position.set(
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskX,
+    RECIPE_BOOK_STACKED_Y,
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskZ
+  );
+  deskRecipeBookGroup.rotation.y = STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookRotationY;
   const rbCoverMat = mats.makeMat({
     color: 0x1f3a24,
     emissive: 0x0b1c0e,
@@ -1334,27 +1364,30 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const rbRibbon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.006, 0.048)), rbRibbonMat);
   rbRibbon.position.set(0.045, 0.0, 0.135);
   const recipeBookProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, 0.18, 0.3)),
+    trackGeo(new THREE.BoxGeometry(0.22, 0.075, 0.27)),
     hitProxyMat
   );
-  recipeBookProxy.position.set(0, 0.03, 0);
+  recipeBookProxy.position.set(0, 0.006, 0);
   deskRecipeBookGroup.add(rbCoverBottom, rbPages, rbCoverTop, rbEmblem, rbRibbon, recipeBookProxy);
   tagObj(deskRecipeBookGroup, 'cabin_recipe_book');
   studyDeskGroup.add(deskRecipeBookGroup);
   interactableTargets.push(deskRecipeBookGroup);
-  interactables.push({
+  const recipeBookInteractable: InteractableInfo = {
     id: 'cabin_recipe_book',
     kind: 'recipe_book',
     label: 'Livro de Receitas',
     hint: '[E] Pegar Livro de Receitas',
-    x: 2.85,
-    y: baseY + 1.01,
-    z: -0.64,
+    x: 2.62,
+    y: baseY + 1.07,
+    z: -0.79,
     radius: 3.0,
-  });
+  };
+  interactables.push(recipeBookInteractable);
 
   const syncStudyDeskKit = (visible: boolean) => {
     studyDeskKitGroup.visible = visible;
+    deskRecipeBookGroup.position.y = visible ? RECIPE_BOOK_STACKED_Y : RECIPE_BOOK_DESK_Y;
+    recipeBookInteractable.y = baseY + (visible ? 1.07 : 1.01);
   };
   const syncRecipeBookDeskProp = (visible: boolean) => {
     deskRecipeBookGroup.visible = visible;

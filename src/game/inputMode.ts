@@ -97,6 +97,10 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/Pressione \[E\]/g, 'Toque em Interagir'],
   [/press \[E\]/gi, 'tap Interact'],
   [/Press \[E\]/g, 'Tap Interact'],
+  [/aperte \[F\]/gi, 'toque em Esvaziar'],
+  [/Aperte \[F\]/g, 'Toque em Esvaziar'],
+  [/press \[F\]/gi, 'tap Empty'],
+  [/Press \[F\]/g, 'Tap Empty'],
   [/Aperte \[4\]/g, 'Toque em Caixa'],
   [/aperte \[4\]/gi, 'toque em Caixa'],
   [/Press \[4\]/g, 'Tap Box'],
@@ -148,6 +152,15 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/press \[X\] for Camera and \[Z\] for Bestiary/gi, 'tap Camera to shoot and Bestiary to read'],
   [/use \[X\] para sacar a câmera/gi, 'toque em Câmera para fotografar'],
   [/Use \[X\] para sacar a câmera/g, 'Toque em Câmera para fotografar'],
+  [/Câmera Polaroid \[X\]/gi, 'Câmera Polaroid'],
+  [/Polaroid Camera \[X\]/gi, 'Polaroid Camera'],
+  [/Polaroid \[X\]/gi, 'Polaroid'],
+  [/Bestiário \[Z\]/gi, 'Bestiário'],
+  [/Bestiary \[Z\]/gi, 'Bestiary'],
+  [/Livro de Receitas \[Q\]/gi, 'Livro de Receitas'],
+  [/Recipe Book \[Q\]/gi, 'Recipe Book'],
+  [/Receitas \[Q\]/gi, 'Receitas'],
+  [/Recipes \[Q\]/gi, 'Recipes'],
   [/\[X\]/gi, 'Câmera'],
   [/\[Z\]/gi, 'Bestiário'],
   [/\[Q\]\s*ou\s*Toque\s*Abrir/gi, 'Toque para abrir'],
@@ -174,11 +187,18 @@ export function adaptControlPromptText(
       .replace(/\[1 \/ Esc\]/gi, 'Backpack')
       .replace(/\[R\]/gi, 'Oil')
       .replace(/\[H\]/gi, 'Tea')
+      .replace(/Câmera Polaroid \[X\]/gi, 'Polaroid Camera')
+      .replace(/Polaroid Camera \[X\]/gi, 'Polaroid Camera')
+      .replace(/Polaroid \[X\]/gi, 'Polaroid')
+      .replace(/Bestiary \[Z\]/gi, 'Bestiary')
+      .replace(/Recipe Book \[Q\]/gi, 'Recipe Book')
+      .replace(/Recipes \[Q\]/gi, 'Recipes')
       .replace(/\[X\]/gi, 'Camera')
       .replace(/\[Z\]/gi, 'Bestiary')
       .replace(/\[Q\]\s*or\s*\[Click\]\s*Open/gi, 'Tap to open')
       .replace(/\[Q\]/gi, 'Recipes')
       .replace(/using \[Ctrl\]/gi, 'with the Crouch button')
+      .replace(/crouch softly with \[Ctrl\]/gi, 'tap Crouch softly')
       .replace(/crouch with \[Ctrl\]/gi, 'tap Crouch')
       .replace(/Crouch with \[Ctrl\]/g, 'Tap Crouch')
       .replace(/\[C \/ Ctrl\]/gi, 'Descend')

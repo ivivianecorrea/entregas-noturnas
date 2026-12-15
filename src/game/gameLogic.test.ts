@@ -157,6 +157,7 @@ import {
   stepCabinDoorAndKeychainPhysics,
   stepCabinLampPullPhysics,
   stepDragonflyPlushSquish,
+  STUDY_DESK_BOOK_STACK_LAYOUT,
   triggerDragonflyPlushSquish,
 } from './cabinDecorBuilder';
 import {
@@ -8236,8 +8237,10 @@ test('tutorial steps never include explicit [E] key prompts in Portuguese or Eng
   };
 
   const states = [
-    { ...baseHud, hasBestiaryKit: false },
-    { ...baseHud },
+    { ...baseHud, hasBestiaryKit: false, hasRecipeBook: false },
+    { ...baseHud, hasBestiaryKit: true, hasRecipeBook: false },
+    { ...baseHud, hasBestiaryKit: false, hasRecipeBook: true },
+    { ...baseHud, hasRecipeBook: true },
     { ...baseHud, ingredients: { ...createEmptyIngredients(), flor_orvalho: 1, cogumelo_vidro: 1 } },
     { ...baseHud, hourFloat: 19.2 },
     { ...baseHud, hourFloat: 19.2, activeContractOrderId: order.id },
@@ -9807,6 +9810,147 @@ test('EN localization covers town/alley/shop 3D signs, berry/box/sign prompts, s
   assert.ok(reward.coins <= 100 && reward.coins >= 1);
   assert.ok(!/[ãõçáéíóú]/i.test(reward.bonusNote));
 });
+
+test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritten PT-BR/EN tutorial copy matches current mechanics cleanly', () => {
+  // 1. Recipe Book rests directly atop the Bestiary with matching XZ/rotation and zero mesh clipping
+  assert.equal(STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskX, STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskX);
+  assert.equal(STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskZ, STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskZ);
+  assert.equal(
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookRotationY,
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryRotationY
+  );
+  const bestiaryTopY =
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskY +
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryTopLocalOffsetY;
+  const stackedBottomY =
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookStackedDeskY +
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookBottomLocalOffsetY;
+  assert.ok(
+    Math.abs(stackedBottomY - bestiaryTopY) < 0.001,
+    `Expected stacked Recipe Book bottom (${stackedBottomY}) to sit flush on Bestiary top (${bestiaryTopY})`
+  );
+  const unstackedBottomY =
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookUnstackedDeskY +
+    STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookBottomLocalOffsetY;
+  assert.ok(
+    Math.abs(unstackedBottomY - STUDY_DESK_BOOK_STACK_LAYOUT.blotterTopLocalY) < 0.001,
+    `Expected unstacked Recipe Book bottom (${unstackedBottomY}) to sit flush on blotter (${STUDY_DESK_BOOK_STACK_LAYOUT.blotterTopLocalY})`
+  );
+
+  // 2. Step 1 stays active while either Study Kit or Recipe Book remains uncollected, and covers 2-step books + 10-shot Polaroid
+  const order = createOrdersForDay(1, 1)[0];
+  const base = {
+    completedDeliveriesCount: 0,
+    deliveries: [order],
+    activeContractOrderId: null as string | null,
+    hourFloat: 13.0,
+    hasBestiaryKit: false,
+    hasRecipeBook: false,
+    hasRaincoat: false,
+    wearingRaincoat: false,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    cauldronIngredients: [] as IngredientId[],
+    packingBenchPotionId: null as PotionId | null,
+    equippedIngredientId: null as IngredientId | null,
+    equippedPotionId: null as PotionId | null,
+    holdingEmptyFlask: false,
+    packedBoxes: createEmptyPackedBoxes(),
+    isCarryingBox: false,
+    isMounted: false,
+    playerX: 0,
+    playerZ: 0,
+  };
+
+  for (const lang of ['pt-BR', 'en'] as const) {
+    const bothMissing = getFirstDeliveryTutorialStep(base, lang)!;
+    assert.equal(bothMissing.stepNumber, 1);
+    assert.match(bothMissing.tip, /10/);
+    assert.match(bothMissing.tip, /\[Z\]/);
+    assert.match(bothMissing.tip, /\[Q\]/);
+    assert.match(bothMissing.tip, /\[X\]/);
+
+    const onlyRecipeMissing = getFirstDeliveryTutorialStep(
+      { ...base, hasBestiaryKit: true, hasRecipeBook: false },
+      lang
+    )!;
+    assert.equal(onlyRecipeMissing.stepNumber, 1);
+    assert.match(onlyRecipeMissing.instruction, lang === 'en' ? /Recipe Book/ : /Livro de Receitas/);
+
+    const s2 = getFirstDeliveryTutorialStep(
+      { ...base, hasBestiaryKit: true, hasRecipeBook: true },
+      lang
+    )!;
+    assert.equal(s2.stepNumber, 2);
+    assert.match(s2.instruction, /\[Ctrl\]/);
+    assert.match(s2.tip, lang === 'en' ? /Settings/ : /Configurações/);
+
+    const s3 = getFirstDeliveryTutorialStep(
+      { ...base, hasBestiaryKit: true, hasRecipeBook: true, hourFloat: 19.2 },
+      lang
+    )!;
+    assert.equal(s3.stepNumber, 3);
+    assert.match(s3.tip, /\[Q\]/);
+
+    const s5 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        hourFloat: 19.2,
+        activeContractOrderId: order.id,
+        cauldronIngredients: ['flor_orvalho', 'cogumelo_vidro'],
+      },
+      lang
+    )!;
+    assert.equal(s5.stepNumber, 5);
+    assert.match(s5.tip, lang === 'en' ? /Shelf.*film/i : /Estante.*filme/i);
+
+    const s9 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        hourFloat: 19.2,
+        activeContractOrderId: order.id,
+        packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+        hasRaincoat: true,
+        wearingRaincoat: true,
+        isCarryingBox: true,
+        isMounted: true,
+      },
+      lang
+    )!;
+    assert.equal(s9.stepNumber, 9);
+    assert.match(s9.instruction, /\[4\]/);
+    assert.match(s9.instruction, lang === 'en' ? /address plaque/i : /placa de endereço/i);
+
+    const s10 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        completedDeliveriesCount: 1,
+        hourFloat: 20.0,
+        playerX: -85,
+        playerZ: 18,
+      },
+      lang
+    )!;
+    assert.equal(s10.stepNumber, 10);
+    // Cozy-dark night caution without spoiling Day 5+ road giant encounter
+    assert.ok(!/gigant|giant|stalker|5ª noite|5th night|dia 5|day 5/i.test(`${s10.heading} ${s10.instruction} ${s10.tip}`));
+
+    // Touch adaptation strips raw PC bracket keys cleanly
+    for (const step of [bothMissing, s2, s3, s5, s9, s10]) {
+      const adaptedInstr = adaptControlPromptText(step.instruction, 'touch', lang);
+      const adaptedTip = adaptControlPromptText(step.tip, 'touch', lang);
+      assert.ok(!/\[(E|F|Q|Z|X|1|3|4|Ctrl)\]/i.test(`${adaptedInstr} ${adaptedTip}`), `Raw bracket leaked in ${lang} touch mode: ${adaptedInstr} | ${adaptedTip}`);
+    }
+  }
+});
+
 
 
 
