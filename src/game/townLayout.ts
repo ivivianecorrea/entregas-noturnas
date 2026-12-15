@@ -504,6 +504,40 @@ export const TOWN_DELIVERY_SPOTS: Record<TownId, ReadonlyArray<TownDeliverySpot>
   ],
 };
 
+export const HOUSE_NUMBER_PLAQUE_HEIGHT = 1.62;
+export const HOUSE_NUMBER_DOOR_SIDE_OFFSET = 1.56;
+export const NEIGHBORHOOD_PLAQUE_SIDE_OFFSET = 1.12;
+export const HOUSE_NUMBER_PLAQUE_SIZE = {
+  width: 0.48,
+  height: 0.32,
+  depth: 0.04,
+  faceWidth: 0.44,
+  faceHeight: 0.28,
+} as const;
+
+export function getNeighborhoodHousePlaqueTransform(
+  door: NeighborhoodHouseDoor,
+  wallWidthRatio: number
+): { x: number; y: number; z: number; rotY: number; wallFaceX: number } {
+  const block = TOWN_BLOCK_SLOTS.find((b) => b.id === door.blockId) ?? TOWN_BLOCK_SLOTS[0];
+  const minX = block.minX + 0.5;
+  const maxX = block.maxX - 0.5;
+  const cx = (minX + maxX) * 0.5;
+  const bw = maxX - minX;
+  const halfWall = bw * wallWidthRatio * 0.5;
+  const wallFaceX = door.side === 'west' ? cx + halfWall : cx - halfWall;
+  const outwardX = door.side === 'west' ? 0.024 : -0.024;
+  // Local -X of door frame (opposite porch lamp at local +0.75)
+  const sideZ = door.side === 'west' ? NEIGHBORHOOD_PLAQUE_SIDE_OFFSET : -NEIGHBORHOOD_PLAQUE_SIDE_OFFSET;
+  return {
+    x: wallFaceX + outwardX,
+    y: HOUSE_NUMBER_PLAQUE_HEIGHT,
+    z: door.doorZ + sideZ,
+    rotY: door.rotY,
+    wallFaceX,
+  };
+}
+
 export function getDeliveryHouseLayout(spot: TownDeliverySpot): DeliveryHouseInteriorLayout {
   const block = TOWN_BLOCK_SLOTS.find((b) => b.id === spot.blockId) ?? TOWN_BLOCK_SLOTS[0];
   const blockMinX = block.minX + 0.45;
@@ -543,9 +577,9 @@ export function getDeliveryHouseLayout(spot: TownDeliverySpot): DeliveryHouseInt
       doorHeight,
       wallHeight,
       wallThickness,
-      plaqueX: doorX + 0.06,
-      plaqueY: 2.95,
-      plaqueZ: doorZ,
+      plaqueX: doorX + 0.024,
+      plaqueY: HOUSE_NUMBER_PLAQUE_HEIGHT,
+      plaqueZ: doorZ + HOUSE_NUMBER_DOOR_SIDE_OFFSET,
       plaqueRotY: Math.PI * 0.5,
     };
   }
@@ -577,9 +611,9 @@ export function getDeliveryHouseLayout(spot: TownDeliverySpot): DeliveryHouseInt
       doorHeight,
       wallHeight,
       wallThickness,
-      plaqueX: doorX - 0.06,
-      plaqueY: 2.95,
-      plaqueZ: doorZ,
+      plaqueX: doorX - 0.024,
+      plaqueY: HOUSE_NUMBER_PLAQUE_HEIGHT,
+      plaqueZ: doorZ - HOUSE_NUMBER_DOOR_SIDE_OFFSET,
       plaqueRotY: -Math.PI * 0.5,
     };
   }
@@ -610,9 +644,9 @@ export function getDeliveryHouseLayout(spot: TownDeliverySpot): DeliveryHouseInt
     doorHeight,
     wallHeight,
     wallThickness,
-    plaqueX: doorX,
-    plaqueY: 2.95,
-    plaqueZ: doorZ - 0.06,
+    plaqueX: doorX + HOUSE_NUMBER_DOOR_SIDE_OFFSET,
+    plaqueY: HOUSE_NUMBER_PLAQUE_HEIGHT,
+    plaqueZ: doorZ - 0.024,
     plaqueRotY: Math.PI,
   };
 }

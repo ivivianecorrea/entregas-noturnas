@@ -66,6 +66,9 @@ const ALL_POTIONS: PotionId[] = [
   'infusao_silvestre',
   'filtro_lacustre',
   'elixir_crepusculo',
+  'soro_asa_noturna',
+  'orvalho_lunar',
+  'elixir_asa_dourada',
 ];
 const ALL_INGREDIENTS: IngredientId[] = [
   'flor_orvalho',
@@ -79,6 +82,7 @@ const ALL_INGREDIENTS: IngredientId[] = [
   'oleo_luminoso',
   'resina',
   'pena_coruja',
+  'asa_morcego',
   'esporo_dourado',
   'lagrima_espelho',
   'seiva_salgueiro',

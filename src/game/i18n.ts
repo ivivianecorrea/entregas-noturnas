@@ -231,6 +231,9 @@ const POTION_NAMES_EN: Record<PotionId, string> = {
   infusao_silvestre: 'Woodland Infusion',
   filtro_lacustre: 'Lake Filter',
   elixir_crepusculo: 'Twilight Elixir',
+  soro_asa_noturna: 'Nightwing Serum',
+  orvalho_lunar: 'Lunar Dew',
+  elixir_asa_dourada: 'Gilded Wing Elixir',
 };
 
 const POTION_SHORT_BOX_EN: Record<PotionId, string> = {
@@ -241,6 +244,9 @@ const POTION_SHORT_BOX_EN: Record<PotionId, string> = {
   infusao_silvestre: 'WOOD INFUSION',
   filtro_lacustre: 'LAKE FILTER',
   elixir_crepusculo: 'TWILIGHT ELX',
+  soro_asa_noturna: 'NIGHTWING',
+  orvalho_lunar: 'LUNAR DEW',
+  elixir_asa_dourada: 'GILDED WING',
 };
 
 const POTION_SHORT_BOX_PT: Record<PotionId, string> = {
@@ -251,6 +257,9 @@ const POTION_SHORT_BOX_PT: Record<PotionId, string> = {
   infusao_silvestre: 'INFUSAO',
   filtro_lacustre: 'FILTRO',
   elixir_crepusculo: 'CREPUSCULO',
+  soro_asa_noturna: 'ASA NOTURNA',
+  orvalho_lunar: 'ORV LUNAR',
+  elixir_asa_dourada: 'ASA DOURADA',
 };
 
 export function getPotionName(potionId: PotionId, lang: GameLanguage): string {
@@ -263,6 +272,9 @@ export function getPotionName(potionId: PotionId, lang: GameLanguage): string {
     infusao_silvestre: 'Infusão Silvestre',
     filtro_lacustre: 'Filtro Lacustre',
     elixir_crepusculo: 'Elixir do Crepúsculo',
+    soro_asa_noturna: 'Soro de Asa Noturna',
+    orvalho_lunar: 'Orvalho Lunar',
+    elixir_asa_dourada: 'Elixir Asa-Dourada',
   };
   return pt[potionId];
 }
@@ -289,18 +301,18 @@ const INGREDIENT_EN: Record<IngredientId, { name: string; shortHint: string; ori
   },
   flor_campo: {
     name: 'Meadow Daisy',
-    shortHint: 'Sunny meadows & paths',
-    origin: 'Open fields near trails & cabin',
+    shortHint: 'Sunny meadows / Garden',
+    origin: 'Open fields near trails & cabin garden',
   },
   flor_floresta: {
     name: 'Forest Orchid',
-    shortHint: 'Shaded woodland glades',
-    origin: 'Deep pine clearings',
+    shortHint: 'Shaded woodland glades / Garden',
+    origin: 'Deep pine clearings & cabin garden',
   },
   flor_agua: {
     name: 'Water Lotus',
-    shortHint: 'Floating on forest lakes',
-    origin: 'Cabin Lake & forest shores',
+    shortHint: 'Forest lakes / Garden',
+    origin: 'Cabin Lake shores & garden beds',
   },
   fruta_silvestre: {
     name: 'Wild Tree Fruit',
@@ -326,6 +338,11 @@ const INGREDIENT_EN: Record<IngredientId, { name: string; shortHint: string; ori
     name: 'Owl Feather',
     shortHint: 'Woodland Owl',
     origin: 'Woodland Owl in quiet pine groves',
+  },
+  asa_morcego: {
+    name: 'Bat Wing',
+    shortHint: 'Nocturnal forest bats',
+    origin: 'Nocturnal Bats in quiet forest glades',
   },
   esporo_dourado: {
     name: 'Golden Spore',
@@ -363,6 +380,7 @@ export function getIngredientName(
     oleo_luminoso: 'Óleo Luminoso',
     resina: 'Resina de Musgo',
     pena_coruja: 'Pena de Coruja',
+    asa_morcego: 'Asa de Morcego',
     esporo_dourado: 'Esporo Dourado',
     lagrima_espelho: 'Lágrima do Espelho',
     seiva_salgueiro: 'Seiva de Salgueiro',
@@ -396,6 +414,9 @@ const RECIPE_EN: Record<RecipeId, { name: string; posterLabel: string }> = {
   infusao_silvestre: { name: 'Woodland Infusion', posterLabel: 'INFUSION' },
   filtro_lacustre: { name: 'Lake Filter', posterLabel: 'LAKE FILTER' },
   elixir_crepusculo: { name: 'Twilight Elixir', posterLabel: 'TWILIGHT' },
+  soro_asa_noturna: { name: 'Nightwing Serum', posterLabel: 'NIGHTWING' },
+  orvalho_lunar: { name: 'Lunar Dew', posterLabel: 'LUNAR DEW' },
+  elixir_asa_dourada: { name: 'Gilded Wing Elixir', posterLabel: 'GILDED WING' },
   oleo_solar: { name: 'Solar Oil', posterLabel: 'SOLAR OIL' },
   oleo_brasa: { name: 'Ember Oil', posterLabel: 'EMBER OIL' },
   oleo_cristalino: { name: 'Crystal Oil', posterLabel: 'CANDY GLOW [T]' },
@@ -407,6 +428,8 @@ const RECIPE_EN: Record<RecipeId, { name: string; posterLabel: string }> = {
   tonico_floral: { name: 'Floral Tonic', posterLabel: 'FLORAL [K]' },
   unguento_lacustre: { name: 'Lake Balm', posterLabel: 'WARM [J]' },
   oleo_plumagem: { name: 'Plume Oil', posterLabel: 'PLUME OIL' },
+  elixir_eco_noturno: { name: 'Night-Echo Elixir', posterLabel: 'ECHO [G+K]' },
+  oleo_morcego: { name: 'Nightwing Lantern Oil', posterLabel: 'BAT OIL' },
 };
 
 export function getRecipeDisplay(
@@ -1380,14 +1403,27 @@ export function getLocalizedInteractablePrompt(
       const isGardenPlant =
         item.ingredientId === 'flor_orvalho' ||
         item.ingredientId === 'cogumelo_vidro' ||
-        item.ingredientId === 'folha_cinza';
+        item.ingredientId === 'folha_cinza' ||
+        item.ingredientId === 'flor_campo' ||
+        item.ingredientId === 'flor_floresta' ||
+        item.ingredientId === 'flor_agua';
       return {
-        label: isGardenPlant ? `Wild ${ingName}` : ingName,
+        label:
+          item.ingredientId === 'flor_orvalho' ||
+          item.ingredientId === 'cogumelo_vidro' ||
+          item.ingredientId === 'folha_cinza'
+            ? `Wild ${ingName}`
+            : ingName,
         hint: isGardenPlant
           ? '[E] Harvest Ingredient + Seed for Garden'
           : '[E] Gather Wild Flower',
       };
     }
+    case 'bat':
+      return {
+        label: 'Nocturnal Bat',
+        hint: '[E] Collect Bat Wing gently',
+      };
     case 'watering_can':
       return {
         label: 'Cabin Watering Can',

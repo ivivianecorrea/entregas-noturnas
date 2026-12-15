@@ -45,6 +45,7 @@ import { VesperaEngine } from './game/engine';
 import { createInitialGardenBeds } from './game/garden';
 import { loadStoredLanguage } from './game/i18n';
 import { detectInitialControlMode } from './game/inputMode';
+import { RECIPE_BOOK_TOTAL_SPREADS } from './game/recipeBook';
 import {
   ACCOUNT_CACHE_KEY_PREFIX,
   GUEST_SAVE_KEY,
@@ -146,7 +147,7 @@ const INITIAL_HUD: HudSnapshot = {
   bestiaryAlertText: null,
   recipeBookPhase: 'closed',
   recipeBookSpread: 0,
-  recipeBookTotalSpreads: 33,
+  recipeBookTotalSpreads: RECIPE_BOOK_TOTAL_SPREADS,
   recipeBookPageBounds: null,
   recipeBookFlipping: false,
   photoGalleryItems: [],
@@ -225,6 +226,8 @@ const INITIAL_HUD: HudSnapshot = {
     progress: 0,
     phraseCount: 0,
   },
+  roadGiantWarning: false,
+  roadGiantBlackout: false,
 };
 
 interface PendingCloudSave {

@@ -140,6 +140,8 @@ const CABIN_GARDEN_BED_POSITIONS: ReadonlyArray<[number, number]> = [
   [4.2, 6.4],
   [-4.6, 9.8],
   [4.6, 9.8],
+  [-7.1, 6.6],
+  [7.1, 6.6],
 ];
 
 /**
@@ -172,6 +174,9 @@ function isFloraPointSafe(
 ): boolean {
   if (Math.hypot(x, z) > WORLD_RADIUS - 16) return false;
   if (Math.hypot(x - CABIN_CENTER.x, z - CABIN_CENTER.z) < 9.2) return false;
+  for (const [bx, bz] of CABIN_GARDEN_BED_POSITIONS) {
+    if (Math.hypot(x - bx, z - bz) < 2.2) return false;
+  }
   if (Math.hypot(x - PIER_CENTER.x, z - PIER_CENTER.z) < 6.5) return false;
 
   for (const town of TOWN_CENTERS) {

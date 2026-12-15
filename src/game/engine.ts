@@ -100,9 +100,14 @@ import {
 import {
   advanceGardenBedNight,
   createInitialGardenBeds,
+  getNextGardenBedUpgradeCost,
+  getUnlockedGardenBedCount,
   harvestGardenBed,
   interactWateringCanSpot,
+  isGardenBedUnlocked,
+  MAX_GARDEN_BEDS,
   plantSeedInBed,
+  purchaseGardenBedUnlock,
   regenerateEmptySignatureGardenBeds,
   waterGardenBed,
 } from './garden';
@@ -320,7 +325,15 @@ import {
   type WakeCutsceneHudState,
   type WakeCutsceneState,
 } from './wakeCutscene';
-import { animateNightMonsterVisual } from './monsterBuilder';
+import { animateNightMonsterVisual, animateRoadGiantVisual } from './monsterBuilder';
+import {
+  canTriggerRoadGiantEncounter,
+  createRoadGiantState,
+  startRoadGiantCrossing,
+  stepRoadGiantEncounter,
+  type RoadGiantState,
+  type RoadGiantStepOutput,
+} from './roadGiantEncounter';
 import { buildWorld } from './worldBuilder';
 
 const BEST_SCORE_KEY = 'vespera_best_score_v1';
@@ -478,6 +491,10 @@ export class VesperaEngine {
   private jumpscareSeq = 0;
   private jumpscarePendingDeath = false;
   private wakeCutsceneToastOverride: string | null = null;
+  private roadGiantState: RoadGiantState = createRoadGiantState();
+  private readonly roadGiantLookVec = new THREE.Vector3();
+  private roadGiantLastHudWarning = false;
+  private roadGiantLastHudBlackout = false;
 
   private cabinDoorCollider = createCabinDoorCollider();
   private campfireColliders: AabbCollider[] = Array.from({ length: CAMPFIRE_COUNT }, () => ({
@@ -1056,6 +1073,7 @@ export class VesperaEngine {
   }
 
   public startNewGame() {
+    this.resetRoadGiantEncounter(true);
     this.day = 1;
     syncTownRecipientsForDay(this.world.townResidents, this.day);
     this.score = 0;
@@ -1238,6 +1256,7 @@ export class VesperaEngine {
 
   public restartCurrentDay(options?: { playWakeCutscene?: boolean; deathRespawn?: boolean }) {
     this.cancelWakeCutscene();
+    this.resetRoadGiantEncounter(true);
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
     this.audio.stopJumpscareScreamCry();
@@ -1346,7 +1365,17 @@ export class VesperaEngine {
     }
   }
 
+  private resetRoadGiantEncounter(clearNightHistory = true) {
+    const prevTriggeredDay = clearNightHistory ? null : this.roadGiantState.lastTriggeredDay;
+    this.roadGiantState = createRoadGiantState();
+    this.roadGiantState.lastTriggeredDay = prevTriggeredDay;
+    this.roadGiantLastHudWarning = false;
+    this.roadGiantLastHudBlackout = false;
+    animateRoadGiantVisual(this.world.roadGiant, this.roadGiantState);
+  }
+
   private handlePlayerDeath() {
+    this.resetRoadGiantEncounter(true);
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
     this.audio.stopJumpscareScreamCry();
@@ -1509,6 +1538,7 @@ export class VesperaEngine {
     this.traversalLeg = 'cabin';
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
+    this.resetRoadGiantEncounter(!advanceNightGrowth);
     this.audio.stopJumpscareScreamCry();
     this.world.droppedParcelGroup.visible = false;
     if (preserveActiveContract) {
@@ -1599,6 +1629,8 @@ export class VesperaEngine {
       c.soundCooldown = 0;
       c.group.visible = true;
     });
+    // [Morcegos Noturnos] Reseta morcegos espalhados nas clareiras da floresta
+    this.world.resetWorldBats();
     this.world.signposts.forEach((sp) => {
       sp.revealProgress = 0;
       sp.refreshSign(sp.inFogZone, 0, 0, this.settings.language);
@@ -2962,18 +2994,37 @@ export class VesperaEngine {
     this.emitHud();
   }
 
+  // [Plantio das Flores nos Canteiros] Aceita mudas explícitas ou unidade colhida das 6 espécies
+  private getPlantableCount(seedId: PlantIngredientId): number {
+    const seedAmt = this.seeds[seedId] ?? 0;
+    return seedAmt > 0 ? seedAmt : this.ingredients[seedId] ?? 0;
+  }
+
+  private getTotalPlantableSeedsCount(): number {
+    let total = 0;
+    for (const pid of PLANT_IDS) {
+      total += this.getPlantableCount(pid);
+    }
+    return total;
+  }
+
   public plantSeedInActiveBed(seedId: PlantIngredientId) {
     if (!this.activeBedId) return;
     const bed = this.gardenBeds.find((b) => b.id === this.activeBedId);
-    if (!bed) return;
-    if (this.seeds[seedId] <= 0) {
+    if (!bed || !isGardenBedUnlocked(bed)) return;
+    if (this.getPlantableCount(seedId) <= 0) {
       return;
     }
-    const res = plantSeedInBed(bed, seedId);
+    const res = plantSeedInBed(bed, seedId, this.settings.language);
     if (!res.ok) {
       return;
     }
-    this.seeds[seedId] -= 1;
+    if ((this.seeds[seedId] ?? 0) > 0) {
+      this.seeds[seedId] -= 1;
+    } else if ((this.ingredients[seedId] ?? 0) > 0) {
+      this.ingredients[seedId] -= 1;
+    }
+    this.notifyProgressChanged(false);
     this.syncAllGardenVisuals();
     this.audio.playInteract();
     this.emitHud();
@@ -3149,6 +3200,13 @@ export class VesperaEngine {
             },
           }
         );
+      }
+    }
+    // Espirro perto de morcegos também os assusta temporariamente
+    for (const b of this.world.bats) {
+      if (b.captured || b.cooldown > 0) continue;
+      if (Math.hypot(b.x - this.body.x, b.z - this.body.z) <= 12.5) {
+        b.scaredTimer = 4.5;
       }
     }
     this.persistColdState();
@@ -4021,12 +4079,19 @@ export class VesperaEngine {
 
   public returnToTitle() {
     this.cancelWakeCutscene();
+    this.resetRoadGiantEncounter(true);
     this.notifyProgressChanged(true);
     this.setMode('title');
   }
 
   public togglePause() {
-    if (this.wakeCutscene.active || this.jumpscareTimer > 0) return;
+    if (
+      this.wakeCutscene.active ||
+      this.jumpscareTimer > 0 ||
+      this.roadGiantState.phase === 'crush_cutscene'
+    ) {
+      return;
+    }
     if (this.activeOverlay !== 'none') {
       this.closeOverlay();
       return;
@@ -5519,6 +5584,14 @@ export class VesperaEngine {
       return;
     }
 
+    if (
+      this.mode === 'playing' &&
+      (this.roadGiantState.phase === 'pass_cutscene' ||
+        this.roadGiantState.phase === 'crush_cutscene')
+    ) {
+      return;
+    }
+
     if (this.activeDialogue !== null) {
       if (code === 'Escape' || code === 'KeyE') {
         e.preventDefault();
@@ -6511,6 +6584,8 @@ export class VesperaEngine {
       this.body.x,
       this.body.z
     );
+    // [Morcegos Noturnos] Atualiza voo circular e bater de asas dos morcegos na floresta
+    this.updateWorldBatsAnimation(dt);
 
     this.world.deliveryVisuals.forEach((vis) => {
       vis.beacon.rotation.y += dt * 1.8;
@@ -6542,6 +6617,43 @@ export class VesperaEngine {
       if (this.packingSealedFlashTimer === 0) {
         this.syncPackingCrateVisual(false);
       }
+    }
+  }
+
+  // [Morcegos Noturnos] Mantém morcegos sobrevoando clareiras e respawnando após cooldown
+  private updateWorldBatsAnimation(dt: number) {
+    const duskOrNight = isNightPeriod(this.hourFloat) || this.hourFloat >= 17.5 || this.hourFloat < 6.5;
+    for (const bat of this.world.bats) {
+      if (bat.cooldown > 0) {
+        bat.cooldown = Math.max(0, bat.cooldown - dt);
+        if (bat.cooldown === 0 && bat.captured) {
+          bat.captured = false;
+          bat.scaredTimer = 0;
+          bat.group.visible = true;
+        }
+      }
+      if (bat.captured || bat.cooldown > 0) continue;
+      if (bat.scaredTimer > 0) {
+        bat.scaredTimer = Math.max(0, bat.scaredTimer - dt);
+      }
+      const speedMult = bat.scaredTimer > 0 ? 2.4 : duskOrNight ? 1.05 : 0.65;
+      bat.phase += dt * speedMult * 0.9;
+      bat.x = bat.homeX + Math.cos(bat.phase) * bat.orbitRadius;
+      bat.z = bat.homeZ + Math.sin(bat.phase) * bat.orbitRadius;
+      const hoverOffset =
+        Math.sin(this.elapsed * 3.1 + bat.phase) * 0.14 +
+        (duskOrNight ? -0.1 : 0.25) +
+        (bat.scaredTimer > 0 ? 0.85 : 0);
+      bat.y = bat.homeY + hoverOffset;
+      bat.group.position.set(bat.x, bat.y, bat.z);
+      bat.group.rotation.y = Math.atan2(-Math.sin(bat.phase), Math.cos(bat.phase));
+      const flapSpeed = bat.scaredTimer > 0 ? 24 : 14;
+      const flap = Math.sin(this.elapsed * flapSpeed + bat.phase) * 0.55;
+      bat.wingL.rotation.z = flap;
+      bat.wingR.rotation.z = -flap;
+      bat.interactable.x = bat.x;
+      bat.interactable.y = bat.y;
+      bat.interactable.z = bat.z;
     }
   }
 
@@ -6683,9 +6795,9 @@ export class VesperaEngine {
     }
 
     const pose = evaluateWakeCutscenePose(this.wakeCutscene.elapsed);
+    // [Remoção do Som ao Iniciar Jogo] Mantém o despertar silencioso (sem sininho ao abrir os olhos)
     if (pose.blinkCountCompleted >= 1 && this.wakeCutscene.blinkCueCount === 0) {
       this.wakeCutscene.blinkCueCount = 1;
-      this.audio.playWakeUpChime();
     }
     if (
       pose.phase === 'standing' &&
@@ -7291,6 +7403,7 @@ export class VesperaEngine {
         this.berryCooldowns.clear();
         this.fruitTreeCooldowns.clear();
         this.world.resetNatureInteractables();
+        this.world.resetWorldBats();
         this.world.wildPlants.forEach((wp) => {
           wp.harvested = false;
           wp.group.visible = true;
@@ -7349,10 +7462,32 @@ export class VesperaEngine {
     if (this.keysHeld.has('ArrowLeft')) yawDelta += 1.9 * dt;
     if (this.keysHeld.has('ArrowRight')) yawDelta -= 1.9 * dt;
 
+    const roadGiantCutsceneLocked =
+      this.roadGiantState.phase === 'pass_cutscene' ||
+      this.roadGiantState.phase === 'crush_cutscene';
+    const freezeInputForScriptedScene = pickingUpStudyKit || roadGiantCutsceneLocked;
+
     if (pickingUpStudyKit) {
       yawDelta = 0;
       pitchDelta = 0;
       this.body.pitch += (-0.04 - this.body.pitch) * (1 - Math.exp(-3.2 * dt));
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.struggleJustPressed = false;
+      this.useOilFlaskJustPressed = false;
+      this.useSoundFlaskJustPressed = false;
+      this.useSweetJustPressed = false;
+      this.useSprintTonicJustPressed = false;
+      this.useHotTeaJustPressed = false;
+      this.useWarmElixirJustPressed = false;
+    } else if (roadGiantCutsceneLocked) {
+      yawDelta = 0;
+      pitchDelta = 0;
+      this.body.vx = 0;
+      this.body.vz = 0;
+      if (this.body.isMounted) {
+        this.body.vy = 0;
+      }
       this.jumpJustPressed = false;
       this.interactJustPressed = false;
       this.struggleJustPressed = false;
@@ -7372,14 +7507,14 @@ export class VesperaEngine {
       (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0);
     const kbStrafe =
       (this.keysHeld.has('KeyD') ? 1 : 0) - (this.keysHeld.has('KeyA') ? 1 : 0);
-    const forward = pickingUpStudyKit
+    const forward = freezeInputForScriptedScene
       ? 0
       : Math.max(-1, Math.min(1, kbForward + this.touchMoveForward));
-    const strafe = pickingUpStudyKit
+    const strafe = freezeInputForScriptedScene
       ? 0
       : Math.max(-1, Math.min(1, kbStrafe + this.touchMoveStrafe));
     const sprint =
-      !pickingUpStudyKit &&
+      !freezeInputForScriptedScene &&
       (this.keysHeld.has('ShiftLeft') ||
         this.keysHeld.has('ShiftRight') ||
         this.touchSprintActive);
@@ -7391,7 +7526,7 @@ export class VesperaEngine {
         ? 1
         : 0);
     const touchAscend = (this.touchJumpHeld ? 1 : 0) - (this.touchDescendHeld ? 1 : 0);
-    const ascend = pickingUpStudyKit ? 0 : Math.max(-1, Math.min(1, kbAscend + touchAscend));
+    const ascend = freezeInputForScriptedScene ? 0 : Math.max(-1, Math.min(1, kbAscend + touchAscend));
 
     this.sprintBoostTimer = Math.max(0, this.sprintBoostTimer - dt);
     this.coldImmunityTimer = Math.max(0, this.coldImmunityTimer - dt);
@@ -7734,13 +7869,128 @@ export class VesperaEngine {
       dt,
       speed,
       lookDelta,
-      inCabinSafeZone || inTownSanctuary,
+      inCabinSafeZone || inTownSanctuary || this.roadGiantState.phase !== 'idle',
       lightProfile.effectiveState,
       struggleInput
     );
 
+    const onFootEyeHeight = THREE.MathUtils.lerp(
+      PLAYER_EYE_HEIGHT,
+      PLAYER_CROUCH_EYE_HEIGHT,
+      this.crouchProgress
+    );
+    const currentEyeHeight = this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : onFootEyeHeight;
+    const currentEyeY = this.body.y + currentEyeHeight;
+
+    const roadGiantOverlayBlocking =
+      this.activeStation !== 'none' ||
+      this.activeDialogue !== null ||
+      this.activeOverlay !== 'none' ||
+      this.backpackPhase !== 'closed' ||
+      this.polaroidViewfinderActive ||
+      this.bestiaryBookPhase !== 'closed' ||
+      this.recipeBookPhase !== 'closed';
+    if (this.roadGiantState.phase === 'idle') {
+      const roadNear = nearestRoadPoint(this.body.x, this.body.z);
+      if (
+        canTriggerRoadGiantEncounter(this.roadGiantState, {
+          day: this.day,
+          isNight: isNightNow,
+          inCabinSafeZone,
+          inTownZone: inTownSanctuary,
+          distanceToRoad: roadNear.dist,
+          hasActiveModal: roadGiantOverlayBlocking,
+          wakeCutsceneActive: this.wakeCutscene.active,
+          jumpscareActive: this.jumpscareTimer > 0,
+          isBeingDragged: this.isBeingDragged,
+        })
+      ) {
+        if (speed > 0.45) {
+          this.roadGiantState.roadNightTravelTimer += dt;
+        }
+        if (this.roadGiantState.roadNightTravelTimer >= this.roadGiantState.nextTriggerDelaySec) {
+          startRoadGiantCrossing(this.roadGiantState, {
+            day: this.day,
+            playerX: this.body.x,
+            playerY: this.body.y,
+            playerZ: this.body.z,
+            playerEyeY: currentEyeY,
+            forwardX: -Math.sin(this.body.yaw),
+            forwardZ: -Math.cos(this.body.yaw),
+            sideSign: this.day % 2 === 0 ? 1 : -1,
+            cameraYaw: this.body.yaw,
+            cameraPitch: this.body.pitch,
+          });
+          this.roadGiantLastHudWarning = this.roadGiantState.showWarning;
+          this.roadGiantLastHudBlackout = this.roadGiantState.blackoutScreen;
+          this.emitHud();
+        }
+      }
+    }
+
+    let roadGiantStep: RoadGiantStepOutput | null = null;
+    if (this.roadGiantState.phase !== 'idle') {
+      const playerInputMoving =
+        Math.abs(forward) > 0.05 ||
+        Math.abs(strafe) > 0.05 ||
+        Math.abs(ascend) > 0.05 ||
+        this.keysHeld.has('KeyW') ||
+        this.keysHeld.has('KeyA') ||
+        this.keysHeld.has('KeyS') ||
+        this.keysHeld.has('KeyD') ||
+        this.keysHeld.has('ArrowUp') ||
+        this.keysHeld.has('ArrowDown');
+      roadGiantStep = stepRoadGiantEncounter(this.roadGiantState, {
+        dt,
+        playerX: this.body.x,
+        playerY: this.body.y,
+        playerZ: this.body.z,
+        playerEyeY: currentEyeY,
+        playerSpeedHoriz: speed,
+        inputMoving: playerInputMoving,
+        cameraYaw: this.body.yaw,
+        cameraPitch: this.body.pitch,
+      });
+
+      for (const ev of roadGiantStep.events) {
+        if (ev === 'play_step') {
+          this.audio.playRoadGiantFootstep(
+            this.roadGiantState.phase === 'crush_cutscene' ? 1.25 : 0.95
+          );
+          this.trauma = Math.min(1, this.trauma + 0.14);
+        } else if (ev === 'play_notice') {
+          this.audio.playRoadGiantNotice();
+        } else if (ev === 'play_impact') {
+          this.audio.playRoadGiantCrushImpact();
+          this.audio.silenceDragonflyFlightAudio();
+        } else if (ev === 'pass_completed') {
+          this.body.yaw = roadGiantStep.restoreYaw;
+          this.body.pitch = roadGiantStep.restorePitch;
+          this.keysHeld.clear();
+          this.touchMoveForward = 0;
+          this.touchMoveStrafe = 0;
+          this.pendingYawDelta = 0;
+          this.pendingPitchDelta = 0;
+        } else if (ev === 'trigger_death_restart') {
+          this.resetRoadGiantEncounter(true);
+          this.handlePlayerDeath();
+          return;
+        }
+      }
+
+      if (
+        this.roadGiantLastHudWarning !== this.roadGiantState.showWarning ||
+        this.roadGiantLastHudBlackout !== this.roadGiantState.blackoutScreen
+      ) {
+        this.roadGiantLastHudWarning = this.roadGiantState.showWarning;
+        this.roadGiantLastHudBlackout = this.roadGiantState.blackoutScreen;
+        this.emitHud();
+      }
+    }
+    animateRoadGiantVisual(this.world.roadGiant, this.roadGiantState);
+
     const bobFactor =
-      this.settings.headBobEnabled && this.body.grounded
+      this.settings.headBobEnabled && this.body.grounded && !roadGiantCutsceneLocked
         ? Math.min(1, speed / 6.5) * (1 - 0.5 * this.crouchProgress)
         : 0;
     const bobY = Math.sin(this.body.walkDistance * 2.9) * 0.055 * bobFactor;
@@ -7763,23 +8013,33 @@ export class VesperaEngine {
           Math.exp(-3.8 * ((sneezeProgress - 0.26) / 0.74)) *
           Math.sin(((sneezeProgress - 0.26) / 0.74) * Math.PI);
 
-    const onFootEyeHeight = THREE.MathUtils.lerp(
-      PLAYER_EYE_HEIGHT,
-      PLAYER_CROUCH_EYE_HEIGHT,
-      this.crouchProgress
-    );
-    this.camera.position.set(
-      this.body.x + bobX,
-      this.body.y + (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : onFootEyeHeight) + bobY,
-      this.body.z
-    );
-    this.camera.rotation.set(
-      this.body.pitch + shakePitch + sneezeCamPitch,
-      this.body.yaw + shakeYaw,
-      0,
-      'YXZ'
-    );
-    this.camera.updateMatrixWorld();
+    if (roadGiantStep?.overrideCamera) {
+      this.camera.position.set(
+        roadGiantStep.camPosX,
+        roadGiantStep.camPosY,
+        roadGiantStep.camPosZ
+      );
+      this.roadGiantLookVec.set(
+        roadGiantStep.camLookX,
+        roadGiantStep.camLookY,
+        roadGiantStep.camLookZ
+      );
+      this.camera.lookAt(this.roadGiantLookVec);
+      this.camera.updateMatrixWorld();
+    } else {
+      this.camera.position.set(
+        this.body.x + bobX,
+        currentEyeY + bobY,
+        this.body.z
+      );
+      this.camera.rotation.set(
+        this.body.pitch + shakePitch + sneezeCamPitch,
+        this.body.yaw + shakeYaw,
+        0,
+        'YXZ'
+      );
+      this.camera.updateMatrixWorld();
+    }
 
     if (this.body.isMounted) {
       this.syncMountedDragonflyTransform(dt, strafe, yawDelta);
@@ -7790,7 +8050,7 @@ export class VesperaEngine {
       this.world.dragonflyReinsGroup.visible = false;
     }
 
-    if (pickingUpStudyKit) {
+    if (pickingUpStudyKit || roadGiantCutsceneLocked) {
       this.activePrompt = null;
       this.interactJustPressed = false;
     } else {
@@ -7840,6 +8100,7 @@ export class VesperaEngine {
     const hasVisibleOrChasingMonster =
       this.isBeingDragged ||
       this.activeEncounter !== null ||
+      this.roadGiantState.phase !== 'idle' ||
       this.world.monsters.some(
         (m) => m.group.visible || (m.sim.state !== 'idle' && m.sim.state !== 'passing')
       );
@@ -8067,6 +8328,42 @@ export class VesperaEngine {
           }
         },
       });
+    }
+
+    // [Morcegos Noturnos] Susto por corrida e vocalizações espaciais 3D na floresta
+    if (!this.body.isMounted && !inCabin && this.waterZone !== 'deep' && isMovingFast) {
+      for (const b of this.world.bats) {
+        if (b.captured || b.cooldown > 0 || b.scaredTimer > 0.8) continue;
+        if (Math.hypot(b.x - this.body.x, b.z - this.body.z) <= 8.2) {
+          b.scaredTimer = 4.8;
+          if (this.sprintStartleCooldown <= 0) {
+            this.sprintStartleCooldown = 1.8;
+            this.audio.playAnimalSound3D('bat', b.x, b.y, b.z, {
+              scared: true,
+              indoors: false,
+              pitchJitter: b.pitchJitter,
+            });
+          }
+          break;
+        }
+      }
+    }
+    if (outdoors) {
+      for (const b of this.world.bats) {
+        if (b.captured || b.cooldown > 0) continue;
+        b.soundCooldown -= dt;
+        if (b.soundCooldown <= 0) {
+          b.soundCooldown = (nightFactor > 0.2 ? 4.8 : 9.2) + Math.random() * 5.0;
+          const d = Math.hypot(b.x - this.camera.position.x, b.z - this.camera.position.z);
+          if (d <= 34) {
+            this.audio.playAnimalSound3D('bat', b.x, b.y, b.z, {
+              scared: b.scaredTimer > 0,
+              indoors: false,
+              pitchJitter: b.pitchJitter,
+            });
+          }
+        }
+      }
     }
 
     // Som espacial discreto de criatura noturna quando houver encontro ativo próximo à noite
@@ -9548,6 +9845,30 @@ export class VesperaEngine {
       if (best.kind === 'plant_bed') {
         const bed = this.gardenBeds.find((b) => b.id === best!.id);
         if (bed) {
+          // [Canteiros Progressivos 2 -> 6] Mostra custo progressivo em canteiros trancados
+          if (!isGardenBedUnlocked(bed)) {
+            const unlockedCount = getUnlockedGardenBedCount(this.gardenBeds);
+            const targetNumber = Math.min(MAX_GARDEN_BEDS, unlockedCount + 1);
+            const cost = getNextGardenBedUpgradeCost(unlockedCount) ?? 500;
+            const canAfford = this.barkCoins >= cost;
+            this.activePrompt = {
+              label: this.t(
+                `Canteiro Trancado (${targetNumber}/${MAX_GARDEN_BEDS})`,
+                `Locked Garden Bed (${targetNumber}/${MAX_GARDEN_BEDS})`
+              ),
+              hint: canAfford
+                ? this.t(
+                    `[E] Liberar ${targetNumber}º Canteiro · ${cost} moedas`,
+                    `[E] Unlock Bed #${targetNumber} · ${cost} coins`
+                  )
+                : this.t(
+                    `Bloqueado · Precisa de ${cost} moedas para liberar (${unlockedCount}/${MAX_GARDEN_BEDS})`,
+                    `Locked · Need ${cost} coins to unlock (${unlockedCount}/${MAX_GARDEN_BEDS})`
+                  ),
+              available: canAfford,
+            };
+            return;
+          }
           if (bed.stage === 'ready' && bed.ingredientId) {
             const ingDisp = getIngredientName(
               bed.ingredientId,
@@ -9562,16 +9883,15 @@ export class VesperaEngine {
             return;
           }
           if (bed.stage === 'empty') {
-            const totalSeeds =
-              this.seeds.flor_orvalho + this.seeds.cogumelo_vidro + this.seeds.folha_cinza;
+            const totalSeeds = this.getTotalPlantableSeedsCount();
             this.activePrompt = {
               label: this.t('Canteiro Vazio', 'Empty Garden Bed'),
               hint:
                 totalSeeds > 0
-                  ? this.t('[E] Plantar Muda da Floresta', '[E] Plant Forest Seedling')
+                  ? this.t('[E] Plantar Muda de Flor/Erva', '[E] Plant Flower/Herb Seedling')
                   : this.t(
-                      'Vazio · Colete mudas silvestres na floresta',
-                      'Empty · Gather wild seedlings in the woods'
+                      'Vazio · Colete flores ou ervas silvestres na floresta',
+                      'Empty · Gather wild flowers or herbs in the woods'
                     ),
               available: totalSeeds > 0,
             };
@@ -9618,6 +9938,26 @@ export class VesperaEngine {
             return;
           }
         }
+      }
+      if (best.kind === 'bat') {
+        const bat = this.world.bats.find((b) => b.id === best!.id);
+        if (bat && bat.scaredTimer > 0) {
+          this.activePrompt = {
+            label: locPrompt.label,
+            hint: this.t(
+              'Morcego assustado! Aproxime-se agachado [Ctrl] sem correr.',
+              'Startled bat! Crouch with [Ctrl] without sprinting.'
+            ),
+            available: false,
+          };
+          return;
+        }
+        this.activePrompt = {
+          label: locPrompt.label,
+          hint: locPrompt.hint,
+          available: true,
+        };
+        return;
       }
       if (best.kind === 'critter') {
         const crit = this.world.critters.find((c) => c.id === best!.id);
@@ -10322,6 +10662,10 @@ export class VesperaEngine {
       const crit = this.world.critters.find((c) => c.id === item.id);
       if (!crit || crit.captured || crit.cooldown > 0) return true;
     }
+    if (item.kind === 'bat') {
+      const bat = this.world.bats.find((b) => b.id === item.id);
+      if (!bat || bat.captured || bat.cooldown > 0) return true;
+    }
     if (item.kind === 'berry_bush') {
       const idx = this.world.berryBushes.findIndex((b) => b.id === item.id);
       if (idx < 0 || this.berryCooldowns.has(idx)) return true;
@@ -10800,6 +11144,17 @@ export class VesperaEngine {
         wp.group.visible = false;
         if ((PLANT_IDS as readonly string[]).includes(wp.ingredientId)) {
           this.seeds[wp.ingredientId as PlantIngredientId] += 1;
+          const flowerDisp = getIngredientName(
+            wp.ingredientId,
+            lang,
+            INGREDIENT_NAMES[wp.ingredientId]
+          );
+          this.showToast(
+            this.t(
+              `+1 ${flowerDisp} e +1 Muda para os canteiros.`,
+              `+1 ${flowerDisp} and +1 Seedling for your garden beds.`
+            )
+          );
         } else {
           const flowerDisp = getIngredientName(
             wp.ingredientId,
@@ -10823,6 +11178,22 @@ export class VesperaEngine {
       case 'plant_bed': {
         const bed = this.gardenBeds.find((b) => b.id === item.id);
         if (!bed) return;
+        // [Canteiros Progressivos 2 -> 6] Desbloqueia canteiros progressivamente (6º = 500 moedas)
+        if (!isGardenBedUnlocked(bed)) {
+          const unlockRes = purchaseGardenBedUnlock(this.gardenBeds, bed.id, this.barkCoins, lang);
+          if (unlockRes.ok) {
+            this.barkCoins = unlockRes.nextBarkCoins;
+            this.audio.playDelivery();
+            this.syncAllGardenVisuals();
+            this.notifyProgressChanged(false);
+            this.showToast(unlockRes.message);
+            this.emitHud();
+          } else {
+            this.audio.playHurt();
+            this.showToast(unlockRes.message);
+          }
+          break;
+        }
         if (bed.stage === 'ready') {
           if (this.getTotalIngredients() >= this.maxIngredients) {
             this.audio.playHurt();
@@ -10853,13 +11224,12 @@ export class VesperaEngine {
             }
           }
         } else if (bed.stage === 'empty') {
-          const totalSeeds =
-            this.seeds.flor_orvalho + this.seeds.cogumelo_vidro + this.seeds.folha_cinza;
+          const totalSeeds = this.getTotalPlantableSeedsCount();
           if (totalSeeds <= 0) {
             this.showToast(
               this.t(
-                'Canteiro vazio! Colete plantas na floresta para pegar mudas e replantar aqui.',
-                'Empty bed! Harvest wild plants in the woods to get seedlings to plant here.'
+                'Canteiro vazio! Colete flores ou ervas na floresta para pegar mudas e plantar aqui.',
+                'Empty bed! Harvest wild flowers or herbs in the woods to plant here.'
               )
             );
           } else {
@@ -10881,6 +11251,49 @@ export class VesperaEngine {
             this.audio.playHurt();
           }
         }
+        break;
+      }
+      case 'bat': {
+        const bat = this.world.bats.find((b) => b.id === item.id);
+        if (!bat || bat.captured || bat.cooldown > 0) return;
+        if (bat.scaredTimer > 0) {
+          this.audio.playHurt();
+          this.showToast(
+            this.t(
+              'O morcego se assustou! Agache com [Ctrl] para se aproximar em silêncio.',
+              'The bat got startled! Crouch with [Ctrl] to approach quietly.'
+            )
+          );
+          break;
+        }
+        const added = this.addIngredientClamped('asa_morcego', 1);
+        if (added <= 0) {
+          this.audio.playHurt();
+          this.showToast(
+            this.t(
+              `Bolsa de ingredientes cheia (${this.getTotalIngredients()}/${this.maxIngredients})!`,
+              `Ingredient pouch full (${this.getTotalIngredients()}/${this.maxIngredients})!`
+            )
+          );
+          break;
+        }
+        bat.captured = true;
+        bat.cooldown = 52;
+        bat.group.visible = false;
+        this.audio.playAnimalSound3D('bat', bat.x, bat.y, bat.z, {
+          scared: false,
+          indoors: false,
+          pitchJitter: bat.pitchJitter,
+        });
+        this.audio.playPlantHarvest();
+        const batIngDisp = getIngredientName('asa_morcego', lang, INGREDIENT_NAMES.asa_morcego);
+        this.showToast(
+          this.t(
+            `+1 ${batIngDisp} coletada com cuidado!`,
+            `+1 ${batIngDisp} gently collected!`
+          )
+        );
+        this.emitHud();
         break;
       }
       case 'critter': {
@@ -11441,6 +11854,8 @@ export class VesperaEngine {
             ? Math.min(28, 2 + Math.floor(jumpscareProgress * 26))
             : 0,
       },
+      roadGiantWarning: this.roadGiantState.showWarning,
+      roadGiantBlackout: this.roadGiantState.blackoutScreen,
     });
   }
 

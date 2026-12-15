@@ -6265,6 +6265,115 @@ export class GameAudio {
     this.jumpscareNodes = [];
   }
 
+  public playRoadGiantFootstep(intensity = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const sfxOut = this.getBus(ctx, 'sfx');
+    const level = Math.max(0.25, Math.min(1.5, intensity));
+
+    // Heavy sub-bass ground thud
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(76, now);
+    subOsc.frequency.exponentialRampToValueAtTime(28, now + 0.36);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32 * level, now + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    subOsc.connect(subGain);
+    subGain.connect(sfxOut);
+    subOsc.start(now);
+    subOsc.stop(now + 0.44);
+
+    // Filtered dirt/gravel crunch
+    const nSrc = ctx.createBufferSource();
+    nSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.4);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(340, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.14 * level, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    nSrc.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(sfxOut);
+    nSrc.start(now);
+    nSrc.stop(now + 0.3);
+  }
+
+  public playRoadGiantNotice() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const sfxOut = this.getBus(ctx, 'sfx');
+
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    oscA.type = 'sawtooth';
+    oscB.type = 'triangle';
+    oscA.frequency.setValueAtTime(84, now);
+    oscA.frequency.exponentialRampToValueAtTime(52, now + 0.95);
+    oscB.frequency.setValueAtTime(126, now);
+    oscB.frequency.exponentialRampToValueAtTime(77, now + 0.95);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.linearRampToValueAtTime(780, now + 0.35);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.95);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    filter.connect(gain);
+    gain.connect(sfxOut);
+
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + 1.0);
+    oscB.stop(now + 1.0);
+  }
+
+  public playRoadGiantCrushImpact() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const sfxOut = this.getBus(ctx, 'sfx');
+
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(110, now);
+    boom.frequency.exponentialRampToValueAtTime(22, now + 0.55);
+    boomGain.gain.setValueAtTime(0.45, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    boom.connect(boomGain);
+    boomGain.connect(sfxOut);
+    boom.start(now);
+    boom.stop(now + 0.6);
+
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.createPinkNoiseBuffer(ctx, 0.45);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.Q.setValueAtTime(0.9, now);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.36, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    crack.connect(bp);
+    bp.connect(crackGain);
+    crackGain.connect(sfxOut);
+    crack.start(now);
+    crack.stop(now + 0.36);
+  }
+
   private stopAndDisconnect(node: { stop?: () => void; disconnect: () => void } | null) {
     if (!node) return;
     if (node.stop) {

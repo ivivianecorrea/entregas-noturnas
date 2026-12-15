@@ -40,10 +40,14 @@ export interface IngredientMeta {
   accentHex: string;
 }
 
+// Todas as 6 espécies plantáveis nos canteiros (3 ervas base + 3 flores de bioma)
 export const PLANT_IDS: PlantIngredientId[] = [
   'flor_orvalho',
   'cogumelo_vidro',
   'folha_cinza',
+  'flor_campo',
+  'flor_floresta',
+  'flor_agua',
 ];
 
 export const INGREDIENT_LIST: IngredientMeta[] = [
@@ -68,19 +72,19 @@ export const INGREDIENT_LIST: IngredientMeta[] = [
   {
     id: 'flor_campo',
     name: 'Flor do Campo',
-    shortHint: 'Campos abertos e beiras de trilha',
+    shortHint: 'Campos abertos / Canteiro',
     accentHex: '#ffd966',
   },
   {
     id: 'flor_floresta',
     name: 'Orquídea da Mata',
-    shortHint: 'Clareiras sombreadas da mata',
+    shortHint: 'Clareiras da mata / Canteiro',
     accentHex: '#e67be0',
   },
   {
     id: 'flor_agua',
     name: "Lótus d'Água",
-    shortHint: 'Sobre lagos e margens calmas',
+    shortHint: 'Lagos e margens / Canteiro',
     accentHex: '#ff9ec9',
   },
   {
@@ -114,6 +118,12 @@ export const INGREDIENT_LIST: IngredientMeta[] = [
     accentHex: '#c8b8db',
   },
   {
+    id: 'asa_morcego',
+    name: 'Asa de Morcego',
+    shortHint: 'Morcegos noturnos na mata',
+    accentHex: '#9d86c4',
+  },
+  {
     id: 'esporo_dourado',
     name: 'Esporo Dourado',
     shortHint: 'Raro · Clarabóia dos Cogumelos',
@@ -145,6 +155,7 @@ export const INGREDIENT_NAMES: Record<IngredientId, string> = {
   oleo_luminoso: 'Óleo Luminoso',
   resina: 'Resina de Musgo',
   pena_coruja: 'Pena de Coruja',
+  asa_morcego: 'Asa de Morcego',
   esporo_dourado: 'Esporo Dourado',
   lagrima_espelho: 'Lágrima do Espelho',
   seiva_salgueiro: 'Seiva de Salgueiro',
@@ -161,6 +172,9 @@ export const COMPLEX_POTION_IDS: readonly PotionId[] = [
   'infusao_silvestre',
   'filtro_lacustre',
   'elixir_crepusculo',
+  'soro_asa_noturna',
+  'orvalho_lunar',
+  'elixir_asa_dourada',
 ];
 
 export const ALL_POTION_IDS: readonly PotionId[] = [
@@ -180,17 +194,23 @@ export const POTION_NAMES: Record<PotionId, string> = {
   infusao_silvestre: 'Infusão Silvestre',
   filtro_lacustre: 'Filtro Lacustre',
   elixir_crepusculo: 'Elixir do Crepúsculo',
+  soro_asa_noturna: 'Soro de Asa Noturna',
+  orvalho_lunar: 'Orvalho Lunar',
+  elixir_asa_dourada: 'Elixir Asa-Dourada',
 };
 
 export const POTION_RECIPES: Record<PotionId, IngredientId[]> = {
   elixir_orvalho: ['flor_orvalho', 'cogumelo_vidro'],
   tonico_nevoa: ['cogumelo_vidro', 'folha_cinza'],
   essencia_cinzas: ['flor_orvalho', 'folha_cinza'],
-  // Novas receitas complexas (3 ingredientes: flores de bioma, frutas e materiais animais)
+  // Receitas complexas (3 ingredientes: flores de bioma, frutas e materiais animais incl. Asa de Morcego)
   nectar_campestre: ['flor_campo', 'frutinha_arbusto', 'resina'],
   infusao_silvestre: ['flor_floresta', 'fruta_silvestre', 'pena_coruja'],
   filtro_lacustre: ['flor_agua', 'flor_orvalho', 'resina'],
   elixir_crepusculo: ['flor_floresta', 'fruta_silvestre', 'oleo_luminoso'],
+  soro_asa_noturna: ['asa_morcego', 'flor_floresta', 'flor_orvalho'],
+  orvalho_lunar: ['asa_morcego', 'flor_agua', 'resina'],
+  elixir_asa_dourada: ['flor_campo', 'pena_coruja', 'oleo_luminoso'],
 };
 
 export function getPotionIngredients(potionId: PotionId): IngredientId[] {
@@ -862,6 +882,45 @@ export const CAULDRON_RECIPE_BOOK: CauldronRecipeBookEntry[] = [
     posterLabel: 'OLEO PLUMA',
     name: 'Óleo de Plumagem',
   },
+  // Novas receitas unindo Asa de Morcego e flores de bioma / gotas animais
+  {
+    id: 'soro_asa_noturna',
+    ingA: 'asa_morcego',
+    ingB: 'flor_floresta',
+    ingC: 'flor_orvalho',
+    posterLabel: 'ASA NOTURNA',
+    name: 'Soro de Asa Noturna',
+  },
+  {
+    id: 'orvalho_lunar',
+    ingA: 'asa_morcego',
+    ingB: 'flor_agua',
+    ingC: 'resina',
+    posterLabel: 'ORV LUNAR',
+    name: 'Orvalho Lunar',
+  },
+  {
+    id: 'elixir_asa_dourada',
+    ingA: 'flor_campo',
+    ingB: 'pena_coruja',
+    ingC: 'oleo_luminoso',
+    posterLabel: 'ASA DOURADA',
+    name: 'Elixir Asa-Dourada',
+  },
+  {
+    id: 'elixir_eco_noturno',
+    ingA: 'asa_morcego',
+    ingB: 'flor_campo',
+    posterLabel: 'ECO [G+K]',
+    name: 'Elixir Eco-Noturno',
+  },
+  {
+    id: 'oleo_morcego',
+    ingA: 'asa_morcego',
+    ingB: 'oleo_luminoso',
+    posterLabel: 'OLEO MORCEGO',
+    name: 'Óleo Sombrio de Asa',
+  },
 ];
 
 export interface RecipePosterEntry {
@@ -916,6 +975,7 @@ export function createEmptyIngredients(): IngredientInventory {
     oleo_luminoso: 0,
     resina: 0,
     pena_coruja: 0,
+    asa_morcego: 0,
     esporo_dourado: 0,
     lagrima_espelho: 0,
     seiva_salgueiro: 0,
@@ -927,6 +987,9 @@ export function createEmptySeeds(): PlantSeedInventory {
     flor_orvalho: 0,
     cogumelo_vidro: 0,
     folha_cinza: 0,
+    flor_campo: 0,
+    flor_floresta: 0,
+    flor_agua: 0,
   };
 }
 
@@ -939,6 +1002,9 @@ export function createEmptyPotions(): PotionInventory {
     infusao_silvestre: 0,
     filtro_lacustre: 0,
     elixir_crepusculo: 0,
+    soro_asa_noturna: 0,
+    orvalho_lunar: 0,
+    elixir_asa_dourada: 0,
   };
 }
 
@@ -2070,6 +2136,31 @@ export function previewCraft(
         : '+2 frascos de óleo [R] e +35% no lampião',
     };
   }
+  if (pair === 'asa_morcego+flor_campo') {
+    return {
+      recipeId: 'elixir_eco_noturno',
+      kind: 'field_tonic',
+      soundFlaskGain: 1,
+      sprintTonicGain: 1,
+      healthGain: 15,
+      title: en ? 'Night-Echo Elixir' : 'Elixir Eco-Noturno',
+      description: en
+        ? '+1 Sound Flask [G], +1 Sprint Tonic [K] & +15 HP'
+        : '+1 Frasco de Som [G], +1 Tônico de Corrida [K] e +15 de vida',
+    };
+  }
+  if (pair === 'asa_morcego+oleo_luminoso') {
+    return {
+      recipeId: 'oleo_morcego',
+      kind: 'lantern_oil',
+      oilGain: 40,
+      oilFlaskGain: 2,
+      title: en ? 'Nightwing Lantern Oil' : 'Óleo Sombrio de Asa',
+      description: en
+        ? '+2 oil flasks [R] & +40% lantern oil'
+        : '+2 frascos de óleo [R] e +40% no lampião',
+    };
+  }
   if (has('esporo_dourado') || has('lagrima_espelho') || has('seiva_salgueiro')) {
     return {
       kind: 'field_tonic',
@@ -2126,6 +2217,7 @@ export const INGREDIENT_BREW_HEX: Record<IngredientId, number> = {
   oleo_luminoso: 0xf09d30,
   resina: 0x5eb848,
   pena_coruja: 0xb8a3cf,
+  asa_morcego: 0x6c4d96,
   esporo_dourado: 0xf5cc42,
   lagrima_espelho: 0x68c4ff,
   seiva_salgueiro: 0xd97336,
@@ -2182,6 +2274,15 @@ function getReadyBrewColors(res: CraftResult): { brewHex: number; emissiveHex: n
     if (res.potionId === 'elixir_crepusculo') {
       return { brewHex: 0x8f7cff, emissiveHex: 0x4b2f9e };
     }
+    if (res.potionId === 'soro_asa_noturna') {
+      return { brewHex: 0xa66eff, emissiveHex: 0x5726a8 };
+    }
+    if (res.potionId === 'orvalho_lunar') {
+      return { brewHex: 0x99f2ff, emissiveHex: 0x2f94b5 };
+    }
+    if (res.potionId === 'elixir_asa_dourada') {
+      return { brewHex: 0xffd257, emissiveHex: 0xc47e14 };
+    }
     return { brewHex: 0x56d9a6, emissiveHex: 0x1e805c };
   }
   if (res.kind === 'lantern_oil') {
@@ -2228,11 +2329,13 @@ function resolveStrictTwoIngredientCraft(
   if (has('resina') && hasPlant) {
     return previewCraft(a, b, lang);
   }
-  // Novas receitas de campo & óleo (2 ingredientes)
+  // Receitas de campo & óleo (2 ingredientes: flores de bioma, penas e asas de morcego)
   if (
     pair === 'flor_campo+frutinha_arbusto' ||
     pair === 'flor_agua+fruta_silvestre' ||
-    pair === 'oleo_luminoso+pena_coruja'
+    pair === 'oleo_luminoso+pena_coruja' ||
+    pair === 'asa_morcego+flor_campo' ||
+    pair === 'asa_morcego+oleo_luminoso'
   ) {
     return previewCraft(a, b, lang);
   }
@@ -2325,7 +2428,7 @@ export function evaluateCauldronMix(
     };
   }
 
-  // Poções complexas de entrega (3 ingredientes) desbloqueadas a partir da Noite 3
+  // Poções complexas de entrega (3 ingredientes: flores de bioma + frutas/gotas de animais)
   const complexThreeSpecs: Record<
     string,
     { potionId: PotionId; titlePt: string; titleEn: string; descPt: string; descEn: string }
@@ -2355,6 +2458,27 @@ export function evaluateCauldronMix(
       potionId: 'elixir_crepusculo',
       titlePt: 'Elixir do Crepúsculo (Solto)',
       titleEn: 'Twilight Elixir (Loose)',
+      descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
+      descEn: 'Complex order — pack at the Workbench before delivering',
+    },
+    'asa_morcego+flor_floresta+flor_orvalho': {
+      potionId: 'soro_asa_noturna',
+      titlePt: 'Soro de Asa Noturna (Solto)',
+      titleEn: 'Nightwing Serum (Loose)',
+      descPt: 'Encomenda noturna — embale na Bancada antes de entregar',
+      descEn: 'Nocturnal order — pack at the Workbench before delivering',
+    },
+    'asa_morcego+flor_agua+resina': {
+      potionId: 'orvalho_lunar',
+      titlePt: 'Orvalho Lunar (Solto)',
+      titleEn: 'Lunar Dew (Loose)',
+      descPt: 'Encomenda noturna — embale na Bancada antes de entregar',
+      descEn: 'Nocturnal order — pack at the Workbench before delivering',
+    },
+    'flor_campo+oleo_luminoso+pena_coruja': {
+      potionId: 'elixir_asa_dourada',
+      titlePt: 'Elixir Asa-Dourada (Solto)',
+      titleEn: 'Gilded Wing Elixir (Loose)',
       descPt: 'Encomenda complexa — embale na Bancada antes de entregar',
       descEn: 'Complex order — pack at the Workbench before delivering',
     },
@@ -2503,11 +2627,27 @@ const TOWN_POTION_BY_ID: Record<TownId, PotionId> = {
   willow_root: 'essencia_cinzas',
 };
 
-const TOWN_COMPLEX_POTIONS_BY_ID: Record<TownId, readonly PotionId[]> = {
-  mushroom_skylight: ['infusao_silvestre', 'elixir_crepusculo'],
+// Progressão gradual de pedidos por dia:
+// Dias 1-2: apenas itens simples ao redor da cabana (2 ingredientes).
+// Dia 3: introduz flores de bioma / resina (nível intermediário).
+// Dia 4+: desbloqueia receitas profundas da mata e gotas de animais noturnos (morcego, coruja, raposa/besouro).
+const TOWN_MID_POTIONS_BY_ID: Record<TownId, readonly PotionId[]> = {
+  mushroom_skylight: ['nectar_campestre', 'filtro_lacustre'],
   mirror_bridge: ['filtro_lacustre', 'nectar_campestre'],
-  willow_root: ['nectar_campestre', 'elixir_crepusculo'],
+  willow_root: ['nectar_campestre', 'filtro_lacustre'],
 };
+
+const TOWN_LATE_POTIONS_BY_ID: Record<TownId, readonly PotionId[]> = {
+  mushroom_skylight: ['infusao_silvestre', 'soro_asa_noturna', 'elixir_crepusculo'],
+  mirror_bridge: ['filtro_lacustre', 'orvalho_lunar', 'nectar_campestre'],
+  willow_root: ['elixir_asa_dourada', 'orvalho_lunar', 'elixir_crepusculo'],
+};
+
+export function getComplexPotionsForDay(townId: TownId, day: number): readonly PotionId[] {
+  if (day <= 2) return [];
+  if (day === 3) return TOWN_MID_POTIONS_BY_ID[townId];
+  return TOWN_LATE_POTIONS_BY_ID[townId];
+}
 
 function formatPotionRecipeLabelPt(potionId: PotionId): string {
   return getPotionIngredients(potionId)
@@ -2545,15 +2685,16 @@ export function generateRandomDeliveryOrder(
   const day = explicitDay ?? 1;
   const mode = options?.complexityMode ?? 'auto';
 
-  // Noites 1 e 2: apenas pedidos simples de 2 ingredientes e 1 frasco.
-  // A partir da Noite 3: mistura gradual de receitas complexas (3 ingredientes) e pedidos duplos.
+  // Dias 1-2: apenas pedidos simples próximos à cabana (2 ingredientes, 1 frasco).
+  // Dia 3: mistura gradual de flores de campo/lago + resina.
+  // Dia 4+: inclui receitas distantes de floresta profunda e gotas de animais noturnos.
   let potionId: PotionId = TOWN_POTION_BY_ID[townId];
   if (day >= 3) {
-    const complexPool = TOWN_COMPLEX_POTIONS_BY_ID[townId];
-    const complexChance = Math.min(0.62, 0.38 + (day - 3) * 0.08);
+    const complexPool = getComplexPotionsForDay(townId, day);
+    const complexChance = Math.min(0.68, 0.36 + (day - 3) * 0.1);
     const shouldUseComplex =
       mode === 'complex' || (mode === 'auto' && clampUnitRng(rng) < complexChance);
-    if (shouldUseComplex) {
+    if (shouldUseComplex && complexPool.length > 0) {
       potionId = complexPool[Math.floor(clampUnitRng(rng) * complexPool.length)];
     }
   }
@@ -2759,9 +2900,12 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
   if (day >= 3) {
     const complexSlot = idx % 3;
     const secondComplexSlot = day >= 5 ? (idx + 1) % 3 : -1;
-    const complexA = TOWN_COMPLEX_POTIONS_BY_ID.mushroom_skylight[idx % 2];
-    const complexB = TOWN_COMPLEX_POTIONS_BY_ID.mirror_bridge[idx % 2];
-    const complexC = TOWN_COMPLEX_POTIONS_BY_ID.willow_root[idx % 2];
+    const poolA = getComplexPotionsForDay('mushroom_skylight', day);
+    const poolB = getComplexPotionsForDay('mirror_bridge', day);
+    const poolC = getComplexPotionsForDay('willow_root', day);
+    const complexA = poolA[idx % poolA.length];
+    const complexB = poolB[idx % poolB.length];
+    const complexC = poolC[idx % poolC.length];
 
     if (complexSlot === 0 || secondComplexSlot === 0) potionA = complexA;
     if (complexSlot === 1 || secondComplexSlot === 1) potionB = complexB;

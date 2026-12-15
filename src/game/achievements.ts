@@ -66,6 +66,9 @@ const VALID_RECIPE_IDS: readonly RecipeId[] = [
   'infusao_silvestre',
   'filtro_lacustre',
   'elixir_crepusculo',
+  'soro_asa_noturna',
+  'orvalho_lunar',
+  'elixir_asa_dourada',
   'oleo_solar',
   'oleo_brasa',
   'oleo_cristalino',
@@ -77,6 +80,8 @@ const VALID_RECIPE_IDS: readonly RecipeId[] = [
   'tonico_floral',
   'unguento_lacustre',
   'oleo_plumagem',
+  'elixir_eco_noturno',
+  'oleo_morcego',
 ];
 
 const VALID_INGREDIENT_IDS: readonly IngredientId[] = [
@@ -91,6 +96,7 @@ const VALID_INGREDIENT_IDS: readonly IngredientId[] = [
   'oleo_luminoso',
   'resina',
   'pena_coruja',
+  'asa_morcego',
   'esporo_dourado',
   'lagrima_espelho',
   'seiva_salgueiro',

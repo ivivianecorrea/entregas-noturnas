@@ -12,6 +12,8 @@ import { SHORTCUT_TRAIL_POINTS } from './routes';
 import { SHOP_CATALOG, TOWN_METADATA } from './townCatalog';
 import {
   getDeliveryHouseLayout,
+  getNeighborhoodHousePlaqueTransform,
+  HOUSE_NUMBER_PLAQUE_SIZE,
   MIRROR_BRIDGE_Z_CENTERS,
   NEIGHBORHOOD_HOUSE_DOORS,
   SHOP_INTERIOR_LAYOUTS,
@@ -391,6 +393,84 @@ export function buildThreeTowns(
     return g;
   };
 
+  const createHouseNumberMaterial = (houseNumber: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 440;
+    canvas.height = 280;
+    const ctx = canvas.getContext('2d')!;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textures.push(tex);
+
+    const drawPlaque = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#1b1008';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Crisp brass outer border + recessed hairline frame
+      ctx.strokeStyle = '#d4a348';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(9, 9, canvas.width - 18, canvas.height - 18);
+      ctx.strokeStyle = '#6e4a20';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(21, 21, canvas.width - 42, canvas.height - 42);
+
+      // Corner brass rivets
+      ctx.fillStyle = '#e8bf6a';
+      for (const [rx, ry] of [
+        [29, 29],
+        [canvas.width - 37, 29],
+        [29, canvas.height - 37],
+        [canvas.width - 37, canvas.height - 37],
+      ]) {
+        ctx.fillRect(rx, ry, 8, 8);
+      }
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Header label "Nº"
+      ctx.font = '700 40px "Silkscreen", "Press Start 2P", "Courier New", monospace';
+      ctx.fillStyle = '#090502';
+      ctx.fillText('Nº', canvas.width * 0.5 + 3, 66 + 3);
+      ctx.fillStyle = '#e6be70';
+      ctx.fillText('Nº', canvas.width * 0.5, 66);
+
+      // Large crisp real house numeral
+      const numText = String(houseNumber);
+      ctx.font = '700 148px "Silkscreen", "Press Start 2P", "Courier New", monospace';
+      ctx.fillStyle = '#090502';
+      ctx.fillText(numText, canvas.width * 0.5 + 4, 178 + 4);
+      ctx.fillStyle = '#fff3c4';
+      ctx.fillText(numText, canvas.width * 0.5, 178);
+
+      tex.needsUpdate = true;
+    };
+
+    drawPlaque();
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        drawPlaque();
+      });
+    }
+
+    return mats.makeMat(
+      {
+        map: tex,
+        emissive: 0x3b2f1c,
+        emissiveMap: tex,
+        emissiveIntensity: 0.42,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      },
+      { affineScale: 0.1 }
+    );
+  };
+
   const addHouseNumberPlaque = (
     parent: THREE.Group,
     houseNumber: number,
@@ -399,38 +479,62 @@ export function buildThreeTowns(
     z: number,
     rotY: number
   ) => {
-    const plaqueMat = createReadableSign(
-      ['CASA', `Nº ${houseNumber}`],
-      '#28170c',
-      '#ffd966',
-      '#ffe885'
+    const plaqueGroup = new THREE.Group();
+    plaqueGroup.position.set(x, y, z);
+    plaqueGroup.rotation.y = rotY;
+
+    const backing = new THREE.Mesh(
+      trackGeo(
+        new THREE.BoxGeometry(
+          HOUSE_NUMBER_PLAQUE_SIZE.width,
+          HOUSE_NUMBER_PLAQUE_SIZE.height,
+          HOUSE_NUMBER_PLAQUE_SIZE.depth
+        )
+      ),
+      shopWallTrimMat
     );
-    const plaque = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.96, 0.56, 0.1)),
-      plaqueMat
+    const frontFace = new THREE.Mesh(
+      trackGeo(
+        new THREE.PlaneGeometry(
+          HOUSE_NUMBER_PLAQUE_SIZE.faceWidth,
+          HOUSE_NUMBER_PLAQUE_SIZE.faceHeight
+        )
+      ),
+      createHouseNumberMaterial(houseNumber)
     );
-    plaque.position.set(x, y, z);
-    plaque.rotation.y = rotY;
-    parent.add(plaque);
+    frontFace.position.z = HOUSE_NUMBER_PLAQUE_SIZE.depth * 0.5 + 0.008;
+    frontFace.renderOrder = 1;
+
+    plaqueGroup.add(backing, frontFace);
+    parent.add(plaqueGroup);
   };
 
   const addNeighborhoodHouseDoorDecor = (
     parent: THREE.Group,
     door: (typeof NEIGHBORHOOD_HOUSE_DOORS)[number],
-    townAccentMat: THREE.Material
+    townAccentMat: THREE.Material,
+    wallWidthRatio: number
   ) => {
+    const plaqueTf = getNeighborhoodHousePlaqueTransform(door, wallWidthRatio);
+    const vestibuleDepth = Math.max(0.22, Math.abs(door.doorX - plaqueTf.wallFaceX) + 0.16);
+
     const g = new THREE.Group();
     g.position.set(door.doorX, 0, door.doorZ);
     g.rotation.y = door.rotY;
+    const vestibule = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.34, 2.24, vestibuleDepth)),
+      shopWallTrimMat
+    );
+    vestibule.position.set(0, 1.12, -vestibuleDepth * 0.5 + 0.04);
     const leaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 2.15, 0.14)), shopDoorMat);
     leaf.position.set(0, 1.08, 0);
     const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.22, 0.32)), shopWallTrimMat);
     lintel.position.set(0, 2.24, 0.08);
     const lamp = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), townAccentMat);
     lamp.position.set(0.75, 2.05, 0.2);
-    g.add(leaf, lintel, lamp);
+    g.add(vestibule, leaf, lintel, lamp);
     parent.add(g);
-    addHouseNumberPlaque(parent, door.houseNumber, door.doorX, 2.85, door.doorZ, door.rotY);
+    addHouseNumberPlaque(parent, door.houseNumber, plaqueTf.x, plaqueTf.y, plaqueTf.z, plaqueTf.rotY);
   };
 
   // Build walkable lit interior room for a numbered delivery house matching townLayout colliders 1:1
@@ -683,7 +787,7 @@ export function buildThreeTowns(
 
     parent.add(g);
     if (neighborhoodDoor) {
-      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, sporeGlowMat);
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, sporeGlowMat, 0.84);
     }
   };
 
@@ -784,7 +888,7 @@ export function buildThreeTowns(
 
     parent.add(g);
     if (neighborhoodDoor) {
-      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat);
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat, 0.92);
     }
   };
 
@@ -891,7 +995,7 @@ export function buildThreeTowns(
 
     parent.add(g);
     if (neighborhoodDoor) {
-      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat);
+      addNeighborhoodHouseDoorDecor(parent, neighborhoodDoor, mats.warmWindowMat, 0.88);
     }
   };
 

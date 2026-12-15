@@ -480,9 +480,11 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
             </button>
           </div>
 
-          <div className="mt-4 flex flex-col gap-3">
+          <div className="mt-4 max-h-[55vh] overflow-y-auto pr-1 flex flex-col gap-3">
             {PLANT_IDS.map((pid) => {
-              const count = hud.seeds[pid];
+              const seedCount = hud.seeds[pid] ?? 0;
+              const ingFallback = seedCount > 0 ? 0 : hud.ingredients[pid] ?? 0;
+              const count = seedCount > 0 ? seedCount : ingFallback;
               const ingName = getIngredientName(pid, lang, INGREDIENT_NAMES[pid]);
               return (
                 <button

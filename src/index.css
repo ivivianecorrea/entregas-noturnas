@@ -781,4 +781,33 @@ canvas[data-testid="game-canvas"] {
   );
 }
 
+@keyframes ps1GiantWarningShake {
+  0% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+  20% {
+    transform: translate3d(4px, -3px, 0);
+  }
+  40% {
+    transform: translate3d(-4px, -2px, 0);
+  }
+  60% {
+    transform: translate3d(3px, 3px, 0);
+  }
+  80% {
+    transform: translate3d(-2px, 4px, 0);
+  }
+  100% {
+    transform: translate3d(3px, -2px, 0);
+  }
+}
+
+.ps1-giant-warning-shake {
+  animation: ps1GiantWarningShake 140ms steps(2, end) infinite;
+  text-shadow:
+    3px 3px 0px #000000,
+    -2px -2px 0px #2b0000,
+    0 0 14px rgba(180, 0, 0, 0.65);
+}
+
 

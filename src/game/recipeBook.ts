@@ -31,6 +31,37 @@ import type { IngredientId, PotionId, RecipeId } from './types';
 export const RECIPE_BOOK_PAGE_CANVAS_WIDTH = BESTIARY_PAGE_CANVAS_WIDTH;
 export const RECIPE_BOOK_PAGE_CANVAS_HEIGHT = BESTIARY_PAGE_CANVAS_HEIGHT;
 
+// Paper canvas geometry ratios (1024x1408) used to guarantee DOM overlays stay inside the inner beige margin
+export const RECIPE_BOOK_PAPER_INNER_BORDER_X_PCT = Number(
+  ((44 / BESTIARY_PAGE_CANVAS_WIDTH) * 100).toFixed(2)
+); // 4.30%
+export const RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT = Number(
+  ((44 / BESTIARY_PAGE_CANVAS_HEIGHT) * 100).toFixed(2)
+); // 3.13%
+export const RECIPE_BOOK_SPINE_SHADE_PCT = Number(
+  ((68 / BESTIARY_PAGE_CANVAS_WIDTH) * 100).toFixed(2)
+); // 6.64%
+
+export interface RecipeBookPageSafeInsets {
+  topPct: number;
+  bottomPct: number;
+  leftPct: number;
+  rightPct: number;
+}
+
+/**
+ * Returns safe inner percentage margins inside the projected 3D page box so all DOM text,
+ * headers, boxes, and footers stay inside the light beige sheet and clear the double border,
+ * spine shadow, and ~2% perspective trapezoid taper.
+ */
+export function getRecipeBookPageSafeInsets(
+  side: 'left' | 'right'
+): RecipeBookPageSafeInsets {
+  return side === 'left'
+    ? { topPct: 6.0, bottomPct: 6.0, leftPct: 7.0, rightPct: 8.4 }
+    : { topPct: 6.0, bottomPct: 6.0, leftPct: 8.4, rightPct: 7.0 };
+}
+
 export type RecipeBookCategoryId = 'deliveries' | 'complex' | 'field' | 'ingredients';
 
 export interface RecipeBookCategoryMeta {
@@ -355,6 +386,36 @@ const RECIPE_LORE_MAP: Record<RecipeId, RecipeLorePack> = {
     effectPt: 'Rende +2 Frascos de Óleo [R] e recarrega o lampião completamente.',
     effectEn: 'Produces +2 Oil Flasks [R] and tops up your lantern reserve.',
   },
+  soro_asa_noturna: {
+    lorePt: 'Elixir violeta-profundo preparado com membrana de morcego noturno, orquídea da mata e flor-de-orvalho.',
+    loreEn: 'A deep-violet serum brewed with bat wing membrane, forest orchid, and cool dewflower.',
+    effectPt: 'Receita complexa de entrega (3 ingredientes · Dia 4+). Rende entregas de alto valor.',
+    effectEn: 'Complex 3-ingredient delivery brew (Day 4+). High-value late-night order.',
+  },
+  orvalho_lunar: {
+    lorePt: 'Destilado prateado de lótus aquática, resina verde e asa de morcego que brilha sob a lua.',
+    loreEn: 'A silver-cyan distillate blending water lotus, moss resin, and bat wing beneath moonlight.',
+    effectPt: 'Receita complexa de entrega (3 ingredientes · Dia 4+). Muito procurada junto aos canais.',
+    effectEn: 'Complex 3-ingredient delivery brew (Day 4+). Sought after along canal towns.',
+  },
+  elixir_asa_dourada: {
+    lorePt: 'Preparo âmbar que une margarida do campo, pena de coruja e óleo luminoso em suspensão estável.',
+    loreEn: 'An amber draught uniting sunny meadow daisy, owl feather, and glowing oil in balance.',
+    effectPt: 'Receita complexa de entrega (3 ingredientes · Dia 4+). Encomenda especial das vilas.',
+    effectEn: 'Complex 3-ingredient delivery brew (Day 4+). Special high-tier town order.',
+  },
+  elixir_eco_noturno: {
+    lorePt: 'Frasco acústico misturando asa de morcego e flor do campo para agitar os sentidos na mata.',
+    loreEn: 'An acoustic tonic blending bat wing with meadow daisy to sharpen night reflexes.',
+    effectPt: 'Rende +1 Frasco de Som [G], +1 Tônico Veloz [K] e +15 de Vitalidade.',
+    effectEn: 'Grants +1 Sound Flask [G], +1 Swift Tonic [K] & +15 HP.',
+  },
+  oleo_morcego: {
+    lorePt: 'Óleo sombrio de longa queima filtrado com asa de morcego para atravessar madrugadas fechadas.',
+    loreEn: 'Slow-burning dark lantern oil infused with bat wing for enduring late-night treks.',
+    effectPt: 'Rende +2 Frascos de Óleo [R] e restaura +40% de óleo no lampião.',
+    effectEn: 'Yields +2 Oil Flasks [R] and restores +40% lantern oil.',
+  },
 };
 
 const INGREDIENT_LORE_MAP: Record<IngredientId, { lorePt: string; loreEn: string }> = {
@@ -371,16 +432,16 @@ const INGREDIENT_LORE_MAP: Record<IngredientId, { lorePt: string; loreEn: string
     loreEn: 'Silvery mineral-scented foliage found in the southern woods or regrown in cabin soil.',
   },
   flor_campo: {
-    lorePt: 'Margarida dourada de pétalas firmes que desabrocha nos prados abertos perto das trilhas.',
-    loreEn: 'A sturdy golden meadow daisy blooming across sunny clearings beside forest trails.',
+    lorePt: 'Margarida dourada de pétalas firmes que desabrocha nos prados abertos e também pode ser cultivada nos canteiros.',
+    loreEn: 'A sturdy golden meadow daisy blooming across sunny clearings and plantable in garden beds.',
   },
   flor_floresta: {
-    lorePt: 'Orquídea rara de matiz magenta escondida em clareiras sombreadas longe da estrada principal.',
-    loreEn: 'A rare magenta orchid hidden inside shaded glades off the main valley road.',
+    lorePt: 'Orquídea rara de matiz magenta escondida em clareiras sombreadas; replante nos canteiros após colher.',
+    loreEn: 'A rare magenta orchid hidden inside shaded glades; can also be replanted in garden beds.',
   },
   flor_agua: {
-    lorePt: 'Lótus rósea flutuando sobre águas calmas do lago da cabana e margens isoladas.',
-    loreEn: 'A rose-tipped lotus floating calmly upon the cabin lake and quiet woodland shores.',
+    lorePt: 'Lótus rósea flutuando sobre águas calmas do lago que também floresce nos canteiros da cabana.',
+    loreEn: 'A rose-tipped lotus floating on calm lakes that can also be cultivated in cabin garden beds.',
   },
   fruta_silvestre: {
     lorePt: 'Fruta vermelha e suculenta que cai ao sacudir árvores frutíferas [E]; também recupera vida.',
@@ -401,6 +462,10 @@ const INGREDIENT_LORE_MAP: Record<IngredientId, { lorePt: string; loreEn: string
   pena_coruja: {
     lorePt: 'Pluma macia e silenciosa deixada por Corujas-do-Bosque quando abordadas sem sustos.',
     loreEn: 'A whisper-soft plume gathered from Woodland Owls when approached with quiet steps.',
+  },
+  asa_morcego: {
+    lorePt: 'Membrana leve recolhida de Morcegos noturnos ao aproximar-se sem correr [Ctrl] nas clareiras da mata.',
+    loreEn: 'Light wing membrane gathered from nocturnal Bats by sneaking quietly [Ctrl] through forest glades.',
   },
   esporo_dourado: {
     lorePt: 'Pó mineral raro vendido exclusivamente no Ateliê dos Lampiões da Clarabóia dos Cogumelos.',

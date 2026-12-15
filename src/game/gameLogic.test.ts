@@ -62,16 +62,28 @@ import {
   addTownStaticColliders,
   getDeliveryHouseLayout,
   getDeliverySpotById,
+  getNeighborhoodHousePlaqueTransform,
+  HOUSE_NUMBER_PLAQUE_HEIGHT,
+  HOUSE_NUMBER_PLAQUE_SIZE,
   isPointInsideDeliveryHouseInterior,
   isPointInsideShopInterior,
   isPointOnMirrorCityBridge,
   MIRROR_BRIDGE_Z_CENTERS,
+  NEIGHBORHOOD_HOUSE_DOORS,
   SHOP_INTERIOR_LAYOUTS,
   TOWN_BLOCK_SLOTS,
   TOWN_CENTER_BY_ID,
   TOWN_DELIVERY_SPOTS,
   TOWN_HALF_EXTENT,
 } from './townLayout';
+import {
+  canTriggerRoadGiantEncounter,
+  createRoadGiantState,
+  GIANT_MONSTER_HEIGHT_M,
+  MIN_DAY_FOR_ROAD_GIANT,
+  startRoadGiantCrossing,
+  stepRoadGiantEncounter,
+} from './roadGiantEncounter';
 import {
   syncTownVillagerOrders,
   updateTownVillagerRoutines,
@@ -95,12 +107,19 @@ import type { CarriedParcel, IngredientId, PotionId, RecipeId } from './types';
 import {
   advanceGardenBedNight,
   createInitialGardenBeds,
+  GARDEN_BED_UPGRADE_COSTS,
   GARDEN_DRY_GROWTH_DAYS,
   GARDEN_GROWTH_NIGHTS,
   GARDEN_WATERED_GROWTH_DAYS,
+  getNextGardenBedUpgradeCost,
+  getUnlockedGardenBedCount,
   harvestGardenBed,
+  INITIAL_UNLOCKED_GARDEN_BEDS,
   interactWateringCanSpot,
+  isGardenBedUnlocked,
+  MAX_GARDEN_BEDS,
   plantSeedInBed,
+  purchaseGardenBedUnlock,
   regenerateEmptySignatureGardenBeds,
   waterGardenBed,
 } from './garden';
@@ -448,8 +467,12 @@ import {
   getRecipeBookCategoryIndexRows,
   getRecipeBookEntryCopy,
   getRecipeBookEntryForSpread,
+  getRecipeBookPageSafeInsets,
   RECIPE_BOOK_CATEGORIES,
   RECIPE_BOOK_ENTRIES,
+  RECIPE_BOOK_PAPER_INNER_BORDER_X_PCT,
+  RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT,
+  RECIPE_BOOK_SPINE_SHADE_PCT,
   RECIPE_BOOK_TOTAL_SPREADS,
   resolveRecipeIndexCategoryClick,
   resolveTwoStepBookToggle,
@@ -927,12 +950,35 @@ test('PS1 internal resolution & linear short-distance night fog parameters', () 
   assert.ok(noite.fogFar <= 40);
 });
 
-test('4 yard beds take 3 days unwatered and watering reduces total growth time to 2 days', () => {
+test('garden beds start with 2 unlocked up to 6 max (6th = 500 coins) and take 3d unwatered / 2d watered', () => {
   const beds = createInitialGardenBeds();
-  assert.equal(beds.length, 4);
-  assert.equal(beds[3].stage, 'empty');
+  assert.equal(beds.length, MAX_GARDEN_BEDS);
+  assert.equal(getUnlockedGardenBedCount(beds), INITIAL_UNLOCKED_GARDEN_BEDS);
+  assert.equal(isGardenBedUnlocked(beds[0]), true);
+  assert.equal(isGardenBedUnlocked(beds[1]), true);
+  assert.equal(isGardenBedUnlocked(beds[2]), false);
+  assert.equal(isGardenBedUnlocked(beds[5]), false);
   assert.equal(GARDEN_DRY_GROWTH_DAYS, 3);
   assert.equal(GARDEN_WATERED_GROWTH_DAYS, 2);
+
+  // Locked beds cannot be planted until purchased
+  assert.equal(plantSeedInBed(beds[2], 'flor_campo').ok, false);
+
+  // Progressive unlock costs: 3rd=120, 4th=220, 5th=340, 6th=500
+  let coins = 120 + 220 + 340 + 500;
+  const paidCosts: number[] = [];
+  for (let i = 2; i < MAX_GARDEN_BEDS; i++) {
+    assert.equal(getNextGardenBedUpgradeCost(getUnlockedGardenBedCount(beds)), GARDEN_BED_UPGRADE_COSTS[i - 2]);
+    const res = purchaseGardenBedUnlock(beds, beds[i].id, coins);
+    assert.equal(res.ok, true);
+    paidCosts.push(res.cost);
+    coins = res.nextBarkCoins;
+  }
+  assert.deepEqual(paidCosts, [120, 220, 340, 500]);
+  assert.equal(paidCosts[paidCosts.length - 1], 500);
+  assert.equal(coins, 0);
+  assert.equal(getUnlockedGardenBedCount(beds), 6);
+  assert.equal(getNextGardenBedUpgradeCost(6), null);
 
   // Harvest bed 0 -> becomes empty
   const h = harvestGardenBed(beds[0]);
@@ -951,7 +997,7 @@ test('4 yard beds take 3 days unwatered and watering reduces total growth time t
   assert.equal(wFail.ok, false);
   assert.equal(beds[0].stage, 'planted_dry');
 
-  // Unwatered path on bed[3]: takes 3 full days to mature
+  // Unwatered path on unlocked bed[3]: takes 3 full days to mature
   assert.equal(plantSeedInBed(beds[3], 'folha_cinza').ok, true);
   assert.equal(advanceGardenBedNight(beds[3]), false);
   assert.equal(beds[3].stage, 'planted_dry');
@@ -2802,14 +2848,14 @@ test('celestial Sun and Moon positions track 24h cycle accurately across day and
 });
 
 test('cauldron recipe book starts with all ? and black item silhouettes and unlocks progressively', () => {
-  assert.equal(CAULDRON_RECIPE_BOOK.length, 18);
+  assert.equal(CAULDRON_RECIPE_BOOK.length, 23);
   for (const entry of CAULDRON_RECIPE_BOOK) {
     assert.ok(RECIPE_RESULT_SPRITES[entry.id], `Missing sprite for recipe ${entry.id}`);
   }
 
   // Initial state: zero ingredients and zero recipes discovered
   const emptyEntries = getRecipePosterEntries(new Set<IngredientId>(), new Set<RecipeId>());
-  assert.equal(emptyEntries.length, 18);
+  assert.equal(emptyEntries.length, 23);
   for (const row of emptyEntries) {
     assert.equal(row.ingADiscovered, false);
     assert.equal(row.ingBDiscovered, false);
@@ -7520,8 +7566,8 @@ test('Polaroid print strap stays tautly attached to both camera lugs and wraps b
   }
 });
 
-test('new biome flowers, tree/bush fruits, and owl feather craft 3-ingredient deliverable potions & field recipes', () => {
-  assert.equal(INGREDIENT_LIST.length, 14);
+test('new biome flowers, tree/bush fruits, owl feather, and bat wing craft deliverable potions & field recipes', () => {
+  assert.equal(INGREDIENT_LIST.length, 15);
   assert.equal(FAUNA_SPECIES_META.owl.ingredientId, 'pena_coruja');
 
   for (const ing of INGREDIENT_LIST) {
@@ -7532,7 +7578,7 @@ test('new biome flowers, tree/bush fruits, and owl feather craft 3-ingredient de
     assert.ok(getPotionIngredients(pid).length >= 2);
   }
 
-  // 4 complex 3-ingredient delivery potions
+  // Complex 3-ingredient delivery potions (including 3 new bat-wing + flower combinations)
   const nectar = evaluateCauldronMix(['flor_campo', 'frutinha_arbusto', 'resina']);
   assert.equal(nectar.state, 'ready');
   assert.equal(nectar.craftResult?.potionId, 'nectar_campestre');
@@ -7550,7 +7596,22 @@ test('new biome flowers, tree/bush fruits, and owl feather craft 3-ingredient de
   assert.equal(crepusculo.state, 'ready');
   assert.equal(crepusculo.craftResult?.potionId, 'elixir_crepusculo');
 
-  // 3 new 2-ingredient field & oil recipes
+  const soroAsa = evaluateCauldronMix(['flor_floresta', 'asa_morcego', 'flor_orvalho']);
+  assert.equal(soroAsa.state, 'ready');
+  assert.equal(soroAsa.craftResult?.potionId, 'soro_asa_noturna');
+  assert.equal(isComplexPotion('soro_asa_noturna'), true);
+
+  const orvalhoLunar = evaluateCauldronMix(['flor_agua', 'asa_morcego', 'resina']);
+  assert.equal(orvalhoLunar.state, 'ready');
+  assert.equal(orvalhoLunar.craftResult?.potionId, 'orvalho_lunar');
+  assert.equal(isComplexPotion('orvalho_lunar'), true);
+
+  const asaDourada = evaluateCauldronMix(['flor_campo', 'pena_coruja', 'oleo_luminoso']);
+  assert.equal(asaDourada.state, 'ready');
+  assert.equal(asaDourada.craftResult?.potionId, 'elixir_asa_dourada');
+  assert.equal(isComplexPotion('elixir_asa_dourada'), true);
+
+  // 2-ingredient field & oil recipes (including eco noturno & oleo morcego)
   const floralTonic = evaluateCauldronMix(['flor_campo', 'frutinha_arbusto']);
   assert.equal(floralTonic.state, 'ready');
   assert.equal(floralTonic.craftResult?.recipeId, 'tonico_floral');
@@ -7566,9 +7627,19 @@ test('new biome flowers, tree/bush fruits, and owl feather craft 3-ingredient de
   assert.equal(plumeOil.state, 'ready');
   assert.equal(plumeOil.craftResult?.recipeId, 'oleo_plumagem');
   assert.equal(plumeOil.craftResult?.kind, 'lantern_oil');
+
+  const ecoNoturno = evaluateCauldronMix(['asa_morcego', 'flor_campo']);
+  assert.equal(ecoNoturno.state, 'ready');
+  assert.equal(ecoNoturno.craftResult?.recipeId, 'elixir_eco_noturno');
+  assert.equal(ecoNoturno.craftResult?.soundFlaskGain, 1);
+
+  const oleoMorcego = evaluateCauldronMix(['asa_morcego', 'oleo_luminoso']);
+  assert.equal(oleoMorcego.state, 'ready');
+  assert.equal(oleoMorcego.craftResult?.recipeId, 'oleo_morcego');
+  assert.equal(oleoMorcego.craftResult?.kind, 'lantern_oil');
 });
 
-test('nights 1-2 only serve simple 1x orders while nights 3+ introduce complex 3-ingredient orders and double payouts <= 100 coins', () => {
+test('nights 1-2 only serve simple 1x orders while day 3 introduces mid complex and day 4+ unlocks bat-wing late orders <= 100 coins', () => {
   for (const day of [1, 2]) {
     const orders = createOrdersForDay(day, 1);
     for (const o of orders) {
@@ -7577,11 +7648,18 @@ test('nights 1-2 only serve simple 1x orders while nights 3+ introduce complex 3
     }
   }
 
-  // Night 3+ guarantees a mix of simple and complex orders
+  // Day 3 introduces mid-tier complex orders (nectar_campestre / filtro_lacustre) alongside simple orders
   const night3 = createOrdersForDay(3, 5);
   assert.ok(night3.some((o) => !isComplexPotion(o.potionId)));
   assert.ok(night3.some((o) => isComplexPotion(o.potionId)));
+  for (const o of night3) {
+    assert.ok(
+      !['soro_asa_noturna', 'orvalho_lunar', 'elixir_asa_dourada'].includes(o.potionId),
+      `Day 3 should not unlock late bat-wing potion ${o.potionId} yet`
+    );
+  }
 
+  // Day 4+ unlocks late deep-forest & bat-wing potions
   const night6 = createIndependentOrdersForNight(3, 15, () => 0.72, 6);
   assert.ok(night6.some((o) => isComplexPotion(o.potionId)));
 
@@ -8022,12 +8100,15 @@ test('cabin crossroads signpost matches real 3D town directions, differentiates 
   }
 });
 
-test('morning reset regenerates empty signature yard beds while keeping planted seedlings intact', () => {
+test('morning reset regenerates unlocked empty signature yard beds while keeping planted seedlings and locked beds intact', () => {
   const beds = createInitialGardenBeds();
-  // Harvest bed-orvalho and bed-cinza so they become empty, and plant a seedling in bed-vidro
+  // Unlock bed-cinza (index 2) and bed-livre (index 3), keeping bed-campo & bed-agua locked
+  assert.equal(purchaseGardenBedUnlock(beds, 'bed-cinza', 500).ok, true);
+  assert.equal(purchaseGardenBedUnlock(beds, 'bed-livre', 500).ok, true);
+
+  // Harvest bed-orvalho so it becomes empty, and plant a seedling in bed-vidro
   assert.equal(harvestGardenBed(beds[0]).ok, true);
   assert.equal(harvestGardenBed(beds[1]).ok, true);
-  assert.equal(harvestGardenBed(beds[2]).ok, true);
   assert.equal(plantSeedInBed(beds[1], 'flor_orvalho').ok, true);
 
   const regenCount = regenerateEmptySignatureGardenBeds(beds);
@@ -8040,9 +8121,11 @@ test('morning reset regenerates empty signature yard beds while keeping planted 
   // Planted seedling bed remains untouched for normal multi-day growth
   assert.equal(beds[1].stage, 'planted_dry');
   assert.equal(beds[1].ingredientId, 'flor_orvalho');
-  // Free extra bed stays empty when unplanted
+  // Unlocked extra bed stays empty when unplanted; locked beds 5 & 6 stay locked
   assert.equal(beds[3].stage, 'empty');
   assert.equal(beds[3].ingredientId, null);
+  assert.equal(isGardenBedUnlocked(beds[4]), false);
+  assert.equal(isGardenBedUnlocked(beds[5]), false);
 });
 
 test('morning reset defaults ensure closed cabin door collider, open morning windows, morning audio profile, and unequipped raincoat', () => {
@@ -8622,17 +8705,17 @@ test('unified two-step book toggle equips closed book in hand on 1st press, open
 });
 
 test('recipe book covers all recipes and ingredients with index categories, raycast jumps, discovery masking, and PT/EN localization', () => {
-  assert.equal(RECIPE_BOOK_ENTRIES.length, 32);
-  assert.equal(RECIPE_BOOK_TOTAL_SPREADS, 33);
+  assert.equal(RECIPE_BOOK_ENTRIES.length, 38);
+  assert.equal(RECIPE_BOOK_TOTAL_SPREADS, 39);
   assert.equal(clampRecipeBookSpread(-5), 0);
-  assert.equal(clampRecipeBookSpread(999), 32);
+  assert.equal(clampRecipeBookSpread(999), 38);
   assert.equal(getRecipeBookEntryForSpread(0), null);
 
-  // Entries are numbered sequentially 1..32 across all 4 categories
+  // Entries are numbered sequentially 1..38 across all 4 categories
   const numbers = RECIPE_BOOK_ENTRIES.map((e) => e.number);
   assert.deepEqual(
     numbers,
-    Array.from({ length: 32 }, (_, idx) => idx + 1)
+    Array.from({ length: 38 }, (_, idx) => idx + 1)
   );
   assert.deepEqual(
     RECIPE_BOOK_CATEGORIES.map((c) => c.id),
@@ -8645,7 +8728,7 @@ test('recipe book covers all recipes and ingredients with index categories, rayc
   for (const row of indexRows) {
     assert.ok(row.totalCount > 0);
     assert.equal(row.discoveredCount, 0);
-    assert.ok(row.startSpread >= 1 && row.startSpread <= 32);
+    assert.ok(row.startSpread >= 1 && row.startSpread <= 38);
   }
   assert.equal(resolveRecipeIndexCategoryClick(0.26), indexRows[0].startSpread);
   assert.equal(resolveRecipeIndexCategoryClick(0.42), indexRows[1].startSpread);
@@ -8894,5 +8977,326 @@ test('Polaroid consumable film enforces 10-shot cap, reloads via cartridges, sto
   assert.equal(payload.snapshot.consumables.polaroidFilmCartridges, 3);
 });
 
+test('plantable biome flowers grow in unlocked beds (dry 3d / watered 2d), 6th bed costs 500 coins, and save migration preserves 4-bed saves', () => {
+  const beds = createInitialGardenBeds();
+  assert.equal(getUnlockedGardenBedCount(beds), 2);
 
+  // Insufficient coins rejects bed #3 (120 coins)
+  const fail3 = purchaseGardenBedUnlock(beds, 'bed-cinza', 90, 'pt-BR');
+  assert.equal(fail3.ok, false);
+  assert.equal(isGardenBedUnlocked(beds[2]), false);
+
+  // Unlock beds 3..6 sequentially and verify exact 6th bed cost = 500 coins
+  const buy3 = purchaseGardenBedUnlock(beds, 'bed-cinza', 200, 'en');
+  assert.equal(buy3.ok, true);
+  assert.equal(buy3.cost, 120);
+  assert.equal(buy3.unlockedNumber, 3);
+
+  const buy4 = purchaseGardenBedUnlock(beds, 'bed-livre', 500, 'en');
+  assert.equal(buy4.ok, true);
+  assert.equal(buy4.cost, 220);
+
+  const buy5 = purchaseGardenBedUnlock(beds, 'bed-campo', 500, 'en');
+  assert.equal(buy5.ok, true);
+  assert.equal(buy5.cost, 340);
+
+  const buy6 = purchaseGardenBedUnlock(beds, 'bed-agua', 500, 'pt-BR');
+  assert.equal(buy6.ok, true);
+  assert.equal(buy6.cost, 500);
+  assert.equal(buy6.unlockedNumber, 6);
+  assert.equal(buy6.nextBarkCoins, 0);
+
+  // Plant the 3 biome flowers (flor_campo, flor_floresta, flor_agua) across beds 4..6
+  assert.equal(plantSeedInBed(beds[3], 'flor_campo', 'pt-BR').ok, true);
+  assert.equal(plantSeedInBed(beds[4], 'flor_floresta', 'pt-BR').ok, true);
+  assert.equal(plantSeedInBed(beds[5], 'flor_agua', 'pt-BR').ok, true);
+  assert.equal(beds[3].stage, 'planted_dry');
+  assert.equal(beds[4].stage, 'planted_dry');
+  assert.equal(beds[5].stage, 'planted_dry');
+
+  // Water flor_floresta & flor_agua so they mature in 2 days; leave flor_campo dry (3 days)
+  assert.equal(waterGardenBed(beds[4], true, 'en').ok, true);
+  assert.equal(waterGardenBed(beds[5], true, 'en').ok, true);
+  assert.equal(beds[4].stage, 'growing');
+  assert.equal(beds[4].nightsRemaining, 2);
+
+  // Advance 1 night: watered have 1 day left, dry has 2 days left
+  for (const b of beds) advanceGardenBedNight(b);
+  assert.equal(beds[3].stage, 'planted_dry');
+  assert.equal(beds[3].nightsRemaining, 2);
+  assert.equal(beds[4].stage, 'growing');
+  assert.equal(beds[4].nightsRemaining, 1);
+
+  // Advance 2nd night: watered biome flowers mature ready to harvest (+2x)
+  for (const b of beds) advanceGardenBedNight(b);
+  assert.equal(beds[4].stage, 'ready');
+  assert.equal(beds[5].stage, 'ready');
+  assert.equal(beds[3].stage, 'planted_dry');
+  const hAgua = harvestGardenBed(beds[5], 'en');
+  assert.equal(hAgua.ok, true);
+  assert.equal(hAgua.ingredientId, 'flor_agua');
+  assert.equal(beds[5].stage, 'empty');
+
+  // Advance 3rd night: unwatered flor_campo matures ready
+  advanceGardenBedNight(beds[3]);
+  assert.equal(beds[3].stage, 'ready');
+  const hCampo = harvestGardenBed(beds[3], 'pt-BR');
+  assert.equal(hCampo.ok, true);
+  assert.equal(hCampo.ingredientId, 'flor_campo');
+
+  // Save migration: legacy 4-bed save keeps beds 0..3 unlocked and adds locked beds 4..5
+  const legacySaved = sanitizeSerializableProgress({
+    day: 5,
+    gardenBeds: [
+      { id: 'bed-orvalho', stage: 'ready', ingredientId: 'flor_orvalho', watered: false, nightsRemaining: 0 },
+      { id: 'bed-vidro', stage: 'empty', ingredientId: null, watered: false, nightsRemaining: 0 },
+      { id: 'bed-cinza', stage: 'ready', ingredientId: 'folha_cinza', watered: false, nightsRemaining: 0 },
+      { id: 'bed-livre', stage: 'planted_dry', ingredientId: 'flor_campo', watered: false, nightsRemaining: 2 },
+    ],
+  });
+  assert.ok(legacySaved);
+  assert.equal(legacySaved.gardenBeds.length, 6);
+  assert.equal(getUnlockedGardenBedCount(legacySaved.gardenBeds), 4);
+  assert.equal(legacySaved.gardenBeds[3].ingredientId, 'flor_campo');
+  assert.equal(isGardenBedUnlocked(legacySaved.gardenBeds[4]), false);
+  assert.equal(isGardenBedUnlocked(legacySaved.gardenBeds[5]), false);
+});
+
+test('progressive order difficulty starts near-cabin simple (Days 1-2) and graduates to bat-wing & late brews (Day 4+)', () => {
+  // Days 1-2: only simple near-cabin recipes (elixir_orvalho, tonico_nevoa, essencia_cinzas)
+  for (const d of [1, 2]) {
+    for (let u = 0; u < 10; u++) {
+      const order = generateRandomDeliveryOrder(10 + u, () => (u + 0.3) / 11, TOWN_IDS[u % 3], { day: d });
+      assert.equal(isComplexPotion(order.potionId), false);
+      assert.equal(getOrderRequiredCount(order), 1);
+    }
+  }
+
+  // Day 3: mid complex recipes can appear, never late bat-wing recipes
+  const day3Pids = new Set<PotionId>();
+  for (let i = 0; i < 30; i++) {
+    day3Pids.add(generateRandomDeliveryOrder(i + 1, () => i / 30, TOWN_IDS[i % 3], { day: 3 }).potionId);
+  }
+  assert.equal(day3Pids.has('soro_asa_noturna'), false);
+  assert.equal(day3Pids.has('orvalho_lunar'), false);
+  assert.equal(day3Pids.has('elixir_asa_dourada'), false);
+
+  // Day 4+: sampling across rolls surfaces late bat-wing recipes
+  const day4Pids = new Set<PotionId>();
+  for (let i = 0; i < 60; i++) {
+    day4Pids.add(
+      generateRandomDeliveryOrder(i + 1, () => (i * 0.6180339887) % 1, TOWN_IDS[i % 3], { day: 4 }).potionId
+    );
+  }
+  assert.ok(
+    day4Pids.has('soro_asa_noturna') ||
+      day4Pids.has('orvalho_lunar') ||
+      day4Pids.has('elixir_asa_dourada'),
+    'Day 4+ orders should unlock new bat-wing complex potions'
+  );
+});
+
+test('house number plaques sit cleanly beside each door at natural height without aspect distortion', () => {
+  // Canvas 440x280 must match PlaneGeometry faceWidth/faceHeight ratio 1:1
+  const canvasAspect = 440 / 280;
+  const meshAspect = HOUSE_NUMBER_PLAQUE_SIZE.faceWidth / HOUSE_NUMBER_PLAQUE_SIZE.faceHeight;
+  assert.ok(Math.abs(canvasAspect - meshAspect) < 1e-6);
+  assert.ok(HOUSE_NUMBER_PLAQUE_HEIGHT >= 1.35 && HOUSE_NUMBER_PLAQUE_HEIGHT <= 1.85);
+
+  for (const townId of TOWN_IDS) {
+    for (const spot of TOWN_DELIVERY_SPOTS[townId]) {
+      const layout = getDeliveryHouseLayout(spot);
+      assert.equal(layout.plaqueY, HOUSE_NUMBER_PLAQUE_HEIGHT);
+      const halfDoor = layout.doorWidth * 0.5;
+      if (layout.facing === 'east' || layout.facing === 'west') {
+        const lateral = Math.abs(layout.plaqueZ - layout.doorZ);
+        assert.ok(lateral >= halfDoor + 0.35, `Delivery house ${spot.spotId} plaque must sit beside doorway`);
+        assert.ok(lateral <= 2.1, `Delivery house ${spot.spotId} plaque must stay on front room wall`);
+        const wallDist = Math.abs(layout.plaqueX - layout.doorX);
+        assert.ok(wallDist > 0.01 && wallDist < 0.05);
+      } else {
+        const lateral = Math.abs(layout.plaqueX - layout.doorX);
+        assert.ok(lateral >= halfDoor + 0.35);
+        assert.ok(lateral <= 2.1);
+        const wallDist = Math.abs(layout.plaqueZ - layout.doorZ);
+        assert.ok(wallDist > 0.01 && wallDist < 0.05);
+      }
+    }
+  }
+
+  for (const ratio of [0.84, 0.92, 0.88]) {
+    for (const door of NEIGHBORHOOD_HOUSE_DOORS) {
+      const tf = getNeighborhoodHousePlaqueTransform(door, ratio);
+      assert.equal(tf.y, HOUSE_NUMBER_PLAQUE_HEIGHT);
+      // Door leaf is 1.1m wide (half=0.55) + lintel (half=0.725); plaque half=0.24 sits well clear beside door
+      assert.ok(Math.abs(tf.z - door.doorZ) >= 0.725 + HOUSE_NUMBER_PLAQUE_SIZE.width * 0.5);
+      // Flush against wallFaceX
+      assert.ok(Math.abs(Math.abs(tf.x - tf.wallFaceX) - 0.024) < 1e-6);
+    }
+  }
+});
+
+test('giant thin road monster never spawns in first 5 nights, towers above trees, and runs both pass & crush cutscenes', () => {
+  // Height exceeds max pine height (~14.22m at max 1.58 scale)
+  assert.ok(GIANT_MONSTER_HEIGHT_M > 15.0);
+  assert.equal(MIN_DAY_FOR_ROAD_GIANT, 6);
+
+  const baseEligibility = {
+    isNight: true,
+    inCabinSafeZone: false,
+    inTownZone: false,
+    distanceToRoad: 3.0,
+    hasActiveModal: false,
+    wakeCutsceneActive: false,
+    jumpscareActive: false,
+    isBeingDragged: false,
+  };
+
+  // Strictly blocked on Nights 1..5
+  for (let d = 1; d <= 5; d++) {
+    const s = createRoadGiantState();
+    assert.equal(canTriggerRoadGiantEncounter(s, { ...baseEligibility, day: d }), false);
+  }
+
+  // Unlocked on Night 6+ on road
+  const statePass = createRoadGiantState();
+  assert.equal(canTriggerRoadGiantEncounter(statePass, { ...baseEligibility, day: 6 }), true);
+
+  startRoadGiantCrossing(statePass, {
+    day: 6,
+    playerX: 10,
+    playerY: 0,
+    playerZ: 60,
+    playerEyeY: 1.68,
+    forwardX: 0,
+    forwardZ: 1,
+    cameraYaw: Math.PI,
+    cameraPitch: 0,
+  });
+  assert.equal(statePass.phase, 'crossing');
+  assert.equal(statePass.showWarning, true);
+  assert.equal(statePass.blackoutScreen, false);
+
+  // Branch A: Player stops moving -> pass_cutscene tracks monster and returns normal control
+  let enteredPass = false;
+  let completedPass = false;
+  for (let i = 0; i < 120; i++) {
+    const res = stepRoadGiantEncounter(statePass, {
+      dt: 0.08,
+      playerX: 10,
+      playerY: 0,
+      playerZ: 60,
+      playerEyeY: 1.68,
+      playerSpeedHoriz: 0,
+      inputMoving: false,
+      cameraYaw: Math.PI,
+      cameraPitch: 0,
+    });
+    const phaseNow: string = statePass.phase;
+    if (phaseNow === 'pass_cutscene') {
+      enteredPass = true;
+      assert.equal(res.lockPlayerControl, true);
+      assert.equal(res.overrideCamera, true);
+    }
+    if (res.events.includes('pass_completed')) {
+      completedPass = true;
+      break;
+    }
+  }
+  assert.equal(enteredPass, true);
+  assert.equal(completedPass, true);
+  assert.equal(statePass.phase, 'idle');
+  assert.equal(statePass.showWarning, false);
+  assert.equal(statePass.blackoutScreen, false);
+
+  // Branch B: Player keeps moving -> crush_cutscene turns screen 100% black on impact and restarts day
+  const stateCrush = createRoadGiantState();
+  startRoadGiantCrossing(stateCrush, {
+    day: 6,
+    playerX: 10,
+    playerY: 0,
+    playerZ: 60,
+    playerEyeY: 1.68,
+    forwardX: 0,
+    forwardZ: 1,
+    cameraYaw: Math.PI,
+    cameraPitch: 0,
+  });
+
+  let enteredCrush = false;
+  let sawImpactBlackout = false;
+  let sawDeathRestart = false;
+  let pz = 60;
+  for (let i = 0; i < 120; i++) {
+    pz += 0.25;
+    const res = stepRoadGiantEncounter(stateCrush, {
+      dt: 0.08,
+      playerX: 10,
+      playerY: 0,
+      playerZ: pz,
+      playerEyeY: 1.68,
+      playerSpeedHoriz: 4.5,
+      inputMoving: true,
+      cameraYaw: Math.PI,
+      cameraPitch: 0,
+    });
+    const crushPhaseNow: string = stateCrush.phase;
+    if (crushPhaseNow === 'crush_cutscene') {
+      enteredCrush = true;
+      assert.equal(res.lockPlayerControl, true);
+      assert.equal(res.overrideCamera, true);
+    }
+    if (res.events.includes('play_impact') || stateCrush.crushStage === 'impact_blackout') {
+      sawImpactBlackout = true;
+      assert.equal(stateCrush.blackoutScreen, true);
+      assert.equal(stateCrush.showWarning, false);
+    }
+    if (res.events.includes('trigger_death_restart')) {
+      sawDeathRestart = true;
+      break;
+    }
+  }
+  assert.equal(enteredCrush, true);
+  assert.equal(sawImpactBlackout, true);
+  assert.equal(sawDeathRestart, true);
+});
+
+test('recipe book safe page margins stay inside parchment ruled borders and spine shadow on both pages', () => {
+  const left = getRecipeBookPageSafeInsets('left');
+  const right = getRecipeBookPageSafeInsets('right');
+
+  // Outer edges stay cleanly inside the 4.30% inner botanical ruled border
+  assert.ok(left.leftPct > RECIPE_BOOK_PAPER_INNER_BORDER_X_PCT + 1.5);
+  assert.ok(right.rightPct > RECIPE_BOOK_PAPER_INNER_BORDER_X_PCT + 1.5);
+
+  // Spine edges clear both the inner border and the 6.64% spine fold gradient
+  assert.ok(left.rightPct > RECIPE_BOOK_SPINE_SHADE_PCT + 1.0);
+  assert.ok(right.leftPct > RECIPE_BOOK_SPINE_SHADE_PCT + 1.0);
+
+  // Top & bottom stay inside the 3.13% vertical border + ~2% perspective taper
+  assert.ok(left.topPct > RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT + 2.0);
+  assert.ok(left.bottomPct > RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT + 2.0);
+  assert.ok(right.topPct > RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT + 2.0);
+  assert.ok(right.bottomPct > RECIPE_BOOK_PAPER_INNER_BORDER_Y_PCT + 2.0);
+
+  // Safe inner box retains ample printable width & height
+  assert.ok(100 - left.leftPct - left.rightPct >= 80);
+  assert.ok(100 - right.leftPct - right.rightPct >= 80);
+  assert.ok(100 - left.topPct - left.bottomPct >= 85);
+
+  // Every spread in PT-BR and EN provides compact non-empty category headers & copy
+  const allIngIds = INGREDIENT_LIST.map((i) => i.id);
+  const allRecIds = CAULDRON_RECIPE_BOOK.map((r) => r.id);
+  for (let s = 1; s < RECIPE_BOOK_TOTAL_SPREADS; s++) {
+    const entry = getRecipeBookEntryForSpread(s);
+    assert.ok(entry !== null);
+    for (const lang of ['pt-BR', 'en'] as const) {
+      const copy = getRecipeBookEntryCopy(entry, allIngIds, allRecIds, lang);
+      assert.ok(copy.categoryShort.trim().length > 0 && copy.categoryShort.length <= 14);
+      assert.ok(copy.title.trim().length > 0);
+      assert.ok(copy.loreText.trim().length > 0);
+      assert.ok(copy.highlightText.trim().length > 0);
+    }
+  }
+});
 

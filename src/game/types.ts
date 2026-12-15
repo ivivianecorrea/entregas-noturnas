@@ -74,7 +74,14 @@ export type GameMode = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type GameOutcome = 'none' | 'day_complete' | 'oil_depleted' | 'forest_lost';
 
-export type PlantIngredientId = 'flor_orvalho' | 'cogumelo_vidro' | 'folha_cinza';
+// Plantas cultiváveis nos canteiros da cabana (ervas base + flores de bioma)
+export type PlantIngredientId =
+  | 'flor_orvalho'
+  | 'cogumelo_vidro'
+  | 'folha_cinza'
+  | 'flor_campo'
+  | 'flor_floresta'
+  | 'flor_agua';
 
 // Flores selvagens de biomas (Campo, Floresta e Água) e frutas de árvores/arbustos
 export type FlowerIngredientId = 'flor_campo' | 'flor_floresta' | 'flor_agua';
@@ -92,9 +99,10 @@ export type IngredientId =
   | 'oleo_luminoso'
   | 'resina'
   | 'pena_coruja'
+  | 'asa_morcego'
   | RareIngredientId;
 
-// Poções básicas (2 ingredientes) e complexas (3 ingredientes, desbloqueadas a partir da Noite 3)
+// Poções básicas (2 ingredientes) e complexas (3 ingredientes: flores + gotas de animais, desbloqueadas gradualmente a partir do Dia 3)
 export type PotionId =
   | 'elixir_orvalho'
   | 'tonico_nevoa'
@@ -102,7 +110,10 @@ export type PotionId =
   | 'nectar_campestre'
   | 'infusao_silvestre'
   | 'filtro_lacustre'
-  | 'elixir_crepusculo';
+  | 'elixir_crepusculo'
+  | 'soro_asa_noturna'
+  | 'orvalho_lunar'
+  | 'elixir_asa_dourada';
 
 export type RecipeId =
   | PotionId
@@ -116,7 +127,9 @@ export type RecipeId =
   | 'elixir_termico'
   | 'tonico_floral'
   | 'unguento_lacustre'
-  | 'oleo_plumagem';
+  | 'oleo_plumagem'
+  | 'elixir_eco_noturno'
+  | 'oleo_morcego';
 
 export type OrderTag = 'frasco frágil' | 'entrega urgente' | 'receita pura' | 'selo noturno';
 
@@ -129,6 +142,8 @@ export type PlantBedStage = 'empty' | 'planted_dry' | 'growing' | 'ready';
 
 export interface GardenBedStatus {
   id: string;
+  // Canteiros 1 e 2 começam desbloqueados; 3 a 6 são compráveis no quintal
+  unlocked?: boolean;
   stage: PlantBedStage;
   ingredientId: PlantIngredientId | null;
   watered: boolean;
@@ -237,7 +252,8 @@ export type InteractableKind =
   | 'campfire'
   | 'berry_bush'
   | 'fruit_tree'
-  | 'fallen_fruit';
+  | 'fallen_fruit'
+  | 'bat';
 
 export interface InteractableInfo {
   id: string;
@@ -488,4 +504,6 @@ export interface HudSnapshot {
     progress: number;
     phraseCount: number;
   };
+  roadGiantWarning: boolean;
+  roadGiantBlackout: boolean;
 }

@@ -85,6 +85,37 @@ export const POTION_VISUAL_SPECS: Record<PotionId, PotionVisualSpec> = {
     darkHex: '#392887',
     rimHex: '#f2edff',
   },
+  // Poções com Asa de Morcego & gotas animais combinadas com flores de bioma
+  soro_asa_noturna: {
+    potionId: 'soro_asa_noturna',
+    color: 0xa66eff,
+    emissive: 0x5726a8,
+    highlightColor: 0xdec4ff,
+    highlightEmissive: 0x9552ff,
+    texHex: '#8246e6',
+    darkHex: '#431c85',
+    rimHex: '#f4e8ff',
+  },
+  orvalho_lunar: {
+    potionId: 'orvalho_lunar',
+    color: 0x99f2ff,
+    emissive: 0x2f94b5,
+    highlightColor: 0xe0fcff,
+    highlightEmissive: 0x6ce2ff,
+    texHex: '#5fd4eb',
+    darkHex: '#256c85',
+    rimHex: '#f2feff',
+  },
+  elixir_asa_dourada: {
+    potionId: 'elixir_asa_dourada',
+    color: 0xffd257,
+    emissive: 0xc47e14,
+    highlightColor: 0xfff0a8,
+    highlightEmissive: 0xffbe2e,
+    texHex: '#f0b62b',
+    darkHex: '#965c08',
+    rimHex: '#fff9de',
+  },
 };
 
 export interface PotionModelKit {
@@ -209,6 +240,9 @@ export function createPotionModelKit(
     'infusao_silvestre',
     'filtro_lacustre',
     'elixir_crepusculo',
+    'soro_asa_noturna',
+    'orvalho_lunar',
+    'elixir_asa_dourada',
   ];
 
   for (const pid of allPotionIds) {
@@ -240,8 +274,8 @@ export function createPotionModelKit(
     let rimY = 0.22;
     let corkY = 0.245;
 
-    if (potionId === 'elixir_orvalho' || potionId === 'nectar_campestre') {
-      // Bulbous flask (Orvalho & Néctar Campestre)
+    if (potionId === 'elixir_orvalho' || potionId === 'nectar_campestre' || potionId === 'orvalho_lunar') {
+      // Bulbous flask (Orvalho, Néctar Campestre & Orvalho Lunar)
       const lower = new THREE.Mesh(roundLowerGeo, bodyMats[potionId]);
       lower.position.y = 0.0375;
       const upper = new THREE.Mesh(roundUpperGeo, bodyMats[potionId]);
@@ -260,7 +294,7 @@ export function createPotionModelKit(
       neckY = 0.19;
       rimY = 0.22;
       corkY = 0.245;
-    } else if (potionId === 'infusao_silvestre') {
+    } else if (potionId === 'infusao_silvestre' || potionId === 'soro_asa_noturna') {
       // Hexagonal prism apothecary bottle
       const prism = new THREE.Mesh(prismBodyGeo, bodyMats[potionId]);
       prism.position.y = 0.078;
@@ -269,7 +303,7 @@ export function createPotionModelKit(
       neckY = 0.18;
       rimY = 0.21;
       corkY = 0.235;
-    } else if (potionId === 'elixir_crepusculo') {
+    } else if (potionId === 'elixir_crepusculo' || potionId === 'elixir_asa_dourada') {
       // Chalice/goblet twilight bottle
       const foot = new THREE.Mesh(chaliceFootGeo, bodyMats[potionId]);
       foot.position.y = 0.021;

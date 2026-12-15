@@ -144,6 +144,9 @@ const VALID_POTION_IDS: PotionId[] = [
   'infusao_silvestre',
   'filtro_lacustre',
   'elixir_crepusculo',
+  'soro_asa_noturna',
+  'orvalho_lunar',
+  'elixir_asa_dourada',
 ];
 
 function asPotionOrNull(v: unknown): PotionId | null {
@@ -357,15 +360,24 @@ export function sanitizeSerializableProgress(
   const defaultBeds = createInitialGardenBeds();
   const rawBeds = Array.isArray(src.gardenBeds) ? src.gardenBeds : [];
   const gardenBeds: GardenBedStatus[] = defaultBeds.map((fb, idx) => {
-    const b = (typeof rawBeds[idx] === 'object' && rawBeds[idx] !== null
-      ? rawBeds[idx]
-      : {}) as Partial<GardenBedStatus>;
+    const rawEntry = rawBeds[idx];
+    const hasSavedBed = typeof rawEntry === 'object' && rawEntry !== null;
+    const b = (hasSavedBed ? rawEntry : {}) as Partial<GardenBedStatus>;
+    // Saves antigos de 4 canteiros não possuíam `unlocked`; preserva os 4 antigos desbloqueados e mantém novos (5 e 6) bloqueados
+    const unlocked = hasSavedBed
+      ? b.unlocked !== undefined
+        ? Boolean(b.unlocked)
+        : rawBeds.length <= 4 && idx < 4
+        ? true
+        : fb.unlocked !== false
+      : fb.unlocked !== false;
     return {
       id: typeof b.id === 'string' && b.id ? b.id : fb.id,
-      stage: b.stage ?? fb.stage,
-      ingredientId: b.ingredientId ?? null,
-      watered: Boolean(b.watered),
-      nightsRemaining: intNonNeg(b.nightsRemaining, fb.nightsRemaining),
+      unlocked,
+      stage: unlocked ? b.stage ?? fb.stage : 'empty',
+      ingredientId: unlocked ? b.ingredientId ?? null : null,
+      watered: unlocked ? Boolean(b.watered) : false,
+      nightsRemaining: unlocked ? intNonNeg(b.nightsRemaining, fb.nightsRemaining) : 0,
     };
   });
 
@@ -436,10 +448,10 @@ export function sanitizeSerializableProgress(
       ? (src.cauldronIngredients.slice(0, 3) as IngredientId[])
       : [],
     discoveredIngredients: Array.isArray(src.discoveredIngredients)
-      ? (src.discoveredIngredients.slice(0, 24) as IngredientId[])
+      ? (src.discoveredIngredients.slice(0, 32) as IngredientId[])
       : [],
     discoveredRecipes: Array.isArray(src.discoveredRecipes)
-      ? (src.discoveredRecipes.slice(0, 32) as RecipeId[])
+      ? (src.discoveredRecipes.slice(0, 48) as RecipeId[])
       : [],
     packingBenchPotionId: asPotionOrNull(src.packingBenchPotionId),
     packingBenchPotions: (() => {

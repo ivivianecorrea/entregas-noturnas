@@ -13,9 +13,11 @@ import {
 } from './nightMonsters';
 import {
   buildNightMonsters,
+  buildRoadGiantVisual,
   type NightMonsterVisual,
+  type RoadGiantVisual,
 } from './monsterBuilder';
-export type { NightMonsterVisual } from './monsterBuilder';
+export type { NightMonsterVisual, RoadGiantVisual } from './monsterBuilder';
 import {
   buildCozyCabinDecor,
   type CabinDecorRefs,
@@ -160,6 +162,27 @@ export interface WildPlantNode {
   harvested: boolean;
 }
 
+export interface WorldBatRig {
+  id: string;
+  group: THREE.Group;
+  wingL: THREE.Mesh;
+  wingR: THREE.Mesh;
+  homeX: number;
+  homeY: number;
+  homeZ: number;
+  x: number;
+  y: number;
+  z: number;
+  phase: number;
+  orbitRadius: number;
+  cooldown: number;
+  scaredTimer: number;
+  soundCooldown: number;
+  captured: boolean;
+  pitchJitter: number;
+  interactable: InteractableInfo;
+}
+
 export interface WorldRefs {
   root: THREE.Group;
   interactables: InteractableInfo[];
@@ -179,6 +202,8 @@ export interface WorldRefs {
   ) => void;
   getPhotoGalleryCanvasPointFromWorld: (worldPoint: THREE.Vector3) => { x: number; y: number } | null;
   critters: ForestCritterRig[];
+  bats: WorldBatRig[];
+  resetWorldBats: () => void;
   deliveryVisuals: Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>;
   npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }>;
   townResidents: TownResidentVisual[];
@@ -223,6 +248,7 @@ export interface WorldRefs {
   dragonflyReinSegmentsL: THREE.Mesh[];
   dragonflyReinSegmentsR: THREE.Mesh[];
   monsters: NightMonsterVisual[];
+  roadGiant: RoadGiantVisual;
   droppedParcelGroup: THREE.Group;
   droppedParcelInteractable: InteractableInfo;
   signposts: CrossroadsSignpost[];
@@ -782,6 +808,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     infusao_silvestre: '#e072d8',
     filtro_lacustre: '#73e5ff',
     elixir_crepusculo: '#ff7066',
+    soro_asa_noturna: '#a66eff',
+    orvalho_lunar: '#75e8ff',
+    elixir_asa_dourada: '#ffd257',
   };
 
   const drawOrderSlipTexture = (
@@ -1898,7 +1927,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   root.add(cabinGroup);
 
-  // 4. QUINTAL: 4 Canteiros de Plantas Mágicas (replantáveis com mudas da floresta e regáveis)
+  // 4. QUINTAL: Até 6 Canteiros de Plantas & Flores (2 iniciais + 4 desbloqueáveis progressivamente)
   const stemMatShared = mats.makeMat({ color: 0x3b7d54 });
   const petalMatShared = mats.makeMat({
     color: 0x73e2ff,
@@ -1916,6 +1945,43 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     emissiveIntensity: 0.55,
   });
   const sproutMatShared = mats.makeMat({ color: 0x5ca65c });
+  const moundMatShared = mats.makeMat({ color: 0x4d3424 });
+  const campoBedPetalMat = mats.makeMat({
+    color: 0xffe46b,
+    emissive: 0x6b5314,
+    emissiveIntensity: 0.55,
+  });
+  const campoBedCoreMat = mats.makeMat({ color: 0xd97324 });
+  const florestaBedPetalMat = mats.makeMat({
+    color: 0xe67be0,
+    emissive: 0x5c1f63,
+    emissiveIntensity: 0.72,
+  });
+  const florestaBedCoreMat = mats.makeMat({
+    color: 0xffe0ff,
+    emissive: 0xb85ad6,
+    emissiveIntensity: 0.55,
+  });
+  const lotusBedPetalMat = mats.makeMat({
+    color: 0xffa8cf,
+    emissive: 0x6e2449,
+    emissiveIntensity: 0.65,
+  });
+  const lotusBedPadMat = mats.makeMat({
+    color: 0x357848,
+    emissive: 0x122b1a,
+    emissiveIntensity: 0.25,
+  });
+  const lockWoodMat = mats.makeMat({ color: 0x4a311d, map: mats.cabinWallMat.map });
+
+  const BED_BUD_MATS: Record<PlantIngredientId, THREE.MeshLambertMaterial> = {
+    flor_orvalho: petalMatShared,
+    cogumelo_vidro: capVidroMatShared,
+    folha_cinza: leafCinzaMatShared,
+    flor_campo: campoBedPetalMat,
+    flor_floresta: florestaBedPetalMat,
+    flor_agua: lotusBedPetalMat,
+  };
 
   const createSpeciesCluster = (species: PlantIngredientId): THREE.Group => {
     const grp = new THREE.Group();
@@ -1940,7 +2006,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         cap.position.set(ox, 0.34, oz);
         grp.add(stalk, cap);
       }
-    } else {
+    } else if (species === 'folha_cinza') {
       for (const [ox, oz] of offsets) {
         const l1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.44, 0.06)), leafCinzaMatShared);
         l1.position.set(ox - 0.06, 0.2, oz);
@@ -1950,9 +2016,83 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         l2.rotation.z = -0.32;
         grp.add(l1, l2);
       }
+    } else if (species === 'flor_campo') {
+      for (const [ox, oz] of offsets) {
+        const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.042, 0.42, 5)), stemMatShared);
+        stem.position.set(ox, 0.21, oz);
+        const head = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.15, 0.065, 6)), campoBedPetalMat);
+        head.position.set(ox, 0.43, oz);
+        const core = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 6, 5)), campoBedCoreMat);
+        core.position.set(ox, 0.46, oz);
+        grp.add(stem, head, core);
+      }
+    } else if (species === 'flor_floresta') {
+      for (const [ox, oz] of offsets) {
+        const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.045, 0.46, 5)), stemMatShared);
+        stem.position.set(ox, 0.23, oz);
+        stem.rotation.z = ox * 0.14;
+        const blossom = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.17, 0)), florestaBedPetalMat);
+        blossom.position.set(ox, 0.47, oz);
+        blossom.scale.set(1.15, 0.85, 1.15);
+        const heart = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.085, 0)), florestaBedCoreMat);
+        heart.position.set(ox, 0.5, oz);
+        grp.add(stem, blossom, heart);
+      }
+    } else {
+      // flor_agua cultivada em canteiro: 2 vitórias-régias compactas com lótus rosa florescendo
+      const spots = [
+        [-0.36, -0.1],
+        [0.36, 0.1],
+      ];
+      for (const [ox, oz] of spots) {
+        const pad = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.36, 0.34, 0.035, 8, 1, false, 0.2, Math.PI * 1.82)),
+          lotusBedPadMat
+        );
+        pad.position.set(ox, 0.03, oz);
+        grp.add(pad);
+        for (let p = 0; p < 5; p++) {
+          const ang = (p / 5) * Math.PI * 2;
+          const petal = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.095, 0.22, 4)), lotusBedPetalMat);
+          petal.position.set(ox + Math.cos(ang) * 0.09, 0.13, oz + Math.sin(ang) * 0.09);
+          petal.rotation.z = -Math.cos(ang) * 0.52;
+          petal.rotation.x = Math.sin(ang) * 0.52;
+          grp.add(petal);
+        }
+        const center = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 6, 5)), campoBedPetalMat);
+        center.position.set(ox, 0.14, oz);
+        grp.add(center);
+      }
     }
     return grp;
   };
+
+  // Estágio intermediário (regado / em crescimento) distinto por espécie com caule e botão colorido
+  const createGrowingBudCluster = (species: PlantIngredientId): THREE.Group => {
+    const grp = new THREE.Group();
+    const offsets = [
+      [-0.45, -0.18],
+      [0.0, 0.15],
+      [0.46, -0.12],
+    ];
+    for (const [ox, oz] of offsets) {
+      const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.042, 0.26, 5)), sproutMatShared);
+      stem.position.set(ox, 0.13, oz);
+      const bud = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.085, 0)), BED_BUD_MATS[species]);
+      bud.position.set(ox, 0.28, oz);
+      grp.add(stem, bud);
+    }
+    return grp;
+  };
+
+  const PLANTABLE_SPECIES_LIST: PlantIngredientId[] = [
+    'flor_orvalho',
+    'cogumelo_vidro',
+    'folha_cinza',
+    'flor_campo',
+    'flor_floresta',
+    'flor_agua',
+  ];
 
   const buildPlantBed = (id: string, x: number, z: number) => {
     const gy = groundHeightAt(x, z);
@@ -1968,27 +2108,50 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     soil.position.y = 0.34;
     bedGroup.add(soil);
 
+    // Tampa de tábuas e cadeado de latão exibida enquanto o canteiro estiver bloqueado
+    const lockedCoverGroup = new THREE.Group();
+    lockedCoverGroup.position.y = 0.4;
+    for (const lz of [-0.34, 0, 0.34]) {
+      const slat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.86, 0.055, 0.26)), lockWoodMat);
+      slat.position.set(0, 0, lz);
+      lockedCoverGroup.add(slat);
+    }
+    const crossBrace = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.075, 1.12)), mats.barkMat);
+    crossBrace.position.y = 0.025;
+    const padlockBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.2, 0.14)), mats.brassMat);
+    padlockBody.position.set(0, 0.13, 0);
+    lockedCoverGroup.add(crossBrace, padlockBody);
+    bedGroup.add(lockedCoverGroup);
+
     const plantsRoot = new THREE.Group();
     plantsRoot.position.y = 0.38;
 
+    // Estágio 1 (Seco / recém-plantado): montes de terra e brotos verdes baixos
     const sproutGroup = new THREE.Group();
     for (const [ox, oz] of [[-0.45, -0.18], [0, 0.15], [0.46, -0.12]]) {
-      const sprout = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.08, 0.22, 5)), sproutMatShared);
+      const mound = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 0.05, 6)), moundMatShared);
+      mound.position.set(ox, 0.025, oz);
+      const sprout = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.075, 0.19, 5)), sproutMatShared);
       sprout.position.set(ox, 0.11, oz);
-      sproutGroup.add(sprout);
+      sproutGroup.add(mound, sprout);
     }
     plantsRoot.add(sproutGroup);
 
-    const speciesGroups: Record<PlantIngredientId, THREE.Group> = {
-      flor_orvalho: createSpeciesCluster('flor_orvalho'),
-      cogumelo_vidro: createSpeciesCluster('cogumelo_vidro'),
-      folha_cinza: createSpeciesCluster('folha_cinza'),
-    };
-    plantsRoot.add(
-      speciesGroups.flor_orvalho,
-      speciesGroups.cogumelo_vidro,
-      speciesGroups.folha_cinza
-    );
+    // Estágio 2 (Regado / crescendo): caules e botões na cor da espécie
+    const growingBudGroups = {} as Record<PlantIngredientId, THREE.Group>;
+    // Estágio 3 (Maduro): agrupamento completo da espécie
+    const speciesGroups = {} as Record<PlantIngredientId, THREE.Group>;
+    for (const sp of PLANTABLE_SPECIES_LIST) {
+      const growGrp = createGrowingBudCluster(sp);
+      growGrp.visible = false;
+      growingBudGroups[sp] = growGrp;
+      plantsRoot.add(growGrp);
+
+      const readyGrp = createSpeciesCluster(sp);
+      readyGrp.visible = false;
+      speciesGroups[sp] = readyGrp;
+      plantsRoot.add(readyGrp);
+    }
 
     bedGroup.add(plantsRoot);
     const bedHitProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 1.2, 1.6)), hitProxyMat);
@@ -1999,21 +2162,47 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     interactableTargets.push(bedGroup);
 
     const syncVisual = (status: GardenBedStatus) => {
-      soilMat.color.setHex(status.watered ? 0x1a151c : 0x3b2c23);
-      const isSprout = status.stage === 'planted_dry' || status.stage === 'growing';
-      sproutGroup.visible = isSprout;
-      if (isSprout) {
-        const totalDays = status.watered ? GARDEN_WATERED_GROWTH_DAYS : GARDEN_DRY_GROWTH_DAYS;
-        const progress = Math.max(
-          0,
-          Math.min(1, (totalDays - status.nightsRemaining) / Math.max(1, totalDays))
-        );
-        const growthScale = 0.72 + progress * 0.85;
-        sproutGroup.scale.set(1, growthScale, 1);
+      const unlocked = status.unlocked !== false;
+      lockedCoverGroup.visible = !unlocked;
+      plantsRoot.visible = unlocked;
+
+      if (!unlocked) {
+        soilMat.color.setHex(0x46362b);
+        return;
       }
-      (['flor_orvalho', 'cogumelo_vidro', 'folha_cinza'] as PlantIngredientId[]).forEach((sp) => {
+
+      if (status.watered) {
+        soilMat.color.setHex(0x18141e);
+      } else if (status.stage === 'planted_dry') {
+        soilMat.color.setHex(0x523b2a);
+      } else {
+        soilMat.color.setHex(0x3b2c23);
+      }
+
+      const isDrySprout = status.stage === 'planted_dry';
+      const isWateredGrowing = status.stage === 'growing';
+      sproutGroup.visible = isDrySprout;
+      if (isDrySprout) {
+        const dryProgress = Math.max(
+          0,
+          Math.min(1, (GARDEN_DRY_GROWTH_DAYS - status.nightsRemaining) / Math.max(1, GARDEN_DRY_GROWTH_DAYS))
+        );
+        sproutGroup.scale.set(1, 0.72 + dryProgress * 0.48, 1);
+      }
+
+      const growProgress = Math.max(
+        0,
+        Math.min(1, (GARDEN_WATERED_GROWTH_DAYS - status.nightsRemaining) / Math.max(1, GARDEN_WATERED_GROWTH_DAYS))
+      );
+
+      for (const sp of PLANTABLE_SPECIES_LIST) {
+        const showGrowing = isWateredGrowing && status.ingredientId === sp;
+        growingBudGroups[sp].visible = showGrowing;
+        if (showGrowing) {
+          growingBudGroups[sp].scale.set(1, 0.78 + growProgress * 0.32, 1);
+        }
         speciesGroups[sp].visible = status.stage === 'ready' && status.ingredientId === sp;
-      });
+      }
     };
 
     plantBeds.set(id, { id, syncVisual });
@@ -2033,6 +2222,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   buildPlantBed('bed-vidro', 4.2, 6.4);
   buildPlantBed('bed-cinza', -4.6, 9.8);
   buildPlantBed('bed-livre', 4.6, 9.8);
+  buildPlantBed('bed-campo', -7.1, 6.6);
+  buildPlantBed('bed-agua', 7.1, 6.6);
 
   // 4B. WILD FOREST PLANTS (Perto do quintal e ao longo das estradas longas para replantar nos canteiros)
   const wildConfigs: Array<{ id: string; species: PlantIngredientId; label: string; x: number; z: number }> = [
@@ -3798,6 +3989,119 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     rand
   );
 
+  // 7D. Morcegos Noturnos na floresta (fornecem Asa de Morcego ao abordar com cuidado e emitem som 3D)
+  const batBodyMat = mats.makeMat({ color: 0x3a2a4d });
+  const batWingMat = mats.makeMat({ color: 0x5c3f80, side: THREE.DoubleSide });
+  const batEyeMat = mats.makeMat({
+    color: 0xffc866,
+    emissive: 0xff8c1a,
+    emissiveIntensity: 1.25,
+  });
+  const batBodyGeo = trackGeo(new THREE.SphereGeometry(0.15, 6, 5));
+  const batEarGeo = trackGeo(new THREE.ConeGeometry(0.045, 0.11, 4));
+  const batEyeGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.032, 0.032));
+  const batWingGeo = trackGeo(new THREE.PlaneGeometry(0.42, 0.24));
+  batWingGeo.translate(0.21, 0, 0);
+
+  const batSpots: ReadonlyArray<{ x: number; z: number; orbit: number }> = [
+    { x: -24, z: 32, orbit: 2.1 },
+    { x: 26, z: 36, orbit: 2.3 },
+    { x: -58, z: 72, orbit: 2.6 },
+    { x: 64, z: 78, orbit: 2.5 },
+    { x: -118, z: 108, orbit: 2.4 },
+    { x: 128, z: 110, orbit: 2.4 },
+    { x: -180, z: 158, orbit: 2.6 },
+    { x: 184, z: 162, orbit: 2.6 },
+    { x: -54, z: 224, orbit: 2.8 },
+    { x: 52, z: 236, orbit: 2.7 },
+    { x: -255, z: 222, orbit: 2.6 },
+    { x: 256, z: 242, orbit: 2.6 },
+  ];
+
+  const bats: WorldBatRig[] = [];
+  batSpots.forEach((spot, idx) => {
+    const id = `bat-${idx + 1}`;
+    const gy = sampleTerrainSurfaceY(spot.x, spot.z);
+    const homeY = gy + 1.48;
+    const grp = new THREE.Group();
+    grp.position.set(spot.x, homeY, spot.z);
+
+    const bodyMesh = new THREE.Mesh(batBodyGeo, batBodyMat);
+    bodyMesh.scale.set(0.85, 1.05, 1.15);
+    const earL = new THREE.Mesh(batEarGeo, batBodyMat);
+    earL.position.set(-0.075, 0.14, 0.04);
+    earL.rotation.z = 0.25;
+    const earR = new THREE.Mesh(batEarGeo, batBodyMat);
+    earR.position.set(0.075, 0.14, 0.04);
+    earR.rotation.z = -0.25;
+    const eyeL = new THREE.Mesh(batEyeGeo, batEyeMat);
+    eyeL.position.set(-0.055, 0.04, 0.13);
+    const eyeR = new THREE.Mesh(batEyeGeo, batEyeMat);
+    eyeR.position.set(0.055, 0.04, 0.13);
+
+    const wingL = new THREE.Mesh(batWingGeo, batWingMat);
+    wingL.position.set(-0.1, 0.02, 0);
+    wingL.scale.x = -1;
+    const wingR = new THREE.Mesh(batWingGeo, batWingMat);
+    wingR.position.set(0.1, 0.02, 0);
+
+    const hitProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.05, 1.15)), hitProxyMat);
+    grp.add(bodyMesh, earL, earR, eyeL, eyeR, wingL, wingR, hitProxy);
+    tagInteractable(grp, id);
+    root.add(grp);
+    interactableTargets.push(grp);
+
+    const info: InteractableInfo = {
+      id,
+      kind: 'bat',
+      label: 'Morcego Noturno',
+      hint: '[E] Coletar Asa de Morcego com cuidado',
+      x: spot.x,
+      y: homeY,
+      z: spot.z,
+      radius: 3.7,
+      ingredientId: 'asa_morcego',
+    };
+    interactables.push(info);
+    bats.push({
+      id,
+      group: grp,
+      wingL,
+      wingR,
+      homeX: spot.x,
+      homeY,
+      homeZ: spot.z,
+      x: spot.x,
+      y: homeY,
+      z: spot.z,
+      phase: idx * 1.17,
+      orbitRadius: spot.orbit,
+      cooldown: 0,
+      scaredTimer: 0,
+      soundCooldown: 1.5 + (idx % 4) * 1.1,
+      captured: false,
+      pitchJitter: 0.92 + (idx % 5) * 0.04,
+      interactable: info,
+    });
+  });
+
+  const resetWorldBats = () => {
+    for (const b of bats) {
+      b.captured = false;
+      b.cooldown = 0;
+      b.scaredTimer = 0;
+      b.soundCooldown = 1.5 + (b.phase % 3);
+      b.x = b.homeX;
+      b.y = b.homeY;
+      b.z = b.homeZ;
+      b.group.position.set(b.homeX, b.homeY, b.homeZ);
+      b.group.visible = true;
+      b.interactable.x = b.homeX;
+      b.interactable.y = b.homeY;
+      b.interactable.z = b.homeZ;
+    }
+  };
+
   // 8. Three Modular 4-Block Towns (Clarabóia dos Cogumelos, Ponte do Espelho d'Água, Raiz Oca do Salgueiro)
   const {
     deliveryVisuals,
@@ -4115,6 +4419,16 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     },
   });
   monsters.forEach((m) => root.add(m.group));
+  const roadGiant = buildRoadGiantVisual({
+    mats,
+    trackGeo,
+    trackMat,
+    trackTex: (t) => {
+      textures.push(t);
+      return t;
+    },
+  });
+  root.add(roadGiant.group);
 
   // 11B. Reusable Dropped Packed Parcel (when Fadas-Gralha knock down a packed box)
   const droppedParcelGroup = new THREE.Group();
@@ -5147,6 +5461,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wateringCanProp,
     syncRaincoatRack,
     critters,
+    bats,
+    resetWorldBats,
     deliveryVisuals,
     npcGroups,
     townResidents,
@@ -5169,6 +5485,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dragonflyReinSegmentsL,
     dragonflyReinSegmentsR,
     monsters,
+    roadGiant,
     droppedParcelGroup,
     droppedParcelInteractable,
     signposts,

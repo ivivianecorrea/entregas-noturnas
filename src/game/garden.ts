@@ -6,10 +6,34 @@ export const GARDEN_DRY_GROWTH_DAYS = 3;
 export const GARDEN_WATERED_GROWTH_DAYS = 2;
 export const GARDEN_GROWTH_NIGHTS = GARDEN_WATERED_GROWTH_DAYS;
 
+// Sistema de canteiros: início com 2 desbloqueados e upgrades progressivos até 6 (6º canteiro = 500 moedas)
+export const INITIAL_UNLOCKED_GARDEN_BEDS = 2;
+export const MAX_GARDEN_BEDS = 6;
+export const GARDEN_BED_UPGRADE_COSTS = [120, 220, 340, 500] as const;
+
+export function isGardenBedUnlocked(bed: Pick<GardenBedStatus, 'unlocked'>): boolean {
+  return bed.unlocked !== false;
+}
+
+export function getUnlockedGardenBedCount(beds: ReadonlyArray<GardenBedStatus>): number {
+  let count = 0;
+  for (const b of beds) {
+    if (isGardenBedUnlocked(b)) count += 1;
+  }
+  return count;
+}
+
+export function getNextGardenBedUpgradeCost(unlockedCount: number): number | null {
+  if (unlockedCount >= MAX_GARDEN_BEDS) return null;
+  const stepIdx = Math.max(0, Math.min(GARDEN_BED_UPGRADE_COSTS.length - 1, unlockedCount - INITIAL_UNLOCKED_GARDEN_BEDS));
+  return GARDEN_BED_UPGRADE_COSTS[stepIdx];
+}
+
 export function createInitialGardenBeds(): GardenBedStatus[] {
   return [
     {
       id: 'bed-orvalho',
+      unlocked: true,
       stage: 'ready',
       ingredientId: 'flor_orvalho',
       watered: false,
@@ -17,6 +41,7 @@ export function createInitialGardenBeds(): GardenBedStatus[] {
     },
     {
       id: 'bed-vidro',
+      unlocked: true,
       stage: 'ready',
       ingredientId: 'cogumelo_vidro',
       watered: false,
@@ -24,19 +49,102 @@ export function createInitialGardenBeds(): GardenBedStatus[] {
     },
     {
       id: 'bed-cinza',
-      stage: 'ready',
-      ingredientId: 'folha_cinza',
+      unlocked: false,
+      stage: 'empty',
+      ingredientId: null,
       watered: false,
       nightsRemaining: 0,
     },
     {
       id: 'bed-livre',
+      unlocked: false,
+      stage: 'empty',
+      ingredientId: null,
+      watered: false,
+      nightsRemaining: 0,
+    },
+    {
+      id: 'bed-campo',
+      unlocked: false,
+      stage: 'empty',
+      ingredientId: null,
+      watered: false,
+      nightsRemaining: 0,
+    },
+    {
+      id: 'bed-agua',
+      unlocked: false,
       stage: 'empty',
       ingredientId: null,
       watered: false,
       nightsRemaining: 0,
     },
   ];
+}
+
+export function purchaseGardenBedUnlock(
+  beds: GardenBedStatus[],
+  bedId: string,
+  barkCoins: number,
+  lang: GameLanguage = 'pt-BR'
+): {
+  ok: boolean;
+  cost: number;
+  unlockedNumber: number;
+  nextBarkCoins: number;
+  message: string;
+} {
+  const en = lang === 'en';
+  const bed = beds.find((b) => b.id === bedId);
+  const currentUnlocked = getUnlockedGardenBedCount(beds);
+  const cost = getNextGardenBedUpgradeCost(currentUnlocked) ?? GARDEN_BED_UPGRADE_COSTS[GARDEN_BED_UPGRADE_COSTS.length - 1];
+
+  if (!bed) {
+    return {
+      ok: false,
+      cost,
+      unlockedNumber: currentUnlocked,
+      nextBarkCoins: barkCoins,
+      message: en ? 'Garden bed not found.' : 'Canteiro não encontrado.',
+    };
+  }
+  if (isGardenBedUnlocked(bed)) {
+    return {
+      ok: false,
+      cost: 0,
+      unlockedNumber: currentUnlocked,
+      nextBarkCoins: barkCoins,
+      message: en ? 'This garden bed is already unlocked.' : 'Este canteiro já está desbloqueado.',
+    };
+  }
+  const targetNumber = Math.min(MAX_GARDEN_BEDS, currentUnlocked + 1);
+  if (barkCoins < cost) {
+    return {
+      ok: false,
+      cost,
+      unlockedNumber: currentUnlocked,
+      nextBarkCoins: barkCoins,
+      message: en
+        ? `Need ${cost} coins to unlock Garden Bed #${targetNumber}/${MAX_GARDEN_BEDS}.`
+        : `São necessárias ${cost} moedas para liberar o ${targetNumber}º Canteiro (${targetNumber}/${MAX_GARDEN_BEDS}).`,
+    };
+  }
+
+  bed.unlocked = true;
+  bed.stage = 'empty';
+  bed.ingredientId = null;
+  bed.watered = false;
+  bed.nightsRemaining = 0;
+
+  return {
+    ok: true,
+    cost,
+    unlockedNumber: targetNumber,
+    nextBarkCoins: barkCoins - cost,
+    message: en
+      ? `Garden Bed #${targetNumber}/${MAX_GARDEN_BEDS} unlocked (-${cost} coins)! Ready to plant flowers & herbs.`
+      : `${targetNumber}º Canteiro liberado (-${cost} moedas)! Pronto para plantar ervas e flores.`,
+  };
 }
 
 export function harvestGardenBed(
@@ -48,6 +156,13 @@ export function harvestGardenBed(
   message: string;
 } {
   const en = lang === 'en';
+  if (!isGardenBedUnlocked(bed)) {
+    return {
+      ok: false,
+      ingredientId: null,
+      message: en ? 'Unlock this garden bed before harvesting.' : 'Desbloqueie este canteiro antes de colher.',
+    };
+  }
   if (bed.stage !== 'ready' || !bed.ingredientId) {
     return {
       ok: false,
@@ -79,6 +194,14 @@ export function plantSeedInBed(
   lang: GameLanguage = 'pt-BR'
 ): { ok: boolean; message: string } {
   const en = lang === 'en';
+  if (!isGardenBedUnlocked(bed)) {
+    return {
+      ok: false,
+      message: en
+        ? 'This garden bed is still locked. Buy the upgrade first.'
+        : 'Este canteiro ainda está bloqueado. Compre a expansão primeiro.',
+    };
+  }
   if (bed.stage !== 'empty') {
     return {
       ok: false,
@@ -106,6 +229,12 @@ export function waterGardenBed(
   lang: GameLanguage = 'pt-BR'
 ): { ok: boolean; message: string } {
   const en = lang === 'en';
+  if (!isGardenBedUnlocked(bed)) {
+    return {
+      ok: false,
+      message: en ? 'Unlock this garden bed first.' : 'Desbloqueie este canteiro primeiro.',
+    };
+  }
   if (bed.stage !== 'planted_dry' || !bed.ingredientId) {
     return {
       ok: false,
@@ -140,6 +269,7 @@ export function waterGardenBed(
 }
 
 export function advanceGardenBedNight(bed: GardenBedStatus): boolean {
+  if (!isGardenBedUnlocked(bed)) return false;
   if ((bed.stage !== 'planted_dry' && bed.stage !== 'growing') || !bed.ingredientId) {
     return false;
   }
@@ -162,6 +292,7 @@ const DEFAULT_SIGNATURE_BED_PLANTS: Readonly<Record<string, PlantIngredientId>> 
 export function regenerateEmptySignatureGardenBeds(beds: GardenBedStatus[]): number {
   let regenerated = 0;
   for (const bed of beds) {
+    if (!isGardenBedUnlocked(bed)) continue;
     const defaultPlant = DEFAULT_SIGNATURE_BED_PLANTS[bed.id];
     if (!defaultPlant) continue;
     if (bed.stage === 'empty') {

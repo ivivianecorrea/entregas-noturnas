@@ -539,6 +539,15 @@ export const GameHud: React.FC<GameHudProps> = ({
     );
   }
 
+  if (hud.roadGiantBlackout) {
+    return (
+      <div
+        className="pointer-events-auto fixed inset-0 z-[100] bg-black select-none"
+        aria-hidden="true"
+      />
+    );
+  }
+
   const lensDef = getCameraZoomBounds(
     hud.upgrades.cameraLensLevel,
     hud.upgrades.cameraWideAngleLevel
@@ -556,6 +565,17 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
+      {hud.roadGiantWarning && (
+        <div
+          className="pointer-events-none fixed inset-x-0 top-[20%] z-[70] flex justify-center px-4 select-none"
+          role="alert"
+          aria-live="assertive"
+        >
+          <span className="font-pixel ps1-giant-warning-shake text-center text-3xl font-bold tracking-[0.14em] text-[#ff2626] sm:text-5xl">
+            {en ? 'DO NOT MOVE' : 'NÃO SE MEXA'}
+          </span>
+        </div>
+      )}
       {hud.polaroidFlashAlpha > 0.01 && (
         <div
           className="pointer-events-none fixed inset-0 z-40 bg-[#fffef5]"

@@ -498,6 +498,9 @@ export function createViewmodelRig(): ViewmodelRig {
     'infusao_silvestre',
     'filtro_lacustre',
     'elixir_crepusculo',
+    'soro_asa_noturna',
+    'orvalho_lunar',
+    'elixir_asa_dourada',
   ];
   const potionMeshes = {} as Record<PotionId, THREE.Group>;
   for (const pid of ALL_POTION_IDS) {
@@ -530,6 +533,7 @@ export function createViewmodelRig(): ViewmodelRig {
     'oleo_luminoso',
     'resina',
     'pena_coruja',
+    'asa_morcego',
     'esporo_dourado',
     'lagrima_espelho',
     'seiva_salgueiro',

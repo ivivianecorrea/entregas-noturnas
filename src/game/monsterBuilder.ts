@@ -2550,3 +2550,377 @@ export function animateNightMonsterVisual(
 function rightArmTilt(arm: THREE.Group, rx: number): void {
   arm.rotation.x = rx;
 }
+
+export interface RoadGiantVisual {
+  group: THREE.Group;
+  pelvisGroup: THREE.Group;
+  torsoGroup: THREE.Group;
+  neckPivot: THREE.Group;
+  headGroup: THREE.Group;
+  leftLegPivot: THREE.Group;
+  leftKneePivot: THREE.Group;
+  leftAnklePivot: THREE.Group;
+  rightLegPivot: THREE.Group;
+  rightKneePivot: THREE.Group;
+  rightAnklePivot: THREE.Group;
+  leftArmPivot: THREE.Group;
+  rightArmPivot: THREE.Group;
+  bodyMat: THREE.MeshLambertMaterial;
+  eyeMat: THREE.MeshBasicMaterial;
+}
+
+export function buildRoadGiantVisual(deps: MonsterBuilderDeps): RoadGiantVisual {
+  const { mats, trackGeo, trackMat, trackTex } = deps;
+
+  const skinTex = makeMonsterPixelTex(
+    32,
+    (ctx, s) => {
+      ctx.fillStyle = '#181416';
+      ctx.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y++) {
+        for (let x = 0; x < s; x++) {
+          const r = hash2d(x, y, 71);
+          if (r > 0.72) {
+            ctx.fillStyle = '#2d2629';
+            ctx.fillRect(x, y, 1, 1);
+          } else if (r < 0.16) {
+            ctx.fillStyle = '#0d0a0c';
+            ctx.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+      // Subtle vertical bone/bark striations
+      ctx.fillStyle = '#383033';
+      ctx.fillRect(6, 0, 2, s);
+      ctx.fillRect(21, 0, 1, s);
+    },
+    trackTex,
+    false,
+    true
+  );
+
+  const bodyMat = trackMat(
+    mats.makeMat({
+      color: 0x2a2326,
+      map: skinTex,
+      emissive: 0x090608,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 1,
+    })
+  );
+  const boneMat = trackMat(
+    mats.makeMat({
+      color: 0x6f655c,
+      emissive: 0x16120e,
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 1,
+    })
+  );
+  const eyeMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.92,
+      fog: false,
+    })
+  );
+
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const pelvisGroup = new THREE.Group();
+  pelvisGroup.position.set(0, 9.2, 0);
+  group.add(pelvisGroup);
+
+  const pelvisMesh = new THREE.Mesh(
+    trackGeo(jaggedGeo(new THREE.BoxGeometry(0.84, 0.5, 0.42, 2, 1, 1), 0.04, 0.04, 0.04, 11)),
+    bodyMat
+  );
+  pelvisGroup.add(pelvisMesh);
+
+  const buildLeg = (side: -1 | 1) => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.36, 0, 0);
+
+    const thigh = new THREE.Mesh(
+      trackGeo(jaggedGeo(new THREE.CylinderGeometry(0.145, 0.105, 4.7, 6, 4), 0.02, 0.02, 0.02, 17 + side)),
+      bodyMat
+    );
+    thigh.position.y = -2.35;
+    hip.add(thigh);
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.set(0, -4.7, 0);
+    hip.add(kneePivot);
+
+    const kneeKnob = new THREE.Mesh(
+      trackGeo(new THREE.DodecahedronGeometry(0.16, 0)),
+      boneMat
+    );
+    kneePivot.add(kneeKnob);
+
+    const shin = new THREE.Mesh(
+      trackGeo(jaggedGeo(new THREE.CylinderGeometry(0.105, 0.08, 4.2, 6, 4), 0.015, 0.02, 0.015, 29 + side)),
+      bodyMat
+    );
+    shin.position.y = -2.1;
+    kneePivot.add(shin);
+
+    const anklePivot = new THREE.Group();
+    anklePivot.position.set(0, -4.2, 0);
+    kneePivot.add(anklePivot);
+
+    // Wide, long crushing foot whose bottom sole sits cleanly at y = -0.30 (total height 9.2 - 4.7 - 4.2 - 0.30 = 0.0)
+    const footMain = new THREE.Mesh(
+      trackGeo(jaggedGeo(new THREE.BoxGeometry(0.92, 0.34, 1.95, 2, 1, 3), 0.03, 0.02, 0.04, 41 + side)),
+      bodyMat
+    );
+    footMain.position.set(0, -0.13, 0.42);
+    anklePivot.add(footMain);
+
+    const heel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.32, 0.5)), boneMat);
+    heel.position.set(0, -0.14, -0.36);
+    anklePivot.add(heel);
+
+    for (let t = -1; t <= 1; t++) {
+      const toe = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.56, 4)), boneMat);
+      toe.rotation.x = Math.PI * 0.5;
+      toe.position.set(t * 0.25, -0.18, 1.56);
+      anklePivot.add(toe);
+    }
+
+    pelvisGroup.add(hip);
+    return { hip, kneePivot, anklePivot };
+  };
+
+  const leftLeg = buildLeg(-1);
+  const rightLeg = buildLeg(1);
+
+  // Gaunt elongated spine & skeletal ribcage torso
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, 0.15, 0);
+  torsoGroup.rotation.x = 0.12;
+  pelvisGroup.add(torsoGroup);
+
+  const spine = new THREE.Mesh(
+    trackGeo(jaggedGeo(new THREE.CylinderGeometry(0.13, 0.17, 5.2, 6, 6), 0.03, 0.03, 0.03, 53)),
+    bodyMat
+  );
+  spine.position.y = 2.6;
+  torsoGroup.add(spine);
+
+  for (let r = 0; r < 5; r++) {
+    const ry = 2.0 + r * 0.62;
+    const ribWidth = 0.72 + Math.sin((r / 4) * Math.PI) * 0.38;
+    const ribL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ribWidth, 0.09, 0.28)), boneMat);
+    ribL.position.set(-ribWidth * 0.42, ry, 0.12);
+    ribL.rotation.z = 0.22;
+    ribL.rotation.y = -0.25;
+    const ribR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ribWidth, 0.09, 0.28)), boneMat);
+    ribR.position.set(ribWidth * 0.42, ry, 0.12);
+    ribR.rotation.z = -0.22;
+    ribR.rotation.y = 0.25;
+    torsoGroup.add(ribL, ribR);
+  }
+
+  const chestCore = new THREE.Mesh(
+    trackGeo(jaggedGeo(new THREE.BoxGeometry(0.56, 2.2, 0.34, 2, 2, 1), 0.04, 0.04, 0.04, 67)),
+    bodyMat
+  );
+  chestCore.position.set(0, 3.35, 0.05);
+  torsoGroup.add(chestCore);
+
+  const shoulders = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.56, 0.24, 0.34)),
+    bodyMat
+  );
+  shoulders.position.set(0, 4.95, 0);
+  torsoGroup.add(shoulders);
+
+  const buildArm = (side: -1 | 1) => {
+    const armPivot = new THREE.Group();
+    armPivot.position.set(side * 0.8, 4.95, 0);
+
+    const upperArm = new THREE.Mesh(
+      trackGeo(jaggedGeo(new THREE.CylinderGeometry(0.095, 0.07, 3.6, 5, 3), 0.02, 0.02, 0.02, 83 + side)),
+      bodyMat
+    );
+    upperArm.position.y = -1.8;
+    armPivot.add(upperArm);
+
+    const forearm = new THREE.Mesh(
+      trackGeo(jaggedGeo(new THREE.CylinderGeometry(0.07, 0.05, 3.9, 5, 3), 0.015, 0.02, 0.015, 97 + side)),
+      bodyMat
+    );
+    forearm.position.set(0, -5.5, 0.18);
+    forearm.rotation.x = -0.1;
+    armPivot.add(forearm);
+
+    for (let c = -1; c <= 1; c++) {
+      const claw = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.036, 1.1, 4)), boneMat);
+      claw.position.set(c * 0.09, -7.85, 0.32);
+      claw.rotation.x = Math.PI + 0.14;
+      armPivot.add(claw);
+    }
+
+    torsoGroup.add(armPivot);
+    return armPivot;
+  };
+
+  const leftArmPivot = buildArm(-1);
+  const rightArmPivot = buildArm(1);
+
+  // Elongated neck + towering gaunt skull above treeline (top at ~16.8m)
+  const neckPivot = new THREE.Group();
+  neckPivot.position.set(0, 5.15, 0.05);
+  torsoGroup.add(neckPivot);
+
+  const neckMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.11, 0.135, 1.35, 6)),
+    bodyMat
+  );
+  neckMesh.position.y = 0.67;
+  neckPivot.add(neckMesh);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.35, 0.05);
+  neckPivot.add(headGroup);
+
+  const skull = new THREE.Mesh(
+    trackGeo(jaggedGeo(new THREE.DodecahedronGeometry(0.46, 0), 0.04, 0.05, 0.04, 109)),
+    boneMat
+  );
+  skull.scale.set(0.76, 1.52, 0.94);
+  skull.position.y = 0.56;
+  headGroup.add(skull);
+
+  const jaw = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 0.44, 0.46)), bodyMat);
+  jaw.position.set(0, 0.06, 0.14);
+  headGroup.add(jaw);
+
+  const eyeSocketMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x050203 }));
+  for (const side of [-1, 1]) {
+    const socket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.12)), eyeSocketMat);
+    socket.position.set(side * 0.14, 0.64, 0.37);
+    const eye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.08)), eyeMat);
+    eye.position.set(side * 0.14, 0.64, 0.42);
+    headGroup.add(socket, eye);
+  }
+
+  return {
+    group,
+    pelvisGroup,
+    torsoGroup,
+    neckPivot,
+    headGroup,
+    leftLegPivot: leftLeg.hip,
+    leftKneePivot: leftLeg.kneePivot,
+    leftAnklePivot: leftLeg.anklePivot,
+    rightLegPivot: rightLeg.hip,
+    rightKneePivot: rightLeg.kneePivot,
+    rightAnklePivot: rightLeg.anklePivot,
+    leftArmPivot,
+    rightArmPivot,
+    bodyMat,
+    eyeMat,
+  };
+}
+
+export function animateRoadGiantVisual(
+  visual: RoadGiantVisual,
+  state: {
+    phase: string;
+    crushStage: string;
+    monsterX: number;
+    monsterZ: number;
+    monsterYaw: number;
+    walkPhase: number;
+    headLookYawOffset: number;
+    headLookPitch: number;
+    eyeAlertGlow: number;
+    footLiftProgress: number;
+    footStompOffsetY: number;
+    opacityFade: number;
+  }
+): void {
+  if (state.phase === 'idle') {
+    visual.group.visible = false;
+    return;
+  }
+
+  visual.group.visible = true;
+  const floorY = groundHeightAt(state.monsterX, state.monsterZ);
+  visual.group.position.set(state.monsterX, floorY, state.monsterZ);
+  visual.group.rotation.y = state.monsterYaw;
+
+  visual.bodyMat.opacity = state.opacityFade;
+  visual.eyeMat.opacity = Math.max(0.2, state.opacityFade);
+  if (state.eyeAlertGlow > 0.55) {
+    visual.eyeMat.color.setHex(0xff2233);
+  } else {
+    visual.eyeMat.color.setHex(0xffe08a);
+  }
+
+  const stride = Math.sin(state.walkPhase);
+  const strideOpp = Math.sin(state.walkPhase + Math.PI);
+
+  if (
+    state.phase === 'crush_cutscene' &&
+    (state.crushStage === 'foot_lift' ||
+      state.crushStage === 'stomp_down' ||
+      state.crushStage === 'impact_blackout')
+  ) {
+    const lift = state.footLiftProgress;
+    // Left leg braced firmly
+    visual.leftLegPivot.rotation.x = -0.18;
+    visual.leftKneePivot.rotation.x = 0.28;
+    visual.leftAnklePivot.rotation.x = -0.1;
+
+    // Right leg raises high overhead then slams down onto player
+    visual.rightLegPivot.rotation.x = -1.12 * lift - state.footStompOffsetY * 0.22;
+    visual.rightKneePivot.rotation.x = 1.38 * lift;
+    visual.rightAnklePivot.rotation.x = -0.26 * lift;
+
+    visual.pelvisGroup.position.y = 9.2 - state.footStompOffsetY * 1.45;
+    visual.torsoGroup.rotation.x = 0.18 + 0.22 * lift + state.footStompOffsetY * 0.35;
+    visual.leftArmPivot.rotation.x = -0.35 * lift;
+    visual.rightArmPivot.rotation.x = -0.45 * lift;
+  } else if (state.phase === 'crush_cutscene' && state.crushStage === 'notice') {
+    // Freeze stride and stare down at the player
+    visual.pelvisGroup.position.y = 9.2;
+    visual.leftLegPivot.rotation.x = 0.14;
+    visual.leftKneePivot.rotation.x = 0.08;
+    visual.leftAnklePivot.rotation.x = -0.14;
+    visual.rightLegPivot.rotation.x = -0.14;
+    visual.rightKneePivot.rotation.x = 0.12;
+    visual.rightAnklePivot.rotation.x = 0.02;
+    visual.torsoGroup.rotation.x = 0.22;
+    visual.leftArmPivot.rotation.x = 0.08;
+    visual.rightArmPivot.rotation.x = -0.08;
+  } else {
+    // Heavy slow stalking stride
+    const bob = Math.abs(Math.cos(state.walkPhase)) * 0.26;
+    visual.pelvisGroup.position.y = 9.2 - bob;
+
+    visual.leftLegPivot.rotation.x = stride * 0.42;
+    visual.leftKneePivot.rotation.x = Math.max(0.05, -stride * 0.52 + 0.18);
+    visual.leftAnklePivot.rotation.x = -visual.leftLegPivot.rotation.x * 0.55;
+
+    visual.rightLegPivot.rotation.x = strideOpp * 0.42;
+    visual.rightKneePivot.rotation.x = Math.max(0.05, -strideOpp * 0.52 + 0.18);
+    visual.rightAnklePivot.rotation.x = -visual.rightLegPivot.rotation.x * 0.55;
+
+    visual.torsoGroup.rotation.x = 0.14 + Math.sin(state.walkPhase * 2) * 0.03;
+    visual.torsoGroup.rotation.z = Math.cos(state.walkPhase) * 0.05;
+    visual.leftArmPivot.rotation.x = strideOpp * 0.28;
+    visual.rightArmPivot.rotation.x = stride * 0.28;
+  }
+
+  visual.neckPivot.rotation.y = state.headLookYawOffset * 0.45;
+  visual.neckPivot.rotation.x = state.headLookPitch * 0.45;
+  visual.headGroup.rotation.y = state.headLookYawOffset * 0.55;
+  visual.headGroup.rotation.x = state.headLookPitch * 0.55;
+}
+

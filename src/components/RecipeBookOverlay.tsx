@@ -12,6 +12,7 @@ import {
   getRecipeBookCategoryIndexRows,
   getRecipeBookEntryCopy,
   getRecipeBookEntryForSpread,
+  getRecipeBookPageSafeInsets,
   RECIPE_BOOK_CATEGORIES,
   type RecipeBookCategoryId,
   type RecipeBookCategoryMeta,
@@ -50,6 +51,16 @@ function toPageBoxStyle(rect: BestiaryPageScreenRect): React.CSSProperties {
     top: `${rect.topPct}%`,
     width: `${rect.widthPct}%`,
     height: `${rect.heightPct}%`,
+  };
+}
+
+function toSafeInsetStyle(side: 'left' | 'right'): React.CSSProperties {
+  const insets = getRecipeBookPageSafeInsets(side);
+  return {
+    top: `${insets.topPct}%`,
+    bottom: `${insets.bottomPct}%`,
+    left: `${insets.leftPct}%`,
+    right: `${insets.rightPct}%`,
   };
 }
 
@@ -151,19 +162,19 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
   if (isCompactViewport) {
     return (
       <div
-        className="pointer-events-auto fixed inset-x-3 bottom-28 top-14 z-20 mx-auto flex max-w-[460px] flex-col overflow-y-auto border-4 border-[#1f3a24] bg-[#f6edd7] p-4 font-pixel text-[#1a0d05] shadow-[6px_6px_0px_#000000]"
+        className="pointer-events-auto fixed inset-x-3 bottom-28 top-14 z-20 mx-auto flex max-w-[460px] flex-col overflow-y-auto overflow-x-hidden border-4 border-[#1f3a24] bg-[#f6edd7] p-4 font-pixel text-[#1a0d05] shadow-[6px_6px_0px_#000000]"
         role="region"
         aria-label={en ? 'Alchemy Recipe Book' : 'Livro de Receitas Alquímicas'}
       >
-        <div className="mb-3 flex items-center justify-between gap-2 border-b-2 border-[#1f3a24]/50 pb-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-[#2c4a32]">
+        <div className="mb-3 flex min-w-0 w-full items-center justify-between gap-2 border-b-2 border-[#1f3a24]/50 pb-2">
+          <span className="min-w-0 truncate text-xs font-bold uppercase tracking-wide text-[#2c4a32]">
             {entry && entryCopy
               ? `${entryCopy.categoryShort} · #${String(entry.number).padStart(2, '0')}`
               : en
               ? 'Recipes · Index'
               : 'Receitas · Índice'}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {spread > 0 && (
               <button
                 type="button"
@@ -184,60 +195,60 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
         </div>
 
         {spread === 0 ? (
-          <div className="flex flex-1 flex-col gap-3">
-            <div>
-              <h2 className="text-lg font-bold tracking-wide text-[#1a0d05]">
+          <div className="flex min-w-0 w-full flex-1 flex-col gap-3">
+            <div className="min-w-0 w-full">
+              <h2 className="break-words text-lg font-bold tracking-wide text-[#1a0d05]">
                 {en ? 'RECIPES' : 'RECEITAS'}
               </h2>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#2c4a32]">
+              <p className="break-words text-xs font-bold uppercase tracking-wider text-[#2c4a32]">
                 {en ? 'Alchemy Grimoire' : 'Grimório Alquímico'}
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] px-2.5 py-2 text-center">
+            <div className="grid min-w-0 w-full grid-cols-2 gap-2">
+              <div className="min-w-0 overflow-hidden border-2 border-[#1f3a24] bg-[#e7d7b2] px-2 py-2 text-center">
                 <div className="text-base font-bold text-[#1a0d05]">
                   {knownRecipesCount}/{CAULDRON_RECIPE_BOOK.length}
                 </div>
-                <div className="text-[11px] font-bold uppercase text-[#2c4a32]">
+                <div className="break-words text-[11px] font-bold uppercase text-[#2c4a32]">
                   {en ? 'Formulas' : 'Receitas'}
                 </div>
               </div>
-              <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] px-2.5 py-2 text-center">
+              <div className="min-w-0 overflow-hidden border-2 border-[#1f3a24] bg-[#e7d7b2] px-2 py-2 text-center">
                 <div className="text-base font-bold text-[#1a0d05]">
                   {knownIngredientsCount}/{INGREDIENT_LIST.length}
                 </div>
-                <div className="text-[11px] font-bold uppercase text-[#2c4a32]">
+                <div className="break-words text-[11px] font-bold uppercase text-[#2c4a32]">
                   {en ? 'Materials' : 'Materiais'}
                 </div>
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="min-w-0 w-full space-y-2">
               {categoryRows.map((row) => (
                 <button
                   key={row.category.id}
                   type="button"
                   onClick={() => onRecipeBookJumpToSpread(row.startSpread)}
-                  className="flex w-full cursor-pointer flex-col border-2 bg-[#e7d7b2] p-2.5 text-left transition-colors hover:bg-[#dec99b]"
+                  className="flex min-w-0 w-full cursor-pointer flex-col border-2 bg-[#e7d7b2] p-2.5 text-left transition-colors hover:bg-[#dec99b]"
                   style={{ borderColor: row.category.accentHex }}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 w-full items-center justify-between gap-2">
                     <span
-                      className="text-sm font-bold"
+                      className="min-w-0 break-words text-sm font-bold"
                       style={{ color: row.category.accentHex }}
                     >
                       {row.category.title}
                     </span>
-                    <span className="shrink-0 text-xs font-bold text-[#4f3520]">
+                    <span className="shrink-0 whitespace-nowrap text-xs font-bold text-[#4f3520]">
                       {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
                     </span>
                   </div>
-                  <span className="mt-0.5 text-xs font-bold text-[#2b1a0c]">
+                  <span className="mt-0.5 min-w-0 break-words text-xs font-bold text-[#2b1a0c]">
                     {row.discoveredCount}/{row.totalCount}{' '}
                     {en ? 'discovered' : 'descobertos'}
                   </span>
-                  <span className="mt-1 text-xs leading-snug text-[#4f3520]">
+                  <span className="mt-1 min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-snug text-[#4f3520]">
                     {row.category.subtitle}
                   </span>
                 </button>
@@ -245,8 +256,8 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
             </div>
           </div>
         ) : entry && entryCopy && catMeta ? (
-          <div className="flex flex-1 flex-col gap-3">
-            <div className="mx-auto flex w-48 -rotate-1 flex-col items-center border-2 border-[#6e7b52] bg-[#faf5e8] p-2.5 shadow-[3px_3px_0px_rgba(0,0,0,0.25)]">
+          <div className="flex min-w-0 w-full flex-1 flex-col gap-3">
+            <div className="mx-auto flex w-48 max-w-full -rotate-1 flex-col items-center border-2 border-[#6e7b52] bg-[#faf5e8] p-2.5 shadow-[3px_3px_0px_rgba(0,0,0,0.25)]">
               <div className="flex h-24 w-full items-center justify-center border border-[#4d5c38] bg-[#ede0c2]">
                 <PixelSpriteCanvas
                   spec={
@@ -260,7 +271,7 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
                 />
               </div>
               {entry.kind === 'recipe' && (
-                <div className="mt-2 flex items-center justify-center gap-1.5 border border-[#6b5333] bg-[#e7d7b4] px-2 py-1.5">
+                <div className="mt-2 flex max-w-full flex-wrap items-center justify-center gap-1.5 border border-[#6b5333] bg-[#e7d7b4] px-2 py-1.5">
                   {entryCopy.formulaParts.map((part, i) => (
                     <React.Fragment key={part.id + i}>
                       <div className="flex h-7 w-7 items-center justify-center border border-[#5c462b] bg-[#faf2de]">
@@ -278,42 +289,44 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
                   ))}
                 </div>
               )}
-              <span className="mt-2 text-center text-xs font-bold text-[#1a0d05]">
+              <span className="mt-2 w-full break-words [overflow-wrap:anywhere] text-center text-xs font-bold text-[#1a0d05]">
                 {entryCopy.title}
               </span>
             </div>
 
-            <div>
-              <h2 className="text-base font-bold leading-snug text-[#1a0d05]">
+            <div className="min-w-0 w-full">
+              <h2 className="break-words [overflow-wrap:anywhere] text-base font-bold leading-snug text-[#1a0d05]">
                 {entryCopy.title}
               </h2>
-              <p className="mt-1 text-xs font-bold text-[#4f3520]">{entryCopy.subtitle}</p>
+              <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs font-bold text-[#4f3520]">
+                {entryCopy.subtitle}
+              </p>
             </div>
 
             {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
-              <div className="border-2 border-[#6b5333]/60 bg-[#e7d7b2] px-2.5 py-2 text-xs font-bold text-[#241308]">
+              <div className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-2 border-[#6b5333]/60 bg-[#e7d7b2] px-2.5 py-2 text-xs font-bold text-[#241308]">
                 {entryCopy.formulaParts.map((p) => p.label).join(' + ')}
               </div>
             )}
 
-            <p className="border-t-2 border-[#1f3a24]/35 pt-2 text-xs leading-relaxed text-[#241308]">
+            <p className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-t-2 border-[#1f3a24]/35 pt-2 text-xs leading-relaxed text-[#241308]">
               {entryCopy.loreText}
             </p>
 
-            <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] p-2.5">
+            <div className="min-w-0 w-full border-2 border-[#1f3a24] bg-[#e7d7b2] p-2.5">
               <div
-                className="text-xs font-bold uppercase tracking-wide"
+                className="break-words text-xs font-bold uppercase tracking-wide"
                 style={{ color: catMeta.accentHex }}
               >
                 {entryCopy.highlightTitle}
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#1a0d05]">
+              <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[#1a0d05]">
                 {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
               </p>
             </div>
 
             {bagCount !== null && (
-              <div className="text-xs font-bold text-[#2c4a32]">
+              <div className="min-w-0 w-full break-words text-xs font-bold text-[#2c4a32]">
                 {en ? `In bag: ${bagCount}` : `Na mochila: ${bagCount}`}
               </div>
             )}
@@ -355,251 +368,270 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
     >
       {/* LEFT PAGE OVERLAY (aligned over 3D leftPagePlane) */}
       <div
-        className="pointer-events-none fixed flex flex-col justify-between overflow-hidden px-[1.4%] py-[1.4%]"
+        className="pointer-events-none fixed overflow-hidden"
         style={toPageBoxStyle(bounds.left)}
       >
-        {spread === 0 ? (
-          <>
-            <div className="flex flex-1 flex-col justify-center gap-2.5 px-2 text-left sm:gap-3">
-              <div className="border-b-2 border-[#1f3a24]/70 pb-2 text-center">
-                <h2 className="text-base font-bold tracking-wider text-[#1a0d05] lg:text-xl">
-                  {en ? 'RECIPES' : 'RECEITAS'}
-                </h2>
-                <p className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-[#2c4a32] lg:text-xs">
-                  {en ? 'Alchemy Grimoire' : 'Grimório Alquímico'}
-                </p>
+        <div
+          className="pointer-events-none absolute flex flex-col justify-between overflow-hidden"
+          style={toSafeInsetStyle('left')}
+        >
+          {spread === 0 ? (
+            <>
+              <div className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto pr-0.5">
+                <div className="flex min-h-full min-w-0 w-full flex-col justify-center gap-2 text-left sm:gap-2.5">
+                  <div className="min-w-0 w-full border-b-2 border-[#1f3a24]/70 pb-1.5 text-center">
+                    <h2 className="break-words text-sm font-bold tracking-wider text-[#1a0d05] lg:text-lg">
+                      {en ? 'RECIPES' : 'RECEITAS'}
+                    </h2>
+                    <p className="mt-0.5 break-words text-[10px] font-bold uppercase tracking-wider text-[#2c4a32] lg:text-xs">
+                      {en ? 'Alchemy Grimoire' : 'Grimório Alquímico'}
+                    </p>
+                  </div>
+
+                  <div className="grid min-w-0 w-full grid-cols-2 gap-1.5">
+                    <div className="min-w-0 overflow-hidden border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-1.5 py-1.5 text-center">
+                      <div className="text-xs font-bold leading-tight text-[#1a0d05] lg:text-base">
+                        {knownRecipesCount}/{CAULDRON_RECIPE_BOOK.length}
+                      </div>
+                      <div className="mt-0.5 break-words text-[8.5px] font-bold uppercase leading-tight tracking-wide text-[#2c4a32] lg:text-[10.5px]">
+                        {en ? 'Recipes' : 'Receitas'}
+                      </div>
+                    </div>
+                    <div className="min-w-0 overflow-hidden border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-1.5 py-1.5 text-center">
+                      <div className="text-xs font-bold leading-tight text-[#1a0d05] lg:text-base">
+                        {knownIngredientsCount}/{INGREDIENT_LIST.length}
+                      </div>
+                      <div className="mt-0.5 break-words text-[8.5px] font-bold uppercase leading-tight tracking-wide text-[#2c4a32] lg:text-[10.5px]">
+                        {en ? 'Materials' : 'Materiais'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <ul className="min-w-0 w-full space-y-1 text-[10px] leading-[1.38] text-[#241308] lg:space-y-1.5 lg:text-[12px]">
+                    <li className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      •{' '}
+                      {en
+                        ? 'Mix matching ingredients in the Cauldron to unlock new formulas.'
+                        : 'Misture os ingredientes certos no Caldeirão para registrar novas receitas.'}
+                    </li>
+                    <li className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      •{' '}
+                      {en
+                        ? 'Gather wild herbs, mushrooms, and tree fruits across the valley.'
+                        : 'Colete ervas, cogumelos e frutos pelo vale para revelar materiais.'}
+                    </li>
+                    <li className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      •{' '}
+                      {en
+                        ? 'Click the pages or scroll wheel to flip through formulas.'
+                        : 'Clique nas páginas ou role o mouse para folhear o grimório.'}
+                    </li>
+                    <li className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      •{' '}
+                      {adaptControlPromptText(
+                        en
+                          ? 'Press [Q] to close or hold the recipe book in hand.'
+                          : 'Aperte [Q] para fechar ou segurar o livro na mão.',
+                        hud.activeControlMode,
+                        lang
+                      )}
+                    </li>
+                  </ul>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                <div className="border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-2 py-1.5 text-center">
-                  <div className="text-sm font-bold leading-tight text-[#1a0d05] lg:text-base">
-                    {knownRecipesCount}/{CAULDRON_RECIPE_BOOK.length}
-                  </div>
-                  <div className="mt-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
-                    {en ? 'Recipes' : 'Receitas'}
-                  </div>
-                </div>
-                <div className="border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-2 py-1.5 text-center">
-                  <div className="text-sm font-bold leading-tight text-[#1a0d05] lg:text-base">
-                    {knownIngredientsCount}/{INGREDIENT_LIST.length}
-                  </div>
-                  <div className="mt-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
-                    {en ? 'Materials' : 'Materiais'}
-                  </div>
-                </div>
+              <div className="shrink-0 min-w-0 w-full pt-1 text-[10px] font-bold text-[#2c4a32] lg:text-xs">
+                {en ? 'Pg. 0' : 'Pág. 0'}
               </div>
-
-              <ul className="space-y-1.5 text-[11px] leading-[1.42] text-[#241308] lg:text-[13px]">
-                <li>
-                  •{' '}
-                  {en
-                    ? 'Mix matching ingredients in the Cauldron to unlock new formulas.'
-                    : 'Misture os ingredientes certos no Caldeirão para registrar novas receitas.'}
-                </li>
-                <li>
-                  •{' '}
-                  {en
-                    ? 'Gather wild herbs, mushrooms, and tree fruits across the valley.'
-                    : 'Colete ervas, cogumelos e frutos pelo vale para revelar materiais.'}
-                </li>
-                <li>
-                  •{' '}
-                  {en
-                    ? 'Click the pages or scroll wheel to flip through formulas.'
-                    : 'Clique nas páginas ou role o mouse para folhear o grimório.'}
-                </li>
-                <li>
-                  •{' '}
-                  {adaptControlPromptText(
-                    en
-                      ? 'Press [Q] to close or hold the recipe book in hand.'
-                      : 'Aperte [Q] para fechar ou segurar o livro na mão.',
-                    hud.activeControlMode,
-                    lang
-                  )}
-                </li>
-              </ul>
-            </div>
-
-            <div className="px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
-              {en ? 'Pg. 0' : 'Pág. 0'}
-            </div>
-          </>
-        ) : entry && entryCopy && catMeta ? (
-          <>
-            {/* Top header clearing 3D masking tape */}
-            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-[11px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-xs">
-              <span className="truncate">{entryCopy.categoryShort}</span>
-              <span className="shrink-0">#{String(entry.number).padStart(2, '0')}</span>
-            </div>
-
-            {/* Center remains transparent so 3D pixel specimen card, formula strip & wax seal show cleanly */}
-            <div className="relative flex-1">
-              <div className="absolute left-1/2 top-[80%] w-[60%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.375deg] text-center">
-                <span className="block break-words text-[10px] font-bold leading-[1.2] text-[#1a0d05] lg:text-xs">
-                  {entryCopy.title}
+            </>
+          ) : entry && entryCopy && catMeta ? (
+            <>
+              {/* Top header strictly inside upper-left safe margin & clearing 3D masking tape */}
+              <div className="flex shrink-0 min-w-0 w-full items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-xs">
+                <span className="min-w-0 truncate">{entryCopy.categoryShort}</span>
+                <span className="shrink-0 whitespace-nowrap">
+                  #{String(entry.number).padStart(2, '0')}
                 </span>
               </div>
-            </div>
 
-            <div className="px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
-              {en ? 'Pg.' : 'Pág.'} {spread * 2}
-            </div>
-          </>
-        ) : null}
+              {/* Center remains transparent so 3D pixel specimen card, formula strip & wax seal show cleanly */}
+              <div className="min-h-0 flex-1" />
+
+              <div className="shrink-0 min-w-0 w-full pt-1 text-[10px] font-bold text-[#2c4a32] lg:text-xs">
+                {en ? 'Pg.' : 'Pág.'} {spread * 2}
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {/* Tilted specimen label locked cleanly inside the 3D specimen card bottom cream strip */}
+        {spread > 0 && entry && entryCopy && catMeta && (
+          <div className="pointer-events-none absolute left-1/2 top-[72.4%] flex max-h-[9%] w-[48%] max-w-[48%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.375deg] items-center justify-center overflow-hidden px-1 text-center">
+            <span className="block w-full break-words [overflow-wrap:anywhere] text-[9.5px] font-bold leading-[1.18] text-[#1a0d05] lg:text-[11.5px]">
+              {entryCopy.title}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* RIGHT PAGE OVERLAY (aligned over 3D rightPagePlane) */}
       <div
-        className="pointer-events-none fixed flex flex-col justify-between overflow-hidden px-[1.4%] py-[1.4%]"
+        className="pointer-events-none fixed overflow-hidden"
         style={toPageBoxStyle(bounds.right)}
       >
-        {spread === 0 ? (
-          <>
-            <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
-              <div className="shrink-0 border-b-2 border-[#1f3a24]/70 pb-1 text-center">
-                <h2 className="text-sm font-bold tracking-wider text-[#1a0d05] lg:text-base">
-                  {en ? 'INDEX' : 'ÍNDICE'}
-                </h2>
-                <p className="text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
-                  {en ? 'Select a Section' : 'Selecione uma Seção'}
-                </p>
+        <div
+          className="pointer-events-none absolute flex flex-col justify-between overflow-hidden"
+          style={toSafeInsetStyle('right')}
+        >
+          {spread === 0 ? (
+            <>
+              <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col gap-1.5">
+                <div className="shrink-0 min-w-0 w-full border-b-2 border-[#1f3a24]/70 pb-1 text-center">
+                  <h2 className="break-words text-sm font-bold tracking-wider text-[#1a0d05] lg:text-base">
+                    {en ? 'INDEX' : 'ÍNDICE'}
+                  </h2>
+                  <p className="break-words text-[9px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[10.5px]">
+                    {en ? 'Select a Section' : 'Selecione uma Seção'}
+                  </p>
+                </div>
+
+                <div className="pointer-events-auto flex min-h-0 min-w-0 w-full flex-1 flex-col justify-evenly gap-1.5 overflow-y-auto py-0.5">
+                  {categoryRows.map((row) => (
+                    <button
+                      key={row.category.id}
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        onRecipeBookJumpToSpread(row.startSpread);
+                      }}
+                      className="pointer-events-auto flex min-w-0 w-full shrink-0 cursor-pointer flex-col border-2 bg-[#e7d7b2]/92 px-2 py-1 text-left transition-colors hover:bg-[#dec99b] active:translate-y-[1px] lg:px-2.5 lg:py-1.5"
+                      style={{ borderColor: row.category.accentHex }}
+                    >
+                      <div className="flex min-w-0 w-full items-baseline justify-between gap-2">
+                        <span
+                          className="min-w-0 truncate text-[10.5px] font-bold leading-tight lg:text-[12.5px]"
+                          style={{ color: row.category.accentHex }}
+                        >
+                          {row.category.title}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-[9px] font-bold text-[#4f3520] lg:text-[10.5px]">
+                          {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex min-w-0 w-full items-center justify-between gap-2">
+                        <span className="min-w-0 break-words text-[9px] font-bold text-[#241308] lg:text-[10.5px]">
+                          {row.discoveredCount}/{row.totalCount}{' '}
+                          {en ? 'discovered' : 'descobertos'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 min-w-0 w-full whitespace-normal break-words [overflow-wrap:anywhere] text-[8.5px] leading-[1.28] text-[#4f3520] lg:text-[10px]">
+                        {row.category.subtitle}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="pointer-events-auto flex min-h-0 flex-1 flex-col justify-evenly gap-1.5 overflow-y-auto py-1">
-                {categoryRows.map((row) => (
-                  <button
-                    key={row.category.id}
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      e.currentTarget.blur();
-                      onRecipeBookJumpToSpread(row.startSpread);
+              <div className="flex shrink-0 min-w-0 w-full items-center justify-between gap-2 pt-1 text-[9.5px] font-bold text-[#2c4a32] lg:text-[11px]">
+                <span className="min-w-0 truncate">
+                  {adaptControlPromptText(
+                    en
+                      ? 'Click page to flip · [Q] Close'
+                      : 'Clique na página para folhear · [Q] Fechar',
+                    hud.activeControlMode,
+                    lang
+                  )}
+                </span>
+                <span className="shrink-0 whitespace-nowrap">{en ? 'Pg. 1' : 'Pág. 1'}</span>
+              </div>
+            </>
+          ) : entry && entryCopy && catMeta ? (
+            <>
+              <div className="flex shrink-0 min-w-0 w-full items-center justify-between gap-2">
+                {entryCopy.isDiscovered ? (
+                  <span
+                    className="min-w-0 truncate border-2 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide lg:px-2 lg:text-[11px]"
+                    style={{
+                      borderColor: catMeta.accentHex,
+                      color: catMeta.accentHex,
                     }}
-                    className="pointer-events-auto flex w-full shrink-0 cursor-pointer flex-col border-2 bg-[#e7d7b2]/92 px-2.5 py-1.5 text-left transition-colors hover:bg-[#dec99b] active:translate-y-[1px] lg:px-3 lg:py-2"
-                    style={{ borderColor: row.category.accentHex }}
                   >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span
-                        className="truncate text-[11px] font-bold leading-tight lg:text-[13px]"
-                        style={{ color: row.category.accentHex }}
-                      >
-                        {row.category.title}
-                      </span>
-                      <span className="shrink-0 text-[9.5px] font-bold text-[#4f3520] lg:text-[10.5px]">
-                        {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="text-[9.5px] font-bold text-[#241308] lg:text-[10.5px]">
-                        {row.discoveredCount}/{row.totalCount}{' '}
-                        {en ? 'discovered' : 'descobertos'}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[9px] leading-tight text-[#4f3520] lg:text-[10.5px]">
-                      {row.category.subtitle}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-2 text-[10px] font-bold text-[#2c4a32] lg:text-xs">
-              <span className="truncate">
-                {adaptControlPromptText(
-                  en
-                    ? 'Click page to flip · [Q] Close'
-                    : 'Clique na página para folhear · [Q] Fechar',
-                  hud.activeControlMode,
-                  lang
+                    {entryCopy.categoryShort}
+                  </span>
+                ) : (
+                  <span className="min-w-0 truncate border-2 border-[#6a5844] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#5a4128] lg:px-2 lg:text-[11px]">
+                    {en ? 'Unknown' : 'Desconhecido'}
+                  </span>
                 )}
-              </span>
-              <span className="shrink-0">{en ? 'Pg. 1' : 'Pág. 1'}</span>
-            </div>
-          </>
-        ) : entry && entryCopy && catMeta ? (
-          <>
-            <div className="flex items-center justify-between gap-2 px-2 pt-0.5">
-              {entryCopy.isDiscovered ? (
-                <span
-                  className="border-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide lg:text-[11px]"
-                  style={{
-                    borderColor: catMeta.accentHex,
-                    color: catMeta.accentHex,
+
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                    onRecipeBookIndex();
                   }}
+                  className="pointer-events-auto shrink-0 cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2]/92 px-2 py-0.5 text-[9.5px] font-bold uppercase text-[#1a0d05] transition-colors hover:bg-[#d8c495] lg:px-2.5 lg:text-[11px]"
                 >
-                  {entryCopy.categoryShort}
-                </span>
-              ) : (
-                <span className="border-2 border-[#6a5844] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#5a4128] lg:text-[11px]">
-                  {en ? 'Unknown' : 'Desconhecido'}
-                </span>
-              )}
-
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.blur();
-                  onRecipeBookIndex();
-                }}
-                className="pointer-events-auto cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2]/92 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#1a0d05] transition-colors hover:bg-[#d8c495] lg:text-[11px]"
-              >
-                {en ? 'Index' : 'Índice'}
-              </button>
-            </div>
-
-            <div className="flex flex-1 flex-col justify-center gap-2 px-2 py-1.5">
-              <div>
-                <h2 className="text-sm font-bold leading-snug text-[#1a0d05] lg:text-base">
-                  {entryCopy.title}
-                </h2>
-                <p className="mt-1 text-[11px] font-bold leading-snug text-[#2c4a32] lg:text-xs">
-                  {entryCopy.subtitle}
-                </p>
+                  {en ? 'Index' : 'Índice'}
+                </button>
               </div>
 
-              {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
-                <div className="border-2 border-[#6b5333]/65 bg-[#e7d7b2]/85 px-2 py-1.5 text-[11px] font-bold leading-snug text-[#241308] lg:text-xs">
-                  {entryCopy.formulaParts.map((part) => part.label).join(' + ')}
+              <div className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto py-1">
+                <div className="flex min-h-full min-w-0 w-full flex-col justify-center gap-1.5 lg:gap-2">
+                  <div className="min-w-0 w-full">
+                    <h2 className="break-words [overflow-wrap:anywhere] text-[13px] font-bold leading-snug text-[#1a0d05] lg:text-base">
+                      {entryCopy.title}
+                    </h2>
+                    <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[10px] font-bold leading-snug text-[#2c4a32] lg:text-xs">
+                      {entryCopy.subtitle}
+                    </p>
+                  </div>
+
+                  {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
+                    <div className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-2 border-[#6b5333]/65 bg-[#e7d7b2]/85 px-2 py-1 text-[10px] font-bold leading-snug text-[#241308] lg:py-1.5 lg:text-xs">
+                      {entryCopy.formulaParts.map((part) => part.label).join(' + ')}
+                    </div>
+                  )}
+
+                  <div className="min-w-0 w-full border-t-2 border-[#1f3a24]/35 pt-1.5">
+                    <p className="break-words [overflow-wrap:anywhere] text-[10px] leading-[1.38] text-[#241308] lg:text-[12px]">
+                      {entryCopy.loreText}
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 w-full border-2 border-[#1f3a24]/80 bg-[#e7d7b2]/85 px-2 py-1.5 lg:px-2.5 lg:py-2">
+                    <div
+                      className="break-words text-[9.5px] font-bold uppercase tracking-wide lg:text-[11px]"
+                      style={{ color: catMeta.accentHex }}
+                    >
+                      {entryCopy.highlightTitle}
+                    </div>
+                    <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[10px] leading-[1.35] text-[#1a0d05] lg:text-[11.5px]">
+                      {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
+                    </p>
+                  </div>
                 </div>
-              )}
-
-              <div className="border-t-2 border-[#1f3a24]/35 pt-2">
-                <p className="text-[11px] leading-[1.42] text-[#241308] lg:text-[12.5px]">
-                  {entryCopy.loreText}
-                </p>
               </div>
 
-              <div className="border-2 border-[#1f3a24]/80 bg-[#e7d7b2]/85 px-2.5 py-2">
-                <div
-                  className="text-[10px] font-bold uppercase tracking-wide lg:text-xs"
-                  style={{ color: catMeta.accentHex }}
-                >
-                  {entryCopy.highlightTitle}
-                </div>
-                <p className="mt-1 text-[11px] leading-[1.38] text-[#1a0d05] lg:text-[12px]">
-                  {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
-                </p>
+              <div className="flex shrink-0 min-w-0 w-full items-center justify-between gap-2 pt-1 text-[10px] font-bold text-[#2c4a32] lg:text-xs">
+                <span className="min-w-0 truncate">
+                  {bagCount !== null
+                    ? en
+                      ? `In bag: ${bagCount}`
+                      : `Na mochila: ${bagCount}`
+                    : ''}
+                </span>
+                <span className="shrink-0 whitespace-nowrap">
+                  {en ? 'Pg.' : 'Pág.'} {spread * 2 + 1}
+                </span>
               </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
-              <span>
-                {bagCount !== null
-                  ? en
-                    ? `In bag: ${bagCount}`
-                    : `Na mochila: ${bagCount}`
-                  : ''}
-              </span>
-              <span>
-                {en ? 'Pg.' : 'Pág.'} {spread * 2 + 1}
-              </span>
-            </div>
-          </>
-        ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   );
