@@ -12,6 +12,7 @@ import {
   TOWN_A,
   TOWN_B,
   TOWN_C,
+  TOWN_CENTER_BY_ID,
   TOWN_DELIVERY_SPOTS,
   TOWN_NAMES,
 } from './townLayout';
@@ -391,14 +392,17 @@ export interface FirstDeliveryTutorialStep {
   totalSteps: number;
   id:
     | 'collect_study_kit'
+    | 'forage_and_stealth'
     | 'wait_night'
     | 'pick_order'
     | 'gather_ingredients'
     | 'brew_ingredients'
     | 'bottle_potion'
     | 'pack_potion'
+    | 'seal_parcel'
     | 'equip_raincoat'
     | 'mount_dragonfly'
+    | 'fly_to_town'
     | 'deliver_order'
     | 'return_cabin'
     | 'sleep_finish_day';
@@ -443,7 +447,7 @@ export function getFirstDeliveryTutorialStep(
   }
 
   const en = lang === 'en';
-  const TOTAL_STEPS = 11;
+  const TOTAL_STEPS = 15;
   const hasCompletedFirstDelivery =
     hud.completedDeliveriesCount > 0 || hud.deliveries.some((d) => d.delivered);
 
@@ -456,26 +460,26 @@ export function getFirstDeliveryTutorialStep(
 
     if (isAtCabinSafely) {
       return {
-        stepNumber: 11,
+        stepNumber: 15,
         totalSteps: TOTAL_STEPS,
         id: 'sleep_finish_day',
         heading: en ? 'End the Night' : 'Encerrar a Noite',
         instruction: en ? 'Sleep in the Bed to finish the day.' : 'Durma na Cama para encerrar o dia.',
         tip: en
-          ? `Dawn brings +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins, and fresh orders await on the board.`
-          : `Ao amanhecer (+${TUTORIAL_COMPLETION_COIN_REWARD} moedas), novos pedidos aguardam no Mural.`,
+          ? `Dawn bonus: +${TUTORIAL_COMPLETION_COIN_REWARD} bark coins.`
+          : `Bônus ao amanhecer: +${TUTORIAL_COMPLETION_COIN_REWARD} moedas.`,
       };
     }
 
     return {
-      stepNumber: 10,
+      stepNumber: 14,
       totalSteps: TOTAL_STEPS,
       id: 'return_cabin',
       heading: en ? 'Return to Cabin' : 'Voltar à Cabana',
       instruction: en ? 'Return safely to the cabin.' : 'Volte em segurança para a cabana.',
       tip: en
-        ? 'Along dark roads and woods, keep your lantern watch over the mist until you reach the pier.'
-        : 'Pelas estradas e matas escuras, mantenha o lampião atento à neblina até alcançar o píer.',
+        ? 'Follow your light back to the pier.'
+        : 'Siga sua luz de volta ao píer.',
     };
   }
 
@@ -523,9 +527,7 @@ export function getFirstDeliveryTutorialStep(
         id: 'collect_study_kit',
         heading: en ? 'Study Desk' : 'Escrivaninha de Estudos',
         instruction,
-        tip: en
-          ? 'Aim at each item on the desk to collect it one by one. Bestiary [Z] & Recipes [Q] open in 2 steps; Polaroid [X] holds 10 shots per film.'
-          : 'Mire em cada item na mesa para pegar um de cada vez. Bestiário [Z] e Receitas [Q] abrem em 2 passos; Polaroid [X] leva 10 poses por filme.',
+        tip: '',
       };
     }
 
@@ -534,41 +536,41 @@ export function getFirstDeliveryTutorialStep(
         (hud.ingredients.flor_orvalho ?? 0) +
         (hud.ingredients.cogumelo_vidro ?? 0) +
         (hud.ingredients.folha_cinza ?? 0);
+      if (totalPlants < 2) {
+        return {
+          stepNumber: 2,
+          totalSteps: TOTAL_STEPS,
+          id: 'forage_and_stealth',
+          heading: en ? 'Foraging & Stealth' : 'Colheita e Furtividade',
+          instruction: en
+            ? 'Gather 2 herbs outside. In the woods, crouch with [Ctrl] near animals.'
+            : 'Colha 2 ervas lá fora. Na mata, aproxime-se agachado com [Ctrl] dos animais.',
+          tip: '',
+        };
+      }
       return {
-        stepNumber: 2,
+        stepNumber: 3,
         totalSteps: TOTAL_STEPS,
         id: 'wait_night',
-        heading: en ? 'Foraging & Dusk' : 'Colheita e Crepúsculo',
-        instruction:
-          totalPlants < 2
-            ? en
-              ? 'Gather 2 herbs outside. In the woods, crouch softly with [Ctrl] near owls, bats, squirrels, deer, and frogs.'
-              : 'Colha 2 ervas lá fora. Na mata, aproxime-se agachado com [Ctrl] de corujas, morcegos, esquilos, veados e sapos.'
-            : en
-            ? 'Rest in the cabin Bed until dusk to receive the night orders.'
-            : 'Descanse na Cama da cabana até anoitecer para receber os pedidos.',
-        tip:
-          totalPlants < 2
-            ? en
-              ? 'Then rest in the Bed until dusk. Button prompts can be toggled anytime in Settings.'
-              : 'Depois descanse na Cama até anoitecer. Dicas de botões podem ser alternadas nas Configurações.'
-            : en
-            ? 'Nightfall settles deep over the woods; button prompts can be toggled in Settings.'
-            : 'A noite desce densa pela mata; dicas de botões podem ser alternadas nas Configurações.',
+        heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
+        instruction: en
+          ? 'Rest in the cabin Bed until dusk.'
+          : 'Descanse na Cama da cabana até anoitecer.',
+        tip: en
+          ? 'Button prompts can be toggled in Settings.'
+          : 'Dicas de botões podem ser alternadas nas Configurações.',
       };
     }
 
     return {
-      stepNumber: 3,
+      stepNumber: 4,
       totalSteps: TOTAL_STEPS,
       id: 'pick_order',
       heading: en ? 'Order Board' : 'Mural de Pedidos',
       instruction: en
-        ? 'Read a pinned parchment on the Order Board to accept your first order.'
-        : 'Examine uma folha pregada no Mural para aceitar seu primeiro pedido.',
-      tip: en
-        ? 'Check formulas in the Recipe Book [Q]; fresh orders keep arriving on the board as you deliver.'
-        : 'Consulte fórmulas no Livro de Receitas [Q]; novos pedidos surgem no Mural conforme você entrega.',
+        ? 'Read a slip on the Order Board to accept your 1st order.'
+        : 'Leia uma folha no Mural para aceitar seu 1º pedido.',
+      tip: '',
     };
   }
 
@@ -576,23 +578,9 @@ export function getFirstDeliveryTutorialStep(
   const townDisp = getTownName(activeContract.townId, lang, activeContract.townName);
 
   if ((hud.packedBoxes[activeContract.townId] ?? 0) > 0) {
-    if (hud.isMounted) {
-      return {
-        stepNumber: 9,
-        totalSteps: TOTAL_STEPS,
-        id: 'deliver_order',
-        heading: en ? 'Night Delivery' : 'Entrega Noturna',
-        instruction: en
-          ? `Fly to ${townDisp} toward the beacon (or Map [3]), check the address plaque beside the door, and deliver with box [4].`
-          : `Voe até ${townDisp} pelo feixe (ou Mapa [3]), confira a placa de endereço ao lado da porta e entregue com a caixa [4].`,
-        tip: en
-          ? 'Lantern (Right-click):\n1st click: on (strong beam)\n2nd click: dim beam (saves oil)\n3rd click: off'
-          : 'Lampião (Botão Direito):\n1º clique: liga (luz forte)\n2º clique: reduz a luz (economiza óleo)\n3º clique: desliga',
-      };
-    }
     if (!hud.wearingRaincoat) {
       return {
-        stepNumber: 7,
+        stepNumber: 10,
         totalSteps: TOTAL_STEPS,
         id: 'equip_raincoat',
         heading: en ? 'Raincoat' : 'Capa de Chuva',
@@ -603,17 +591,46 @@ export function getFirstDeliveryTutorialStep(
           : en
           ? 'Grab the raincoat from the coat rack, open Backpack [1], and put it on.'
           : 'Pegue a capa de chuva do cabideiro, abra a Mochila [1] e vista ela.',
-        tip: hud.hasRaincoat
-          ? en
-            ? 'Select the raincoat in your backpack before heading into the damp night mist.'
-            : 'Equipe a capa na mochila antes de encarar a garoa e a neblina noturna.'
-          : en
-          ? 'The coat rack hangs by the cabin door for cold, misty nights.'
-          : 'O cabideiro fica ao lado da porta para as noites frias e úmidas.',
+        tip: '',
       };
     }
+
+    const targetTownPos = TOWN_CENTER_BY_ID[activeContract.townId] ?? TOWN_C;
+    const isNearTargetTown =
+      hud.playerX !== undefined &&
+      hud.playerZ !== undefined &&
+      Math.hypot(hud.playerX - targetTownPos.x, hud.playerZ - targetTownPos.z) <= 44;
+
+    if (isNearTargetTown) {
+      return {
+        stepNumber: 13,
+        totalSteps: TOTAL_STEPS,
+        id: 'deliver_order',
+        heading: en ? 'Deliver at Door' : 'Entregar na Casa',
+        instruction: en
+          ? 'Land, check the address plaque beside the door, and deliver with box [4].'
+          : 'Pouse, confira a placa de endereço ao lado da porta e entregue com a caixa [4].',
+        tip: '',
+      };
+    }
+
+    if (hud.isMounted) {
+      return {
+        stepNumber: 12,
+        totalSteps: TOTAL_STEPS,
+        id: 'fly_to_town',
+        heading: en ? 'Night Flight' : 'Voo Noturno',
+        instruction: en
+          ? `Fly to ${townDisp} toward the beacon (or Map [3]).`
+          : `Voe até ${townDisp} pelo feixe (ou Mapa [3]).`,
+        tip: en
+          ? 'Lantern (Right-click):\n1st click: bright · 2nd click: dim · 3rd click: off'
+          : 'Lampião (Botão Direito):\n1º clique: forte · 2º clique: baixo · 3º clique: desliga',
+      };
+    }
+
     return {
-      stepNumber: 8,
+      stepNumber: 11,
       totalSteps: TOTAL_STEPS,
       id: 'mount_dragonfly',
       heading: en ? 'Mount Dragonfly' : 'Subir na Libélula',
@@ -630,22 +647,22 @@ export function getFirstDeliveryTutorialStep(
 
   if (hud.packingBenchPotionId === activeContract.potionId) {
     return {
-      stepNumber: 6,
+      stepNumber: 9,
       totalSteps: TOTAL_STEPS,
-      id: 'pack_potion',
+      id: 'seal_parcel',
       heading: en ? 'Seal Parcel' : 'Lacrar Encomenda',
       instruction: en
         ? `Seal the ${potionDisp} parcel on the Packing Workbench.`
         : `Sele o pacote de ${potionDisp} na Bancada de Embalagem.`,
       tip: en
-        ? 'The sealed box equips in hand [4]; Backpack [1] carries tonics, herbs, and reload film.'
-        : 'A caixa lacrada vai direto para as mãos [4]; sua Mochila [1] leva frascos, ervas e filmes de recarga.',
+        ? 'The sealed box equips in hand [4].'
+        : 'A caixa lacrada vai para sua mão [4].',
     };
   }
 
   if ((hud.craftedPotions[activeContract.potionId] ?? 0) > 0) {
     return {
-      stepNumber: 6,
+      stepNumber: 8,
       totalSteps: TOTAL_STEPS,
       id: 'pack_potion',
       heading: en ? 'Pack Potion' : 'Embalar Poção',
@@ -657,31 +674,27 @@ export function getFirstDeliveryTutorialStep(
           : en
           ? `Pick ${potionDisp} from Backpack [1] and set it on the Workbench.`
           : `Selecione ${potionDisp} na Mochila [1] e apoie na Bancada.`,
-      tip: en
-        ? 'Seal it next; extra Polaroid film cartridges also reload the camera from your Backpack.'
-        : 'Sele o pacote em seguida; cartuchos de filme extras recarregam a câmera pela Mochila.',
+      tip: '',
     };
   }
 
   if ((hud.shelfPotions[activeContract.potionId] ?? 0) > 0) {
     return {
-      stepNumber: 6,
+      stepNumber: 8,
       totalSteps: TOTAL_STEPS,
       id: 'pack_potion',
       heading: en ? 'Pack Potion' : 'Embalar Poção',
       instruction: en
-        ? `Take ${potionDisp} from the Shelf and place it on the Workbench.`
+        ? `Take ${potionDisp} from the Shelf and set it on the Workbench.`
         : `Retire ${potionDisp} da Estante e apoie na Bancada.`,
-      tip: en
-        ? 'The Shelf stores potions and film cartridges together; seal the box on the Workbench next.'
-        : 'A Estante guarda poções e cartuchos de filme juntos; sele a caixa na Bancada em seguida.',
+      tip: '',
     };
   }
 
   const cauldronEval = evaluateCauldronMix(hud.cauldronIngredients, lang);
   if (cauldronEval.state === 'spoiled') {
     return {
-      stepNumber: 4,
+      stepNumber: 6,
       totalSteps: TOTAL_STEPS,
       id: 'brew_ingredients',
       heading: en ? 'Clear Cauldron' : 'Esvaziar Caldeirão',
@@ -689,8 +702,8 @@ export function getFirstDeliveryTutorialStep(
         ? 'The brew spoiled! Press [F] or interact with the Cauldron to empty it.'
         : 'A mistura desandou! Aperte [F] ou interaja com o Caldeirão para limpar.',
       tip: en
-        ? 'Drop only the 2 ingredients required by the recipe.'
-        : 'Use apenas os 2 ingredientes pedidos pela receita.',
+        ? 'Use only the 2 recipe ingredients.'
+        : 'Use apenas os 2 ingredientes da receita.',
     };
   }
 
@@ -699,10 +712,10 @@ export function getFirstDeliveryTutorialStep(
     cauldronEval.craftResult?.potionId === activeContract.potionId
   ) {
     return {
-      stepNumber: 5,
+      stepNumber: 7,
       totalSteps: TOTAL_STEPS,
       id: 'bottle_potion',
-      heading: en ? 'Bottle & Store' : 'Engarrafar Poção',
+      heading: en ? 'Bottle Potion' : 'Engarrafar Poção',
       instruction: hud.holdingEmptyFlask
         ? en
           ? `Bottle ${potionDisp} directly from the Cauldron.`
@@ -710,9 +723,7 @@ export function getFirstDeliveryTutorialStep(
         : en
         ? 'Take an Empty Flask from the Basket beside it and bottle the brew.'
         : 'Pegue um Frasco Vazio no Cesto ao lado e engarrafe a poção.',
-      tip: en
-        ? 'The cabin Shelf stores finished potions alongside spare Polaroid film cartridges.'
-        : 'A Estante da cabana guarda poções prontas junto aos cartuchos de filme Polaroid.',
+      tip: '',
     };
   }
 
@@ -726,14 +737,16 @@ export function getFirstDeliveryTutorialStep(
 
   if (missing.length > 0) {
     return {
-      stepNumber: 4,
+      stepNumber: 5,
       totalSteps: TOTAL_STEPS,
       id: 'gather_ingredients',
       heading: en ? 'Gather Herbs' : 'Colher Ervas',
       instruction: en
         ? `Harvest ${missing.map((id) => getIngredientName(id, lang, INGREDIENT_NAMES[id])).join(' & ')} in the woods or garden beds.`
         : `Colha ${missing.map((id) => INGREDIENT_NAMES[id]).join(' e ')} na mata ou nos canteiros.`,
-      tip: en ? `Formula: ${recipeText}.` : `Fórmula: ${recipeText}.`,
+      tip: en
+        ? `Formula: ${recipeText} (Recipe Book [Q]).`
+        : `Fórmula: ${recipeText} (Livro de Receitas [Q]).`,
     };
   }
 
@@ -743,7 +756,7 @@ export function getFirstDeliveryTutorialStep(
   const holdingRequired =
     hud.equippedIngredientId !== null && reqList.includes(hud.equippedIngredientId);
   return {
-    stepNumber: 4,
+    stepNumber: 6,
     totalSteps: TOTAL_STEPS,
     id: 'brew_ingredients',
     heading: en ? 'Cauldron Brew' : 'Preparo no Caldeirão',

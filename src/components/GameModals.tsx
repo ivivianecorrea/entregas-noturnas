@@ -2,6 +2,7 @@ import React from 'react';
 import { BADGE_DEFINITIONS } from '../game/achievements';
 import { type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS } from '../game/inputMode';
+import { getGraphicsQualityLabel } from '../game/ps1Config';
 import type { HudSnapshot } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelSpeakerIcon } from './SoundSettingsModal';
@@ -18,6 +19,7 @@ interface GameModalsProps {
   onTogglePs1Jitter: () => void;
   onToggleBottomHudHints: () => void;
   onCycleInputMode: () => void;
+  onCycleGraphicsQuality: () => void;
   onChangeLanguage: (language: GameLanguage) => void;
 }
 
@@ -33,11 +35,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onTogglePs1Jitter,
   onToggleBottomHudHints,
   onCycleInputMode,
+  onCycleGraphicsQuality,
   onChangeLanguage,
 }) => {
   const lang = hud.settings.language;
   const en = lang === 'en';
   const isTouch = hud.activeControlMode === 'touch';
+  const qualityMode = hud.settings.graphicsQuality ?? 'high';
 
   if (hud.mode === 'paused') {
     return (
@@ -161,6 +165,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   : en
                   ? '[Off]'
                   : '[Desativadas]'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onCycleGraphicsQuality}
+              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+            >
+              <span>&gt; {en ? 'Performance' : 'Desempenho'}</span>
+              <span className={qualityMode === 'low' ? 'text-[#9effb5]' : 'text-[#ffd966]'}>
+                [{getGraphicsQualityLabel(qualityMode, lang)}]
               </span>
             </button>
             <button

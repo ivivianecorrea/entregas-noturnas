@@ -20,6 +20,7 @@ import {
 import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
 import { INPUT_MODE_ORDER, loadStoredBottomHudHints } from './inputMode';
+import { isValidGraphicsQuality, loadStoredGraphicsQuality } from './ps1Config';
 import { START_HOUR } from './timeCycle';
 import {
   createInitialConsumables,
@@ -414,6 +415,9 @@ export function sanitizeSerializableProgress(
     language: isValidGameLanguage(rawSettings.language)
       ? rawSettings.language
       : loadStoredLanguage(),
+    graphicsQuality: isValidGraphicsQuality(rawSettings.graphicsQuality)
+      ? rawSettings.graphicsQuality
+      : loadStoredGraphicsQuality(),
   };
 
   return {

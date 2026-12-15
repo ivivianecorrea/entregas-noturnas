@@ -48,6 +48,7 @@ import {
   detectInitialControlMode,
   loadStoredBottomHudHints,
 } from './game/inputMode';
+import { loadStoredGraphicsQuality } from './game/ps1Config';
 import { RECIPE_BOOK_TOTAL_SPREADS } from './game/recipeBook';
 import {
   ACCOUNT_CACHE_KEY_PREFIX,
@@ -219,6 +220,7 @@ const INITIAL_HUD: HudSnapshot = {
     difficulty: 'normal',
     inputModePreference: 'auto',
     language: loadStoredLanguage(),
+    graphicsQuality: loadStoredGraphicsQuality(),
   },
   activeControlMode: detectInitialControlMode(),
   score: 0,
@@ -792,6 +794,7 @@ export default function App() {
             onTogglePs1Jitter={() => engineRef.current?.togglePs1Jitter()}
             onToggleBottomHudHints={() => engineRef.current?.toggleBottomHudHints()}
             onCycleInputMode={() => engineRef.current?.cycleInputModePreference()}
+            onCycleGraphicsQuality={() => engineRef.current?.cycleGraphicsQuality()}
             onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
           />
         )}
@@ -803,6 +806,7 @@ export default function App() {
           inputModePreference={hud.settings.inputModePreference}
           activeControlMode={hud.activeControlMode}
           bottomHudHintsEnabled={hud.settings.bottomHudHintsEnabled}
+          graphicsQuality={hud.settings.graphicsQuality ?? 'high'}
           muted={hud.settings.muted}
           masterVolume={hud.settings.masterVolume}
           unlockedAchievementCount={hud.achievements.unlockedIds.length}
@@ -812,6 +816,7 @@ export default function App() {
           onChangeBottomHudHints={(enabled) =>
             engineRef.current?.setBottomHudHintsEnabled(enabled)
           }
+          onChangeGraphicsQuality={(mode) => engineRef.current?.setGraphicsQuality(mode)}
           onOpenSoundSettings={handleOpenSoundSettings}
           onOpenAchievements={handleOpenAchievements}
           onClose={handleCloseTitleSettings}

@@ -6,6 +6,7 @@ import {
   buildTwistedTreeGeometries,
   mergeCompatibleGeometries,
 } from './treeBuilder';
+import { mergeStaticGroupMeshes } from './geometryMerge';
 import {
   FLIGHT_HAZARD_ZONES,
   isInCrossroadsFog,
@@ -133,6 +134,93 @@ export const CROSSROADS_SIGNPOST_LAYOUT = {
   proxyHeight: 1.95,
 } as const;
 
+export const NIGHT_STAR_COUNT = 88;
+export const NIGHT_STAR_PIXEL_SIZE = 1.0;
+export const NIGHT_STAR_RADIUS = 135;
+
+export interface NightStarfieldData {
+  count: number;
+  positions: Float32Array;
+  colors: Float32Array;
+  baseAlphas: Float32Array;
+  phases: Float32Array;
+  speeds: Float32Array;
+}
+
+const NIGHT_STAR_PALETTE = [
+  0x7688b2, // cool slate blue
+  0x8998bd, // dusty nocturnal periwinkle
+  0x9ba8c4, // soft silver-blue
+  0xb3b09a, // muted warm starlight
+] as const;
+
+export function generateNightStarfieldLayout(
+  rand: () => number,
+  count = NIGHT_STAR_COUNT
+): NightStarfieldData {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const baseAlphas = new Float32Array(count);
+  const phases = new Float32Array(count);
+  const speeds = new Float32Array(count);
+  const dirsX = new Float32Array(count);
+  const dirsY = new Float32Array(count);
+  const dirsZ = new Float32Array(count);
+  const minDot = Math.cos(0.115);
+  const tmpColor = new THREE.Color();
+
+  for (let i = 0; i < count; i++) {
+    let dx = 0;
+    let dy = 1;
+    let dz = 0;
+    let phi = 0.25 * Math.PI;
+
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const theta = rand() * Math.PI * 2;
+      // Weight toward open mid/upper sky so horizon haze stays uncluttered
+      phi = (0.09 + Math.pow(rand(), 0.78) * 0.38) * Math.PI;
+      const cosPhi = Math.cos(phi);
+      dx = Math.cos(theta) * cosPhi;
+      dy = Math.sin(phi);
+      dz = Math.sin(theta) * cosPhi;
+
+      let tooClose = false;
+      for (let j = 0; j < i; j++) {
+        if (dx * dirsX[j] + dy * dirsY[j] + dz * dirsZ[j] > minDot) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) break;
+    }
+
+    dirsX[i] = dx;
+    dirsY[i] = dy;
+    dirsZ[i] = dz;
+
+    positions[i * 3] = dx * NIGHT_STAR_RADIUS;
+    positions[i * 3 + 1] = dy * NIGHT_STAR_RADIUS + 15;
+    positions[i * 3 + 2] = dz * NIGHT_STAR_RADIUS;
+
+    const paletteIdx = Math.min(
+      NIGHT_STAR_PALETTE.length - 1,
+      Math.floor(rand() * NIGHT_STAR_PALETTE.length)
+    );
+    tmpColor.setHex(NIGHT_STAR_PALETTE[paletteIdx]);
+    colors[i * 3] = tmpColor.r;
+    colors[i * 3 + 1] = tmpColor.g;
+    colors[i * 3 + 2] = tmpColor.b;
+
+    const horizonFade = Math.min(1, Math.max(0.45, (phi - 0.08 * Math.PI) / (0.16 * Math.PI)));
+    const isHero = rand() < 0.14;
+    baseAlphas[i] = (isHero ? 0.46 + rand() * 0.14 : 0.26 + rand() * 0.20) * horizonFade;
+    phases[i] = rand() * Math.PI * 2;
+    speeds[i] = 0.55 + rand() * 0.8;
+  }
+
+  return { count, positions, colors, baseAlphas, phases, speeds };
+}
+
 export interface CrossroadsSignpost {
   id: string;
   x: number;
@@ -209,6 +297,8 @@ export interface WorldRefs {
   npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }>;
   townResidents: TownResidentVisual[];
   townPhotoLandmarks: TownPhotoLandmark[];
+  townGroups: Map<TownId, THREE.Group>;
+  cabinInteriorDetailGroup: THREE.Group;
   shortcutMarkersGroup: THREE.Group;
   dragonflyGroup: THREE.Group;
   dragonflyWings: THREE.Mesh[];
@@ -296,6 +386,10 @@ export interface WorldRefs {
     outQuat: THREE.Quaternion
   ) => boolean;
   starsPoints: THREE.Points;
+  starsUniforms: {
+    uTime: { value: number };
+    uOpacity: { value: number };
+  };
   sunGroup: THREE.Group;
   moonGroup: THREE.Group;
   sunHaloMesh: THREE.Mesh;
@@ -346,7 +440,13 @@ export interface WorldRefs {
   ) => { fruitType: TreeFruitType; x: number; y: number; z: number } | null;
   resetNatureInteractables: () => void;
   spawnNatureBurst: (x: number, y: number, z: number, colorHex: number) => void;
-  updateFloraEffects: (dt: number, elapsed: number, playerX?: number, playerZ?: number) => void;
+  updateFloraEffects: (
+    dt: number,
+    elapsed: number,
+    playerX?: number,
+    playerZ?: number,
+    enableParticles?: boolean
+  ) => void;
   syncTownSignsLanguage: (lang: GameLanguage) => void;
   dispose: () => void;
 }
@@ -469,6 +569,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     return false;
   };
 
+  const roadsGroup = new THREE.Group();
+  const roadGroundSet = new Set<THREE.Object3D>();
   const addRoadSegment = (x1: number, z1: number, x2: number, z2: number, width: number) => {
     const len = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(2, Math.ceil(len / 4.5));
@@ -485,7 +587,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       seg.position.set(mx, groundHeightAt(mx, mz) + 0.04, mz);
       seg.rotation.y = Math.atan2(x2 - x1, z2 - z1);
       seg.receiveShadow = true;
-      root.add(seg);
+      roadsGroup.add(seg);
+      roadGroundSet.add(seg);
       groundSurfaceTargets.push(seg);
     }
   };
@@ -499,8 +602,16 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       addRoadSegment(pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z, 3.2);
     }
   }
+  root.add(roadsGroup);
+  mergeStaticGroupMeshes(roadsGroup, {
+    trackGeo,
+    groundSurfaceSet: roadGroundSet,
+    groundSurfaceTargets,
+  });
 
   // 2B. Wide Open-Top Wooden Plank Bridges over Dark Forest Streams / Ravines
+  const bridgesGroup = new THREE.Group();
+  const bridgeGroundSet = new Set<THREE.Object3D>();
   for (const b of NARROW_BRIDGES) {
     const bg = new THREE.Group();
     bg.position.set(b.x, 0, b.z);
@@ -522,6 +633,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     );
     deck.position.set(0, b.deckY - 0.11, 0);
     bg.add(deck);
+    bridgeGroundSet.add(deck);
     groundSurfaceTargets.push(deck);
 
     // Support pilings & cross-timbers strictly underneath deck
@@ -543,10 +655,18 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       }
     }
 
-    root.add(bg);
+    bridgesGroup.add(bg);
   }
+  root.add(bridgesGroup);
+  mergeStaticGroupMeshes(bridgesGroup, {
+    trackGeo,
+    groundSurfaceSet: bridgeGroundSet,
+    groundSurfaceTargets,
+  });
 
   // 2C. Roadside Dark Mirror Water Puddles along Ponte do Espelho d'Água route
+  const puddlesGroup = new THREE.Group();
+  const puddleGroundSet = new Set<THREE.Object3D>();
   for (const puddle of MIRROR_PUDDLES) {
     const py = groundHeightAt(puddle.x, puddle.z);
     const pMesh = new THREE.Mesh(
@@ -555,7 +675,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     );
     pMesh.rotation.x = -Math.PI / 2;
     pMesh.position.set(puddle.x, py + 0.055, puddle.z);
-    root.add(pMesh);
+    puddlesGroup.add(pMesh);
 
     const rim = new THREE.Mesh(
       trackGeo(new THREE.RingGeometry(puddle.radius * 0.92, puddle.radius * 1.12, 12)),
@@ -563,12 +683,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     );
     rim.rotation.x = -Math.PI / 2;
     rim.position.set(puddle.x, py + 0.05, puddle.z);
-    root.add(rim);
+    puddlesGroup.add(rim);
+    puddleGroundSet.add(pMesh);
+    puddleGroundSet.add(rim);
     groundSurfaceTargets.push(pMesh, rim);
   }
+  root.add(puddlesGroup);
+  mergeStaticGroupMeshes(puddlesGroup, {
+    trackGeo,
+    groundSurfaceSet: puddleGroundSet,
+    groundSurfaceTargets,
+  });
 
   // 3. Alchemist Cabin at (0, 0) with Porch & Open Doorway
   const cabinGroup = new THREE.Group();
+  const cabinGroundSet = new Set<THREE.Object3D>();
   const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
   cabinGroup.position.set(CABIN_CENTER.x, baseY, CABIN_CENTER.z);
 
@@ -576,6 +705,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   foundation.position.set(0, 0.04, 0);
   foundation.receiveShadow = true;
   cabinGroup.add(foundation);
+  cabinGroundSet.add(foundation);
   groundSurfaceTargets.push(foundation);
 
   // Front Porch Deck extending out to z = +5.2
@@ -583,6 +713,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   porchDeck.position.set(0, 0.1, 4.4);
   porchDeck.receiveShadow = true;
   cabinGroup.add(porchDeck);
+  cabinGroundSet.add(porchDeck);
   groundSurfaceTargets.push(porchDeck);
 
   for (const px of [-3.3, -1.45, 1.45, 3.3]) {
@@ -600,6 +731,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   floor.position.set(0, 0.16, 0);
   floor.receiveShadow = true;
   cabinGroup.add(floor);
+  cabinGroundSet.add(floor);
   groundSurfaceTargets.push(floor);
 
   const wallHeight = 3.2;
@@ -1922,6 +2054,26 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   });
 
   root.add(cabinGroup);
+  const cabinSkipSet = new Set<THREE.Object3D>([
+    centerLampGroup,
+    boardGroup,
+    cauldronGroup,
+    basketGroup,
+    oilGroup,
+    bedGroup,
+    packGroup,
+    shelfGroup,
+    coatRackGroup,
+    cabinDecor.interiorDetailGroup,
+    wateringCanStand,
+    wateringCanProp,
+  ]);
+  mergeStaticGroupMeshes(cabinGroup, {
+    trackGeo,
+    skipObjects: cabinSkipSet,
+    groundSurfaceSet: cabinGroundSet,
+    groundSurfaceTargets,
+  });
 
   // 4. QUINTAL: Até 6 Canteiros de Plantas & Flores (2 iniciais + 4 desbloqueáveis progressivamente)
   const stemMatShared = mats.makeMat({ color: 0x3b7d54 });
@@ -3865,7 +4017,13 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   let lilyPadsSyncedOnce = false;
 
   // Atualiza animação suave das vitórias-régias, física das frutas caídas e partículas naturais
-  const updateFloraEffects = (dt: number, elapsed: number, playerX?: number, playerZ?: number) => {
+  const updateFloraEffects = (
+    dt: number,
+    elapsed: number,
+    playerX?: number,
+    playerZ?: number,
+    enableParticles = true
+  ) => {
     let shouldAnimateLilyPads = !lilyPadsSyncedOnce;
     if (!shouldAnimateLilyPads) {
       if (playerX === undefined || playerZ === undefined || !Number.isFinite(playerX) || !Number.isFinite(playerZ)) {
@@ -3929,6 +4087,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       slot.interactable.y = slot.y + 0.16;
       slot.interactable.z = slot.z;
     }
+
+    burstPoints.visible = enableParticles;
+    if (!enableParticles) return;
 
     // Partículas de coleta
     let anyBurst = false;
@@ -4127,6 +4288,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     npcGroups,
     townResidents,
     townPhotoLandmarks,
+    townGroups,
     shortcutMarkersGroup,
     syncTownSignsLanguage,
   } = buildThreeTowns(
@@ -4144,6 +4306,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   );
 
   // 9. Dense Canopy Branch Arches (Forced Dragonfly Landing Zones — grounded & pivot-connected)
+  const canopyArchesGroup = new THREE.Group();
   for (const zone of FLIGHT_HAZARD_ZONES) {
     if (!zone.id.startsWith('canopy-') || zone.id.startsWith('canopy-bridge-')) continue;
     const gy = groundHeightAt(zone.x, zone.z);
@@ -4169,9 +4332,11 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         crownB.position.copy(builtArch.limbCrownCenter);
         canopyGroup.add(crownA, crownB);
       }
-      root.add(canopyGroup);
+      canopyArchesGroup.add(canopyGroup);
     }
   }
+  root.add(canopyArchesGroup);
+  mergeStaticGroupMeshes(canopyArchesGroup, { trackGeo });
 
   // 10. Placas de Direção das Encruzilhadas
   // (Removido o antigo círculo azul semitransparente no chão em frente à cabana e nos cruzamentos:
@@ -4705,29 +4870,55 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   };
 
-  // 12. Night sky stars
-  const starCount = 260;
-  const starPositions = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i++) {
-    const theta = rand() * Math.PI * 2;
-    const phi = rand() * Math.PI * 0.42;
-    const r = 135;
-    starPositions[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
-    starPositions[i * 3 + 1] = Math.sin(phi) * r + 15;
-    starPositions[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
-  }
+  // 12. Night sky stars (sparse 1x1 native pixel-art points with muted contrast & gentle twinkle)
+  const starfield = generateNightStarfieldLayout(rand, NIGHT_STAR_COUNT);
   const starGeo = trackGeo(new THREE.BufferGeometry());
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starfield.positions, 3));
+  starGeo.setAttribute('aColor', new THREE.BufferAttribute(starfield.colors, 3));
+  starGeo.setAttribute('aBaseAlpha', new THREE.BufferAttribute(starfield.baseAlphas, 1));
+  starGeo.setAttribute('aPhase', new THREE.BufferAttribute(starfield.phases, 1));
+  starGeo.setAttribute('aSpeed', new THREE.BufferAttribute(starfield.speeds, 1));
+  const starsUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0 },
+  };
   const starMat = trackMat(
-    new THREE.PointsMaterial({
-      color: 0xcbd8ff,
-      size: 1.3,
+    new THREE.ShaderMaterial({
+      uniforms: starsUniforms,
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aBaseAlpha;
+        attribute float aPhase;
+        attribute float aSpeed;
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = ${NIGHT_STAR_PIXEL_SIZE.toFixed(1)};
+          float twinkle = 0.72 + 0.28 * sin(uTime * aSpeed + aPhase);
+          vColor = aColor;
+          vAlpha = uOpacity * aBaseAlpha * twinkle;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha < 0.02) discard;
+          gl_FragColor = vec4(vColor, vAlpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.85,
+      depthWrite: false,
+      depthTest: true,
       fog: false,
     })
   );
   const starsPoints = new THREE.Points(starGeo, starMat);
+  starsPoints.renderOrder = -1;
+  starsPoints.frustumCulled = false;
   root.add(starsPoints);
 
   // 12A. Artisanal Pixel-Art Sun & Moon Billboards (Pre-rendered Offscreen Canvases, Zero Smoothing)
@@ -5374,6 +5565,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     npcGroups,
     townResidents,
     townPhotoLandmarks,
+    townGroups,
+    cabinInteriorDetailGroup: cabinDecor.interiorDetailGroup,
     shortcutMarkersGroup,
     dragonflyGroup,
     dragonflyWings,
@@ -5408,6 +5601,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     syncOrderBoard,
     getOrderBoardSlipWorldPose,
     starsPoints,
+    starsUniforms,
     sunGroup,
     moonGroup,
     sunHaloMesh,

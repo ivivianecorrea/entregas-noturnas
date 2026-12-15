@@ -22,6 +22,7 @@ export interface Ps1Uniforms {
   uWorldLightColors: { value: THREE.Color[] };
   uWorldLightIntensities: { value: number[] };
   uWorldLightRadii: { value: number[] };
+  uMaxWorldLights: { value: number };
 }
 
 export function createPs1Uniforms(): Ps1Uniforms {
@@ -45,6 +46,7 @@ export function createPs1Uniforms(): Ps1Uniforms {
     uWorldLightColors: { value: Array.from({ length: PS1_WORLD_LIGHT_COUNT }, () => new THREE.Color(0xffaa55)) },
     uWorldLightIntensities: { value: Array.from({ length: PS1_WORLD_LIGHT_COUNT }, () => 0) },
     uWorldLightRadii: { value: Array.from({ length: PS1_WORLD_LIGHT_COUNT }, () => 0) },
+    uMaxWorldLights: { value: PS1_WORLD_LIGHT_COUNT },
   };
 }
 
@@ -128,6 +130,7 @@ export function applyPs1Shader(
     shader.uniforms.uWorldLightColors = uniforms.uWorldLightColors;
     shader.uniforms.uWorldLightIntensities = uniforms.uWorldLightIntensities;
     shader.uniforms.uWorldLightRadii = uniforms.uWorldLightRadii;
+    shader.uniforms.uMaxWorldLights = uniforms.uMaxWorldLights;
 
     shader.vertexShader =
       `
@@ -149,6 +152,7 @@ export function applyPs1Shader(
       uniform vec3 uWorldLightColors[${PS1_WORLD_LIGHT_COUNT}];
       uniform float uWorldLightIntensities[${PS1_WORLD_LIGHT_COUNT}];
       uniform float uWorldLightRadii[${PS1_WORLD_LIGHT_COUNT}];
+      uniform int uMaxWorldLights;
       varying vec3 vPs1Gouraud;
       varying float vPs1ClipW;
       #ifdef USE_MAP
@@ -231,6 +235,7 @@ export function applyPs1Shader(
       }
 
       for (int i = 0; i < ${PS1_WORLD_LIGHT_COUNT}; i++) {
+        if (i >= uMaxWorldLights) break;
         float pRad = uWorldLightRadii[i];
         if (pRad > 0.01) {
           vec3 toP = uWorldLightViewPos[i] - mvPosition.xyz;

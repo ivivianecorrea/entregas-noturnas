@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticGroupMeshes } from './geometryMerge';
 import {
   drawCabinPhotoGalleryCanvas,
   ensureBestiaryPixelFontLoaded,
@@ -310,6 +311,7 @@ export function resolveDeskAndCurtainRaycastPriority(
 }
 
 export interface CabinDecorRefs {
+  interiorDetailGroup: THREE.Group;
   cabinLights: THREE.PointLight[];
   windowControllers: Map<string, CabinWindowController>;
   triggerLampPull: () => void;
@@ -441,6 +443,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     oilGlassMat,
     porchLanternPos,
   } = input;
+
+  const interiorDetailGroup = new THREE.Group();
+  cabinGroup.add(interiorDetailGroup);
+  const decorSkipObjects = new Set<THREE.Object3D>();
 
   // Texturas leves de halo e feixe de luz para iluminação atmosférica retrô sem custo de shadow-maps extras
   const radialHaloTex = makeSoftGlowTex(
@@ -637,7 +643,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   fringeS.rotation.z = Math.PI;
   fringeS.position.set(0, -0.002, 1.44);
   centralRugGroup.add(fringeN, fringeS);
-  cabinGroup.add(centralRugGroup);
+  interiorDetailGroup.add(centralRugGroup);
 
   // Bedside Rug (under wake-up stand pos x=-1.32, z=1.45)
   const bedsideRugTex = makePixelTex(
@@ -680,7 +686,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   bFringeS.rotation.z = Math.PI;
   bFringeS.position.set(0, -0.002, 0.86);
   bedsideRugGroup.add(bFringeN, bFringeS);
-  cabinGroup.add(bedsideRugGroup);
+  interiorDetailGroup.add(bedsideRugGroup);
 
   // =========================================================================
   // 2. UPGRADED COZY BED TEXTILES (Pillow + Quilted Blanket + Folded Throw)
@@ -1143,7 +1149,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   openBook.position.set(0.14, 0.99, 0.03);
   openBook.rotation.y = 0.22;
   bookcaseGroup.add(openBook);
-  cabinGroup.add(bookcaseGroup);
+  interiorDetailGroup.add(bookcaseGroup);
 
   // A2. Study Desk + Wooden Chair beneath East lateral window with Polaroid Camera & Bestiary Book
   const studyDeskGroup = new THREE.Group();
@@ -1387,7 +1393,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   deskBookGroup.add(dbCoverBottom, dbPages, dbCoverTop, dbEmblem, bestiaryBookProxy);
   tagObj(deskBookGroup, 'cabin_study_desk');
   studyDeskGroup.add(deskBookGroup);
-  cabinGroup.add(studyDeskGroup);
+  interiorDetailGroup.add(studyDeskGroup);
   interactableTargets.push(deskBookGroup);
   interactables.push({
     id: 'cabin_study_desk',
@@ -1481,7 +1487,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   for (const bz of [-2.15, 0.85]) {
     const beam = new THREE.Mesh(beamGeo, mats.barkMat);
     beam.position.set(0, 3.42, bz);
-    cabinGroup.add(beam);
+    interiorDetailGroup.add(beam);
   }
 
   const driedHerbTex = makePixelTex(
@@ -1535,7 +1541,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     cardB.position.y = -0.34;
     cardB.rotation.y = Math.PI / 2;
     pivot.add(line, cardA, cardB);
-    cabinGroup.add(pivot);
+    decorSkipObjects.add(pivot);
+    interiorDetailGroup.add(pivot);
     hangingHerbPivots.push({ pivot, phase });
   }
 
@@ -1557,7 +1564,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const kHandle = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.095, 0.014, 4, 7, Math.PI)), mats.barkMat);
   kHandle.position.y = 0.19;
   kettleGroup.add(kBody, kLid, kSpout, kHandle);
-  cabinGroup.add(kettleGroup);
+  interiorDetailGroup.add(kettleGroup);
 
   // Ceramic mug beside kettle (-1.84, 1.045, -2.66) + second mug on packing bench (2.78, 1.05, 1.84)
   const buildMug = (mx: number, my: number, mz: number) => {
@@ -1571,7 +1578,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     handle.rotation.z = -Math.PI / 2;
     handle.position.set(0.052, 0.055, 0);
     mg.add(cup, tea, handle);
-    cabinGroup.add(mg);
+    interiorDetailGroup.add(mg);
   };
   buildMug(-1.84, 1.045, -2.66);
   buildMug(2.78, 1.05, 1.84);
@@ -1586,7 +1593,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     const rim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sx + 0.03, 0.04, sz + 0.03)), mats.barkMat);
     rim.position.set(cx, cy + sy - 0.02, cz);
     rim.rotation.y = rotY;
-    cabinGroup.add(crate, rim);
+    interiorDetailGroup.add(crate, rim);
   };
   const buildFloorBasket = (bx: number, by: number, bz: number, rad = 0.2) => {
     const bg = new THREE.Group();
@@ -1600,7 +1607,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     contents.position.y = 0.26;
     contents.scale.y = 0.5;
     bg.add(body, contents);
-    cabinGroup.add(bg);
+    interiorDetailGroup.add(bg);
   };
   // Right-front corner behind packing bench
   buildCornerCrate(2.92, 0.2, 2.9, 0.48, 0.42, 0.48, 0.14);
@@ -1694,6 +1701,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     );
     fm.position.set(fx, 0.31, fz);
     fm.scale.set(0.9, 1.45, 0.65);
+    decorSkipObjects.add(fm);
     hearthGroup.add(fm);
     hearthFlames.push({ mesh: fm, baseX: fx, baseY: 0.31, phase });
   }
@@ -1732,12 +1740,14 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const hearthFloorPool = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.75, 1.45)), hearthFloorPoolMat);
   hearthFloorPool.rotation.x = -Math.PI / 2;
   hearthFloorPool.position.set(-2.54, 0.207, -1.26);
-  cabinGroup.add(hearthFloorPool);
-  cabinGroup.add(hearthGroup);
+  decorSkipObjects.add(hearthFloorPool);
+  decorSkipObjects.add(emberBed);
+  interiorDetailGroup.add(hearthFloorPool);
+  interiorDetailGroup.add(hearthGroup);
 
   const hearthLight = new THREE.PointLight(0xff7224, 1.62, 4.35, 1.45);
   hearthLight.position.set(-2.54, 0.82, -1.52);
-  cabinGroup.add(hearthLight);
+  interiorDetailGroup.add(hearthLight);
 
   // Melhoria de Iluminação — Luz Central da Cabana (halo, brilho interno da cúpula e poça suave no tapete)
   const lampHaloMat = trackMat(
@@ -1791,7 +1801,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const centerFloorPool = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(3.8, 3.8)), centerFloorPoolMat);
   centerFloorPool.rotation.x = -Math.PI / 2;
   centerFloorPool.position.set(0, 0.21, 0.08);
-  cabinGroup.add(centerFloorPool);
+  decorSkipObjects.add(centerFloorPool);
+  interiorDetailGroup.add(centerFloorPool);
 
   // Melhoria de Iluminação — Velas da Cabana (pavios, cera translúcida, chama dupla e halo quente)
   const waxCandleMat = mats.makeMat({ color: 0xf4e4c4, emissive: 0x3b210b, emissiveIntensity: 0.18 });
@@ -1861,8 +1872,11 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     haloSprite.position.y = 0.195;
     haloSprite.scale.set(0.36, 0.36, 1);
 
+    decorSkipObjects.add(outerFlame);
+    decorSkipObjects.add(coreFlame);
+    decorSkipObjects.add(haloSprite);
     cg.add(saucer, wax, waxTop, wick, outerFlame, coreFlame, haloSprite);
-    cabinGroup.add(cg);
+    interiorDetailGroup.add(cg);
     candleFlames.push({
       outerMesh: outerFlame,
       coreMesh: coreFlame,
@@ -1878,25 +1892,25 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   // Packing bench candle (alcance focalizado para iluminar a caixa e mesa sem lavar toda a sala)
   const packCandleLight = new THREE.PointLight(0xffa947, 1.02, 3.3, 1.48);
   packCandleLight.position.set(2.78, 1.34, 0.68);
-  cabinGroup.add(packCandleLight);
+  interiorDetailGroup.add(packCandleLight);
   addCozyCandle(2.86, 1.05, 0.66, 0.4, packCandleLight, 1.02);
 
   // Relocated Bookcase top candle
   const bookcaseCandleLight = new THREE.PointLight(0xffa642, 0.9, 3.15, 1.48);
   bookcaseCandleLight.position.set(-2.82, 1.46, 0.96);
-  cabinGroup.add(bookcaseCandleLight);
+  interiorDetailGroup.add(bookcaseCandleLight);
   addCozyCandle(-3.0, 1.17, 0.98, 3.8, bookcaseCandleLight, 0.9);
 
   // Study desk candle illumination (agora incluída diretamente nos 10 slots ativos do shader PS1!)
   const studyCandleLight = new THREE.PointLight(0xffb85e, 1.02, 3.25, 1.48);
   studyCandleLight.position.set(2.74, 1.32, -0.96);
-  cabinGroup.add(studyCandleLight);
+  interiorDetailGroup.add(studyCandleLight);
   addCozyCandle(2.94, 0.97, -1.06, 5.1, studyCandleLight, 1.02);
 
   // Melhoria de Iluminação — Caldeirão, Visor Solar & Lampião da Varanda (itens luminosos complementares)
   const cauldronLight = new THREE.PointLight(0x7df5b0, 0, 3.2, 1.5);
   cauldronLight.position.set(-2.55, 1.72, -2.3);
-  cabinGroup.add(cauldronLight);
+  interiorDetailGroup.add(cauldronLight);
 
   const cauldronGlowMat = trackMat(
     new THREE.SpriteMaterial({
@@ -1912,7 +1926,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const cauldronGlowSprite = new THREE.Sprite(cauldronGlowMat);
   cauldronGlowSprite.position.set(-2.62, 1.68, -2.35);
   cauldronGlowSprite.scale.set(0.75, 0.56, 1);
-  cabinGroup.add(cauldronGlowSprite);
+  interiorDetailGroup.add(cauldronGlowSprite);
 
   const oilGaugeHaloMat = trackMat(
     new THREE.SpriteMaterial({
@@ -1928,7 +1942,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const oilGaugeHalo = new THREE.Sprite(oilGaugeHaloMat);
   oilGaugeHalo.position.set(1.82, 1.08, -1.96);
   oilGaugeHalo.scale.set(0.46, 0.68, 1);
-  cabinGroup.add(oilGaugeHalo);
+  interiorDetailGroup.add(oilGaugeHalo);
 
   const porchLanternHaloMat = trackMat(
     new THREE.SpriteMaterial({
@@ -2054,7 +2068,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   dustPoints.frustumCulled = false;
-  cabinGroup.add(dustPoints);
+  interiorDetailGroup.add(dustPoints);
 
   const emberCount = 16;
   const emberPos = new Float32Array(emberCount * 3);
@@ -2081,7 +2095,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
   const emberPoints = new THREE.Points(emberGeo, emberMat);
   emberPoints.frustumCulled = false;
-  cabinGroup.add(emberPoints);
+  interiorDetailGroup.add(emberPoints);
 
   const steamCount = 14;
   const steamPos = new Float32Array(steamCount * 3);
@@ -2109,7 +2123,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
   const steamPoints = new THREE.Points(steamGeo, steamMat);
   steamPoints.frustumCulled = false;
-  cabinGroup.add(steamPoints);
+  interiorDetailGroup.add(steamPoints);
 
   // =========================================================================
   // 8. RUSTIC INTERACTIVE DOOR + IRON HINGES + KEY & DRAGONFLY/MUSHROOM KEYCHAIN
@@ -2546,7 +2560,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   dragonflyPlushGroup.add(plushHitProxy);
 
   tagObj(dragonflyPlushGroup, 'dragonfly_plush');
-  cabinGroup.add(dragonflyPlushGroup);
+  interiorDetailGroup.add(dragonflyPlushGroup);
   interactableTargets.push(dragonflyPlushGroup);
   interactables.push({
     id: 'dragonfly_plush',
@@ -2639,7 +2653,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     sprite.visible = false;
     const baseScale = isHeart ? 0.115 : 0.082;
     sprite.scale.set(baseScale, baseScale, 1);
-    cabinGroup.add(sprite);
+    interiorDetailGroup.add(sprite);
     plushParticles.push({
       sprite,
       mat,
@@ -2842,7 +2856,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
 
   tagObj(photoGalleryGroup, 'photo_gallery_board');
-  cabinGroup.add(photoGalleryGroup);
+  interiorDetailGroup.add(photoGalleryGroup);
   interactableTargets.push(photoGalleryGroup);
   interactables.push({
     id: 'photo_gallery_board',
@@ -3259,7 +3273,13 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     steamGeo.attributes.position.needsUpdate = true;
   };
 
+  mergeStaticGroupMeshes(interiorDetailGroup, {
+    trackGeo,
+    skipObjects: decorSkipObjects,
+  });
+
   return {
+    interiorDetailGroup,
     cabinLights,
     windowControllers,
     triggerLampPull,

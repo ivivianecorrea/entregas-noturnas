@@ -138,6 +138,7 @@ import {
   CAMERA_NEAR_PLANE,
   canSafelyDismount,
   computeMountedDragonflyPose,
+  computeTitleOrbitCameraPose,
   createCabinDoorCollider,
   createStaticColliders,
   floorHeightAt,
@@ -163,7 +164,15 @@ import {
   sampleRoutePoint,
   SHORTCUT_TRAIL_POINTS,
 } from './routes';
-import { computePs1InternalSize } from './ps1Config';
+import {
+  computePs1InternalSize,
+  cycleGraphicsQuality,
+  GRAPHICS_QUALITY_KEY,
+  GRAPHICS_QUALITY_PRESETS,
+  isValidGraphicsQuality,
+  loadStoredGraphicsQuality,
+  saveStoredGraphicsQuality,
+} from './ps1Config';
 import {
   createPs1MaterialSet,
   createPs1PostPass,
@@ -215,7 +224,11 @@ import {
   resolveDeskAndCurtainRaycastPriority,
   type CabinRaycastCandidateHit,
 } from './cabinDecorBuilder';
-import { getDeliverySpotById } from './townLayout';
+import {
+  getDeliverySpotById,
+  TOWN_CENTER_BY_ID,
+  TOWN_HALF_EXTENT,
+} from './townLayout';
 import {
   canDirectTapCabinProp,
   canTriggerWithLeftClick,
@@ -243,6 +256,7 @@ import type {
   GameOutcome,
   GameSettings,
   GardenBedStatus,
+  GraphicsQualityMode,
   HudSnapshot,
   IngredientId,
   InputModePreference,
@@ -744,6 +758,7 @@ export class VesperaEngine {
     difficulty: 'normal',
     inputModePreference: 'auto',
     language: loadStoredLanguage(),
+    graphicsQuality: loadStoredGraphicsQuality(),
   };
   private detectedControlMode: ActiveControlMode = detectInitialControlMode();
 
@@ -841,6 +856,16 @@ export class VesperaEngine {
   private readonly _reinDiff = new THREE.Vector3();
   private readonly pendingTimeoutIds = new Set<number>();
   private cauldronEvalCache: { key: string; lang: GameLanguage; result: CauldronEvalResult } | null = null;
+  private gazeRaycastTimer = 0;
+  private readonly _nearbyRaycastTargets: THREE.Object3D[] = [];
+  private readonly _rayWorldPos = new THREE.Vector3();
+  private readonly _matchedGazeHits: Array<{
+    candidate: InteractableInfo;
+    hit: THREE.Intersection<THREE.Object3D>;
+  }> = [];
+  private readonly _gazeCandidateHits: CabinRaycastCandidateHit[] = [];
+  private interactableByIdMap: Map<string, InteractableInfo> | null = null;
+  private lastHudFingerprint = '';
 
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void, autostart = false) {
     this.container = container;
@@ -1033,6 +1058,9 @@ export class VesperaEngine {
     this.scene.add(this.boltLines);
 
     this.syncAllGardenVisuals();
+    const initialQuality = this.settings.graphicsQuality ?? 'high';
+    this.ps1Uniforms.uMaxWorldLights.value =
+      GRAPHICS_QUALITY_PRESETS[initialQuality].maxWorldLights;
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -1100,6 +1128,15 @@ export class VesperaEngine {
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
+    }
+    if (next === 'title') {
+      const titlePose = computeTitleOrbitCameraPose(
+        this.elapsed,
+        groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z)
+      );
+      this.camera.position.set(titlePose.x, titlePose.y, titlePose.z);
+      this.camera.lookAt(titlePose.lookAtX, titlePose.lookAtY, titlePose.lookAtZ);
+      this.camera.updateMatrixWorld();
     }
     this.emitHud();
   }
@@ -4152,16 +4189,32 @@ export class VesperaEngine {
     const resolvedBottomHints = storedBottomHintsExplicit
       ? loadStoredBottomHudHints()
       : snap.settings.bottomHudHintsEnabled;
+    let storedQualityExplicit = false;
+    try {
+      storedQualityExplicit =
+        typeof localStorage !== 'undefined' && localStorage.getItem(GRAPHICS_QUALITY_KEY) !== null;
+    } catch {
+      storedQualityExplicit = false;
+    }
+    const resolvedGraphicsQuality: GraphicsQualityMode = storedQualityExplicit
+      ? loadStoredGraphicsQuality()
+      : isValidGraphicsQuality(snap.settings.graphicsQuality)
+      ? snap.settings.graphicsQuality
+      : 'high';
     this.settings = {
       ...snap.settings,
       bottomHudHintsEnabled: resolvedBottomHints,
       language: resolvedLanguage,
+      graphicsQuality: resolvedGraphicsQuality,
     };
     if (!storedLangExplicit) {
       saveStoredLanguage(resolvedLanguage);
     }
     if (!storedBottomHintsExplicit) {
       saveStoredBottomHudHints(resolvedBottomHints);
+    }
+    if (!storedQualityExplicit) {
+      saveStoredGraphicsQuality(resolvedGraphicsQuality);
     }
     if (typeof document !== 'undefined') {
       document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
@@ -4178,6 +4231,9 @@ export class VesperaEngine {
     const jitterVal = this.settings.ps1JitterEnabled ? 1.0 : 0.0;
     this.ps1Uniforms.uPs1Jitter.value = jitterVal;
     this.viewmodel.uniforms.uPs1Jitter.value = jitterVal;
+    this.ps1Uniforms.uMaxWorldLights.value =
+      GRAPHICS_QUALITY_PRESETS[resolvedGraphicsQuality].maxWorldLights;
+    this.handleResize();
 
     this.resetForNewDay(false, true);
 
@@ -4272,7 +4328,25 @@ export class VesperaEngine {
     const v = this.settings.ps1JitterEnabled ? 1.0 : 0.0;
     this.ps1Uniforms.uPs1Jitter.value = v;
     this.viewmodel.uniforms.uPs1Jitter.value = v;
-    this.emitHud();
+    this.emitHud(true);
+  }
+
+  public setGraphicsQuality(mode: GraphicsQualityMode) {
+    if (!isValidGraphicsQuality(mode) || this.settings.graphicsQuality === mode) return;
+    this.settings.graphicsQuality = mode;
+    saveStoredGraphicsQuality(mode);
+    this.ps1Uniforms.uMaxWorldLights.value = GRAPHICS_QUALITY_PRESETS[mode].maxWorldLights;
+    this.handleResize();
+    this.updateAtmosphere(0.016);
+    this.syncPs1LightUniforms();
+    if (this.mode !== 'title') {
+      this.notifyProgressChanged(false);
+    }
+    this.emitHud(true);
+  }
+
+  public cycleGraphicsQuality() {
+    this.setGraphicsQuality(cycleGraphicsQuality(this.settings.graphicsQuality ?? 'high'));
   }
 
   public setBottomHudHintsEnabled(enabled: boolean) {
@@ -5785,7 +5859,7 @@ export class VesperaEngine {
   private handleResize = () => {
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(200, this.container.clientHeight || window.innerHeight);
-    const ps1 = computePs1InternalSize(w, h);
+    const ps1 = computePs1InternalSize(w, h, this.settings.graphicsQuality ?? 'high');
     this.renderer.setSize(ps1.width, ps1.height, false);
     this.ps1RenderTarget.setSize(ps1.width, ps1.height);
     this.ps1Uniforms.uSnapResolution.value.set(ps1.width, ps1.height);
@@ -6451,7 +6525,14 @@ export class VesperaEngine {
       ? this.world.cabinLights
       : this.world.ambientLights;
 
-    // Select closest PS1_WORLD_LIGHT_COUNT lights without per-frame array/object allocations
+    // Select closest lights capped by graphics preset without per-frame allocations
+    const quality = this.settings.graphicsQuality ?? 'high';
+    const maxLights = Math.min(
+      PS1_WORLD_LIGHT_COUNT,
+      GRAPHICS_QUALITY_PRESETS[quality].maxWorldLights
+    );
+    this.ps1Uniforms.uMaxWorldLights.value = maxLights;
+
     const topLights = this._topLights;
     const topDistSq = this._topLightDistSq;
     let selectedCount = 0;
@@ -6461,8 +6542,8 @@ export class VesperaEngine {
       pl.getWorldPosition(this._v2);
       const distSq = this._v2.distanceToSquared(this.camera.position);
 
-      if (selectedCount < PS1_WORLD_LIGHT_COUNT || distSq < topDistSq[selectedCount - 1]) {
-        let insertAt = selectedCount < PS1_WORLD_LIGHT_COUNT ? selectedCount : PS1_WORLD_LIGHT_COUNT - 1;
+      if (selectedCount < maxLights || distSq < topDistSq[selectedCount - 1]) {
+        let insertAt = selectedCount < maxLights ? selectedCount : maxLights - 1;
         while (insertAt > 0 && distSq < topDistSq[insertAt - 1]) {
           topLights[insertAt] = topLights[insertAt - 1];
           topDistSq[insertAt] = topDistSq[insertAt - 1];
@@ -6470,7 +6551,7 @@ export class VesperaEngine {
         }
         topLights[insertAt] = pl;
         topDistSq[insertAt] = distSq;
-        if (selectedCount < PS1_WORLD_LIGHT_COUNT) {
+        if (selectedCount < maxLights) {
           selectedCount++;
         }
       }
@@ -6505,13 +6586,12 @@ export class VesperaEngine {
     this.updateParticles(dt);
 
     if (this.mode === 'title') {
-      const angle = this.elapsed * 0.14;
-      this.camera.position.set(
-        Math.sin(angle) * 14,
-        5.2 + Math.sin(this.elapsed * 0.4) * 0.4,
-        10 + Math.cos(angle) * 9
+      const titlePose = computeTitleOrbitCameraPose(
+        this.elapsed,
+        groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z)
       );
-      this.camera.lookAt(0, 1.8, 7.5);
+      this.camera.position.set(titlePose.x, titlePose.y, titlePose.z);
+      this.camera.lookAt(titlePose.lookAtX, titlePose.lookAtY, titlePose.lookAtZ);
       this.camera.updateMatrixWorld();
       this.playerLanternLight.position.set(0, 2.2, 5.2);
       this.playerLanternLight.intensity = 2.6;
@@ -6620,8 +6700,13 @@ export class VesperaEngine {
       this._flashColor.setHex(0x060a16);
       this._targetFogColor.lerp(this._flashColor, stormDarken);
     }
+    const quality = this.settings.graphicsQuality ?? 'high';
+    const qualityPreset = GRAPHICS_QUALITY_PRESETS[quality];
     const targetFogNear = Math.max(1.8, atmo.fogNear - stormDarken * 0.6);
-    const targetFogFar = Math.max(14.5, atmo.fogFar - stormDarken * 4.5);
+    const targetFogFar = Math.max(
+      12.5,
+      atmo.fogFar * qualityPreset.fogFarScale - stormDarken * 4.5
+    );
 
     this._targetSkyColor.setHex(atmo.skyHex);
     if (stormDarken > 0.01) {
@@ -6647,6 +6732,11 @@ export class VesperaEngine {
     this.fog.color.copy(this._baseFogColor);
     this.fog.near = this._baseFogNear;
     this.fog.far = this._baseFogFar + flash * (isNearFlash ? 28 : 11);
+    const desiredCamFar = Math.max(24, this.fog.far + 8);
+    if (Math.abs(this.camera.far - desiredCamFar) > 0.25) {
+      this.camera.far = desiredCamFar;
+      this.camera.updateProjectionMatrix();
+    }
     (this.scene.background as THREE.Color).copy(this._baseSkyColor);
 
     if (flash > 0.005) {
@@ -6658,7 +6748,9 @@ export class VesperaEngine {
       );
     }
 
-    const celestial = computeCelestialSkyPositions(this.hourFloat, 122);
+    const celestialRadius = Math.min(122, desiredCamFar * 0.84);
+    const celestialScale = celestialRadius / 122;
+    const celestial = computeCelestialSkyPositions(this.hourFloat, celestialRadius);
     const activeSkyDir = celestial.sunPos.y >= 0 ? celestial.sunPos : celestial.moonPos;
 
     this.sunLight.color.setHex(atmo.sunColorHex);
@@ -6715,6 +6807,9 @@ export class VesperaEngine {
     const dzCabin = this.camera.position.z - CABIN_CENTER.z;
     const cabinDistSq = dxCabin * dxCabin + dzCabin * dzCabin;
     const nearCabin = insideCabin || cabinDistSq < 8.5 * 8.5;
+    const cabinDetailDist = Math.min(26, desiredCamFar);
+    this.world.cabinInteriorDetailGroup.visible =
+      insideCabin || cabinDistSq < cabinDetailDist * cabinDetailDist;
     this.world.cabinDecor.updateCabinAtmosphere({
       dt,
       elapsed: this.elapsed,
@@ -6731,9 +6826,22 @@ export class VesperaEngine {
       this.world.cabinDecor.getDoorOpenProgress()
     );
 
-    const starMat = this.world.starsPoints.material as THREE.PointsMaterial;
-    starMat.opacity = atmo.starAlpha * Math.max(0.08, 1 - this.weatherState.rainIntensity * 0.92);
+    const townCullDist = desiredCamFar + TOWN_HALF_EXTENT + 12;
+    const townCullDistSq = townCullDist * townCullDist;
+    this.world.townGroups.forEach((townGroup, townId) => {
+      const center = TOWN_CENTER_BY_ID[townId];
+      const dx = this.camera.position.x - center.x;
+      const dz = this.camera.position.z - center.z;
+      townGroup.visible = dx * dx + dz * dz <= townCullDistSq;
+    });
+
+    const starOpacity =
+      atmo.starAlpha * Math.max(0.06, 1 - this.weatherState.rainIntensity * 0.94);
+    this.world.starsUniforms.uTime.value = this.elapsed;
+    this.world.starsUniforms.uOpacity.value = starOpacity;
+    this.world.starsPoints.visible = starOpacity > 0.015;
     this.world.starsPoints.position.set(this.camera.position.x, 0, this.camera.position.z);
+    this.world.starsPoints.scale.setScalar((desiredCamFar * 0.86) / 145);
 
     // Position & billboard artisanal pixel-art Sun & Moon around the camera sky dome
     this.world.syncCelestialSprites({
@@ -6748,6 +6856,7 @@ export class VesperaEngine {
       celestial.sunPos.y,
       this.camera.position.z + celestial.sunPos.z
     );
+    this.world.sunGroup.scale.setScalar(celestialScale);
     this.world.sunGroup.visible = celestial.sunVisible;
     if (celestial.sunVisible) {
       this.world.sunGroup.lookAt(this.camera.position);
@@ -6758,16 +6867,18 @@ export class VesperaEngine {
       celestial.moonPos.y,
       this.camera.position.z + celestial.moonPos.z
     );
+    this.world.moonGroup.scale.setScalar(celestialScale);
     this.world.moonGroup.visible = celestial.moonVisible;
     if (celestial.moonVisible) {
       this.world.moonGroup.lookAt(this.camera.position);
     }
 
     const nightFactor = Math.min(1, Math.max(atmo.starAlpha, computeNightEscalation(this.hourFloat, 1)));
+    const particlesOn = qualityPreset.secondaryParticles;
     this.world.firefliesUniforms.uTime.value = this.elapsed;
     this.world.firefliesUniforms.uNightFactor.value = nightFactor;
     this.world.firefliesUniforms.uPixelRatio.value = 1;
-    this.world.firefliesPoints.visible = nightFactor > 0.015;
+    this.world.firefliesPoints.visible = particlesOn && nightFactor > 0.015;
 
     const dayButterflyVisibility = computeDayButterflyVisibility(
       nightFactor,
@@ -6776,9 +6887,10 @@ export class VesperaEngine {
     this.world.dayButterfliesUniforms.uTime.value = this.elapsed;
     this.world.dayButterfliesUniforms.uDayFactor.value = dayButterflyVisibility;
     this.world.dayButterfliesUniforms.uPixelRatio.value = 1;
-    const butterfliesVisible = dayButterflyVisibility > 0.015;
+    const butterfliesVisible = particlesOn && dayButterflyVisibility > 0.015;
     this.world.dayButterfliesMesh.visible = butterfliesVisible;
     this.world.dayButterfliesGlowPoints.visible = butterfliesVisible;
+    this.particlePoints.visible = particlesOn;
 
     const signTick = Math.floor(this.elapsed * 2.5);
     const lanternProfile =
@@ -6834,6 +6946,8 @@ export class VesperaEngine {
         this.dragonflyParkBaseY + Math.sin(this.elapsed * 2.4) * 0.14;
     }
 
+    const qualityPreset = GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'];
+
     // Forest wildlife roaming, hopping, owl head-swivels, and zone respawn lifecycle
     updateForestFaunaAnimations(
       this.world.critters,
@@ -6842,7 +6956,8 @@ export class VesperaEngine {
       isDragonflyFlightWindow(this.hourFloat),
       this.world.sampleTerrainSurfaceY,
       this.body.x,
-      this.body.z
+      this.body.z,
+      this.camera.far + 10
     );
     // [Morcegos Noturnos] Atualiza voo circular e bater de asas dos morcegos na floresta
     this.updateWorldBatsAnimation(dt);
@@ -6871,7 +6986,13 @@ export class VesperaEngine {
       Math.min(1, Math.max(0, atmoForCampfires.starAlpha))
     );
     // Anima vitórias-régias, queda das frutas e partículas da flora
-    this.world.updateFloraEffects(dt, this.elapsed, this.body.x, this.body.z);
+    this.world.updateFloraEffects(
+      dt,
+      this.elapsed,
+      this.body.x,
+      this.body.z,
+      qualityPreset.secondaryParticles
+    );
     if (this.packingSealedFlashTimer > 0) {
       this.packingSealedFlashTimer = Math.max(0, this.packingSealedFlashTimer - dt);
       if (this.packingSealedFlashTimer === 0) {
@@ -6883,6 +7004,10 @@ export class VesperaEngine {
   // [Morcegos Noturnos] Mantém morcegos sobrevoando clareiras e respawnando após cooldown
   private updateWorldBatsAnimation(dt: number) {
     const duskOrNight = isNightPeriod(this.hourFloat) || this.hourFloat >= 17.5 || this.hourFloat < 6.5;
+    const maxBatDist = this.camera.far + 10;
+    const maxBatDistSq = maxBatDist * maxBatDist;
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
     for (const bat of this.world.bats) {
       if (bat.cooldown > 0) {
         bat.cooldown = Math.max(0, bat.cooldown - dt);
@@ -6900,6 +7025,15 @@ export class VesperaEngine {
       bat.phase += dt * speedMult * 0.9;
       bat.x = bat.homeX + Math.cos(bat.phase) * bat.orbitRadius;
       bat.z = bat.homeZ + Math.sin(bat.phase) * bat.orbitRadius;
+      const dx = bat.x - camX;
+      const dz = bat.z - camZ;
+      if (dx * dx + dz * dz > maxBatDistSq) {
+        bat.group.visible = false;
+        bat.interactable.x = bat.x;
+        bat.interactable.z = bat.z;
+        continue;
+      }
+      bat.group.visible = true;
       const hoverOffset =
         Math.sin(this.elapsed * 3.1 + bat.phase) * 0.14 +
         (duskOrNight ? -0.1 : 0.25) +
@@ -6918,6 +7052,9 @@ export class VesperaEngine {
   }
 
   private updateParticles(dt: number) {
+    if (!GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'].secondaryParticles) {
+      return;
+    }
     for (let i = 0; i < this.particleCount; i++) {
       this.particleAges[i] += dt;
       const idx = i * 3;
@@ -8318,7 +8455,11 @@ export class VesperaEngine {
       this.activePrompt = null;
       this.interactJustPressed = false;
     } else {
-      this.updateGazeInteractables();
+      this.gazeRaycastTimer += dt;
+      if (this.interactJustPressed || this.gazeRaycastTimer >= 0.065) {
+        this.gazeRaycastTimer = 0;
+        this.updateGazeInteractables();
+      }
       if (this.interactJustPressed) {
         this.interactJustPressed = false;
         this.handleInteract();
@@ -8695,8 +8836,9 @@ export class VesperaEngine {
       const dirZ = -Math.cos(worldAngle);
       const pan = Math.max(-1, Math.min(1, -Math.sin(relAngle)));
 
-      const boltX = this.body.x + dirX * ev.distance;
-      const boltZ = this.body.z + dirZ * ev.distance;
+      const boltDist = Math.min(ev.distance, Math.max(16, this.camera.far * 0.85));
+      const boltX = this.body.x + dirX * boltDist;
+      const boltZ = this.body.z + dirZ * boltDist;
       const groundY = floorHeightAt(boltX, boltZ);
       const bottomY = Math.max(groundY + (ev.kind === 'near' ? 2.5 : 4.5), this.body.y - 4);
       const topY = Math.max(bottomY + 34, this.body.y + (ev.kind === 'near' ? 42 : 58));
@@ -9874,10 +10016,27 @@ export class VesperaEngine {
       }
     }
 
-    // 1. Direct center-crosshair raycast against tagged interactable meshes (including per-slot shelf bottles)
+    // 1. Direct center-crosshair raycast against nearby tagged interactable meshes (pre-filtered by distance)
     this.raycaster.setFromCamera(this._ndcCenter, this.camera);
     this.raycaster.far = 5.5;
-    const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
+    const nearbyTargets = this._nearbyRaycastTargets;
+    nearbyTargets.length = 0;
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    for (let i = 0; i < this.world.interactableTargets.length; i++) {
+      const target = this.world.interactableTargets[i];
+      if (!target.visible) continue;
+      target.getWorldPosition(this._rayWorldPos);
+      const dx = this._rayWorldPos.x - camX;
+      const dy = this._rayWorldPos.y - camY;
+      const dz = this._rayWorldPos.z - camZ;
+      if (dx * dx + dy * dy + dz * dz <= 144) {
+        nearbyTargets.push(target);
+      }
+    }
+    const hits =
+      nearbyTargets.length > 0 ? this.raycaster.intersectObjects(nearbyTargets, true) : [];
 
     this.activeShelfTarget = null;
     this.activeOrderBoardTarget = null;
@@ -9885,10 +10044,8 @@ export class VesperaEngine {
     let nextHighlightedBoardSlot: number | null = null;
     let best: InteractableInfo | null = null;
 
-    const matchedHits: Array<{
-      candidate: InteractableInfo;
-      hit: THREE.Intersection<THREE.Object3D>;
-    }> = [];
+    const matchedHits = this._matchedGazeHits;
+    matchedHits.length = 0;
 
     for (const hit of hits) {
       const id = hit.object.userData.interactableId as string | undefined;
@@ -9964,7 +10121,7 @@ export class VesperaEngine {
         break;
       }
 
-      const candidate = this.world.interactables.find((it) => it.id === id);
+      const candidate = this.getInteractableById(id);
       if (!candidate) continue;
       if (this.isInteractableSkipped(candidate)) continue;
       const hitReachBonus =
@@ -9985,11 +10142,16 @@ export class VesperaEngine {
     }
 
     if (!this.activeOrderBoardTarget && !this.activeShelfTarget && matchedHits.length > 0) {
-      const candidateHits: CabinRaycastCandidateHit[] = matchedHits.map(({ candidate, hit }) => ({
-        id: candidate.id,
-        kind: candidate.kind,
-        distance: hit.distance,
-      }));
+      const candidateHits = this._gazeCandidateHits;
+      candidateHits.length = 0;
+      for (let i = 0; i < matchedHits.length; i++) {
+        const entry = matchedHits[i];
+        candidateHits.push({
+          id: entry.candidate.id,
+          kind: entry.candidate.kind,
+          distance: entry.hit.distance,
+        });
+      }
       const prioritized = resolveDeskAndCurtainRaycastPriority(candidateHits, {
         hasPolaroidCamera: this.hasPolaroidCamera,
         hasBestiaryKit: this.hasBestiaryKit,
@@ -9997,10 +10159,7 @@ export class VesperaEngine {
       });
       if (prioritized) {
         const chosenEntry = matchedHits.find((m) => m.candidate.id === prioritized.id);
-        best =
-          chosenEntry?.candidate ??
-          this.world.interactables.find((it) => it.id === prioritized.id) ??
-          null;
+        best = chosenEntry?.candidate ?? this.getInteractableById(prioritized.id) ?? null;
         this.aimedGalleryPinId =
           best && best.id === 'photo_gallery_board' && chosenEntry
             ? this.resolveGalleryPinIdAtWorldPoint(chosenEntry.hit.point)
@@ -11876,7 +12035,19 @@ export class VesperaEngine {
     this.setMode('gameover');
   }
 
-  private emitHud() {
+  private getInteractableById(id: string): InteractableInfo | undefined {
+    if (!this.interactableByIdMap || this.interactableByIdMap.size !== this.world.interactables.length) {
+      const map = new Map<string, InteractableInfo>();
+      for (let i = 0; i < this.world.interactables.length; i++) {
+        const item = this.world.interactables[i];
+        map.set(item.id, item);
+      }
+      this.interactableByIdMap = map;
+    }
+    return this.interactableByIdMap.get(id);
+  }
+
+  private emitHud(force = false) {
     const atmo = computeAtmosphere(this.hourFloat);
     const escalation = computeNightEscalation(this.hourFloat, this.day);
     const inCrossroadsFog =
@@ -11907,6 +12078,148 @@ export class VesperaEngine {
       this.jumpscareTimer > 0
         ? Math.min(1, Math.max(0, 1 - this.jumpscareTimer / this.jumpscareDuration))
         : 0;
+
+    const clockText = formatClock(this.hourFloat);
+    const roundedHealth = Math.round(this.health);
+    const roundedStamina = Math.round(this.stamina);
+    const roundedOil = Math.round(this.lanternOil);
+    const roundedX = Math.round(this.body.x);
+    const roundedZ = Math.round(this.body.z);
+    const roundedAlt = Math.max(0, Math.round(this.body.y - floorHeightAt(this.body.x, this.body.z)));
+    const mapOpen = this.activeOverlay === 'map';
+    const dfX = Math.round(this.world.dragonflyGroup.position.x);
+    const dfZ = Math.round(this.world.dragonflyGroup.position.z);
+    const cauldronEval = this.getCachedCauldronEval(this.settings.language);
+    const onSafeShortcut = this.isOnSafeShortcut();
+
+    const fp = [
+      this.mode,
+      this.outcome ?? '',
+      this.activeStation,
+      this.activeBedId ?? '',
+      this.activeOrderBoardOrderId ?? '',
+      this.activeDialogue ? `${this.activeDialogue.kind}:${'orderId' in this.activeDialogue ? this.activeDialogue.orderId : this.activeDialogue.shopId}` : '',
+      this.activeOverlay,
+      this.day,
+      clockText,
+      atmo.phase,
+      roundedHealth,
+      this.maxHealth,
+      roundedStamina,
+      this.maxStamina,
+      roundedOil,
+      this.maxLanternOil,
+      this.lanternMode,
+      this.oilFlasks,
+      this.barkCoins,
+      Math.round(this.score),
+      Math.round(this.bestScore),
+      this.activeContractOrderIds.join(','),
+      this.carriedParcels.map((p) => `${p.orderId}:${p.slot}`).join(','),
+      this.deliveries.map((d) => `${d.id}:${d.delivered ? 1 : 0}`).join(','),
+      this.activePrompt ? `${this.activePrompt.available ? 1 : 0}:${this.activePrompt.label}:${this.activePrompt.hint}` : '',
+      this.toastMessage ?? '',
+      this.bestiaryAlertText ?? '',
+      this.animalStealthHintText ?? '',
+      this.recentBadgeUnlock?.unlockSeq ?? 0,
+      this.settings.language,
+      this.settings.graphicsQuality ?? 'high',
+      this.settings.muted ? 1 : 0,
+      this.settings.difficulty,
+      this.settings.headBobEnabled ? 1 : 0,
+      this.settings.ps1JitterEnabled ? 1 : 0,
+      this.settings.bottomHudHintsEnabled ? 1 : 0,
+      this.settings.inputModePreference,
+      this.settings.masterVolume,
+      this.settings.sfxVolume,
+      this.settings.ambienceVolume,
+      this.settings.voicesVolume,
+      this.getActiveControlMode(),
+      this.body.isMounted ? 1 : 0,
+      this.body.isCrouching ? 1 : 0,
+      this.isPointerLocked ? 1 : 0,
+      this.isBeingDragged ? 1 : 0,
+      Math.round(this.dragIntensity * 20),
+      Math.round(this.activeDragStruggle * 100),
+      this.activeDragMonsterName ?? '',
+      this.leftHandItem,
+      this.equippedPotionId ?? '',
+      this.equippedIngredientId ?? '',
+      this.polaroidViewfinderActive ? 1 : 0,
+      this.polaroidEquipPhase,
+      this.polaroidFilmRemaining,
+      Math.round(this.polaroidZoom * 100),
+      Math.round(this.polaroidFlashAlpha * 100),
+      this.polaroidDevelopTimer > 0 ? 1 : 0,
+      this.polaroidReloadTimer > 0 ? 1 : 0,
+      this.bestiaryBookPhase,
+      this.bestiaryLastSpread,
+      this.bestiaryFlipProgress > 0 ? 1 : 0,
+      this.bestiaryDiscoveredIds.length,
+      this.recipeBookPhase,
+      this.recipeBookLastSpread,
+      this.recipeBookFlipProgress > 0 ? 1 : 0,
+      this.discoveredRecipes.size,
+      this.backpackPhase,
+      this.backpackEmpty ? 1 : 0,
+      backpackHoveredItem ? `${backpackHoveredItem.name}:${backpackHoveredItem.screenX}:${backpackHoveredItem.screenY}` : '',
+      this.cauldronIngredients.join(','),
+      cauldronEval.state,
+      this.packingBenchPotions.join(','),
+      roundedX,
+      roundedZ,
+      roundedAlt,
+      mapOpen ? `${Math.round(this.body.yaw * 20)}:${dfX}:${dfZ}:${Math.round(this.world.dragonflyGroup.rotation.y * 20)}` : '',
+      this.wakeCutsceneHud.active ? `${this.wakeCutsceneHud.phase}:${Math.round(this.wakeCutsceneHud.eyelidOpen * 20)}:${Math.round(this.wakeCutsceneHud.wakeLightBoost * 20)}:${Math.round(this.wakeCutsceneHud.fadeInAlpha * 20)}:${Math.round(this.wakeCutsceneHud.breathingOffset * 20)}` : '',
+      this.jumpscareTimer > 0 ? `${this.jumpscareSeq}:${Math.round(jumpscareProgress * 100)}` : '',
+      Math.ceil(this.sprintBoostTimer),
+      Math.ceil(this.berrySpeedTimer),
+      Math.ceil(this.berryRegenTimer),
+      Math.ceil(this.berryJumpTimer),
+      Math.ceil(this.coldImmunityTimer),
+      this.nearCampfireWarmth ? 1 : 0,
+      this.waterZone,
+      this.submergedEye ? 1 : 0,
+      this.weatherState.kind,
+      Math.round(this.weatherState.rainIntensity * 20),
+      Math.round(this.soakedIntensity * 20),
+      inCrossroadsFog ? 1 : 0,
+      onSafeShortcut ? 1 : 0,
+      Math.round(escalation * 100),
+      this.completedDeliveriesCount,
+      this.tutorialCompleted ? 1 : 0,
+      this.tutorialReturnedToCabin ? 1 : 0,
+      this.hasRaincoat ? 1 : 0,
+      this.wearingRaincoat ? 1 : 0,
+      this.hasWateringCan ? 1 : 0,
+      this.hasPolaroidCamera ? 1 : 0,
+      this.hasBestiaryKit ? 1 : 0,
+      this.hasRecipeBook ? 1 : 0,
+      this.healAnimTimer > 0 ? this.healAnimId : 0,
+      this.sneezeAnimTimer > 0 ? this.sneezeAnimId : 0,
+      this.roadGiantState.showWarning ? 1 : 0,
+      this.roadGiantState.blackoutScreen ? 1 : 0,
+      this.coldState.hasCold ? 1 : 0,
+      this.coldState.pendingCold ? 1 : 0,
+      Math.round(this.coldState.exposure),
+      this.cabinOilCharges,
+      this.carryingPurchasedOilBarrel ? 1 : 0,
+      this.activeGalleryPinId ?? '',
+      this.achievementState.unlockedIds.length,
+      Object.values(this.ingredients).join(','),
+      Object.values(this.seeds).join(','),
+      Object.values(this.craftedPotions).join(','),
+      Object.values(this.packedBoxes).join(','),
+      Object.values(this.consumables).join(','),
+      Object.values(this.upgrades).join(','),
+      this.shelfSlots.join(','),
+      this.gardenBeds.map((b) => `${b.unlocked ? 1 : 0}:${b.stage}:${b.watered ? 1 : 0}:${b.ingredientId ?? ''}`).join(','),
+    ].join('|');
+
+    if (!force && fp === this.lastHudFingerprint) {
+      return;
+    }
+    this.lastHudFingerprint = fp;
 
     const activeBestiaryEntry =
       this.leftHandItem === 'bestiary' && this.bestiaryBookPhase === 'open'
@@ -11939,9 +12252,9 @@ export class VesperaEngine {
       activeOverlay: this.activeOverlay,
       day: this.day,
       hourFloat: this.hourFloat,
-      clockText: formatClock(this.hourFloat),
+      clockText,
       phase: atmo.phase,
-      health: Math.round(this.health),
+      health: roundedHealth,
       maxHealth: this.maxHealth,
       stamina: Math.round(this.stamina),
       maxStamina: this.maxStamina,

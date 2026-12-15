@@ -100,7 +100,7 @@ const PixelStatBar: React.FC<{
   percent: number;
   tone: StatBarTone;
   widthClass: string;
-}> = ({ label, percent, tone, widthClass }) => {
+}> = React.memo(({ label, percent, tone, widthClass }) => {
   const clamped = Math.max(0, Math.min(100, percent));
   const fillUnits = clamped <= 0 ? 0 : Math.max(2, (clamped / 100) * 120);
   const palette = BAR_PALETTE[tone];
@@ -135,9 +135,9 @@ const PixelStatBar: React.FC<{
       </div>
     </div>
   );
-};
+});
 
-const PixelHealingFlaskFpp: React.FC = () => (
+const PixelHealingFlaskFpp: React.FC = React.memo(() => (
   <div
     className="pointer-events-none fixed bottom-28 left-6 z-20 sm:bottom-32 sm:left-8"
     aria-hidden="true"
@@ -203,9 +203,9 @@ const PixelHealingFlaskFpp: React.FC = () => (
       </svg>
     </div>
   </div>
-);
+));
 
-const PixelPauseIcon: React.FC = () => (
+const PixelPauseIcon: React.FC = React.memo(() => (
   <svg
     width={24}
     height={24}
@@ -221,9 +221,9 @@ const PixelPauseIcon: React.FC = () => (
     <rect x="4" y="3" width="2" height="10" fill="#ffffff" />
     <rect x="10" y="3" width="2" height="10" fill="#ffffff" />
   </svg>
-);
+));
 
-export const GameHud: React.FC<GameHudProps> = ({
+const GameHudInner: React.FC<GameHudProps> = ({
   hud,
   onOpenAchievements,
   onTogglePause,
@@ -1917,3 +1917,8 @@ export const GameHud: React.FC<GameHudProps> = ({
     </div>
   );
 };
+
+export const GameHud = React.memo(
+  GameHudInner,
+  (prev, next) => prev.hud === next.hud && prev.onOpenAchievements === next.onOpenAchievements
+);

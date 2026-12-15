@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { LANGUAGE_OPTIONS, type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS, INPUT_MODE_ORDER } from '../game/inputMode';
-import type { ActiveControlMode, InputModePreference } from '../game/types';
+import { getGraphicsQualityLabel, GRAPHICS_QUALITY_ORDER } from '../game/ps1Config';
+import type { ActiveControlMode, GraphicsQualityMode, InputModePreference } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelGearIcon } from './PixelGearIcon';
 import { PixelSpeakerIcon } from './SoundSettingsModal';
@@ -13,6 +14,7 @@ interface TitleSettingsModalProps {
   inputModePreference: InputModePreference;
   activeControlMode: ActiveControlMode;
   bottomHudHintsEnabled: boolean;
+  graphicsQuality: GraphicsQualityMode;
   muted: boolean;
   masterVolume: number;
   unlockedAchievementCount: number;
@@ -20,6 +22,7 @@ interface TitleSettingsModalProps {
   onChangeLanguage: (language: GameLanguage) => void;
   onChangeInputMode: (mode: InputModePreference) => void;
   onChangeBottomHudHints: (enabled: boolean) => void;
+  onChangeGraphicsQuality: (mode: GraphicsQualityMode) => void;
   onOpenSoundSettings: () => void;
   onOpenAchievements: () => void;
   onClose: () => void;
@@ -32,6 +35,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
   inputModePreference,
   activeControlMode,
   bottomHudHintsEnabled,
+  graphicsQuality,
   muted,
   masterVolume,
   unlockedAchievementCount,
@@ -39,6 +43,7 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
   onChangeLanguage,
   onChangeInputMode,
   onChangeBottomHudHints,
+  onChangeGraphicsQuality,
   onOpenSoundSettings,
   onOpenAchievements,
   onClose,
@@ -218,6 +223,41 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                 {!bottomHudHintsEnabled ? '> ' : ''}
                 {en ? 'Off' : 'Desativadas'}
               </button>
+            </div>
+          </div>
+
+          <div className="ps1-title-divider border-t-2 pt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-white sm:text-base">
+              <span>{en ? 'Performance' : 'Desempenho'}</span>
+              <span className="text-xs font-normal text-white/90 sm:text-sm">
+                {getGraphicsQualityLabel(graphicsQuality, language)}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-3 gap-2.5"
+              role="group"
+              aria-label={en ? 'Graphics performance preset' : 'Qualidade e desempenho gráfico'}
+            >
+              {GRAPHICS_QUALITY_ORDER.map((mode) => {
+                const selected = graphicsQuality === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onChangeGraphicsQuality(mode);
+                    }}
+                    className={`${
+                      selected ? 'ps1-title-btn-selected' : 'ps1-title-btn'
+                    } cursor-pointer px-2.5 py-2 text-xs font-bold text-white sm:px-3 sm:text-sm`}
+                  >
+                    {selected ? '> ' : ''}
+                    {getGraphicsQualityLabel(mode, language)}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

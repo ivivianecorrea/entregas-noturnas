@@ -60,6 +60,39 @@ export function canSafelyDismount(x: number, y: number, z: number): boolean {
 
 export const CABIN_CENTER = { x: 0, z: 0 };
 export const PIER_CENTER = { x: 0, z: 14 };
+export const CABIN_ROOF_PEAK_HEIGHT = 5.65;
+export const CABIN_CHIMNEY_PEAK_HEIGHT = 6.1;
+export const TITLE_CAMERA_ROOF_CLEARANCE = 1.25;
+export const TITLE_CAMERA_MIN_Y_OFFSET =
+  CABIN_CHIMNEY_PEAK_HEIGHT + TITLE_CAMERA_ROOF_CLEARANCE;
+
+export interface TitleOrbitCameraPose {
+  x: number;
+  y: number;
+  z: number;
+  lookAtX: number;
+  lookAtY: number;
+  lookAtZ: number;
+}
+
+export function computeTitleOrbitCameraPose(
+  elapsed: number,
+  cabinBaseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z)
+): TitleOrbitCameraPose {
+  const angle = elapsed * 0.14;
+  const x = CABIN_CENTER.x + Math.sin(angle) * 11.2;
+  const z = CABIN_CENTER.z + 5.8 + Math.cos(angle) * 11.4;
+  const rawY = cabinBaseY + 7.8 + Math.sin(elapsed * 0.4) * 0.45;
+  const minSafeY = cabinBaseY + TITLE_CAMERA_MIN_Y_OFFSET;
+  return {
+    x,
+    y: Math.max(rawY, minSafeY),
+    z,
+    lookAtX: CABIN_CENTER.x,
+    lookAtY: cabinBaseY + 2.2,
+    lookAtZ: CABIN_CENTER.z + 4.2,
+  };
+}
 
 export interface PlayerBodyState {
   x: number;
@@ -134,6 +167,27 @@ export function groundHeightAt(x: number, z: number): number {
  */
 export function floorHeightAt(x: number, z: number): number {
   return Math.max(groundHeightAt(x, z), bridgeDeckHeightAt(x, z));
+}
+
+export function createCachedGroundSampler(
+  sampler: (x: number, z: number) => number = groundHeightAt,
+  threshold = 0.04
+): (x: number, z: number) => number {
+  let hasCached = false;
+  let lastX = 0;
+  let lastZ = 0;
+  let lastY = 0;
+  return (x: number, z: number) => {
+    if (hasCached && Math.abs(x - lastX) <= threshold && Math.abs(z - lastZ) <= threshold) {
+      return lastY;
+    }
+    const y = sampler(x, z);
+    hasCached = true;
+    lastX = x;
+    lastZ = z;
+    lastY = y;
+    return y;
+  };
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {

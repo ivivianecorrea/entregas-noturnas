@@ -2870,22 +2870,6 @@ export class GameAudio {
     sparkSrc.start(now);
     sparkSrc.stop(now + dur + 0.03);
 
-    if (isNear) {
-      const arcOsc = ctx.createOscillator();
-      arcOsc.type = 'sawtooth';
-      arcOsc.frequency.setValueAtTime(640, now);
-      arcOsc.frequency.exponentialRampToValueAtTime(145, now + 0.11);
-
-      const arcGain = ctx.createGain();
-      arcGain.gain.setValueAtTime(params.strikeSparkGain * 0.45, now);
-      arcGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.12);
-
-      arcOsc.connect(arcGain);
-      arcGain.connect(spatialOut);
-      arcOsc.start(now);
-      arcOsc.stop(now + 0.13);
-    }
-
     this.scheduleDisconnect(spatialOut, Math.round((dur + 0.2) * 1000));
   }
 

@@ -272,6 +272,7 @@ export interface InteractableInfo {
 }
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
+export type GraphicsQualityMode = 'high' | 'medium' | 'low';
 
 export type InputModePreference = 'auto' | 'pc' | 'touch';
 export type ActiveControlMode = 'pc' | 'touch';
@@ -291,6 +292,7 @@ export interface GameSettings extends AudioVolumeSettings {
   difficulty: DifficultyId;
   inputModePreference: InputModePreference;
   language: GameLanguage;
+  graphicsQuality?: GraphicsQualityMode;
 }
 
 export type ActiveStationModal =

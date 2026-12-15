@@ -130,7 +130,17 @@ import {
   buildTwistedTreeGeometries,
   mergeCompatibleGeometries,
 } from './treeBuilder';
-import { computePs1InternalSize } from './ps1Config';
+import {
+  computePs1InternalSize,
+  cycleGraphicsQuality,
+  getGraphicsQualityLabel,
+  GRAPHICS_QUALITY_KEY,
+  GRAPHICS_QUALITY_PRESETS,
+  isValidGraphicsQuality,
+  loadStoredGraphicsQuality,
+  saveStoredGraphicsQuality,
+} from './ps1Config';
+import { mergeStaticGroupMeshes } from './geometryMerge';
 import { PS1_WORLD_LIGHT_COUNT } from './ps1Materials';
 import {
   advanceGameHour,
@@ -193,11 +203,16 @@ import {
 } from './nightMonsters';
 import {
   CABIN_CENTER,
+  CABIN_CHIMNEY_PEAK_HEIGHT,
+  CABIN_ROOF_PEAK_HEIGHT,
   cabinCeilingMaxYAt,
   CAMERA_NEAR_PLANE,
   canSafelyDismount,
   computeMountedDragonflyPose,
+  computeTitleOrbitCameraPose,
+  TITLE_CAMERA_MIN_Y_OFFSET,
   createCabinDoorCollider,
+  createCachedGroundSampler,
   createInitialDeliveries,
   createStaticColliders,
   CROUCH_WALK_SPEED_MULT,
@@ -306,7 +321,12 @@ import {
 } from './audio';
 import { computeRaincoatReminderMessage } from './engine';
 import { TOWN_SIGNPOST_LAYOUT } from './townBuilder';
-import { CROSSROADS_SIGNPOST_LAYOUT } from './worldBuilder';
+import {
+  CROSSROADS_SIGNPOST_LAYOUT,
+  generateNightStarfieldLayout,
+  NIGHT_STAR_COUNT,
+  NIGHT_STAR_PIXEL_SIZE,
+} from './worldBuilder';
 import {
   FOREST_LAKES,
   generateLakeAquaticFlora,
@@ -2935,9 +2955,10 @@ test('animal-dropped ingredients craft distinct lantern oil and field survival r
   assert.equal(veloz.craftResult?.sprintTonicGain, 1);
 });
 
-test('first-delivery tutorial guides steps 1-11 from study kit pickup until first delivery completion', () => {
+test('first-delivery tutorial guides steps 1-15 from study kit pickup until first delivery completion', () => {
   const deliveries = createOrdersForDay(1, 1);
   const firstOrder = deliveries[0]; // elixir_orvalho -> flor_orvalho + cogumelo_vidro
+  const targetTown = TOWN_CENTER_BY_ID[firstOrder.townId];
   const baseState = {
     completedDeliveriesCount: 0,
     deliveries,
@@ -2959,74 +2980,104 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     isMounted: false,
   };
 
-  // Step 1: Afternoon before picking up Polaroid camera & Bestiary on study desk
+  // Step 1: Afternoon before picking up Polaroid camera & Bestiary on study desk (no 2nd paragraph tip)
   const s1Study = getFirstDeliveryTutorialStep({
     ...baseState,
     hasBestiaryKit: false,
   })!;
   assert.equal(s1Study.stepNumber, 1);
-  assert.equal(s1Study.totalSteps, 11);
+  assert.equal(s1Study.totalSteps, 15);
   assert.equal(s1Study.id, 'collect_study_kit');
   assert.ok(s1Study.instruction.includes('Câmera') && s1Study.instruction.includes('Bestiário'));
+  assert.equal(s1Study.tip, '');
 
-  // Step 2: Afternoon after picking up study kit, before sleeping
-  const s2Wait = getFirstDeliveryTutorialStep(baseState)!;
-  assert.equal(s2Wait.stepNumber, 2);
-  assert.equal(s2Wait.totalSteps, 11);
-  assert.equal(s2Wait.id, 'wait_night');
+  // Step 2: Afternoon after study kit, before collecting 2 herbs
+  const s2Forage = getFirstDeliveryTutorialStep(baseState)!;
+  assert.equal(s2Forage.stepNumber, 2);
+  assert.equal(s2Forage.totalSteps, 15);
+  assert.equal(s2Forage.id, 'forage_and_stealth');
+  assert.ok(s2Forage.instruction.includes('[Ctrl]'));
+  assert.equal(s2Forage.tip, '');
 
-  // Step 3: Nightfall without contract
-  const s3Order = getFirstDeliveryTutorialStep({ ...baseState, hourFloat: 19.2 })!;
-  assert.equal(s3Order.stepNumber, 3);
-  assert.equal(s3Order.id, 'pick_order');
-
-  // Step 4a: Contract chosen, missing ingredients
-  const s4Gather = getFirstDeliveryTutorialStep({
-    ...baseState,
-    hourFloat: 19.2,
-    activeContractOrderId: firstOrder.id,
-  })!;
-  assert.equal(s4Gather.stepNumber, 4);
-  assert.equal(s4Gather.id, 'gather_ingredients');
-
-  // Step 4b: Both ingredients gathered, brew in cauldron
-  const ingBoth = {
+  // Step 3: After collecting 2 herbs, rest in bed until dusk
+  const ingTwo = {
     ...createEmptyIngredients(),
     flor_orvalho: 1,
     cogumelo_vidro: 1,
   };
-  const s4Brew = getFirstDeliveryTutorialStep({
+  const s3Wait = getFirstDeliveryTutorialStep({
+    ...baseState,
+    ingredients: ingTwo,
+  })!;
+  assert.equal(s3Wait.stepNumber, 3);
+  assert.equal(s3Wait.totalSteps, 15);
+  assert.equal(s3Wait.id, 'wait_night');
+  assert.ok(s3Wait.tip.includes('Configurações'));
+
+  // Step 4: Nightfall without contract
+  const s4Order = getFirstDeliveryTutorialStep({ ...baseState, hourFloat: 19.2 })!;
+  assert.equal(s4Order.stepNumber, 4);
+  assert.equal(s4Order.totalSteps, 15);
+  assert.equal(s4Order.id, 'pick_order');
+
+  // Step 5: Contract chosen, missing ingredients
+  const s5Gather = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
-    ingredients: ingBoth,
   })!;
-  assert.equal(s4Brew.stepNumber, 4);
-  assert.equal(s4Brew.id, 'brew_ingredients');
+  assert.equal(s5Gather.stepNumber, 5);
+  assert.equal(s5Gather.totalSteps, 15);
+  assert.equal(s5Gather.id, 'gather_ingredients');
 
-  // Step 5: Cauldron ready -> bottle with empty flask
-  const s5Bottle = getFirstDeliveryTutorialStep({
+  // Step 6: Both ingredients gathered, brew in cauldron
+  const s6Brew = getFirstDeliveryTutorialStep({
+    ...baseState,
+    hourFloat: 19.2,
+    activeContractOrderId: firstOrder.id,
+    ingredients: ingTwo,
+  })!;
+  assert.equal(s6Brew.stepNumber, 6);
+  assert.equal(s6Brew.totalSteps, 15);
+  assert.equal(s6Brew.id, 'brew_ingredients');
+
+  // Step 7: Cauldron ready -> bottle with empty flask
+  const s7Bottle = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
     cauldronIngredients: ['flor_orvalho', 'cogumelo_vidro'],
   })!;
-  assert.equal(s5Bottle.stepNumber, 5);
-  assert.equal(s5Bottle.id, 'bottle_potion');
+  assert.equal(s7Bottle.stepNumber, 7);
+  assert.equal(s7Bottle.totalSteps, 15);
+  assert.equal(s7Bottle.id, 'bottle_potion');
+  assert.equal(s7Bottle.tip, '');
 
-  // Step 6: Potion bottled -> pack and seal at packing bench
-  const s6Pack = getFirstDeliveryTutorialStep({
+  // Step 8: Potion bottled -> set on packing bench
+  const s8Pack = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
     craftedPotions: { ...createEmptyPotions(), elixir_orvalho: 1 },
     equippedPotionId: 'elixir_orvalho',
   })!;
-  assert.equal(s6Pack.stepNumber, 6);
-  assert.equal(s6Pack.id, 'pack_potion');
+  assert.equal(s8Pack.stepNumber, 8);
+  assert.equal(s8Pack.totalSteps, 15);
+  assert.equal(s8Pack.id, 'pack_potion');
 
-  // Step 7: Box sealed -> grab raincoat from rack, open backpack, and put it on
-  const s7RaincoatRack = getFirstDeliveryTutorialStep({
+  // Step 9: Potion on bench -> seal parcel
+  const s9Seal = getFirstDeliveryTutorialStep({
+    ...baseState,
+    hourFloat: 19.2,
+    activeContractOrderId: firstOrder.id,
+    packingBenchPotionId: 'elixir_orvalho',
+  })!;
+  assert.equal(s9Seal.stepNumber, 9);
+  assert.equal(s9Seal.totalSteps, 15);
+  assert.equal(s9Seal.id, 'seal_parcel');
+
+  // Step 10: Box sealed -> grab raincoat from rack, open backpack, and put it on
+  const s10RaincoatRack = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
@@ -3036,15 +3087,15 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     wearingRaincoat: false,
     isMounted: false,
   })!;
-  assert.equal(s7RaincoatRack.stepNumber, 7);
-  assert.equal(s7RaincoatRack.totalSteps, 11);
-  assert.equal(s7RaincoatRack.id, 'equip_raincoat');
+  assert.equal(s10RaincoatRack.stepNumber, 10);
+  assert.equal(s10RaincoatRack.totalSteps, 15);
+  assert.equal(s10RaincoatRack.id, 'equip_raincoat');
   assert.ok(
-    s7RaincoatRack.instruction.includes('cabideiro') &&
-      s7RaincoatRack.instruction.includes('Mochila')
+    s10RaincoatRack.instruction.includes('cabideiro') &&
+      s10RaincoatRack.instruction.includes('Mochila')
   );
 
-  const s7RaincoatBag = getFirstDeliveryTutorialStep({
+  const s10RaincoatBag = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
@@ -3054,12 +3105,12 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     wearingRaincoat: false,
     isMounted: false,
   })!;
-  assert.equal(s7RaincoatBag.stepNumber, 7);
-  assert.equal(s7RaincoatBag.id, 'equip_raincoat');
-  assert.ok(s7RaincoatBag.instruction.includes('Mochila'));
+  assert.equal(s10RaincoatBag.stepNumber, 10);
+  assert.equal(s10RaincoatBag.id, 'equip_raincoat');
+  assert.ok(s10RaincoatBag.instruction.includes('Mochila'));
 
-  // Step 8: Raincoat worn -> mount dragonfly (no flight/backpack tip clutter)
-  const s8Mount = getFirstDeliveryTutorialStep({
+  // Step 11: Raincoat worn -> mount dragonfly (no flight/backpack tip clutter)
+  const s11Mount = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
@@ -3069,13 +3120,13 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     wearingRaincoat: true,
     isMounted: false,
   })!;
-  assert.equal(s8Mount.stepNumber, 8);
-  assert.equal(s8Mount.totalSteps, 11);
-  assert.equal(s8Mount.id, 'mount_dragonfly');
-  assert.equal(s8Mount.tip, '');
+  assert.equal(s11Mount.stepNumber, 11);
+  assert.equal(s11Mount.totalSteps, 15);
+  assert.equal(s11Mount.id, 'mount_dragonfly');
+  assert.equal(s11Mount.tip, '');
 
-  // Step 9: Mounted with box -> fly and deliver
-  const s9Deliver = getFirstDeliveryTutorialStep({
+  // Step 12: Mounted with box away from town -> fly to destination town
+  const s12Fly = getFirstDeliveryTutorialStep({
     ...baseState,
     hourFloat: 19.2,
     activeContractOrderId: firstOrder.id,
@@ -3084,26 +3135,45 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     hasRaincoat: true,
     wearingRaincoat: true,
     isMounted: true,
+    playerX: 0,
+    playerZ: 0,
   })!;
-  assert.equal(s9Deliver.stepNumber, 9);
-  assert.equal(s9Deliver.totalSteps, 11);
-  assert.equal(s9Deliver.id, 'deliver_order');
+  assert.equal(s12Fly.stepNumber, 12);
+  assert.equal(s12Fly.totalSteps, 15);
+  assert.equal(s12Fly.id, 'fly_to_town');
 
-  // Step 10: Completed first delivery -> return safely to cabin
-  const s10Return = getFirstDeliveryTutorialStep({
+  // Step 13: Near destination town -> land and deliver at door
+  const s13Deliver = getFirstDeliveryTutorialStep({
+    ...baseState,
+    hourFloat: 19.2,
+    activeContractOrderId: firstOrder.id,
+    packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
+    isCarryingBox: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    isMounted: true,
+    playerX: targetTown.x,
+    playerZ: targetTown.z,
+  })!;
+  assert.equal(s13Deliver.stepNumber, 13);
+  assert.equal(s13Deliver.totalSteps, 15);
+  assert.equal(s13Deliver.id, 'deliver_order');
+
+  // Step 14: Completed first delivery -> return safely to cabin
+  const s14Return = getFirstDeliveryTutorialStep({
     ...baseState,
     completedDeliveriesCount: 1,
     hourFloat: 20.0,
     playerX: -98,
     playerZ: 24,
   })!;
-  assert.equal(s10Return.stepNumber, 10);
-  assert.equal(s10Return.totalSteps, 11);
-  assert.equal(s10Return.id, 'return_cabin');
-  assert.equal(s10Return.instruction, 'Volte em segurança para a cabana.');
+  assert.equal(s14Return.stepNumber, 14);
+  assert.equal(s14Return.totalSteps, 15);
+  assert.equal(s14Return.id, 'return_cabin');
+  assert.equal(s14Return.instruction, 'Volte em segurança para a cabana.');
 
-  // Step 11: Back inside cabin -> sleep in bed to finish the day
-  const s11Sleep = getFirstDeliveryTutorialStep({
+  // Step 15: Back inside cabin -> sleep in bed to finish the day
+  const s15Sleep = getFirstDeliveryTutorialStep({
     ...baseState,
     completedDeliveriesCount: 1,
     hourFloat: 20.4,
@@ -3111,10 +3181,10 @@ test('first-delivery tutorial guides steps 1-11 from study kit pickup until firs
     playerZ: 0,
     isMounted: false,
   })!;
-  assert.equal(s11Sleep.stepNumber, 11);
-  assert.equal(s11Sleep.totalSteps, 11);
-  assert.equal(s11Sleep.id, 'sleep_finish_day');
-  assert.equal(s11Sleep.instruction, 'Durma na Cama para encerrar o dia.');
+  assert.equal(s15Sleep.stepNumber, 15);
+  assert.equal(s15Sleep.totalSteps, 15);
+  assert.equal(s15Sleep.id, 'sleep_finish_day');
+  assert.equal(s15Sleep.instruction, 'Durma na Cama para encerrar o dia.');
   assert.equal(TUTORIAL_COMPLETION_COIN_REWARD, 20);
 
   // After sleeping and completing tutorial -> tutorial disappears
@@ -5701,10 +5771,11 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
   const coatPickup = interactRaincoatRack(false, false);
   assert.ok(!coatPickup.message.includes('[V]'));
 
-  // 3. Tutorial step 7 teaches raincoat rack & backpack, step 8 omits flight/backpack tips, step 9 teaches RMB lantern
+  // 3. Tutorial step 10 teaches raincoat rack & backpack, step 11 omits flight/backpack tips, step 12 teaches RMB lantern, step 13 teaches door delivery
   const deliveries = createOrdersForDay(1, 1);
   const firstOrder = deliveries[0];
-  const step7 = getFirstDeliveryTutorialStep({
+  const targetTown = TOWN_CENTER_BY_ID[firstOrder.townId];
+  const step10 = getFirstDeliveryTutorialStep({
     completedDeliveriesCount: 0,
     deliveries,
     activeContractOrderId: firstOrder.id,
@@ -5724,15 +5795,15 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     isCarryingBox: true,
     isMounted: false,
   })!;
-  assert.equal(step7.stepNumber, 7);
-  assert.equal(step7.id, 'equip_raincoat');
+  assert.equal(step10.stepNumber, 10);
+  assert.equal(step10.id, 'equip_raincoat');
   assert.ok(
-    step7.instruction.includes('capa de chuva') &&
-      step7.instruction.includes('cabideiro') &&
-      step7.instruction.includes('Mochila')
+    step10.instruction.includes('capa de chuva') &&
+      step10.instruction.includes('cabideiro') &&
+      step10.instruction.includes('Mochila')
   );
 
-  const step8 = getFirstDeliveryTutorialStep({
+  const step11 = getFirstDeliveryTutorialStep({
     completedDeliveriesCount: 0,
     deliveries,
     activeContractOrderId: firstOrder.id,
@@ -5752,11 +5823,11 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     isCarryingBox: true,
     isMounted: false,
   })!;
-  assert.equal(step8.stepNumber, 8);
-  assert.equal(step8.id, 'mount_dragonfly');
-  assert.ok(!step8.tip.includes('Espaço') && !step8.tip.includes('Ctrl') && !step8.tip.includes('Mochila'));
+  assert.equal(step11.stepNumber, 11);
+  assert.equal(step11.id, 'mount_dragonfly');
+  assert.ok(!step11.tip.includes('Espaço') && !step11.tip.includes('Ctrl') && !step11.tip.includes('Mochila'));
 
-  const step9 = getFirstDeliveryTutorialStep({
+  const step12 = getFirstDeliveryTutorialStep({
     completedDeliveriesCount: 0,
     deliveries,
     activeContractOrderId: firstOrder.id,
@@ -5775,24 +5846,51 @@ test('backpack inventory exposes healing potions & raincoat toggles, while tutor
     holdingEmptyFlask: false,
     isCarryingBox: true,
     isMounted: true,
+    playerX: 0,
+    playerZ: 0,
   })!;
-  assert.equal(step9.stepNumber, 9);
-  assert.equal(step9.id, 'deliver_order');
+  assert.equal(step12.stepNumber, 12);
+  assert.equal(step12.id, 'fly_to_town');
   assert.ok(
-    step9.tip.includes('Botão Direito') &&
-      step9.tip.includes('1º clique') &&
-      step9.tip.includes('2º clique') &&
-      step9.tip.includes('3º clique') &&
-      !step9.tip.includes('[F]')
+    step12.tip.includes('Botão Direito') &&
+      step12.tip.includes('1º clique') &&
+      step12.tip.includes('2º clique') &&
+      step12.tip.includes('3º clique') &&
+      !step12.tip.includes('[F]')
   );
-  const step9TouchTip = adaptControlPromptText(step9.tip, 'touch');
+  const step12TouchTip = adaptControlPromptText(step12.tip, 'touch');
   assert.ok(
-    step9TouchTip.includes('Botão Lampião') &&
-      step9TouchTip.includes('1º toque:') &&
-      step9TouchTip.includes('2º toque:') &&
-      step9TouchTip.includes('3º toque:') &&
-      step9TouchTip.includes('\n')
+    step12TouchTip.includes('Botão Lampião') &&
+      step12TouchTip.includes('1º toque:') &&
+      step12TouchTip.includes('2º toque:') &&
+      step12TouchTip.includes('3º toque:') &&
+      step12TouchTip.includes('\n')
   );
+
+  const step13 = getFirstDeliveryTutorialStep({
+    completedDeliveriesCount: 0,
+    deliveries,
+    activeContractOrderId: firstOrder.id,
+    hourFloat: 19.2,
+    hasBestiaryKit: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    packedBoxes: { ...createEmptyPackedBoxes(), [firstOrder.townId]: 1 },
+    cauldronIngredients: [],
+    packingBenchPotionId: null,
+    equippedIngredientId: null,
+    equippedPotionId: null,
+    holdingEmptyFlask: false,
+    isCarryingBox: true,
+    isMounted: true,
+    playerX: targetTown.x,
+    playerZ: targetTown.z,
+  })!;
+  assert.equal(step13.stepNumber, 13);
+  assert.equal(step13.id, 'deliver_order');
 });
 
 test('Polaroid camera detects towns and residents into Cidades and Moradores Bestiary categories cleanly', () => {
@@ -9843,6 +9941,7 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
 
   // 2. Step 1 stays active while either Study Kit or Recipe Book remains uncollected, and covers 2-step books + 10-shot Polaroid
   const order = createOrdersForDay(1, 1)[0];
+  const targetTown = TOWN_CENTER_BY_ID[order.townId];
   const base = {
     completedDeliveriesCount: 0,
     deliveries: [order],
@@ -9868,36 +9967,71 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
   };
 
   for (const lang of ['pt-BR', 'en'] as const) {
+    // Step 1 keeps only the direct desk-items line and omits the old 2nd paragraph (10 poses / [Z] / [Q] / [X])
     const bothMissing = getFirstDeliveryTutorialStep(base, lang)!;
     assert.equal(bothMissing.stepNumber, 1);
-    assert.match(bothMissing.tip, /10/);
-    assert.match(bothMissing.tip, /\[Z\]/);
-    assert.match(bothMissing.tip, /\[Q\]/);
-    assert.match(bothMissing.tip, /\[X\]/);
+    assert.equal(bothMissing.totalSteps, 15);
+    assert.equal(bothMissing.tip, '');
+    assert.doesNotMatch(bothMissing.instruction, /\[Z\]|\[Q\]|\[X\]|\b10\b/);
 
     const onlyRecipeMissing = getFirstDeliveryTutorialStep(
       { ...base, hasBestiaryKit: true, hasRecipeBook: false },
       lang
     )!;
     assert.equal(onlyRecipeMissing.stepNumber, 1);
+    assert.equal(onlyRecipeMissing.tip, '');
     assert.match(onlyRecipeMissing.instruction, lang === 'en' ? /Recipe Book/ : /Livro de Receitas/);
 
+    // Step 2 focuses only on gathering 2 herbs & crouching [Ctrl] near animals
     const s2 = getFirstDeliveryTutorialStep(
       { ...base, hasBestiaryKit: true, hasRecipeBook: true },
       lang
     )!;
     assert.equal(s2.stepNumber, 2);
+    assert.equal(s2.id, 'forage_and_stealth');
     assert.match(s2.instruction, /\[Ctrl\]/);
-    assert.match(s2.tip, lang === 'en' ? /Settings/ : /Configurações/);
+    assert.equal(s2.tip, '');
 
+    // Step 3 focuses only on resting in bed until dusk + short Settings note
     const s3 = getFirstDeliveryTutorialStep(
-      { ...base, hasBestiaryKit: true, hasRecipeBook: true, hourFloat: 19.2 },
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        ingredients: { ...createEmptyIngredients(), flor_orvalho: 2 },
+      },
       lang
     )!;
     assert.equal(s3.stepNumber, 3);
-    assert.match(s3.tip, /\[Q\]/);
+    assert.equal(s3.id, 'wait_night');
+    assert.match(s3.tip, lang === 'en' ? /Settings/ : /Configurações/);
 
+    // Step 4: Order Board
+    const s4 = getFirstDeliveryTutorialStep(
+      { ...base, hasBestiaryKit: true, hasRecipeBook: true, hourFloat: 19.2 },
+      lang
+    )!;
+    assert.equal(s4.stepNumber, 4);
+    assert.equal(s4.id, 'pick_order');
+    assert.equal(s4.tip, '');
+
+    // Step 5: Gather missing herbs + Recipe Book [Q]
     const s5 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        hourFloat: 19.2,
+        activeContractOrderId: order.id,
+      },
+      lang
+    )!;
+    assert.equal(s5.stepNumber, 5);
+    assert.equal(s5.id, 'gather_ingredients');
+    assert.match(s5.tip, /\[Q\]/);
+
+    // Step 7: Bottle potion cleanly without extra shelf/film tip clutter
+    const s7 = getFirstDeliveryTutorialStep(
       {
         ...base,
         hasBestiaryKit: true,
@@ -9908,10 +10042,28 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
       },
       lang
     )!;
-    assert.equal(s5.stepNumber, 5);
-    assert.match(s5.tip, lang === 'en' ? /Shelf.*film/i : /Estante.*filme/i);
+    assert.equal(s7.stepNumber, 7);
+    assert.equal(s7.id, 'bottle_potion');
+    assert.equal(s7.tip, '');
 
+    // Step 9: Seal parcel + [4] hand slot tip
     const s9 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        hourFloat: 19.2,
+        activeContractOrderId: order.id,
+        packingBenchPotionId: order.potionId,
+      },
+      lang
+    )!;
+    assert.equal(s9.stepNumber, 9);
+    assert.equal(s9.id, 'seal_parcel');
+    assert.match(s9.tip, /\[4\]/);
+
+    // Step 12: Fly to destination town with beacon / Map [3] + Lantern RMB tip
+    const s12 = getFirstDeliveryTutorialStep(
       {
         ...base,
         hasBestiaryKit: true,
@@ -9923,14 +10075,40 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
         wearingRaincoat: true,
         isCarryingBox: true,
         isMounted: true,
+        playerX: 0,
+        playerZ: 0,
       },
       lang
     )!;
-    assert.equal(s9.stepNumber, 9);
-    assert.match(s9.instruction, /\[4\]/);
-    assert.match(s9.instruction, lang === 'en' ? /address plaque/i : /placa de endereço/i);
+    assert.equal(s12.stepNumber, 12);
+    assert.equal(s12.id, 'fly_to_town');
+    assert.match(s12.instruction, /\[3\]/);
 
-    const s10 = getFirstDeliveryTutorialStep(
+    // Step 13: Deliver at door once near destination town
+    const s13 = getFirstDeliveryTutorialStep(
+      {
+        ...base,
+        hasBestiaryKit: true,
+        hasRecipeBook: true,
+        hourFloat: 19.2,
+        activeContractOrderId: order.id,
+        packedBoxes: { ...createEmptyPackedBoxes(), [order.townId]: 1 },
+        hasRaincoat: true,
+        wearingRaincoat: true,
+        isCarryingBox: true,
+        isMounted: true,
+        playerX: targetTown.x,
+        playerZ: targetTown.z,
+      },
+      lang
+    )!;
+    assert.equal(s13.stepNumber, 13);
+    assert.equal(s13.id, 'deliver_order');
+    assert.match(s13.instruction, /\[4\]/);
+    assert.match(s13.instruction, lang === 'en' ? /address plaque/i : /placa de endereço/i);
+
+    // Step 14: Return to cabin without spoiling Day 5+ road giant encounter
+    const s14 = getFirstDeliveryTutorialStep(
       {
         ...base,
         hasBestiaryKit: true,
@@ -9942,12 +10120,14 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
       },
       lang
     )!;
-    assert.equal(s10.stepNumber, 10);
-    // Cozy-dark night caution without spoiling Day 5+ road giant encounter
-    assert.ok(!/gigant|giant|stalker|5ª noite|5th night|dia 5|day 5/i.test(`${s10.heading} ${s10.instruction} ${s10.tip}`));
+    assert.equal(s14.stepNumber, 14);
+    assert.equal(s14.id, 'return_cabin');
+    assert.ok(!/gigant|giant|stalker|5ª noite|5th night|dia 5|day 5/i.test(`${s14.heading} ${s14.instruction} ${s14.tip}`));
 
-    // Touch adaptation strips raw PC bracket keys cleanly
-    for (const step of [bothMissing, s2, s3, s5, s9, s10]) {
+    // Every card stays concise and touch adaptation strips raw PC bracket keys cleanly
+    for (const step of [bothMissing, s2, s3, s4, s5, s7, s9, s12, s13, s14]) {
+      assert.ok(step.instruction.length <= 120, `Instruction too long (${step.instruction.length}) on step ${step.stepNumber}: ${step.instruction}`);
+      assert.ok(step.tip.length <= 95, `Tip too long (${step.tip.length}) on step ${step.stepNumber}: ${step.tip}`);
       const adaptedInstr = adaptControlPromptText(step.instruction, 'touch', lang);
       const adaptedTip = adaptControlPromptText(step.tip, 'touch', lang);
       assert.ok(!/\[(E|F|Q|Z|X|1|3|4|Ctrl)\]/i.test(`${adaptedInstr} ${adaptedTip}`), `Raw bracket leaked in ${lang} touch mode: ${adaptedInstr} | ${adaptedTip}`);
@@ -10193,10 +10373,197 @@ test('interaction prompt shows single self-contained action line without top lab
   assert.ok(shopEn.hint.includes('Lantern Atelier'));
 });
 
+test('playLightningStrike3D omits 8-bit oscillator chirp and uses filtered storm noise only', () => {
+  const audioSrc = fs.readFileSync(
+    fileURLToPath(new URL('./audio.ts', import.meta.url)),
+    'utf8'
+  );
+  const startIdx = audioSrc.indexOf('public playLightningStrike3D(');
+  const endIdx = audioSrc.indexOf('public playThunder3D(');
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const lightningMethodBody = audioSrc.slice(startIdx, endIdx);
+  assert.ok(!lightningMethodBody.includes('createOscillator'), 'playLightningStrike3D must not synthesize 8-bit oscillator zaps');
+  assert.ok(lightningMethodBody.includes('createStormNoiseBuffer'), 'playLightningStrike3D must use organic filtered noise');
+});
 
+test('graphics quality presets, storage persistence, and PS1 resolution scaling work across high, medium, and low', () => {
+  assert.deepEqual(computePs1InternalSize(1280, 720), { width: 426, height: 240 });
+  assert.deepEqual(computePs1InternalSize(1280, 720, 'high'), { width: 426, height: 240 });
+  assert.deepEqual(computePs1InternalSize(1280, 720, 'medium'), { width: 320, height: 180 });
+  assert.deepEqual(computePs1InternalSize(1024, 768, 'medium'), { width: 280, height: 210 });
+  assert.deepEqual(computePs1InternalSize(1280, 720, 'low'), { width: 256, height: 192 });
+  assert.deepEqual(computePs1InternalSize(390, 844, 'low').width, 192);
 
+  assert.equal(GRAPHICS_QUALITY_PRESETS.high.maxWorldLights, 10);
+  assert.equal(GRAPHICS_QUALITY_PRESETS.medium.maxWorldLights, 6);
+  assert.equal(GRAPHICS_QUALITY_PRESETS.low.maxWorldLights, 3);
+  assert.equal(GRAPHICS_QUALITY_PRESETS.low.secondaryParticles, false);
+  assert.ok(GRAPHICS_QUALITY_PRESETS.low.fogFarScale < GRAPHICS_QUALITY_PRESETS.medium.fogFarScale);
 
+  assert.equal(cycleGraphicsQuality('high'), 'medium');
+  assert.equal(cycleGraphicsQuality('medium'), 'low');
+  assert.equal(cycleGraphicsQuality('low'), 'high');
 
+  assert.equal(isValidGraphicsQuality('low'), true);
+  assert.equal(isValidGraphicsQuality('ultra'), false);
+  assert.equal(getGraphicsQualityLabel('low', 'pt-BR'), 'Fraco');
+  assert.equal(getGraphicsQualityLabel('low', 'en'), 'Low');
 
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  assert.equal(loadStoredGraphicsQuality(mockStorage), 'high');
+  saveStoredGraphicsQuality('low', mockStorage);
+  assert.equal(store.get(GRAPHICS_QUALITY_KEY), 'low');
+  assert.equal(loadStoredGraphicsQuality(mockStorage), 'low');
+  store.set(GRAPHICS_QUALITY_KEY, 'invalid');
+  assert.equal(loadStoredGraphicsQuality(mockStorage), 'high');
+});
+
+test('mergeStaticGroupMeshes merges compatible static meshes and preserves interactive/skipped objects and ground targets', () => {
+  const root = new THREE.Group();
+  const matA = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const matB = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+
+  const box1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  box1.position.set(2, 0, 0);
+  box1.renderOrder = 3;
+  const box2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  box2.position.set(-2, 0, 0);
+  box2.renderOrder = 3;
+
+  const ground1 = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), matB);
+  const ground2 = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), matB);
+  ground2.position.set(4, 0, 0);
+
+  const interactable = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  interactable.userData.interactableId = 'test_prop';
+  const noMergeProp = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  noMergeProp.userData.noMerge = true;
+  const skippedProp = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  const hiddenProp = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+  hiddenProp.visible = false;
+
+  root.add(box1, box2, ground1, ground2, interactable, noMergeProp, skippedProp, hiddenProp);
+
+  const groundTargets: THREE.Object3D[] = [ground1, ground2];
+  const groundSet = new Set<THREE.Object3D>([ground1, ground2]);
+  const tracked: THREE.BufferGeometry[] = [];
+
+  const reduced = mergeStaticGroupMeshes(root, {
+    trackGeo: <T extends THREE.BufferGeometry>(g: T) => {
+      tracked.push(g);
+      return g;
+    },
+    skipObjects: new Set([skippedProp]),
+    groundSurfaceSet: groundSet,
+    groundSurfaceTargets: groundTargets,
+  });
+
+  // 2 matA boxes merged into 1 (-1), 2 matB ground planes merged into 1 (-1) => reduced = 2
+  assert.equal(reduced, 2);
+  assert.equal(tracked.length, 2);
+  assert.equal(interactable.parent, root);
+  assert.equal(noMergeProp.parent, root);
+  assert.equal(skippedProp.parent, root);
+  assert.equal(hiddenProp.parent, root);
+  assert.equal(box1.parent, null);
+  assert.equal(box2.parent, null);
+  assert.equal(groundTargets.length, 1);
+  assert.ok(groundTargets[0] instanceof THREE.Mesh);
+  assert.notEqual(groundTargets[0], ground1);
+  assert.notEqual(groundTargets[0], ground2);
+
+  const mergedBoxMesh = root.children.find(
+    (c): c is THREE.Mesh =>
+      c instanceof THREE.Mesh &&
+      c !== interactable &&
+      c !== noMergeProp &&
+      c !== skippedProp &&
+      c !== hiddenProp &&
+      c.material === matA
+  );
+  assert.ok(mergedBoxMesh);
+  assert.equal(mergedBoxMesh.renderOrder, 3);
+
+  matA.dispose();
+  matB.dispose();
+  for (const g of tracked) g.dispose();
+});
+
+test('createCachedGroundSampler caches ground lookups within threshold and recomputes beyond threshold', () => {
+  let calls = 0;
+  const cached = createCachedGroundSampler((x, z) => {
+    calls += 1;
+    return x * 2 + z * 0.5;
+  }, 0.05);
+
+  assert.equal(cached(10, 4), 22);
+  assert.equal(calls, 1);
+  // Within 0.05 threshold in both x and z -> returns cached value without invoking underlying sampler
+  assert.equal(cached(10.03, 3.97), 22);
+  assert.equal(calls, 1);
+  // Beyond threshold -> recomputes
+  assert.equal(cached(10.1, 4), 10.1 * 2 + 2);
+  assert.equal(calls, 2);
+});
+
+test('main menu orbital camera stays safely above cabin roof and chimney and outside cabin bounds across full rotation', () => {
+  const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
+  const fullCycleSec = (Math.PI * 2) / 0.14;
+  for (let i = 0; i <= 180; i++) {
+    const t = (i / 180) * fullCycleSec;
+    const pose = computeTitleOrbitCameraPose(t, baseY);
+    assert.ok(
+      pose.y >= baseY + TITLE_CAMERA_MIN_Y_OFFSET,
+      `Camera y=${pose.y.toFixed(2)} must stay >= min safe y ${(baseY + TITLE_CAMERA_MIN_Y_OFFSET).toFixed(2)}`
+    );
+    assert.ok(
+      pose.y > baseY + CABIN_ROOF_PEAK_HEIGHT + 1.0 &&
+        pose.y > baseY + CABIN_CHIMNEY_PEAK_HEIGHT + 1.0,
+      `Camera y=${pose.y.toFixed(2)} must clear roof ridge and chimney top by > 1m`
+    );
+    const insideCabinFootprint =
+      Math.abs(pose.x - CABIN_CENTER.x) <= 4.3 &&
+      pose.z >= CABIN_CENTER.z - 4.2 &&
+      pose.z <= CABIN_CENTER.z + 5.4;
+    assert.equal(insideCabinFootprint, false, `Orbit at t=${t.toFixed(2)} must never intersect cabin footprint`);
+  }
+});
+
+test('night sky stars stay sparse, 1x1 native pixel sized, softly tinted, and render behind rain/silhouettes', () => {
+  assert.ok(NIGHT_STAR_COUNT <= 100, `Expected sparse star count <= 100, got ${NIGHT_STAR_COUNT}`);
+  assert.equal(NIGHT_STAR_PIXEL_SIZE, 1.0);
+
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const data = generateNightStarfieldLayout(rand, NIGHT_STAR_COUNT);
+  assert.equal(data.positions.length, NIGHT_STAR_COUNT * 3);
+  assert.equal(data.baseAlphas.length, NIGHT_STAR_COUNT);
+
+  let maxAlpha = 0;
+  let minAlpha = 1;
+  for (let i = 0; i < data.count; i++) {
+    maxAlpha = Math.max(maxAlpha, data.baseAlphas[i]);
+    minAlpha = Math.min(minAlpha, data.baseAlphas[i]);
+    assert.ok(data.positions[i * 3 + 1] > 15, 'Stars remain above horizon plane');
+  }
+  assert.ok(maxAlpha <= 0.62, `Star alpha cap must remain subtle (<= 0.62), got ${maxAlpha}`);
+  assert.ok(minAlpha >= 0.1, `Star alpha minimum remains visible, got ${minAlpha}`);
+
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(worldSrc.includes('depthWrite: false'), 'Stars must not write to depth buffer');
+  assert.ok(worldSrc.includes('starsPoints.renderOrder = -1'), 'Stars render before rain/transparent layers');
+});
 
 

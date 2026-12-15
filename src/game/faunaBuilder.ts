@@ -570,6 +570,9 @@ export interface ForestCritterRig {
   fleeDirZ: number;
   anchorTree?: FaunaTreeAnchor;
   interactable: InteractableInfo;
+  _lastGroundX?: number;
+  _lastGroundZ?: number;
+  _lastGroundY?: number;
 }
 
 function hash2d(x: number, y: number, seed = 401): number {
@@ -1283,14 +1286,44 @@ export function buildForestFauna(
     emissiveIntensity: 0.9,
   });
 
+  const frogBellyMat = mats.makeMat({ color: 0xdbe6b8, emissive: 0x202b14, emissiveIntensity: 0.18 });
+  const frogSpotMat = mats.makeMat({ color: 0x244225 });
+  const frogEyeWhiteMat = mats.makeMat({ color: 0xf7f2dc, emissive: 0x3b3522, emissiveIntensity: 0.25 });
+  const frogSparkMat = mats.makeMat({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.85 });
+  const frogThroatMat = mats.makeMat({
+    color: 0xeee7b2,
+    emissive: 0x24210c,
+    emissiveIntensity: 0.08,
+  });
+
+  // Pooled geometry cache so identical primitive dimensions reuse a single tracked BufferGeometry
+  const geoPool = new Map<string, THREE.BufferGeometry>();
+  const getPooledGeo = <T extends THREE.BufferGeometry>(key: string, create: () => T): T => {
+    const existing = geoPool.get(key);
+    if (existing) return existing as T;
+    const created = trackGeo(create());
+    geoPool.set(key, created);
+    return created;
+  };
+  const getBoxGeo = (w: number, h: number, d: number) =>
+    getPooledGeo(`b:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d));
+  const getCylGeo = (rt: number, rb: number, h: number, seg: number) =>
+    getPooledGeo(`c:${rt}:${rb}:${h}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
+  const getConeGeo = (r: number, h: number, seg: number) =>
+    getPooledGeo(`n:${r}:${h}:${seg}`, () => new THREE.ConeGeometry(r, h, seg));
+  const getDodecGeo = (r: number, detail = 0) =>
+    getPooledGeo(`d:${r}:${detail}`, () => new THREE.DodecahedronGeometry(r, detail));
+  const getOctGeo = (r: number, detail = 0) =>
+    getPooledGeo(`o:${r}:${detail}`, () => new THREE.OctahedronGeometry(r, detail));
+
   // Helper to build a top-pivoted articulated limb (shoulder/hip at y=0, extends downward)
   const makeLeg = (rTop: number, rBot: number, len: number, mat: THREE.Material, footMat?: THREE.Material) => {
     const pivot = new THREE.Group();
-    const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rTop, rBot, len, 5)), mat);
+    const shaft = new THREE.Mesh(getCylGeo(rTop, rBot, len, 5), mat);
     shaft.position.y = -len * 0.5;
     pivot.add(shaft);
     if (footMat) {
-      const foot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rBot * 1.15, rBot * 1.35, len * 0.24, 5)), footMat);
+      const foot = new THREE.Mesh(getCylGeo(rBot * 1.15, rBot * 1.35, len * 0.24, 5), footMat);
       foot.position.y = -len * 0.9;
       pivot.add(foot);
     }
@@ -1299,6 +1332,8 @@ export function buildForestFauna(
 
   const placements = generateForestFaunaPlacements(obstacles, rand);
   const rigs: ForestCritterRig[] = [];
+  const owlDirTmp = new THREE.Vector3();
+  const OWL_Y_UP = new THREE.Vector3(0, 1, 0);
 
   for (const p of placements) {
     const gy =
@@ -1332,35 +1367,35 @@ export function buildForestFauna(
     let owlPerchLocalY = 1.95;
     if (p.species === 'fox') {
       // Anatomical low-poly Fox: chest + slender waist, raised neck, angular head with snout & pointed ears, 4 socks legs, bushy tail
-      const chest = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.14, 0.48, 7)), foxMat);
+      const chest = new THREE.Mesh(getCylGeo(0.18, 0.14, 0.48, 7), foxMat);
       chest.rotation.x = Math.PI / 2;
       chest.position.set(0, 0.42, 0.08);
-      const rump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 0.38, 7)), foxMat);
+      const rump = new THREE.Mesh(getCylGeo(0.14, 0.16, 0.38, 7), foxMat);
       rump.rotation.x = Math.PI / 2;
       rump.position.set(0, 0.41, -0.22);
-      const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.14, 0.28, 6)), foxMat);
+      const neck = new THREE.Mesh(getCylGeo(0.1, 0.14, 0.28, 6), foxMat);
       neck.position.set(0, 0.57, 0.3);
       neck.rotation.x = 0.42;
-      const bib = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.24, 5)), creamFurMat);
+      const bib = new THREE.Mesh(getConeGeo(0.11, 0.24, 5), creamFurMat);
       bib.position.set(0, 0.46, 0.34);
       bib.rotation.x = Math.PI * 0.88;
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.69, 0.38);
-      const cranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.14, 0)), foxMat);
-      const muzzle = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.085, 0.24, 5)), foxMat);
+      const cranium = new THREE.Mesh(getDodecGeo(0.14, 0), foxMat);
+      const muzzle = new THREE.Mesh(getConeGeo(0.085, 0.24, 5), foxMat);
       muzzle.rotation.x = Math.PI / 2;
       muzzle.position.set(0, -0.02, 0.19);
-      const nose = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.03, 0)), darkHoofMat);
+      const nose = new THREE.Mesh(getOctGeo(0.03, 0), darkHoofMat);
       nose.position.set(0, -0.02, 0.31);
-      const earGeo = trackGeo(new THREE.ConeGeometry(0.055, 0.15, 4));
+      const earGeo = getConeGeo(0.055, 0.15, 4);
       const earL = new THREE.Mesh(earGeo, foxMat);
       earL.position.set(-0.085, 0.14, -0.02);
       earL.rotation.z = 0.18;
       const earR = new THREE.Mesh(earGeo, foxMat);
       earR.position.set(0.085, 0.14, -0.02);
       earR.rotation.z = -0.18;
-      const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.022, 0));
+      const eyeGeo = getOctGeo(0.022, 0);
       const eyeL = new THREE.Mesh(eyeGeo, amberEyeMat);
       eyeL.position.set(-0.075, 0.03, 0.1);
       const eyeR = new THREE.Mesh(eyeGeo, amberEyeMat);
@@ -1369,10 +1404,10 @@ export function buildForestFauna(
 
       tailPivot = new THREE.Group();
       tailPivot.position.set(0, 0.42, -0.4);
-      const tailMain = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.48, 6)), foxMat);
+      const tailMain = new THREE.Mesh(getConeGeo(0.11, 0.48, 6), foxMat);
       tailMain.rotation.x = -Math.PI * 0.62;
       tailMain.position.set(0, -0.06, -0.2);
-      const tailTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.065, 0.18, 5)), creamFurMat);
+      const tailTip = new THREE.Mesh(getConeGeo(0.065, 0.18, 5), creamFurMat);
       tailTip.rotation.x = Math.PI * 0.38;
       tailTip.position.set(0, -0.17, -0.42);
       tailPivot.add(tailMain, tailTip);
@@ -1390,24 +1425,24 @@ export function buildForestFauna(
       bodyPivot.add(chest, rump, neck, bib, headPivot, tailPivot, legFL, legFR, legBL, legBR);
     } else if (p.species === 'deer') {
       // Anatomical low-poly Deer: deep chest, long raised neck, angular antlers, 4 long legs + hooves
-      const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.25, 1.05, 7)), deerMat);
+      const torso = new THREE.Mesh(getCylGeo(0.28, 0.25, 1.05, 7), deerMat);
       torso.rotation.x = Math.PI / 2;
       torso.position.set(0, 0.92, 0);
-      const rumpPatch = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.16, 0)), creamFurMat);
+      const rumpPatch = new THREE.Mesh(getDodecGeo(0.16, 0), creamFurMat);
       rumpPatch.position.set(0, 0.92, -0.5);
-      const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.19, 0.62, 6)), deerMat);
+      const neck = new THREE.Mesh(getCylGeo(0.12, 0.19, 0.62, 6), deerMat);
       neck.position.set(0, 1.24, 0.48);
       neck.rotation.x = 0.36;
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 1.54, 0.62);
-      const skull = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.16, 0)), deerMat);
-      const snout = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.09, 0.26, 5)), deerMat);
+      const skull = new THREE.Mesh(getDodecGeo(0.16, 0), deerMat);
+      const snout = new THREE.Mesh(getConeGeo(0.09, 0.26, 5), deerMat);
       snout.rotation.x = Math.PI / 2;
       snout.position.set(0, -0.03, 0.22);
-      const nose = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.032, 0)), darkHoofMat);
+      const nose = new THREE.Mesh(getOctGeo(0.032, 0), darkHoofMat);
       nose.position.set(0, -0.02, 0.34);
-      const earGeo = trackGeo(new THREE.ConeGeometry(0.055, 0.18, 4));
+      const earGeo = getConeGeo(0.055, 0.18, 4);
       const earL = new THREE.Mesh(earGeo, deerMat);
       earL.position.set(-0.14, 0.12, -0.04);
       earL.rotation.z = 0.65;
@@ -1416,15 +1451,18 @@ export function buildForestFauna(
       earR.rotation.z = -0.65;
 
       // Angular branching antlers
+      const beamGeo = getCylGeo(0.02, 0.03, 0.44, 5);
+      const tine1Geo = getConeGeo(0.02, 0.2, 4);
+      const tine2Geo = getConeGeo(0.018, 0.18, 4);
       for (const side of [-1, 1]) {
-        const beam = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.03, 0.44, 5)), antlerMat);
+        const beam = new THREE.Mesh(beamGeo, antlerMat);
         beam.position.set(side * 0.12, 0.3, -0.02);
         beam.rotation.z = -side * 0.38;
         beam.rotation.x = -0.22;
-        const tine1 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.02, 0.2, 4)), antlerMat);
+        const tine1 = new THREE.Mesh(tine1Geo, antlerMat);
         tine1.position.set(side * 0.2, 0.42, 0.08);
         tine1.rotation.x = 0.45;
-        const tine2 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.018, 0.18, 4)), antlerMat);
+        const tine2 = new THREE.Mesh(tine2Geo, antlerMat);
         tine2.position.set(side * 0.22, 0.48, -0.08);
         tine2.rotation.z = -side * 0.25;
         headPivot.add(beam, tine1, tine2);
@@ -1433,7 +1471,7 @@ export function buildForestFauna(
 
       tailPivot = new THREE.Group();
       tailPivot.position.set(0, 0.96, -0.54);
-      const tail = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.06, 0.18, 4)), creamFurMat);
+      const tail = new THREE.Mesh(getConeGeo(0.06, 0.18, 4), creamFurMat);
       tail.rotation.x = -2.2;
       tailPivot.add(tail);
 
@@ -1457,17 +1495,17 @@ export function buildForestFauna(
         const dx = treeAnchor.x - p.x;
         const dz = treeAnchor.z - p.z;
         const span = Math.max(0.6, Math.hypot(dx, dz));
-        const branchLen = span + 0.55;
+        const branchLen = Number((span + 0.55).toFixed(2));
         const branchMesh = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.09, 0.16, branchLen, 6)),
+          getCylGeo(0.09, 0.16, branchLen, 6),
           mats.barkMat
         );
-        const dirVec = new THREE.Vector3(-dx, 0.08, -dz).normalize();
-        branchMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirVec);
+        owlDirTmp.set(-dx, 0.08, -dz).normalize();
+        branchMesh.quaternion.setFromUnitVectors(OWL_Y_UP, owlDirTmp);
         branchMesh.position.set(dx * 0.45, owlPerchLocalY - 0.1, dz * 0.45);
 
         const forkTwig = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.04, 0.08, 0.72, 5)),
+          getCylGeo(0.04, 0.08, 0.72, 5),
           mats.barkMat
         );
         forkTwig.position.set(-dx * 0.14, owlPerchLocalY + 0.18, -dz * 0.14);
@@ -1479,12 +1517,12 @@ export function buildForestFauna(
       } else {
         owlPerchLocalY = 1.85;
         const perchStump = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.22, 0.38, owlPerchLocalY, 6)),
+          getCylGeo(0.22, 0.38, owlPerchLocalY, 6),
           mats.barkMat
         );
         perchStump.position.y = owlPerchLocalY * 0.5;
         const perchBranch = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.1, 0.14, 0.95, 5)),
+          getCylGeo(0.1, 0.14, 0.95, 5),
           mats.barkMat
         );
         perchBranch.rotation.z = Math.PI / 2 - 0.12;
@@ -1493,13 +1531,13 @@ export function buildForestFauna(
       }
 
       bodyPivot.position.set(0, owlPerchLocalY, 0);
-      const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.42, 7)), owlMat);
+      const torso = new THREE.Mesh(getCylGeo(0.18, 0.22, 0.42, 7), owlMat);
       torso.position.y = 0.24;
-      const belly = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.17, 0)), creamFurMat);
+      const belly = new THREE.Mesh(getDodecGeo(0.17, 0), creamFurMat);
       belly.scale.set(0.9, 1.15, 0.65);
       belly.position.set(0, 0.22, 0.09);
 
-      const wingGeo = trackGeo(new THREE.ConeGeometry(0.13, 0.42, 5));
+      const wingGeo = getConeGeo(0.13, 0.42, 5);
       const wingL = new THREE.Mesh(wingGeo, owlMat);
       wingL.position.set(-0.19, 0.24, -0.02);
       wingL.rotation.z = -0.22;
@@ -1509,11 +1547,11 @@ export function buildForestFauna(
       wingR.rotation.z = 0.22;
       wingR.rotation.x = Math.PI;
 
-      const tailFeathers = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.1, 0.24, 5)), owlMat);
+      const tailFeathers = new THREE.Mesh(getConeGeo(0.1, 0.24, 5), owlMat);
       tailFeathers.position.set(0, 0.04, -0.18);
       tailFeathers.rotation.x = 2.4;
 
-      const talonGeo = trackGeo(new THREE.ConeGeometry(0.04, 0.12, 4));
+      const talonGeo = getConeGeo(0.04, 0.12, 4);
       const talL = new THREE.Mesh(talonGeo, darkHoofMat);
       talL.position.set(-0.08, 0.02, 0.05);
       const talR = new THREE.Mesh(talonGeo, darkHoofMat);
@@ -1521,19 +1559,19 @@ export function buildForestFauna(
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.48, 0.02);
-      const headDome = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.18, 0)), owlMat);
-      const disc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 7)), creamFurMat);
+      const headDome = new THREE.Mesh(getDodecGeo(0.18, 0), owlMat);
+      const disc = new THREE.Mesh(getCylGeo(0.14, 0.14, 0.05, 7), creamFurMat);
       disc.rotation.x = Math.PI / 2;
       disc.position.set(0, 0, 0.14);
-      const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.042, 0));
+      const eyeGeo = getOctGeo(0.042, 0);
       const eyeL = new THREE.Mesh(eyeGeo, amberEyeMat);
       eyeL.position.set(-0.068, 0.02, 0.17);
       const eyeR = new THREE.Mesh(eyeGeo, amberEyeMat);
       eyeR.position.set(0.068, 0.02, 0.17);
-      const beak = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.09, 4)), darkHoofMat);
+      const beak = new THREE.Mesh(getConeGeo(0.032, 0.09, 4), darkHoofMat);
       beak.rotation.x = Math.PI * 0.72;
       beak.position.set(0, -0.03, 0.19);
-      const tuftGeo = trackGeo(new THREE.ConeGeometry(0.045, 0.12, 4));
+      const tuftGeo = getConeGeo(0.045, 0.12, 4);
       const tuftL = new THREE.Mesh(tuftGeo, owlMat);
       tuftL.position.set(-0.12, 0.16, 0.04);
       tuftL.rotation.z = 0.45;
@@ -1545,23 +1583,23 @@ export function buildForestFauna(
       bodyPivot.add(torso, belly, wingL, wingR, tailFeathers, talL, talR, headPivot);
     } else if (p.species === 'boar') {
       // Anatomical low-poly Wild Boar: heavy barrel body, dorsal bristle ridge, wide flat snout & curved ivory tusks
-      const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 7)), boarMat);
+      const barrel = new THREE.Mesh(getCylGeo(0.28, 0.24, 0.72, 7), boarMat);
       barrel.rotation.x = Math.PI / 2;
       barrel.position.set(0, 0.44, 0);
-      const crest = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.1, 0.56, 4)), boarMat);
+      const crest = new THREE.Mesh(getConeGeo(0.1, 0.56, 4), boarMat);
       crest.rotation.x = Math.PI / 2;
       crest.position.set(0, 0.7, 0.02);
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.48, 0.42);
-      const skull = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.22, 0)), boarMat);
-      const snout = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.15, 0.24, 6)), boarMat);
+      const skull = new THREE.Mesh(getDodecGeo(0.22, 0), boarMat);
+      const snout = new THREE.Mesh(getCylGeo(0.1, 0.15, 0.24, 6), boarMat);
       snout.rotation.x = Math.PI / 2;
       snout.position.set(0, -0.05, 0.22);
-      const noseDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.04, 6)), creamFurMat);
+      const noseDisc = new THREE.Mesh(getCylGeo(0.095, 0.095, 0.04, 6), creamFurMat);
       noseDisc.rotation.x = Math.PI / 2;
       noseDisc.position.set(0, -0.05, 0.35);
-      const tuskGeo = trackGeo(new THREE.ConeGeometry(0.024, 0.16, 4));
+      const tuskGeo = getConeGeo(0.024, 0.16, 4);
       const tuskL = new THREE.Mesh(tuskGeo, tuskMat);
       tuskL.position.set(-0.095, -0.04, 0.28);
       tuskL.rotation.z = 0.52;
@@ -1570,7 +1608,7 @@ export function buildForestFauna(
       tuskR.position.set(0.095, -0.04, 0.28);
       tuskR.rotation.z = -0.52;
       tuskR.rotation.x = 0.35;
-      const earGeo = trackGeo(new THREE.ConeGeometry(0.06, 0.13, 4));
+      const earGeo = getConeGeo(0.06, 0.13, 4);
       const earL = new THREE.Mesh(earGeo, boarMat);
       earL.position.set(-0.14, 0.18, -0.02);
       earL.rotation.z = 0.35;
@@ -1581,7 +1619,7 @@ export function buildForestFauna(
 
       tailPivot = new THREE.Group();
       tailPivot.position.set(0, 0.5, -0.38);
-      const tail = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.035, 0.2, 4)), boarMat);
+      const tail = new THREE.Mesh(getConeGeo(0.035, 0.2, 4), boarMat);
       tail.rotation.x = -2.1;
       tailPivot.add(tail);
 
@@ -1598,32 +1636,34 @@ export function buildForestFauna(
       bodyPivot.add(barrel, crest, headPivot, tailPivot, legFL, legFR, legBL, legBR);
     } else if (p.species === 'beetle') {
       // Anatomical low-poly Rhinoceros Beetle: segmented thorax + domed iridescent elytra + curved frontal horn + 6 articulated legs
-      const abdomen = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.28, 0)), beetleMat);
+      const abdomen = new THREE.Mesh(getDodecGeo(0.28, 0), beetleMat);
       abdomen.scale.set(1.05, 0.72, 1.25);
       abdomen.position.set(0, 0.22, -0.06);
-      const thorax = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 0.22, 6)), beetleMat);
+      const thorax = new THREE.Mesh(getCylGeo(0.18, 0.24, 0.22, 6), beetleMat);
       thorax.rotation.x = Math.PI / 2;
       thorax.position.set(0, 0.22, 0.25);
-      const headShield = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.13, 0)), darkHoofMat);
+      const headShield = new THREE.Mesh(getDodecGeo(0.13, 0), darkHoofMat);
       headShield.position.set(0, 0.19, 0.38);
-      const hornBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.055, 0.22, 5)), mats.brassMat);
+      const hornBase = new THREE.Mesh(getCylGeo(0.032, 0.055, 0.22, 5), mats.brassMat);
       hornBase.rotation.x = Math.PI * 0.32;
       hornBase.position.set(0, 0.28, 0.48);
-      const hornTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.16, 5)), mats.brassMat);
+      const hornTip = new THREE.Mesh(getConeGeo(0.032, 0.16, 5), mats.brassMat);
       hornTip.rotation.x = -0.15;
       hornTip.position.set(0, 0.4, 0.56);
-      const lanternSac = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), glowAmberSacMat);
+      const lanternSac = new THREE.Mesh(getOctGeo(0.14, 0), glowAmberSacMat);
       lanternSac.position.set(0, 0.21, -0.36);
 
       // 6 articulated scuttling legs (3 per side)
+      const femurGeo = getCylGeo(0.026, 0.022, 0.18, 4);
+      const tibiaGeo = getCylGeo(0.02, 0.014, 0.2, 4);
       for (const lz of [0.22, 0.02, -0.18]) {
         for (const side of [-1, 1]) {
           const legGroup = new THREE.Group();
           legGroup.position.set(side * 0.22, 0.18, lz);
-          const femur = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.022, 0.18, 4)), darkHoofMat);
+          const femur = new THREE.Mesh(femurGeo, darkHoofMat);
           femur.rotation.z = side * 1.15;
           femur.position.set(side * 0.08, 0.02, 0);
-          const tibia = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.014, 0.2, 4)), darkHoofMat);
+          const tibia = new THREE.Mesh(tibiaGeo, darkHoofMat);
           tibia.rotation.z = -side * 0.25;
           tibia.position.set(side * 0.17, -0.08, 0);
           legGroup.add(femur, tibia);
@@ -1634,25 +1674,18 @@ export function buildForestFauna(
 
       bodyPivot.add(abdomen, thorax, headShield, hornBase, hornTip, lanternSac);
     } else if (p.species === 'frog') {
-      // [Melhoria Visual Sapos] Sapo anatômico expressivo: dorso arqueado com pintas, barriga clara,
-      // olhos grandes salientes com íris dourada, pupila horizontal e brilho, papo inflável e patas palmadas.
-      const frogBellyMat = mats.makeMat({ color: 0xdbe6b8, emissive: 0x202b14, emissiveIntensity: 0.18 });
-      const frogSpotMat = mats.makeMat({ color: 0x244225 });
-      const frogEyeWhiteMat = mats.makeMat({ color: 0xf7f2dc, emissive: 0x3b3522, emissiveIntensity: 0.25 });
-      const frogSparkMat = mats.makeMat({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.85 });
-
-      // Dorso orgânico arredondado + abdômen claro + pequenas pintas dorsais (com pivô na sola das patas)
-      const torso = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.24, 1)), frogMat);
+      // [Melhoria Visual Sapos] Sapo anatômico expressivo usando geometrias e materiais em pool compartilhado
+      const torso = new THREE.Mesh(getDodecGeo(0.24, 1), frogMat);
       torso.scale.set(1.06, 0.72, 1.24);
       torso.rotation.x = -0.34;
       torso.position.set(0, 0.245, -0.02);
 
-      const belly = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.2, 0)), frogBellyMat);
+      const belly = new THREE.Mesh(getDodecGeo(0.2, 0), frogBellyMat);
       belly.scale.set(0.95, 0.56, 1.12);
       belly.rotation.x = -0.28;
       belly.position.set(0, 0.185, 0.01);
 
-      const spotGeo = trackGeo(new THREE.DodecahedronGeometry(0.042, 0));
+      const spotGeo = getDodecGeo(0.042, 0);
       for (const [sx, sy, sz] of [
         [-0.1, 0.375, -0.05],
         [0.11, 0.365, -0.08],
@@ -1669,47 +1702,41 @@ export function buildForestFauna(
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.305, 0.18);
 
-      const cranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.18, 1)), frogMat);
+      const cranium = new THREE.Mesh(getDodecGeo(0.18, 1), frogMat);
       cranium.scale.set(1.16, 0.68, 1.05);
       cranium.position.set(0, 0.02, 0.02);
 
-      const snout = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.175, 0.13, 6)), frogMat);
+      const snout = new THREE.Mesh(getCylGeo(0.12, 0.175, 0.13, 6), frogMat);
       snout.rotation.x = Math.PI * 0.5;
       snout.scale.set(1.18, 1.0, 0.68);
       snout.position.set(0, 0.0, 0.14);
 
-      const chin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.15, 0.1, 6)), frogBellyMat);
+      const chin = new THREE.Mesh(getCylGeo(0.11, 0.15, 0.1, 6), frogBellyMat);
       chin.rotation.x = Math.PI * 0.5;
       chin.scale.set(1.1, 1.0, 0.45);
       chin.position.set(0, -0.045, 0.11);
 
       // Narinas discretas na ponta do focinho
-      const nostrilGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.014, 0.018));
+      const nostrilGeo = getBoxGeo(0.018, 0.014, 0.018);
       const nostL = new THREE.Mesh(nostrilGeo, darkHoofMat);
       nostL.position.set(-0.045, 0.042, 0.195);
       const nostR = new THREE.Mesh(nostrilGeo, darkHoofMat);
       nostR.position.set(0.045, 0.042, 0.195);
 
-      // Papo (saco vocal) orgânico sob a mandíbula que infla para frente e para os lados, sem encostar no solo
-      const frogThroatMat = mats.makeMat({
-        color: 0xeee7b2,
-        emissive: 0x24210c,
-        emissiveIntensity: 0.08,
-      });
       throatSacPivot = new THREE.Group();
       throatSacPivot.position.set(0, -0.048, 0.115);
-      const throatSacMesh = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.105, 1)), frogThroatMat);
+      const throatSacMesh = new THREE.Mesh(getDodecGeo(0.105, 1), frogThroatMat);
       throatSacMesh.position.set(0, -0.008, 0.032);
       throatSacMesh.scale.set(1.06, 0.68, 1.06);
       throatSacPivot.add(throatSacMesh);
 
       // Olhos grandes salientes (arcada, esclera, íris âmbar, pupila horizontal, brilho e pálpebra)
-      const eyeSocketGeo = trackGeo(new THREE.DodecahedronGeometry(0.072, 1));
-      const eyeBallGeo = trackGeo(new THREE.DodecahedronGeometry(0.06, 1));
-      const irisGeo = trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.022, 8));
-      const pupilGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.018, 0.022));
-      const glintGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.012));
-      const lidGeo = trackGeo(new THREE.BoxGeometry(0.115, 0.052, 0.11));
+      const eyeSocketGeo = getDodecGeo(0.072, 1);
+      const eyeBallGeo = getDodecGeo(0.06, 1);
+      const irisGeo = getCylGeo(0.044, 0.044, 0.022, 8);
+      const pupilGeo = getBoxGeo(0.05, 0.018, 0.022);
+      const glintGeo = getBoxGeo(0.016, 0.016, 0.012);
+      const lidGeo = getBoxGeo(0.115, 0.052, 0.11);
 
       for (const side of [-1, 1]) {
         const eyeGroup = new THREE.Group();
@@ -1746,11 +1773,12 @@ export function buildForestFauna(
       headPivot.add(cranium, snout, chin, nostL, nostR, throatSacPivot);
 
       // Patas dianteiras articuladas com dedinhos apoiados em y >= 0
-      const frontToeGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.055, 4));
+      const frontToeGeo = getConeGeo(0.016, 0.055, 4);
+      const frontArmGeo = getCylGeo(0.032, 0.022, 0.19, 5);
       for (const side of [-1, 1]) {
         const fPivot = new THREE.Group();
         fPivot.position.set(side * 0.165, 0.215, 0.15);
-        const arm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.19, 5)), frogMat);
+        const arm = new THREE.Mesh(frontArmGeo, frogMat);
         arm.position.set(0, -0.095, 0.01);
         arm.rotation.z = side * 0.16;
         fPivot.add(arm);
@@ -1770,22 +1798,25 @@ export function buildForestFauna(
       }
 
       // Pernas traseiras musculosas dobradas em Z com sola palmada apoiada em y >= 0
-      const hindToeGeo = trackGeo(new THREE.ConeGeometry(0.022, 0.11, 4));
+      const hindToeGeo = getConeGeo(0.022, 0.11, 4);
+      const thighGeo = getCylGeo(0.068, 0.046, 0.23, 6);
+      const calfGeo = getCylGeo(0.04, 0.026, 0.24, 5);
+      const webSoleGeo = getCylGeo(0.055, 0.065, 0.022, 5);
       for (const side of [-1, 1]) {
         const hindPivot = new THREE.Group();
         hindPivot.position.set(side * 0.195, 0.165, -0.13);
 
-        const thigh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.046, 0.23, 6)), frogMat);
+        const thigh = new THREE.Mesh(thighGeo, frogMat);
         thigh.rotation.x = -0.92;
         thigh.rotation.z = -side * 0.22;
         thigh.position.set(side * 0.03, 0.055, -0.075);
 
-        const calf = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.026, 0.24, 5)), frogMat);
+        const calf = new THREE.Mesh(calfGeo, frogMat);
         calf.rotation.x = 0.84;
         calf.rotation.z = side * 0.12;
         calf.position.set(side * 0.045, -0.05, -0.085);
 
-        const webSole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.022, 5)), frogMat);
+        const webSole = new THREE.Mesh(webSoleGeo, frogMat);
         webSole.scale.set(1.1, 1, 1.35);
         webSole.position.set(side * 0.042, -0.145, 0.01);
 
@@ -1808,19 +1839,19 @@ export function buildForestFauna(
       bodyPivot.add(torso, belly, headPivot);
     } else if (p.species === 'rabbit') {
       // Anatomical low-poly Rabbit: compact haunches, long tall angled ears, cotton tail, bent hind legs
-      const haunch = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.2, 0)), rabbitMat);
+      const haunch = new THREE.Mesh(getDodecGeo(0.2, 0), rabbitMat);
       haunch.scale.set(0.95, 0.9, 1.25);
       haunch.position.set(0, 0.22, -0.04);
-      const chest = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.15, 0.22, 6)), rabbitMat);
+      const chest = new THREE.Mesh(getCylGeo(0.12, 0.15, 0.22, 6), rabbitMat);
       chest.rotation.x = Math.PI * 0.38;
       chest.position.set(0, 0.28, 0.14);
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.37, 0.22);
-      const skull = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.11, 0)), rabbitMat);
-      const nose = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.024, 0)), creamFurMat);
+      const skull = new THREE.Mesh(getDodecGeo(0.11, 0), rabbitMat);
+      const nose = new THREE.Mesh(getOctGeo(0.024, 0), creamFurMat);
       nose.position.set(0, -0.01, 0.12);
-      const earGeo = trackGeo(new THREE.ConeGeometry(0.04, 0.26, 4));
+      const earGeo = getConeGeo(0.04, 0.26, 4);
       const earL = new THREE.Mesh(earGeo, rabbitMat);
       earL.position.set(-0.055, 0.19, -0.02);
       earL.rotation.x = -0.2;
@@ -1829,7 +1860,7 @@ export function buildForestFauna(
       earR.position.set(0.055, 0.19, -0.02);
       earR.rotation.x = -0.2;
       earR.rotation.z = -0.16;
-      const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.018, 0));
+      const eyeGeo = getOctGeo(0.018, 0);
       const eyeL = new THREE.Mesh(eyeGeo, darkHoofMat);
       eyeL.position.set(-0.065, 0.02, 0.08);
       const eyeR = new THREE.Mesh(eyeGeo, darkHoofMat);
@@ -1838,7 +1869,7 @@ export function buildForestFauna(
 
       tailPivot = new THREE.Group();
       tailPivot.position.set(0, 0.2, -0.28);
-      const cottonTail = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.075, 0)), creamFurMat);
+      const cottonTail = new THREE.Mesh(getDodecGeo(0.075, 0), creamFurMat);
       tailPivot.add(cottonTail);
 
       const fLegL = makeLeg(0.028, 0.02, 0.18, rabbitMat);
@@ -1847,12 +1878,14 @@ export function buildForestFauna(
       fLegR.position.set(0.08, 0.18, 0.15);
       legs.push(fLegL, fLegR);
 
+      const hindThighGeo = getDodecGeo(0.08, 0);
+      const hindFootGeo = getCylGeo(0.025, 0.032, 0.18, 4);
       for (const side of [-1, 1]) {
         const hind = new THREE.Group();
         hind.position.set(side * 0.12, 0.16, -0.1);
-        const thigh = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.08, 0)), rabbitMat);
+        const thigh = new THREE.Mesh(hindThighGeo, rabbitMat);
         thigh.scale.set(0.7, 0.9, 1.3);
-        const foot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.032, 0.18, 4)), rabbitMat);
+        const foot = new THREE.Mesh(hindFootGeo, rabbitMat);
         foot.rotation.x = Math.PI / 2;
         foot.position.set(0, -0.12, 0.06);
         hind.add(thigh, foot);
@@ -1863,21 +1896,21 @@ export function buildForestFauna(
       bodyPivot.add(haunch, chest, headPivot, tailPivot, fLegL, fLegR);
     } else {
       // Anatomical low-poly Forest Squirrel: agile arched body, cream belly, nimble paws, curved S-tail
-      const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.13, 0.34, 6)), squirrelMat);
+      const torso = new THREE.Mesh(getCylGeo(0.1, 0.13, 0.34, 6), squirrelMat);
       torso.rotation.x = Math.PI * 0.42;
       torso.position.set(0, 0.2, 0.02);
-      const belly = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.095, 0)), creamFurMat);
+      const belly = new THREE.Mesh(getDodecGeo(0.095, 0), creamFurMat);
       belly.position.set(0, 0.18, 0.05);
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 0.32, 0.18);
-      const skull = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.095, 0)), squirrelMat);
-      const earGeo = trackGeo(new THREE.ConeGeometry(0.03, 0.085, 4));
+      const skull = new THREE.Mesh(getDodecGeo(0.095, 0), squirrelMat);
+      const earGeo = getConeGeo(0.03, 0.085, 4);
       const earL = new THREE.Mesh(earGeo, squirrelMat);
       earL.position.set(-0.05, 0.09, -0.02);
       const earR = new THREE.Mesh(earGeo, squirrelMat);
       earR.position.set(0.05, 0.09, -0.02);
-      const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.018, 0));
+      const eyeGeo = getOctGeo(0.018, 0);
       const eyeL = new THREE.Mesh(eyeGeo, darkHoofMat);
       eyeL.position.set(-0.055, 0.02, 0.075);
       const eyeR = new THREE.Mesh(eyeGeo, darkHoofMat);
@@ -1887,13 +1920,13 @@ export function buildForestFauna(
       // Multi-segment S-curved bushy tail arcing up behind squirrel
       tailPivot = new THREE.Group();
       tailPivot.position.set(0, 0.16, -0.15);
-      const t1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.04, 0.22, 5)), squirrelMat);
+      const t1 = new THREE.Mesh(getCylGeo(0.055, 0.04, 0.22, 5), squirrelMat);
       t1.rotation.x = -0.35;
       t1.position.set(0, 0.1, -0.06);
-      const t2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.055, 0.24, 5)), squirrelMat);
+      const t2 = new THREE.Mesh(getCylGeo(0.08, 0.055, 0.24, 5), squirrelMat);
       t2.rotation.x = 0.25;
       t2.position.set(0, 0.28, -0.08);
-      const t3 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.08, 0.18, 5)), squirrelMat);
+      const t3 = new THREE.Mesh(getConeGeo(0.08, 0.18, 5), squirrelMat);
       t3.rotation.x = 0.78;
       t3.position.set(0, 0.42, 0.0);
       tailPivot.add(t1, t2, t3);
@@ -1914,7 +1947,7 @@ export function buildForestFauna(
     // Raycast hit proxy tailored cleanly to species silhouette & perch height
     const proxyH = p.species === 'deer' ? 1.65 : p.species === 'owl' ? 1.35 : 1.05;
     const hitProxy = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.68, 0.68, proxyH, 6)),
+      getCylGeo(0.68, 0.68, proxyH, 6),
       hitProxyMat
     );
     hitProxy.position.y = p.species === 'owl' ? owlPerchLocalY + 0.35 : proxyH * 0.5;
@@ -2439,6 +2472,32 @@ export function stepForestFaunaSounds(
 
 const initializedCritterPoseSet = new WeakSet<ForestCritterRig>();
 
+function sampleCritterGroundY(
+  c: ForestCritterRig,
+  x: number,
+  z: number,
+  groundHeightAt: (px: number, pz: number) => number,
+  frogScale = 0
+): number {
+  if (
+    c._lastGroundX !== undefined &&
+    c._lastGroundZ !== undefined &&
+    c._lastGroundY !== undefined &&
+    Math.abs(x - c._lastGroundX) <= 0.04 &&
+    Math.abs(z - c._lastGroundZ) <= 0.04
+  ) {
+    return c._lastGroundY;
+  }
+  const y =
+    frogScale > 0
+      ? resolveFrogSupportSurfaceY(x, z, frogScale, groundHeightAt)
+      : groundHeightAt(x, z);
+  c._lastGroundX = x;
+  c._lastGroundZ = z;
+  c._lastGroundY = y;
+  return y;
+}
+
 export function updateForestFaunaAnimations(
   critters: ForestCritterRig[],
   elapsed: number,
@@ -2446,20 +2505,21 @@ export function updateForestFaunaAnimations(
   isNightWindow: boolean,
   groundHeightAt: (x: number, z: number) => number,
   playerX = Infinity,
-  playerZ = Infinity
+  playerZ = Infinity,
+  maxVisibleDist = 75
 ) {
   void isNightWindow;
   stepFaunaRespawns(critters, playerX, playerZ, dt);
   const hasPlayerPos = Number.isFinite(playerX) && Number.isFinite(playerZ);
-  const cullRadiusSq = 75 * 75;
+  const cullRadiusSq = maxVisibleDist * maxVisibleDist;
 
   for (const c of critters) {
     c.phase += dt;
 
     // Keep wildlife active and visible day and night; only hide specimens currently captured awaiting respawn
     const activeVisible = !c.captured;
-    c.group.visible = activeVisible;
     if (!activeVisible) {
+      c.group.visible = false;
       c.scaredTimer = 0;
       c.fleeOffsetX = 0;
       c.fleeOffsetZ = 0;
@@ -2487,14 +2547,16 @@ export function updateForestFaunaAnimations(
       const dx = playerX - c.homeX;
       const dz = playerZ - c.homeZ;
       if (dx * dx + dz * dz > cullRadiusSq) {
+        c.group.visible = false;
         continue;
       }
     }
+    c.group.visible = true;
     initializedCritterPoseSet.add(c);
 
     if (c.kind === 'owl') {
       // Perched owl stays on its tree branch / bough and swivels head vigilantly (or ruffles when startled)
-      const gy = groundHeightAt(c.homeX, c.homeZ);
+      const gy = sampleCritterGroundY(c, c.homeX, c.homeZ, groundHeightAt);
       const startleHop = isScared ? Math.abs(Math.sin(elapsed * 15 + c.phase)) * 0.14 : 0;
       c.group.position.set(c.homeX, gy + startleHop, c.homeZ);
       if (c.headPivot) {
@@ -2513,7 +2575,7 @@ export function updateForestFaunaAnimations(
         const len = Math.max(0.001, Math.hypot(dx, dz));
         const attachX = c.anchorTree.x + (dx / len) * (c.anchorTree.trunkRadius + 0.14);
         const attachZ = c.anchorTree.z + (dz / len) * (c.anchorTree.trunkRadius + 0.14);
-        const baseGy = groundHeightAt(attachX, attachZ);
+        const baseGy = sampleCritterGroundY(c, attachX, attachZ, groundHeightAt);
         const fleeY = baseGy + c.anchorTree.climbHeight + 0.55;
         const outwardYaw = Math.atan2(attachX - c.anchorTree.x, attachZ - c.anchorTree.z);
         c.group.position.set(attachX, fleeY, attachZ);
@@ -2553,7 +2615,7 @@ export function updateForestFaunaAnimations(
       }
       const sx = pose.x + c.fleeOffsetX;
       const sz = pose.z + c.fleeOffsetZ;
-      const sy = isScared ? groundHeightAt(sx, sz) : pose.y;
+      const sy = isScared ? sampleCritterGroundY(c, sx, sz, groundHeightAt) : pose.y;
       c.group.position.set(sx, sy, sz);
       c.group.rotation.y = isScared ? Math.atan2(c.fleeDirX, c.fleeDirZ) : pose.yaw;
       c.bodyPivot.rotation.x = isScared ? 0 : pose.bodyPitch;
@@ -2671,7 +2733,7 @@ export function updateForestFaunaAnimations(
       }
 
       const frogScale = c.group.scale.y || 1;
-      const supportY = resolveFrogSupportSurfaceY(cx, cz, frogScale, groundHeightAt);
+      const supportY = sampleCritterGroundY(c, cx, cz, groundHeightAt, frogScale);
       const pitchComp =
         (Math.max(0, Math.sin(bodyPitch)) * 0.14 + Math.max(0, 1 - scaleY) * 0.05) * frogScale;
       const finalY = supportY + hopHeight + pitchComp + sacBodyLift * frogScale;
@@ -2724,7 +2786,7 @@ export function updateForestFaunaAnimations(
       const dx = Math.cos(orbitAngle) * c.roamRadius * 0.65;
       const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.65;
 
-      const gy = groundHeightAt(cx, cz);
+      const gy = sampleCritterGroundY(c, cx, cz, groundHeightAt);
       c.group.position.set(cx, gy + hopHeight, cz);
       c.group.rotation.y = isScared ? Math.atan2(c.fleeDirX, c.fleeDirZ) : Math.atan2(dx, dz);
 
@@ -2761,7 +2823,7 @@ export function updateForestFaunaAnimations(
     const vx = -Math.sin(t) * c.roamRadius * speedRate;
     const vz = Math.cos(t * 1.25) * 1.25 * c.roamRadius * 0.75 * speedRate;
 
-    const gy = groundHeightAt(cx, cz);
+    const gy = sampleCritterGroundY(c, cx, cz, groundHeightAt);
     c.group.position.set(cx, gy, cz);
     c.group.rotation.y = isScared ? Math.atan2(c.fleeDirX, c.fleeDirZ) : Math.atan2(vx, vz);
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticGroupMeshes } from './geometryMerge';
 import {
   BESTIARY_ENTRY_BY_ID,
   SHOPKEEPER_BESTIARY_ID_BY_SHOP,
@@ -124,6 +125,7 @@ export const TOWN_SIGNPOST_LAYOUT = {
 } as const;
 
 export interface TownAnimatedRefs {
+  townGroups: Map<TownId, THREE.Group>;
   deliveryVisuals: Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>;
   npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }>;
   townResidents: TownResidentVisual[];
@@ -331,6 +333,12 @@ export function buildThreeTowns(
   textures: THREE.Texture[],
   groundSurfaceTargets?: THREE.Object3D[]
 ): TownAnimatedRefs {
+  const townGroups = new Map<TownId, THREE.Group>();
+  const townGroundSurfaceSet = new Set<THREE.Object3D>();
+  const addTownGroundTarget = (obj: THREE.Object3D) => {
+    townGroundSurfaceSet.add(obj);
+    groundSurfaceTargets?.push(obj);
+  };
   const deliveryVisuals = new Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>();
   const npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
   const townResidents: TownResidentVisual[] = [];
@@ -410,6 +418,7 @@ export function buildThreeTowns(
 
   const makeNpcFigure = (cloakMat: THREE.Material, hatColorHex: number, phaseOffset: number) => {
     const g = new THREE.Group();
+    g.userData.noMerge = true;
     const cloak = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.36, 1.05, 6)), cloakMat);
     cloak.position.y = 0.54;
     const head = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.22, 0)), skinMat);
@@ -1079,7 +1088,7 @@ export function buildThreeTowns(
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(centerX, 0.045, centerZ);
     sg.add(floor);
-    groundSurfaceTargets?.push(floor);
+    addTownGroundTarget(floor);
 
     // 2. Exterior & Interior Walls (split around 2.2m-wide open doorway at z = doorZ)
     const sideWallW = (width - doorWidth) * 0.5;
@@ -1325,7 +1334,9 @@ export function buildThreeTowns(
     plazaDisc.position.set(0, 0.038, 0);
 
     townGroup.add(nsMain, ewMain, plazaDisc);
-    groundSurfaceTargets?.push(nsMain, ewMain, plazaDisc);
+    addTownGroundTarget(nsMain);
+    addTownGroundTarget(ewMain);
+    addTownGroundTarget(plazaDisc);
 
     for (const sOffset of [-17.5, 17.5]) {
       const sideNS = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.4, gridLen, 2, 24)), townFloorMat);
@@ -1335,7 +1346,8 @@ export function buildThreeTowns(
       sideEW.rotation.x = -Math.PI / 2;
       sideEW.position.set(0, 0.031, sOffset);
       townGroup.add(sideNS, sideEW);
-      groundSurfaceTargets?.push(sideNS, sideEW);
+      addTownGroundTarget(sideNS);
+      addTownGroundTarget(sideEW);
     }
 
     for (const ring of [-30, 30]) {
@@ -1346,7 +1358,8 @@ export function buildThreeTowns(
       ringEW.rotation.x = -Math.PI / 2;
       ringEW.position.set(0, 0.027, ring);
       townGroup.add(ringNS, ringEW);
-      groundSurfaceTargets?.push(ringNS, ringEW);
+      addTownGroundTarget(ringNS);
+      addTownGroundTarget(ringEW);
     }
 
     // Plaza benches
@@ -1420,7 +1433,7 @@ export function buildThreeTowns(
       canal.rotation.x = -Math.PI / 2;
       canal.position.set(0, 0.055, 0);
       townGroup.add(canal);
-      groundSurfaceTargets?.push(canal);
+      addTownGroundTarget(canal);
 
       for (const bz of MIRROR_BRIDGE_Z_CENTERS) {
         const bridgeDeck = new THREE.Mesh(
@@ -1429,7 +1442,7 @@ export function buildThreeTowns(
         );
         bridgeDeck.position.set(0, 0.12, bz);
         townGroup.add(bridgeDeck);
-        groundSurfaceTargets?.push(bridgeDeck);
+        addTownGroundTarget(bridgeDeck);
       }
 
       for (const [lx, lz] of streetLampSpots) {
@@ -1781,6 +1794,12 @@ export function buildThreeTowns(
       });
     }
 
+    mergeStaticGroupMeshes(townGroup, {
+      trackGeo,
+      groundSurfaceSet: townGroundSurfaceSet,
+      groundSurfaceTargets,
+    });
+    townGroups.set(meta.id, townGroup);
     root.add(townGroup);
   }
 
@@ -1800,6 +1819,7 @@ export function buildThreeTowns(
     crystal.position.set(sx, sy + 1.15, sz);
     shortcutMarkersGroup.add(cairn, crystal);
   }
+  mergeStaticGroupMeshes(shortcutMarkersGroup, { trackGeo });
   root.add(shortcutMarkersGroup);
 
   const syncTownSignsLanguage = (lang: GameLanguage) => {
@@ -1811,6 +1831,7 @@ export function buildThreeTowns(
   };
 
   return {
+    townGroups,
     deliveryVisuals,
     npcGroups,
     townResidents,
