@@ -22,7 +22,9 @@ import {
   db,
   firebaseEnabled,
   handleFirestoreError,
+  isFirestoreServiceUnavailableError,
   OperationType,
+  testConnection,
 } from '../firebase';
 import {
   ACCOUNT_ACHIEVEMENTS_CACHE_PREFIX,
@@ -147,7 +149,7 @@ export async function ensureUserProfile(
   user: User,
   explicitDisplayName?: string
 ): Promise<void> {
-  if (!db) return;
+  if (!db || !(await testConnection())) return;
   const profilePath = `users/${user.uid}`;
   const profileRef = doc(db, 'users', user.uid);
   const displayName = sanitizeDisplayName(
@@ -172,6 +174,9 @@ export async function ensureUserProfile(
     }
     knownProfileExists.add(user.uid);
   } catch (error) {
+    if (isFirestoreServiceUnavailableError(error)) {
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, profilePath);
   }
 }
@@ -232,7 +237,7 @@ export async function loadCloudGameSave(
   uid: string
 ): Promise<SerializableGameProgress | null> {
   const cacheKey = `${ACCOUNT_CACHE_KEY_PREFIX}${uid}`;
-  if (!db) {
+  if (!db || !(await testConnection())) {
     return loadLocalProgressBackup(cacheKey);
   }
 
@@ -266,8 +271,7 @@ export async function loadCloudGameSave(
     }
     return null;
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('client is offline') || msg.includes('unavailable')) {
+    if (isFirestoreServiceUnavailableError(error)) {
       return loadLocalProgressBackup(cacheKey);
     }
     handleFirestoreError(error, OperationType.GET, savePath);
@@ -283,7 +287,7 @@ export async function saveCloudGameSave(
   const cacheKey = `${ACCOUNT_CACHE_KEY_PREFIX}${uid}`;
   saveLocalProgressBackup(cacheKey, payload.snapshot);
 
-  if (!db) return;
+  if (!db || !(await testConnection())) return;
 
   const profileRef = doc(db, 'users', uid);
   const savePath = `users/${uid}/saves/${SAVE_SLOT_ID}`;
@@ -340,6 +344,9 @@ export async function saveCloudGameSave(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestoreServiceUnavailableError(error)) {
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, savePath);
   }
 }
@@ -348,7 +355,7 @@ export async function loadCloudAchievements(
   uid: string
 ): Promise<AchievementAccountState | null> {
   const cacheKey = `${ACCOUNT_ACHIEVEMENTS_CACHE_PREFIX}${uid}`;
-  if (!db) {
+  if (!db || !(await testConnection())) {
     return loadLocalAchievementsBackup(cacheKey);
   }
 
@@ -380,8 +387,7 @@ export async function loadCloudAchievements(
     saveLocalAchievementsBackup(cacheKey, sanitized);
     return sanitized;
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('client is offline') || msg.includes('unavailable')) {
+    if (isFirestoreServiceUnavailableError(error)) {
       return loadLocalAchievementsBackup(cacheKey);
     }
     handleFirestoreError(error, OperationType.GET, achPath);
@@ -402,7 +408,7 @@ export async function saveCloudAchievements(
   const cacheKey = `${ACCOUNT_ACHIEVEMENTS_CACHE_PREFIX}${uid}`;
   saveLocalAchievementsBackup(cacheKey, cleanState);
 
-  if (!db) return;
+  if (!db || !(await testConnection())) return;
 
   const profileRef = doc(db, 'users', uid);
   const achPath = `users/${uid}/achievements/${ACHIEVEMENTS_DOC_ID}`;
@@ -454,6 +460,9 @@ export async function saveCloudAchievements(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestoreServiceUnavailableError(error)) {
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, achPath);
   }
 }
