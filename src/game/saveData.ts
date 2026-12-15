@@ -11,6 +11,8 @@ import { isValidDifficultyId } from './difficulty';
 import {
   clampBestiarySpread,
   isValidBestiaryEntryId,
+  MAX_POLAROID_FILM_CARTRIDGES,
+  POLAROID_FILM_CAPACITY,
   sanitizePolaroidMemosMap,
   type BestiaryEntryId,
   type PolaroidMemoMeta,
@@ -39,6 +41,7 @@ import type {
   PotionId,
   PotionInventory,
   RecipeId,
+  ShelfSlotItem,
   SpecialConsumables,
 } from './types';
 import {
@@ -68,6 +71,7 @@ export interface SerializableBestiaryProgress {
   discoveredIds: BestiaryEntryId[];
   lastPage: number;
   photoMemos?: Record<string, PolaroidMemoMeta>;
+  filmRemaining?: number;
 }
 
 export interface SerializableGameProgress {
@@ -98,7 +102,7 @@ export interface SerializableGameProgress {
   ingredients: IngredientInventory;
   seeds: PlantSeedInventory;
   craftedPotions: PotionInventory;
-  shelfSlots: (PotionId | null)[];
+  shelfSlots: (ShelfSlotItem | null)[];
   packedBoxes: PackedBoxInventory;
   gardenBeds: GardenBedStatus[];
   cauldronIngredients: IngredientId[];
@@ -146,6 +150,11 @@ function asPotionOrNull(v: unknown): PotionId | null {
   return typeof v === 'string' && (VALID_POTION_IDS as string[]).includes(v)
     ? (v as PotionId)
     : null;
+}
+
+function asShelfItemOrNull(v: unknown): ShelfSlotItem | null {
+  if (v === 'polaroid_film') return 'polaroid_film';
+  return asPotionOrNull(v);
 }
 
 export function sanitizeSerializableProgress(
@@ -213,6 +222,10 @@ export function sanitizeSerializableProgress(
     sprintTonics: Math.min(5, intNonNeg(rawCons.sprintTonics, defaultCons.sprintTonics)),
     hotTeas: Math.min(4, intNonNeg(rawCons.hotTeas, defaultCons.hotTeas)),
     warmElixirs: Math.min(4, intNonNeg(rawCons.warmElixirs, defaultCons.warmElixirs)),
+    polaroidFilmCartridges: Math.min(
+      MAX_POLAROID_FILM_CARTRIDGES,
+      intNonNeg(rawCons.polaroidFilmCartridges, defaultCons.polaroidFilmCartridges)
+    ),
   };
 
   const hasRaincoat = Boolean(src.hasRaincoat);
@@ -337,8 +350,8 @@ export function sanitizeSerializableProgress(
   );
 
   const rawShelf = Array.isArray(src.shelfSlots) ? src.shelfSlots : createEmptyShelfSlots();
-  const shelfSlots: (PotionId | null)[] = Array.from({ length: SHELF_SLOT_COUNT }, (_, idx) =>
-    asPotionOrNull(rawShelf[idx])
+  const shelfSlots: (ShelfSlotItem | null)[] = Array.from({ length: SHELF_SLOT_COUNT }, (_, idx) =>
+    asShelfItemOrNull(rawShelf[idx])
   );
 
   const defaultBeds = createInitialGardenBeds();
@@ -454,6 +467,11 @@ export function sanitizeSerializableProgress(
         : [],
       lastPage: clampBestiarySpread(src.bestiary?.lastPage ?? 0),
       photoMemos: sanitizePolaroidMemosMap(src.bestiary?.photoMemos),
+      filmRemaining:
+        typeof src.bestiary?.filmRemaining === 'number' &&
+        Number.isFinite(src.bestiary.filmRemaining)
+          ? Math.max(0, Math.min(POLAROID_FILM_CAPACITY, Math.floor(src.bestiary.filmRemaining)))
+          : POLAROID_FILM_CAPACITY,
     },
   };
 }

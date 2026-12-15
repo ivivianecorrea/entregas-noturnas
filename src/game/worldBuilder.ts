@@ -39,6 +39,7 @@ import {
 } from './lakes';
 import {
   generateDayFlowerFireflyParticles,
+  generateDayGlowingButterflies,
   generateTerrestrialFloraLayout,
   type BerryBushNode,
   type FruitTreeNode,
@@ -102,6 +103,7 @@ import type {
   PlantIngredientId,
   PotionId,
   RecipeId,
+  ShelfSlotItem,
   TownId,
 } from './types';
 
@@ -248,10 +250,10 @@ export interface WorldRefs {
     lang?: GameLanguage
   ) => void;
   oilLevelMesh: THREE.Mesh;
-  syncPotionShelf: (shelfSlots: (PotionId | null)[], highlightedSlot?: number | null) => void;
+  syncPotionShelf: (shelfSlots: (ShelfSlotItem | null)[], highlightedSlot?: number | null) => void;
   getNearestFreeShelfSlotForHit: (
     hitPointWorld: THREE.Vector3,
-    shelfSlots: (PotionId | null)[],
+    shelfSlots: (ShelfSlotItem | null)[],
     preferredTier?: number
   ) => number | null;
   syncOrderBoard: (
@@ -288,6 +290,13 @@ export interface WorldRefs {
   };
   dayFlowerFirefliesPoints: THREE.Points;
   dayFlowerFirefliesUniforms: {
+    uTime: { value: number };
+    uDayFactor: { value: number };
+    uPixelRatio: { value: number };
+  };
+  dayButterfliesMesh: THREE.Mesh;
+  dayButterfliesGlowPoints: THREE.Points;
+  dayButterfliesUniforms: {
     uTime: { value: number };
     uDayFactor: { value: number };
     uPixelRatio: { value: number };
@@ -1492,6 +1501,72 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const slotColliderGeo = trackGeo(new THREE.BoxGeometry(0.2, 0.34, 0.3));
   const potionIds: readonly PotionId[] = ALL_POTION_IDS;
 
+  const shelfFilmCreamMat = mats.makeMat({
+    color: 0xf4dca0,
+    emissive: 0x30230a,
+    emissiveIntensity: 0.35,
+  });
+  const shelfFilmCreamHiMat = mats.makeMat({
+    color: 0xfff0c4,
+    emissive: 0x9c7218,
+    emissiveIntensity: 1.05,
+  });
+  const shelfFilmDarkMat = mats.makeMat({
+    color: 0x222026,
+    emissive: 0x0b0a0e,
+    emissiveIntensity: 0.25,
+  });
+  const shelfFilmDarkHiMat = mats.makeMat({
+    color: 0x3b3642,
+    emissive: 0x6b5626,
+    emissiveIntensity: 0.75,
+  });
+  const shelfFilmGoldMat = mats.makeMat({
+    color: 0xf0be42,
+    emissive: 0x4d3609,
+    emissiveIntensity: 0.32,
+  });
+  const shelfFilmSleeveGeo = trackGeo(new THREE.BoxGeometry(0.116, 0.132, 0.04));
+  const shelfFilmTopGeo = trackGeo(new THREE.BoxGeometry(0.106, 0.02, 0.044));
+  const shelfFilmBandGeo = trackGeo(new THREE.BoxGeometry(0.098, 0.056, 0.042));
+  const shelfFilmTabGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.02, 0.044));
+  const shelfFilmStripeGeo = trackGeo(new THREE.BoxGeometry(0.014, 0.022, 0.045));
+  const shelfFilmStripeMats = [0xe03e2d, 0xeb8c26, 0xe8c630, 0x4ea658, 0x3a78c2].map((col) =>
+    mats.makeMat({ color: col, emissive: col, emissiveIntensity: 0.3 })
+  );
+
+  const createShelfFilmCartridgeMesh = (interactableId: string, slotIndex: number) => {
+    const grp = new THREE.Group();
+    const tagMesh = (m: THREE.Mesh) => {
+      m.userData.interactableId = interactableId;
+      m.userData.shelfSlotIndex = slotIndex;
+      return m;
+    };
+    const sleeve = tagMesh(new THREE.Mesh(shelfFilmSleeveGeo, shelfFilmCreamMat));
+    sleeve.position.y = 0.068;
+    const topCap = tagMesh(new THREE.Mesh(shelfFilmTopGeo, shelfFilmDarkMat));
+    topCap.position.y = 0.138;
+    const band = tagMesh(new THREE.Mesh(shelfFilmBandGeo, shelfFilmDarkMat));
+    band.position.y = 0.084;
+    const tab = tagMesh(new THREE.Mesh(shelfFilmTabGeo, shelfFilmGoldMat));
+    tab.position.set(0.022, 0.024, 0);
+    grp.add(sleeve, topCap, band, tab);
+    shelfFilmStripeMats.forEach((sMat, idx) => {
+      const st = tagMesh(new THREE.Mesh(shelfFilmStripeGeo, sMat));
+      st.position.set(-0.03 + idx * 0.015, 0.046, 0);
+      grp.add(st);
+    });
+    grp.visible = false;
+    return {
+      group: grp,
+      setHighlighted: (highlighted: boolean) => {
+        sleeve.material = highlighted ? shelfFilmCreamHiMat : shelfFilmCreamMat;
+        topCap.material = highlighted ? shelfFilmDarkHiMat : shelfFilmDarkMat;
+        band.material = highlighted ? shelfFilmDarkHiMat : shelfFilmDarkMat;
+      },
+    };
+  };
+
   interface ShelfSlotVisual {
     slotIndex: number;
     tierIdx: number;
@@ -1507,6 +1582,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         setHighlighted: (highlighted: boolean) => void;
       }
     >;
+    filmVariant: {
+      group: THREE.Group;
+      setHighlighted: (highlighted: boolean) => void;
+    };
   }
 
   const shelfSlotVisuals: ShelfSlotVisual[] = [];
@@ -1536,6 +1615,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         variants[pid] = bottle;
       }
 
+      const filmVariant = createShelfFilmCartridgeMesh(slotInteractId, slotIndex);
+      anchor.add(filmVariant.group);
+
       const collider = new THREE.Mesh(slotColliderGeo, hitProxyMat);
       collider.position.set(xPos, shelfY + 0.17, 0.02);
       collider.userData.interactableId = slotInteractId;
@@ -1551,27 +1633,35 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         anchor,
         collider,
         variants,
+        filmVariant,
       });
     }
   }
 
-  const syncPotionShelf = (shelfSlots: (PotionId | null)[], highlightedSlot: number | null = null) => {
+  const syncPotionShelf = (
+    shelfSlots: (ShelfSlotItem | null)[],
+    highlightedSlot: number | null = null
+  ) => {
     for (let i = 0; i < shelfSlotVisuals.length; i++) {
       const slotVis = shelfSlotVisuals[i];
-      const pid = shelfSlots[i] ?? null;
-      const isHighlighted = pid !== null && highlightedSlot === i;
+      const slotItem = shelfSlots[i] ?? null;
+      const isHighlighted = slotItem !== null && highlightedSlot === i;
 
       for (const variantId of potionIds) {
         const v = slotVis.variants[variantId];
-        const active = variantId === pid;
+        const active = variantId === slotItem;
         v.group.visible = active;
         v.setHighlighted(active && isHighlighted);
       }
 
+      const filmActive = slotItem === 'polaroid_film';
+      slotVis.filmVariant.group.visible = filmActive;
+      slotVis.filmVariant.setHighlighted(filmActive && isHighlighted);
+
       slotVis.anchor.position.y = slotVis.baseY + (isHighlighted ? 0.015 : 0);
       slotVis.anchor.scale.setScalar(isHighlighted ? 1.09 : 1.0);
 
-      if (pid !== null) {
+      if (slotItem !== null) {
         slotVis.collider.position.set(slotVis.localX, slotVis.baseY + 0.14, slotVis.localZ);
         slotVis.collider.scale.set(0.9, 0.85, 0.72);
       } else {
@@ -1584,7 +1674,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const _shelfLocalHit = new THREE.Vector3();
   const getNearestFreeShelfSlotForHit = (
     hitPointWorld: THREE.Vector3,
-    shelfSlots: (PotionId | null)[],
+    shelfSlots: (ShelfSlotItem | null)[],
     preferredTier?: number
   ): number | null => {
     _shelfLocalHit.copy(hitPointWorld);
@@ -4694,6 +4784,359 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   dayFlowerFirefliesPoints.frustumCulled = false;
   root.add(dayFlowerFirefliesPoints);
 
+  // Daytime atmospheric glowing 3D butterflies fluttering across forest flowers & clearings
+  const dayButterflySpecs = generateDayGlowingButterflies({
+    flowerAnchors: [
+      ...landFlowerConfigs.map((fc) => ({ x: fc.x, z: fc.z, scale: 1.15 })),
+      ...floraLayout.forestBells,
+      ...floraLayout.forestOrchids,
+      ...floraLayout.meadowDaisies,
+    ],
+    groundHeightAt: sampleTerrainSurfaceY,
+    cabinCenter: CABIN_CENTER,
+    maxButterflies: 128,
+    rand,
+  });
+
+  const butterflyWingTex = (() => {
+    const size = 32;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      for (let py = 0; py < size; py++) {
+        for (let px = 0; px < size; px++) {
+          const u = px / (size - 1);
+          const v = 1 - py / (size - 1); // v=1 top (forewing), v=0 bottom (hindwing)
+          const isFore = v >= 0.44;
+          let inside = false;
+          let edgeDist = 1;
+
+          if (isFore) {
+            const ft = (v - 0.44) / 0.56;
+            const maxU = 0.2 + Math.sin(ft * Math.PI * 0.92) * 0.76 + ft * 0.1;
+            const minU = 0.04;
+            if (u >= minU && u <= maxU && v <= 0.96) {
+              inside = true;
+              edgeDist = Math.min(u - minU, maxU - u, 0.96 - v, v - 0.44);
+            }
+          } else {
+            const ht = v / 0.44;
+            const maxU = 0.14 + Math.sin(ht * Math.PI * 0.95) * 0.56;
+            const minU = 0.04;
+            if (u >= minU && u <= maxU && v >= 0.05) {
+              inside = true;
+              edgeDist = Math.min(u - minU, maxU - u, v - 0.05);
+            }
+          }
+
+          if (!inside) continue;
+
+          const isOutline = edgeDist < 0.075;
+          const isVein =
+            (isFore && Math.abs((v - 0.52) - u * 0.34) < 0.045) ||
+            (!isFore && Math.abs((0.36 - v) - u * 0.36) < 0.045);
+          const isSpot =
+            (isFore && Math.hypot(u - 0.68, v - 0.72) < 0.09) ||
+            (!isFore && Math.hypot(u - 0.46, v - 0.24) < 0.07);
+
+          if (isOutline) {
+            ctx.fillStyle = 'rgba(34, 24, 46, 0.94)';
+          } else if (isSpot) {
+            ctx.fillStyle = 'rgba(255, 255, 244, 1.0)';
+          } else if (isVein) {
+            ctx.fillStyle = 'rgba(218, 224, 236, 0.88)';
+          } else {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+          }
+          ctx.fillRect(px, py, 1, 1);
+        }
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    textures.push(tex);
+    return tex;
+  })();
+
+  // Symmetrical low-poly 3D butterfly base geometry: left wing (x < 0), right wing (x > 0), thin central body
+  const butterflyPositions = new Float32Array([
+    // Left wing (x: -0.22..0, z: -0.17..+0.19)
+    0, 0, -0.17,
+    -0.22, 0, -0.17,
+    -0.22, 0, 0.19,
+    0, 0, -0.17,
+    -0.22, 0, 0.19,
+    0, 0, 0.19,
+    // Right wing (x: 0..+0.22, z: -0.17..+0.19)
+    0, 0, -0.17,
+    0.22, 0, 0.19,
+    0.22, 0, -0.17,
+    0, 0, -0.17,
+    0, 0, 0.19,
+    0.22, 0, 0.19,
+    // Slim dark body rib along z
+    -0.014, 0.008, -0.13,
+    0.014, 0.008, -0.13,
+    0.014, 0.008, 0.14,
+    -0.014, 0.008, -0.13,
+    0.014, 0.008, 0.14,
+    -0.014, 0.008, 0.14,
+  ]);
+  const butterflyUvs = new Float32Array([
+    // Left wing: u=0 spine -> u=1 tip, v=0 hindwing -> v=1 forewing
+    0, 0,
+    1, 0,
+    1, 1,
+    0, 0,
+    1, 1,
+    0, 1,
+    // Right wing: u=0 spine -> u=1 tip, v=0 hindwing -> v=1 forewing
+    0, 0,
+    1, 1,
+    1, 0,
+    0, 0,
+    0, 1,
+    1, 1,
+    // Body rib: inner dark edge sample
+    0.05, 0.5,
+    0.05, 0.5,
+    0.05, 0.5,
+    0.05, 0.5,
+    0.05, 0.5,
+    0.05, 0.5,
+  ]);
+  const butterflyPartFlags = new Float32Array([
+    1, 1, 1, 1, 1, 1, // left wing
+    1, 1, 1, 1, 1, 1, // right wing
+    0, 0, 0, 0, 0, 0, // body rib
+  ]);
+
+  const bflyCount = Math.max(1, dayButterflySpecs.length);
+  const bflyAnchor = new Float32Array(bflyCount * 3);
+  const bflyFlight = new Float32Array(bflyCount * 4);
+  const bflyFlap = new Float32Array(bflyCount * 4);
+  const bflyColor = new Float32Array(bflyCount * 3);
+  const bflyGlowColor = new Float32Array(bflyCount * 3);
+  const bflySeedColor = new THREE.Color();
+
+  dayButterflySpecs.forEach((bf, idx) => {
+    bflyAnchor[idx * 3] = bf.anchorX;
+    bflyAnchor[idx * 3 + 1] = bf.anchorY;
+    bflyAnchor[idx * 3 + 2] = bf.anchorZ;
+    bflyFlight[idx * 4] = bf.wanderRadiusX;
+    bflyFlight[idx * 4 + 1] = bf.wanderRadiusZ;
+    bflyFlight[idx * 4 + 2] = bf.wanderSpeed;
+    bflyFlight[idx * 4 + 3] = bf.bobAmp;
+    bflyFlap[idx * 4] = bf.flapSpeed;
+    bflyFlap[idx * 4 + 1] = bf.scale;
+    bflyFlap[idx * 4 + 2] = bf.phase;
+    bflyFlap[idx * 4 + 3] = 0;
+    bflySeedColor.setHex(bf.colorHex);
+    bflyColor[idx * 3] = bflySeedColor.r;
+    bflyColor[idx * 3 + 1] = bflySeedColor.g;
+    bflyColor[idx * 3 + 2] = bflySeedColor.b;
+    bflySeedColor.setHex(bf.glowHex);
+    bflyGlowColor[idx * 3] = bflySeedColor.r;
+    bflyGlowColor[idx * 3 + 1] = bflySeedColor.g;
+    bflyGlowColor[idx * 3 + 2] = bflySeedColor.b;
+  });
+
+  const butterflyInstancedGeo = trackGeo(new THREE.InstancedBufferGeometry());
+  butterflyInstancedGeo.setAttribute('position', new THREE.BufferAttribute(butterflyPositions, 3));
+  butterflyInstancedGeo.setAttribute('uv', new THREE.BufferAttribute(butterflyUvs, 2));
+  butterflyInstancedGeo.setAttribute('aIsWing', new THREE.BufferAttribute(butterflyPartFlags, 1));
+  butterflyInstancedGeo.setAttribute('aAnchor', new THREE.InstancedBufferAttribute(bflyAnchor, 3));
+  butterflyInstancedGeo.setAttribute('aFlight', new THREE.InstancedBufferAttribute(bflyFlight, 4));
+  butterflyInstancedGeo.setAttribute('aFlap', new THREE.InstancedBufferAttribute(bflyFlap, 4));
+  butterflyInstancedGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(bflyColor, 3));
+  butterflyInstancedGeo.instanceCount = dayButterflySpecs.length;
+
+  const dayButterfliesUniforms = {
+    uTime: { value: 0 },
+    uDayFactor: { value: 1 },
+    uPixelRatio: { value: 1 },
+  };
+
+  const butterflyFlightChunkGLSL = `
+    vec3 computeButterflyWorldOffset(vec4 flight, vec4 flap, float time) {
+      float rx = flight.x;
+      float rz = flight.y;
+      float wanderSpeed = flight.z;
+      float bobAmp = flight.w;
+      float flapSpeed = flap.x;
+      float phase = flap.z;
+      float t = time * wanderSpeed + phase;
+      return vec3(
+        sin(t) * rx + sin(t * 2.1 + phase) * 0.28,
+        sin(t * 1.6 + phase * 0.8) * bobAmp + cos(time * flapSpeed + phase) * 0.032,
+        sin(t * 0.5 + 0.9) * rz + cos(t * 1.3 - phase) * 0.24
+      );
+    }
+  `;
+
+  const butterflyMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        ...dayButterfliesUniforms,
+        uWingMap: { value: butterflyWingTex },
+      },
+      vertexShader: `
+        attribute float aIsWing;
+        attribute vec3 aAnchor;
+        attribute vec4 aFlight;
+        attribute vec4 aFlap;
+        attribute vec3 aColor;
+        uniform float uTime;
+        uniform float uDayFactor;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying float vIsWing;
+        varying float vAlpha;
+        varying float vFlapBeat;
+        ${butterflyFlightChunkGLSL}
+        void main() {
+          float rx = aFlight.x;
+          float rz = aFlight.y;
+          float wanderSpeed = aFlight.z;
+          float flapSpeed = aFlap.x;
+          float scale = aFlap.y;
+          float phase = aFlap.z;
+
+          vec3 local = position * scale;
+          float flapWave = sin(uTime * flapSpeed + phase);
+          float glideMod = 0.62 + 0.38 * sin(uTime * 0.85 + phase * 2.3);
+          float flapAngle = flapWave * 0.92 * glideMod + 0.16;
+
+          if (aIsWing > 0.5 && abs(local.x) > 0.0001) {
+            float side = sign(local.x);
+            float a = side * flapAngle;
+            float ca = cos(a);
+            float sa = sin(a);
+            local.xy = vec2(local.x * ca - local.y * sa, local.x * sa + local.y * ca);
+          }
+          // Gentle forward flight pitch
+          local.y += local.z * 0.16;
+
+          // Heading from analytical horizontal velocity
+          float t = uTime * wanderSpeed + phase;
+          float vx = (cos(t) * rx + cos(t * 2.1 + phase) * 0.28 * 2.1) * wanderSpeed;
+          float vz = (cos(t * 0.5 + 0.9) * 0.5 * rz - sin(t * 1.3 - phase) * 0.24 * 1.3) * wanderSpeed;
+          vec2 dir = normalize(vec2(vx, vz) + vec2(0.0001, 0.0002));
+          vec3 rotated = vec3(
+            local.x * dir.y + local.z * dir.x,
+            local.y,
+            -local.x * dir.x + local.z * dir.y
+          );
+
+          vec3 worldPos = aAnchor + computeButterflyWorldOffset(aFlight, aFlap, uTime) + rotated;
+          vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+          float dist = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+
+          vUv = uv;
+          vColor = aColor;
+          vIsWing = aIsWing;
+          vFlapBeat = 0.5 + 0.5 * flapWave;
+          vAlpha = smoothstep(56.0, 22.0, dist) * smoothstep(0.3, 1.0, dist) * uDayFactor;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uWingMap;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying float vIsWing;
+        varying float vAlpha;
+        varying float vFlapBeat;
+        void main() {
+          if (vAlpha < 0.03) discard;
+          if (vIsWing < 0.5) {
+            gl_FragColor = vec4(vec3(0.16, 0.12, 0.2), vAlpha);
+            return;
+          }
+          vec4 texel = texture2D(uWingMap, vUv);
+          if (texel.a < 0.35) discard;
+          float shimmer = 0.88 + 0.32 * vFlapBeat;
+          vec3 litColor = texel.rgb * mix(vColor, vec3(1.0, 0.98, 0.92), 0.22) * shimmer;
+          gl_FragColor = vec4(litColor, texel.a * vAlpha);
+        }
+      `,
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+      fog: false,
+    })
+  );
+
+  const dayButterfliesMesh = new THREE.Mesh(butterflyInstancedGeo, butterflyMat);
+  dayButterfliesMesh.frustumCulled = false;
+  root.add(dayButterfliesMesh);
+
+  // Soft glowing aura halo synced with each daytime butterfly
+  const butterflyGlowGeo = trackGeo(new THREE.BufferGeometry());
+  butterflyGlowGeo.setAttribute('position', new THREE.BufferAttribute(bflyAnchor, 3));
+  butterflyGlowGeo.setAttribute('aFlight', new THREE.BufferAttribute(bflyFlight, 4));
+  butterflyGlowGeo.setAttribute('aFlap', new THREE.BufferAttribute(bflyFlap, 4));
+  butterflyGlowGeo.setAttribute('aColor', new THREE.BufferAttribute(bflyGlowColor, 3));
+
+  const butterflyGlowMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: dayButterfliesUniforms,
+      vertexShader: `
+        attribute vec4 aFlight;
+        attribute vec4 aFlap;
+        attribute vec3 aColor;
+        uniform float uTime;
+        uniform float uDayFactor;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vAlpha;
+        ${butterflyFlightChunkGLSL}
+        void main() {
+          vec3 worldPos = position + computeButterflyWorldOffset(aFlight, aFlap, uTime);
+          vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+          float dist = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+
+          float pulse = 0.65 + 0.35 * sin(uTime * aFlap.x + aFlap.z);
+          float distFade = smoothstep(54.0, 18.0, dist) * smoothstep(0.45, 1.3, dist);
+          vAlpha = distFade * pulse * 0.48 * uDayFactor;
+          vColor = aColor;
+
+          float rawSize = (34.0 * aFlap.y / max(dist, 1.0)) * uPixelRatio;
+          gl_PointSize = clamp(rawSize, 4.0, 22.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha < 0.02) discard;
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float d = length(uv) * 2.0;
+          if (d > 1.0) discard;
+          float halo = pow(max(0.0, 1.0 - d), 2.3);
+          gl_FragColor = vec4(vColor, vAlpha * halo);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+
+  const dayButterfliesGlowPoints = new THREE.Points(butterflyGlowGeo, butterflyGlowMat);
+  dayButterfliesGlowPoints.frustumCulled = false;
+  dayButterfliesGlowPoints.visible = dayButterflySpecs.length > 0;
+  dayButterfliesMesh.visible = dayButterflySpecs.length > 0;
+  root.add(dayButterfliesGlowPoints);
+
   return {
     root,
     interactables,
@@ -4756,6 +5199,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     firefliesUniforms,
     dayFlowerFirefliesPoints,
     dayFlowerFirefliesUniforms,
+    dayButterfliesMesh,
+    dayButterfliesGlowPoints,
+    dayButterfliesUniforms,
     sampleTerrainSurfaceY,
     ambientLights,
     treeColliders,

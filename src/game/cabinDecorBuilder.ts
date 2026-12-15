@@ -1697,17 +1697,6 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   cabinGroup.add(packCandleLight);
   addCozyCandle(2.86, 1.05, 0.66, 0.4, packCandleLight, 1.02);
 
-  // Small wall sconce shelf, brass reflector & bedside candle above bedhead
-  const sconceShelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.05, 0.24)), mats.barkMat);
-  sconceShelf.position.set(-3.14, 1.24, 3.0);
-  const sconceBackPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.32, 0.22)), mats.brassMat);
-  sconceBackPlate.position.set(-3.26, 1.4, 3.0);
-  cabinGroup.add(sconceShelf, sconceBackPlate);
-  const bedCandleLight = new THREE.PointLight(0xffb459, 0.96, 3.35, 1.48);
-  bedCandleLight.position.set(-2.82, 1.56, 2.94);
-  cabinGroup.add(bedCandleLight);
-  addCozyCandle(-3.12, 1.265, 3.0, 2.1, bedCandleLight, 0.96);
-
   // Relocated Bookcase top candle
   const bookcaseCandleLight = new THREE.PointLight(0xffa642, 0.9, 3.15, 1.48);
   bookcaseCandleLight.position.set(-2.82, 1.46, 0.96);
@@ -2758,7 +2747,6 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     cabinLight,
     hearthLight,
     packCandleLight,
-    bedCandleLight,
     bookcaseCandleLight,
     studyCandleLight,
     cauldronLight,

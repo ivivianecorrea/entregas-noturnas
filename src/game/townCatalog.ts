@@ -1,4 +1,5 @@
 import { INGREDIENT_NAMES, isComplexPotion, TOWN_A, TOWN_B, TOWN_C, TOWN_NAMES } from './alchemy';
+import { MAX_POLAROID_FILM_CARTRIDGES } from './bestiary';
 import {
   getHouseLabel,
   getHouseShortLabel,
@@ -337,6 +338,16 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
             ? 'MÁXIMO'
             : `Nível ${u.cameraWideAngleLevel}/3`,
       },
+      {
+        id: 'polaroid_film',
+        name: 'Filme Polaroid (10 poses)',
+        cost: 28,
+        effectText:
+          'Cartucho com 10 poses para a Câmera Polaroid [X]. Recarregue com [R] ou guarde na estante.',
+        isAvailable: (_u, c) => c.polaroidFilmCartridges < MAX_POLAROID_FILM_CARTRIDGES,
+        statusLabel: (_u, c) =>
+          `Na mochila: ${c.polaroidFilmCartridges}/${MAX_POLAROID_FILM_CARTRIDGES}`,
+      },
     ],
   },
   travel_apothecary: {
@@ -501,6 +512,7 @@ export function createInitialConsumables(): SpecialConsumables {
     sprintTonics: 0,
     hotTeas: 0,
     warmElixirs: 0,
+    polaroidFilmCartridges: 0,
   };
 }
 
@@ -612,6 +624,7 @@ export function purchaseShopOffer(
     const isBarrelOffer = offerId === 'oil_barrel_cargo';
     const isRareOffer = offerId.startsWith('rare_');
     const isHotTeaOffer = offerId === 'hot_tea';
+    const isPolaroidFilmOffer = offerId === 'polaroid_film';
     const cargoLevel = getDragonflyCargoLevel(upgrades);
     const isLockedCargoTier2 = offerId === 'dragonfly_cargo_2' && cargoLevel < 1;
     const isLockedCargoTier3 = offerId === 'dragonfly_cargo_3' && cargoLevel < 2;
@@ -633,6 +646,10 @@ export function purchaseShopOffer(
         ? en
           ? 'Hot Tea pouch full (4/4).'
           : 'Bolsa cheia de Chá Quente (4/4).'
+        : isPolaroidFilmOffer
+        ? en
+          ? `Polaroid Film pouch full (${MAX_POLAROID_FILM_CARTRIDGES}/${MAX_POLAROID_FILM_CARTRIDGES}).`
+          : `Bolsa de filmes cheia (${MAX_POLAROID_FILM_CARTRIDGES}/${MAX_POLAROID_FILM_CARTRIDGES}).`
         : isLockedCargoTier2
         ? en
           ? 'Install Wooden Rack Level 1 before upgrading to Level 2.'
@@ -731,6 +748,12 @@ export function purchaseShopOffer(
       break;
     case 'hot_tea':
       nextConsumables.hotTeas += 1;
+      break;
+    case 'polaroid_film':
+      nextConsumables.polaroidFilmCartridges = Math.min(
+        MAX_POLAROID_FILM_CARTRIDGES,
+        nextConsumables.polaroidFilmCartridges + 1
+      );
       break;
     case 'wing_tuning':
       nextUpgrades.dragonflySpeedLevel = Math.min(

@@ -144,6 +144,9 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/Use \[X\] para sacar a câmera/g, 'Toque em Câmera para fotografar'],
   [/\[X\]/gi, 'Câmera'],
   [/\[Z\]/gi, 'Bestiário'],
+  [/\[Q\]\s*ou\s*Toque\s*Abrir/gi, 'Toque para abrir'],
+  [/\[Q\]\s*or\s*Tap\s*Open/gi, 'Tap to open'],
+  [/\[Q\]/gi, 'Receitas'],
   [/\[K\]/gi, ''],
   [/\[G\]/gi, ''],
   [/\[T\]/gi, ''],
@@ -167,6 +170,8 @@ export function adaptControlPromptText(
       .replace(/\[H\]/gi, 'Tea')
       .replace(/\[X\]/gi, 'Camera')
       .replace(/\[Z\]/gi, 'Bestiary')
+      .replace(/\[Q\]\s*or\s*\[Click\]\s*Open/gi, 'Tap to open')
+      .replace(/\[Q\]/gi, 'Recipes')
       .replace(/using \[Ctrl\]/gi, 'with the Crouch button')
       .replace(/crouch with \[Ctrl\]/gi, 'tap Crouch')
       .replace(/Crouch with \[Ctrl\]/g, 'Tap Crouch')

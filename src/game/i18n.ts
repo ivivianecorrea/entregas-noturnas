@@ -547,6 +547,11 @@ const SHOP_OFFER_EN: Record<string, { name: string; effectText: string }> = {
     name: 'Wide-Angle Lens',
     effectText: 'Widens Polaroid [X] min zoom (down to 0.7x) opening up the field of view.',
   },
+  polaroid_film: {
+    name: 'Polaroid Film (10 shots)',
+    effectText:
+      '10-shot cartridge for the Polaroid Camera [X]. Reload with [R] or store on the shelf.',
+  },
   willow_oil_refill: {
     name: 'Lantern Oil',
     effectText: '+1 Oil Flask [R] (max 2) and tops off your lantern immediately.',

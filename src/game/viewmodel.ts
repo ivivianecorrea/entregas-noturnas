@@ -9,6 +9,11 @@ import {
   resolveIndexCategoryClick,
   type BestiaryEntryId,
 } from './bestiary';
+import {
+  drawRecipeBookCoverCanvas,
+  drawRecipeBookSpreadPages,
+  resolveRecipeIndexCategoryClick,
+} from './recipeBook';
 import { drawPixelSprite, INGREDIENT_SPRITES } from './ingredientSprites';
 import { createPotionModelKit } from './potionModels';
 import {
@@ -18,7 +23,12 @@ import {
 } from './ps1Materials';
 import { getOrderBoxScaleFactor } from './alchemy';
 import type { GameLanguage } from './i18n';
-import type { BestiarySpreadScreenBounds, IngredientId, PotionId } from './types';
+import type {
+  BestiarySpreadScreenBounds,
+  IngredientId,
+  PotionId,
+  RecipeId,
+} from './types';
 
 export interface StudyPickupChoreographyPose {
   stage: 1 | 2 | 3 | 4;
@@ -291,10 +301,18 @@ export interface ViewmodelRig {
     lang?: GameLanguage
   ) => void;
   setPolaroidCapturedImage: (source: CanvasImageSource | null) => void;
+  setPolaroidFilmStatus: (remaining: number, max?: number) => void;
   refreshBestiarySpread: (
     spread: number,
     discoveredIds: ReadonlyArray<string>,
-    photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>
+    photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
+    lang?: GameLanguage
+  ) => void;
+  refreshRecipeBookSpread: (
+    spread: number,
+    discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>,
+    discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>,
+    lang?: GameLanguage
   ) => void;
   setLanguage: (lang: GameLanguage) => void;
   raycastBestiaryClick: (
@@ -302,7 +320,8 @@ export interface ViewmodelRig {
     ndcY: number,
     spread: number,
     discoveredIds: ReadonlyArray<string>,
-    isBookOpen: boolean
+    isBookOpen: boolean,
+    bookKind?: 'bestiary' | 'recipe_book'
   ) => BestiaryRayHit | null;
   getBestiaryOpenPageBounds: () => BestiarySpreadScreenBounds | null;
   update: (
@@ -321,13 +340,15 @@ export interface ViewmodelRig {
     wearingRaincoat?: boolean,
     strafe?: number,
     sneezeProgress?: number,
-    holdingBestiary?: boolean,
+    heldBookKind?: 'none' | 'bestiary' | 'recipe_book',
     bestiaryOpenProgress?: number,
     bestiaryFlipProgress?: number,
     bestiaryFlipDirection?: number,
     polaroidDevelopProgress?: number,
     studyPickupProgress?: number,
-    polaroidRaiseProgress?: number
+    polaroidRaiseProgress?: number,
+    holdingPolaroidFilm?: boolean,
+    polaroidReloadProgress?: number
   ) => void;
   dispose: () => void;
 }
@@ -647,6 +668,41 @@ export function createViewmodelRig(): ViewmodelRig {
   wateringCanGroup.add(spoutGroup);
   scene.add(wateringCanGroup);
 
+  // Floating Polaroid Film Cartridge pack in the lower-left corner when equipped from backpack/shelf
+  const buildPolaroidFilmMeshGroup = (scale = 1): THREE.Group => {
+    const grp = new THREE.Group();
+    const boxCreamMat = trackMat({ color: 0xf4dca0, emissive: 0x3b2c0d, emissiveIntensity: 0.38 });
+    const cassetteMat = trackMat({ color: 0x222026, emissive: 0x09080c, emissiveIntensity: 0.25 });
+    const labelDarkMat = trackMat({ color: 0x171411, emissive: 0x090807, emissiveIntensity: 0.2 });
+    const goldAccentMat = trackMat({ color: 0xf0be42, emissive: 0x4d3609, emissiveIntensity: 0.32 });
+
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.132, 0.146, 0.044)), boxCreamMat);
+    const cassetteEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.122, 0.022, 0.048)), cassetteMat);
+    cassetteEdge.position.y = 0.072;
+    const frontBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.112, 0.068, 0.046)), labelDarkMat);
+    frontBand.position.y = 0.012;
+    const tabGold = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.022, 0.048)), goldAccentMat);
+    tabGold.position.set(0.024, -0.048, 0);
+
+    grp.add(sleeve, cassetteEdge, frontBand, tabGold);
+    const filmStripes = [0xe03e2d, 0xeb8c26, 0xe8c630, 0x4ea658, 0x3a78c2];
+    filmStripes.forEach((col, i) => {
+      const sMesh = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.016, 0.024, 0.049)),
+        trackMat({ color: col, emissive: col, emissiveIntensity: 0.28 })
+      );
+      sMesh.position.set(-0.034 + i * 0.017, -0.026, 0);
+      grp.add(sMesh);
+    });
+    grp.scale.setScalar(scale);
+    return grp;
+  };
+
+  const polaroidFilmGroup = buildPolaroidFilmMeshGroup(1.04);
+  polaroidFilmGroup.position.set(-0.25, -0.22, -0.44);
+  polaroidFilmGroup.visible = false;
+  scene.add(polaroidFilmGroup);
+
   // Blue pixelated water droplets emitted from the watering can spout during pouring
   const DROPLET_COUNT = 28;
   const dropletPositions = new Float32Array(DROPLET_COUNT * 3);
@@ -852,6 +908,64 @@ export function createViewmodelRig(): ViewmodelRig {
     stripe.position.set(-0.044 + i * 0.008, 0.024, 0.062);
     pickupCamGroup.add(stripe);
   });
+
+  // Diegetic LCD-style Polaroid pose counter mounted on both the raise camera & print camera
+  const filmCounterCanvas = document.createElement('canvas');
+  filmCounterCanvas.width = 32;
+  filmCounterCanvas.height = 16;
+  const filmCounterCtx = filmCounterCanvas.getContext('2d')!;
+  const filmCounterTex = new THREE.CanvasTexture(filmCounterCanvas);
+  filmCounterTex.minFilter = THREE.NearestFilter;
+  filmCounterTex.magFilter = THREE.NearestFilter;
+  filmCounterTex.generateMipmaps = false;
+  filmCounterTex.colorSpace = THREE.SRGBColorSpace;
+  textures.push(filmCounterTex);
+
+  const filmCounterMat = new THREE.MeshBasicMaterial({ map: filmCounterTex });
+  materials.push(filmCounterMat);
+
+  const drawFilmCounterCanvas = (remaining: number, max = 10) => {
+    const safeRem = Math.max(0, Math.min(max, Math.floor(remaining)));
+    filmCounterCtx.fillStyle = '#121613';
+    filmCounterCtx.fillRect(0, 0, 32, 16);
+    filmCounterCtx.strokeStyle = '#5c5242';
+    filmCounterCtx.lineWidth = 1;
+    filmCounterCtx.strokeRect(0.5, 0.5, 31, 15);
+    const dotCol = safeRem <= 0 ? '#ff4d4d' : safeRem <= 3 ? '#ffbe42' : '#5ef08a';
+    filmCounterCtx.fillStyle = dotCol;
+    filmCounterCtx.fillRect(3, 6, 4, 4);
+    filmCounterCtx.fillStyle = safeRem <= 0 ? '#ff8b8b' : '#f5ecd8';
+    filmCounterCtx.font = 'bold 10px monospace';
+    filmCounterCtx.textAlign = 'right';
+    filmCounterCtx.textBaseline = 'middle';
+    filmCounterCtx.fillText(String(safeRem).padStart(2, '0'), 29, 8.5);
+    filmCounterTex.needsUpdate = true;
+
+    if (safeRem <= 0) {
+      camGreenLedMat.color.setHex(0xe0483e);
+      camGreenLedMat.emissive.setHex(0x801a14);
+    } else if (safeRem <= 3) {
+      camGreenLedMat.color.setHex(0xf2b842);
+      camGreenLedMat.emissive.setHex(0x6e4a0c);
+    } else {
+      camGreenLedMat.color.setHex(0x56d97c);
+      camGreenLedMat.emissive.setHex(0x1e6632);
+    }
+  };
+  drawFilmCounterCanvas(10, 10);
+
+  const pcFilmCounterMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.038, 0.019)),
+    filmCounterMat
+  );
+  pcFilmCounterMesh.position.set(0.032, 0.017, 0.064);
+  pickupCamGroup.add(pcFilmCounterMesh);
+
+  // Film cartridge used inside studyPickupGroup during the quick 3D reload animation
+  const reloadCartridgeGroup = buildPolaroidFilmMeshGroup(0.72);
+  reloadCartridgeGroup.visible = false;
+  studyPickupGroup.add(reloadCartridgeGroup);
+
   studyPickupGroup.add(pickupCamGroup);
   scene.add(studyPickupGroup);
 
@@ -919,6 +1033,13 @@ export function createViewmodelRig(): ViewmodelRig {
   polaroidCardMesh.position.set(0, -0.015, 0.095);
   polaroidCardMesh.rotation.x = -0.38;
 
+  const pFilmCounterMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.042, 0.021)),
+    filmCounterMat
+  );
+  pFilmCounterMesh.position.set(0.058, 0.091, 0.01);
+  pFilmCounterMesh.rotation.x = -Math.PI * 0.5;
+
   polaroidCamGroup.add(
     pBodyTop,
     pBodyBase,
@@ -930,6 +1051,7 @@ export function createViewmodelRig(): ViewmodelRig {
     pStrapLugR,
     pStrapEyeletL,
     pStrapEyeletR,
+    pFilmCounterMesh,
     polaroidCardMesh
   );
   scene.add(polaroidCamGroup);
@@ -996,6 +1118,18 @@ export function createViewmodelRig(): ViewmodelRig {
   coverTex.needsUpdate = true;
   textures.push(coverTex);
 
+  const recipeCoverCanvas = document.createElement('canvas');
+  recipeCoverCanvas.width = BESTIARY_PAGE_CANVAS_WIDTH;
+  recipeCoverCanvas.height = BESTIARY_PAGE_CANVAS_HEIGHT;
+  drawRecipeBookCoverCanvas(recipeCoverCanvas);
+  const recipeCoverTex = new THREE.CanvasTexture(recipeCoverCanvas);
+  recipeCoverTex.minFilter = THREE.NearestFilter;
+  recipeCoverTex.magFilter = THREE.NearestFilter;
+  recipeCoverTex.generateMipmaps = false;
+  recipeCoverTex.colorSpace = THREE.SRGBColorSpace;
+  recipeCoverTex.needsUpdate = true;
+  textures.push(recipeCoverTex);
+
   const leftPageCanvas = document.createElement('canvas');
   leftPageCanvas.width = BESTIARY_PAGE_CANVAS_WIDTH;
   leftPageCanvas.height = BESTIARY_PAGE_CANVAS_HEIGHT;
@@ -1022,7 +1156,18 @@ export function createViewmodelRig(): ViewmodelRig {
   const bookEdgeLeatherMat = new THREE.MeshBasicMaterial({ color: 0x3b2213 });
   const bookEdgePaperMat = new THREE.MeshBasicMaterial({ color: 0xdfd0ae });
   const flipSheetMat = new THREE.MeshBasicMaterial({ color: 0xead9b7, side: THREE.DoubleSide });
-  materials.push(coverFaceMat, leftPageMat, rightPageMat, bookEdgeLeatherMat, bookEdgePaperMat, flipSheetMat);
+  const bookBrassMat = new THREE.MeshBasicMaterial({ color: 0xc89d4c });
+  const bookRibbonMat = new THREE.MeshBasicMaterial({ color: 0xa62d2a, side: THREE.DoubleSide });
+  materials.push(
+    coverFaceMat,
+    leftPageMat,
+    rightPageMat,
+    bookEdgeLeatherMat,
+    bookEdgePaperMat,
+    flipSheetMat,
+    bookBrassMat,
+    bookRibbonMat
+  );
 
   const PAGE_W = 0.148;
   const PAGE_H = 0.192;
@@ -1052,6 +1197,24 @@ export function createViewmodelRig(): ViewmodelRig {
   rightPagePlane.position.set(PAGE_W * 0.5 + 0.002, 0, 0.0135);
   rightSideGroup.add(backCoverMesh, pageBlockMesh, rightPagePlane);
 
+  // Dangling crimson bookmark ribbon dedicated to the Recipe Book
+  const recipeRibbonPivot = new THREE.Group();
+  recipeRibbonPivot.position.set(PAGE_W * 0.64, -PAGE_H * 0.5 + 0.002, 0.006);
+  recipeRibbonPivot.visible = false;
+  const ribbonStrip = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.012, 0.036, 0.002)),
+    bookRibbonMat
+  );
+  ribbonStrip.position.set(0, -0.018, 0);
+  const ribbonTail = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.009, 0.014, 0.002)),
+    bookRibbonMat
+  );
+  ribbonTail.position.set(0, -0.039, 0);
+  ribbonTail.rotation.z = Math.PI * 0.25;
+  recipeRibbonPivot.add(ribbonStrip, ribbonTail);
+  rightSideGroup.add(recipeRibbonPivot);
+
   // Spine strip
   const spineMesh = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.016, COVER_H, 0.026)),
@@ -1077,6 +1240,43 @@ export function createViewmodelRig(): ViewmodelRig {
   );
   frontCoverGraphic.position.set(COVER_W * 0.5, 0, 0.0085);
 
+  // Bestiary-specific front cover brass clasp
+  const bestiaryDetailGroup = new THREE.Group();
+  const claspPlate = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.012, 0.034, 0.005)),
+    bookBrassMat
+  );
+  claspPlate.position.set(COVER_W - 0.004, 0, 0.0085);
+  bestiaryDetailGroup.add(claspPlate);
+
+  // Recipe Book-specific front cover brass corner protectors + raised medallion
+  const recipeDetailGroup = new THREE.Group();
+  recipeDetailGroup.visible = false;
+  const cornerGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.004));
+  const cornerOffsets: Array<[number, number]> = [
+    [0.011, COVER_H * 0.5 - 0.011],
+    [COVER_W - 0.011, COVER_H * 0.5 - 0.011],
+    [0.011, -COVER_H * 0.5 + 0.011],
+    [COVER_W - 0.011, -COVER_H * 0.5 + 0.011],
+  ];
+  cornerOffsets.forEach(([cx, cy]) => {
+    const corner = new THREE.Mesh(cornerGeo, bookBrassMat);
+    corner.position.set(cx, cy, 0.009);
+    recipeDetailGroup.add(corner);
+  });
+  const recipeEdgeTabs = [
+    [COVER_W - 0.003, 0.042],
+    [COVER_W - 0.003, -0.042],
+  ] as const;
+  recipeEdgeTabs.forEach(([tx, ty]) => {
+    const tab = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.009, 0.022, 0.005)),
+      bookBrassMat
+    );
+    tab.position.set(tx, ty, 0.0085);
+    recipeDetailGroup.add(tab);
+  });
+
   // Inside Left Page attached to inner face of front cover (faces -Z when closed -> faces +Z when swung open -PI)
   const leftPageBlock = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(PAGE_W, PAGE_H, 0.006)),
@@ -1091,7 +1291,14 @@ export function createViewmodelRig(): ViewmodelRig {
   leftPagePlane.position.set(PAGE_W * 0.5 + 0.002, 0, -0.0058);
   leftPagePlane.rotation.y = Math.PI;
 
-  frontCoverPivot.add(frontCoverBoard, frontCoverGraphic, leftPageBlock, leftPagePlane);
+  frontCoverPivot.add(
+    frontCoverBoard,
+    frontCoverGraphic,
+    bestiaryDetailGroup,
+    recipeDetailGroup,
+    leftPageBlock,
+    leftPagePlane
+  );
 
   // Animated Center-Hinged Page Turn Sheet
   const flipPagePivot = new THREE.Group();
@@ -1108,9 +1315,32 @@ export function createViewmodelRig(): ViewmodelRig {
   scene.add(bestiaryGroup);
 
   let rigDisposed = false;
+  let activeBookKind: 'bestiary' | 'recipe_book' = 'bestiary';
   let lastBestiarySpread = 0;
   let lastBestiaryDiscoveredIds: ReadonlyArray<string> = [];
   let lastBestiaryPhotoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>> = {};
+  let lastRecipeSpread = 0;
+  let lastRecipeDiscoveredIngredients: ReadonlyArray<IngredientId> = [];
+  let lastRecipeDiscoveredRecipes: ReadonlyArray<RecipeId> = [];
+
+  const setActiveBookKind = (kind: 'bestiary' | 'recipe_book') => {
+    if (activeBookKind === kind) return;
+    activeBookKind = kind;
+    if (kind === 'recipe_book') {
+      coverFaceMat.map = recipeCoverTex;
+      bookEdgeLeatherMat.color.setHex(0x1f3a24);
+      bestiaryDetailGroup.visible = false;
+      recipeDetailGroup.visible = true;
+      recipeRibbonPivot.visible = true;
+    } else {
+      coverFaceMat.map = coverTex;
+      bookEdgeLeatherMat.color.setHex(0x3b2213);
+      bestiaryDetailGroup.visible = true;
+      recipeDetailGroup.visible = false;
+      recipeRibbonPivot.visible = false;
+    }
+    coverFaceMat.needsUpdate = true;
+  };
 
   const refreshBestiarySpread = (
     spread: number,
@@ -1119,6 +1349,7 @@ export function createViewmodelRig(): ViewmodelRig {
     lang: GameLanguage = currentLang
   ) => {
     currentLang = lang;
+    setActiveBookKind('bestiary');
     lastBestiarySpread = spread;
     lastBestiaryDiscoveredIds = discoveredIds;
     lastBestiaryPhotoImages = photoImages;
@@ -1129,6 +1360,33 @@ export function createViewmodelRig(): ViewmodelRig {
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
   };
+
+  const refreshRecipeBookSpread = (
+    spread: number,
+    discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>,
+    discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>,
+    lang: GameLanguage = currentLang
+  ) => {
+    currentLang = lang;
+    setActiveBookKind('recipe_book');
+    lastRecipeSpread = spread;
+    lastRecipeDiscoveredIngredients = Array.from(discoveredIngredients);
+    lastRecipeDiscoveredRecipes = Array.from(discoveredRecipes);
+    drawRecipeBookSpreadPages(
+      leftPageCanvas,
+      rightPageCanvas,
+      spread,
+      lastRecipeDiscoveredIngredients,
+      lastRecipeDiscoveredRecipes,
+      {
+        drawText: false,
+        lang,
+      }
+    );
+    leftPageTex.needsUpdate = true;
+    rightPageTex.needsUpdate = true;
+  };
+
   refreshBestiarySpread(0, [], {}, currentLang);
 
   const setLanguage = (lang: GameLanguage) => {
@@ -1136,7 +1394,23 @@ export function createViewmodelRig(): ViewmodelRig {
     currentLang = lang;
     drawBestiaryCoverCanvas(coverCanvas, lang);
     coverTex.needsUpdate = true;
-    refreshBestiarySpread(lastBestiarySpread, lastBestiaryDiscoveredIds, lastBestiaryPhotoImages, lang);
+    drawRecipeBookCoverCanvas(recipeCoverCanvas, lang);
+    recipeCoverTex.needsUpdate = true;
+    if (activeBookKind === 'recipe_book') {
+      refreshRecipeBookSpread(
+        lastRecipeSpread,
+        lastRecipeDiscoveredIngredients,
+        lastRecipeDiscoveredRecipes,
+        lang
+      );
+    } else {
+      refreshBestiarySpread(
+        lastBestiarySpread,
+        lastBestiaryDiscoveredIds,
+        lastBestiaryPhotoImages,
+        lang
+      );
+    }
     if (lastPolaroidRevealDrawn >= 0) {
       renderPolaroidDevelopCanvas(polaroidCardCanvas, lastPolaroidCapturedImage, lastPolaroidRevealDrawn, lang);
       polaroidCardTex.needsUpdate = true;
@@ -1147,30 +1421,46 @@ export function createViewmodelRig(): ViewmodelRig {
     if (rigDisposed) return;
     drawBestiaryCoverCanvas(coverCanvas, currentLang);
     coverTex.needsUpdate = true;
-    drawBestiarySpreadPages(
-      leftPageCanvas,
-      rightPageCanvas,
-      lastBestiarySpread,
-      lastBestiaryDiscoveredIds,
-      lastBestiaryPhotoImages,
-      { drawText: false, lang: currentLang }
-    );
+    drawRecipeBookCoverCanvas(recipeCoverCanvas, currentLang);
+    recipeCoverTex.needsUpdate = true;
+    if (activeBookKind === 'recipe_book') {
+      drawRecipeBookSpreadPages(
+        leftPageCanvas,
+        rightPageCanvas,
+        lastRecipeSpread,
+        lastRecipeDiscoveredIngredients,
+        lastRecipeDiscoveredRecipes,
+        { drawText: false, lang: currentLang }
+      );
+    } else {
+      drawBestiarySpreadPages(
+        leftPageCanvas,
+        rightPageCanvas,
+        lastBestiarySpread,
+        lastBestiaryDiscoveredIds,
+        lastBestiaryPhotoImages,
+        { drawText: false, lang: currentLang }
+      );
+    }
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
   });
 
   const bestiaryRaycaster = new THREE.Raycaster();
+  const raycastClickNdc = new THREE.Vector2();
   const raycastBestiaryClick = (
     ndcX: number,
     ndcY: number,
     spread: number,
     discoveredIds: ReadonlyArray<string>,
-    isBookOpen: boolean
+    isBookOpen: boolean,
+    bookKind: 'bestiary' | 'recipe_book' = 'bestiary'
   ): BestiaryRayHit | null => {
     if (!bestiaryGroup.visible) return null;
     bestiaryGroup.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
-    bestiaryRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    raycastClickNdc.set(ndcX, ndcY);
+    bestiaryRaycaster.setFromCamera(raycastClickNdc, camera);
 
     if (!isBookOpen) {
       const hits = bestiaryRaycaster.intersectObject(frontCoverBoard, false);
@@ -1182,7 +1472,10 @@ export function createViewmodelRig(): ViewmodelRig {
       const uv = rHits[0].uv;
       if (spread === 0 && uv) {
         const uvYFromTop = 1 - uv.y;
-        const targetSpread = resolveIndexCategoryClick(uvYFromTop, discoveredIds);
+        const targetSpread =
+          bookKind === 'recipe_book'
+            ? resolveRecipeIndexCategoryClick(uvYFromTop)
+            : resolveIndexCategoryClick(uvYFromTop, discoveredIds);
         if (targetSpread !== null) {
           return { kind: 'index_row', spread: targetSpread };
         }
@@ -1307,32 +1600,79 @@ export function createViewmodelRig(): ViewmodelRig {
     wearingRaincoat = false,
     strafe = 0,
     sneezeProgress = 0,
-    holdingBestiary = false,
+    heldBookKind: 'none' | 'bestiary' | 'recipe_book' = 'none',
     bestiaryOpenProgress = 0,
     bestiaryFlipProgress = 0,
     bestiaryFlipDirection = 1,
     polaroidDevelopProgress = 0,
     studyPickupProgress = 0,
-    polaroidRaiseProgress = 0
+    polaroidRaiseProgress = 0,
+    holdingPolaroidFilm = false,
+    polaroidReloadProgress = 0
   ) => {
     const rawDt = lastElapsed < 0 ? 0.016 : elapsed - lastElapsed;
     lastElapsed = elapsed;
     const dt = rawDt > 0 && rawDt <= 0.25 ? rawDt : 0.016;
 
-    const readingBookActive = holdingBestiary && bestiaryOpenProgress > 0.02;
+    const holdingBook = heldBookKind !== 'none';
+    if (heldBookKind !== 'none') {
+      setActiveBookKind(heldBookKind);
+    }
+    const readingBookActive = holdingBook && bestiaryOpenProgress > 0.02;
     uniforms.uTime.value = elapsed;
     uniforms.uPs1Jitter.value = ps1JitterEnabled && !readingBookActive ? 1.0 : 0.0;
 
     const showStudyPickup = studyPickupProgress > 0.001 && studyPickupProgress < 0.999;
+    const showPolaroidReload =
+      !showStudyPickup && polaroidReloadProgress > 0.001 && polaroidReloadProgress < 0.999;
     const showPolaroidRaise =
-      !showStudyPickup && polaroidRaiseProgress > 0.001 && polaroidRaiseProgress < 0.999;
-    const showPolaroid = !showStudyPickup && !showPolaroidRaise && polaroidDevelopProgress > 0.001 && polaroidDevelopProgress < 0.999;
-    const showBestiary = !showStudyPickup && !showPolaroidRaise && !showPolaroid && holdingBestiary && (!isMounted || readingBookActive);
-    const showBox = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && isCarryingBox && !isMounted;
-    const showPotion = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && !showBox && !isMounted && equippedPotionId !== null;
-    const showEmptyFlask = !showStudyPickup && !showPolaroidRaise && !showPolaroid && !showBestiary && !showBox && !showPotion && !isMounted && holdingEmptyFlask;
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      polaroidRaiseProgress > 0.001 &&
+      polaroidRaiseProgress < 0.999;
+    const showPolaroid =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      polaroidDevelopProgress > 0.001 &&
+      polaroidDevelopProgress < 0.999;
+    const showBestiary =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      holdingBook &&
+      (!isMounted || readingBookActive);
+    const showBox =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      !showBestiary &&
+      isCarryingBox &&
+      !isMounted;
+    const showPotion =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      !showBestiary &&
+      !showBox &&
+      !isMounted &&
+      equippedPotionId !== null;
+    const showEmptyFlask =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      !showBestiary &&
+      !showBox &&
+      !showPotion &&
+      !isMounted &&
+      holdingEmptyFlask;
     const showIngredient =
       !showStudyPickup &&
+      !showPolaroidReload &&
       !showPolaroidRaise &&
       !showPolaroid &&
       !showBestiary &&
@@ -1343,6 +1683,7 @@ export function createViewmodelRig(): ViewmodelRig {
       equippedIngredientId !== null;
     const showWateringCan =
       !showStudyPickup &&
+      !showPolaroidReload &&
       !showPolaroidRaise &&
       !showPolaroid &&
       !showBestiary &&
@@ -1352,8 +1693,22 @@ export function createViewmodelRig(): ViewmodelRig {
       !showIngredient &&
       !isMounted &&
       holdingWateringCan;
+    const showPolaroidFilm =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      !showBestiary &&
+      !showBox &&
+      !showPotion &&
+      !showEmptyFlask &&
+      !showIngredient &&
+      !showWateringCan &&
+      !isMounted &&
+      holdingPolaroidFilm;
 
-    studyPickupGroup.visible = showStudyPickup || showPolaroidRaise;
+    studyPickupGroup.visible = showStudyPickup || showPolaroidRaise || showPolaroidReload;
+    reloadCartridgeGroup.visible = showPolaroidReload;
     polaroidCamGroup.visible = showPolaroid;
     polaroidPrintStrapGroup.visible = showPolaroid;
     bestiaryGroup.visible = showBestiary;
@@ -1362,6 +1717,7 @@ export function createViewmodelRig(): ViewmodelRig {
     emptyFlaskGroup.visible = showEmptyFlask;
     ingredientGroup.visible = showIngredient;
     wateringCanGroup.visible = showWateringCan;
+    polaroidFilmGroup.visible = showPolaroidFilm;
     raincoatGroup.visible = wearingRaincoat;
 
     let sneezeDropY = 0;
@@ -1423,6 +1779,41 @@ export function createViewmodelRig(): ViewmodelRig {
       pcStrapTetherL.position.set(-tetherMidX, 0.052, 0.008);
       pcStrapTetherR.scale.set(tetherSpan, 1, 1);
       pcStrapTetherR.position.set(tetherMidX, 0.052, 0.008);
+    } else if (showPolaroidReload) {
+      // Animação rápida de troca de filme: câmera inclina, cartucho desliza para dentro e trava com um clique
+      const rp = Math.max(0, Math.min(1, polaroidReloadProgress));
+      const inOut = rp < 0.22 ? rp / 0.22 : rp > 0.78 ? (1 - rp) / 0.22 : 1;
+      const smoothPose = inOut * inOut * (3 - 2 * inOut);
+      const slideU = Math.max(0, Math.min(1, (rp - 0.16) / 0.46));
+      const smoothSlide = slideU * slideU * (3 - 2 * slideU);
+      const clickBump = rp >= 0.6 && rp <= 0.76 ? Math.sin(((rp - 0.6) / 0.16) * Math.PI) * 0.018 : 0;
+
+      pickupBookGroup.visible = false;
+      pickupCamGroup.visible = true;
+      pickupCamGroup.position.set(
+        THREE.MathUtils.lerp(0.0, 0.035, smoothPose) + bobX * 0.35,
+        THREE.MathUtils.lerp(-0.56, -0.145, smoothPose) - bobY * 0.35 + clickBump,
+        THREE.MathUtils.lerp(-0.31, -0.37, smoothPose)
+      );
+      pickupCamGroup.rotation.set(
+        THREE.MathUtils.lerp(-0.52, 0.34, smoothPose) + clickBump * 2.2,
+        THREE.MathUtils.lerp(0.0, -0.24, smoothPose),
+        THREE.MathUtils.lerp(0.0, 0.08, smoothPose)
+      );
+      pickupStrapGroup.scale.set(1.24, 1.92, 1.28);
+      pickupStrapGroup.rotation.x = 1.48;
+      pcStrapTetherL.scale.set(0.036, 1, 1);
+      pcStrapTetherL.position.set(-0.088, 0.052, 0.008);
+      pcStrapTetherR.scale.set(0.036, 1, 1);
+      pcStrapTetherR.position.set(0.088, 0.052, 0.008);
+
+      reloadCartridgeGroup.visible = rp < 0.72;
+      reloadCartridgeGroup.position.set(
+        THREE.MathUtils.lerp(-0.14, 0.035, smoothSlide),
+        THREE.MathUtils.lerp(-0.36, -0.175, smoothSlide),
+        THREE.MathUtils.lerp(-0.39, -0.37, smoothSlide)
+      );
+      reloadCartridgeGroup.rotation.set(0.32, -0.24, THREE.MathUtils.lerp(-0.22, 0.08, smoothSlide));
     } else if (showPolaroidRaise) {
       // Animação de equipar/desequipar: câmera sobe do pescoço até os olhos com alça contínua
       const pose = evaluatePolaroidRaiseChoreography(polaroidRaiseProgress);
@@ -1566,6 +1957,13 @@ export function createViewmodelRig(): ViewmodelRig {
       } else {
         flipPagePivot.visible = false;
       }
+
+      if (recipeRibbonPivot.visible) {
+        recipeRibbonPivot.rotation.z =
+          Math.sin(elapsed * 2.4 + walkDistance * 0.8) * 0.14 * (0.35 + 0.65 * swayDamp);
+        recipeRibbonPivot.rotation.x =
+          0.08 + Math.cos(elapsed * 1.9) * 0.07 * swayDamp;
+      }
     } else {
       lastBestiaryOpenT = 0;
     }
@@ -1630,6 +2028,11 @@ export function createViewmodelRig(): ViewmodelRig {
         -0.04 - bobX * 0.5 - tilt * 0.74
       );
       wateringCanGroup.updateMatrixWorld(true);
+    }
+
+    if (showPolaroidFilm) {
+      polaroidFilmGroup.position.set(-0.25 + bobX * 0.7, -0.22 + hoverY - bobY * 0.85, -0.44 + sneezeJoltZ);
+      polaroidFilmGroup.rotation.set(-0.1 + bobY * 0.45 + sneezePitch, 0.34 + swayRot, -0.06 - bobX * 0.5);
     }
 
     // Update blue pixelated water droplets
@@ -1701,7 +2104,9 @@ export function createViewmodelRig(): ViewmodelRig {
     raincoatGroup,
     updateParcelBoxTexture,
     setPolaroidCapturedImage,
+    setPolaroidFilmStatus: drawFilmCounterCanvas,
     refreshBestiarySpread,
+    refreshRecipeBookSpread,
     setLanguage,
     raycastBestiaryClick,
     getBestiaryOpenPageBounds,

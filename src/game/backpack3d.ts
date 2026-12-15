@@ -13,7 +13,8 @@ export type BackpackItemKind =
   | 'ingredient'
   | 'watering_can'
   | 'bestiary'
-  | 'raincoat';
+  | 'raincoat'
+  | 'polaroid_film';
 
 export interface BackpackItemEntry {
   key: string;
@@ -33,6 +34,7 @@ export interface BackpackInventoryState {
   hasBestiaryKit: boolean;
   hasRaincoat?: boolean;
   wearingRaincoat?: boolean;
+  polaroidFilmCartridges?: number;
 }
 
 export interface Backpack3DRig {
@@ -242,6 +244,16 @@ export function buildBackpackInventoryEntries(
       kind: 'bestiary',
       name: en ? 'Bestiary Journal' : 'Livro Bestiário',
       count: 1,
+    });
+  }
+
+  const filmCartridges = Math.max(0, Math.floor(inv.polaroidFilmCartridges ?? 0));
+  if (filmCartridges > 0) {
+    entries.push({
+      key: 'polaroid_film',
+      kind: 'polaroid_film',
+      name: en ? 'Polaroid Film (10 shots)' : 'Filme Polaroid (10 poses)',
+      count: filmCartridges,
     });
   }
 
@@ -845,6 +857,52 @@ export function createBackpack3DRig(uniforms: Ps1Uniforms): Backpack3DRig {
     coatFoldTop.material = rMat;
     coatHoodRoll.material = rMat;
     coatClasp.material = hovered ? canBrassHoverMat : brassMat;
+  });
+
+  // Pre-build 3D Low-Poly Polaroid Film Cartridge pack slot
+  const filmCreamMat = trackMat({
+    color: 0xf4dca0,
+    emissive: 0x3b2c0d,
+    emissiveIntensity: 0.42,
+  });
+  const filmCreamHoverMat = trackMat({
+    color: 0xfff5d1,
+    emissive: 0xb88b25,
+    emissiveIntensity: 1.15,
+  });
+  const filmCassetteMat = trackMat({
+    color: 0x222026,
+    emissive: 0x0b0a0e,
+    emissiveIntensity: 0.28,
+  });
+  const filmCassetteHoverMat = trackMat({
+    color: 0x3e3a46,
+    emissive: 0x6b5626,
+    emissiveIntensity: 0.78,
+  });
+  const filmPackGroup = new THREE.Group();
+  const fpSleeve = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.104, 0.114, 0.038)), filmCreamMat);
+  fpSleeve.position.y = 0.058;
+  const fpTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.094, 0.018, 0.042)), filmCassetteMat);
+  fpTop.position.y = 0.12;
+  const fpBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.088, 0.05, 0.04)), filmCassetteMat);
+  fpBand.position.y = 0.072;
+  filmPackGroup.add(fpSleeve, fpTop, fpBand);
+  [0xe03e2d, 0xeb8c26, 0xe8c630, 0x4ea658, 0x3a78c2].forEach((col, i) => {
+    const st = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.012, 0.018, 0.042)),
+      trackMat({ color: col, emissive: col, emissiveIntensity: 0.34 })
+    );
+    st.position.set(-0.026 + i * 0.013, 0.036, 0);
+    filmPackGroup.add(st);
+  });
+  filmPackGroup.rotation.set(0.24, -0.22, 0);
+  filmPackGroup.scale.setScalar(1.1);
+
+  registerSlot('polaroid_film', filmPackGroup, 0.165, (hovered) => {
+    fpSleeve.material = hovered ? filmCreamHoverMat : filmCreamMat;
+    fpTop.material = hovered ? filmCassetteHoverMat : filmCassetteMat;
+    fpBand.material = hovered ? filmCassetteHoverMat : filmCassetteMat;
   });
 
   const syncInventory = (

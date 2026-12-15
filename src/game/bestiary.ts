@@ -1048,6 +1048,47 @@ export const POLAROID_MEMOS_STORAGE_KEY = 'vespera_polaroid_memos_v1';
 export const POLAROID_MEMO_MAX_LENGTH = 48;
 export const POLAROID_DATE_STAMP_MAX_LENGTH = 24;
 export const MAX_SAVED_POLAROID_MEMOS = 64;
+export const POLAROID_FILM_CAPACITY = 10;
+export const MAX_POLAROID_FILM_CARTRIDGES = 6;
+
+export function consumePolaroidShot(filmRemaining: number): {
+  ok: boolean;
+  nextRemaining: number;
+} {
+  const current = Number.isFinite(filmRemaining)
+    ? Math.max(0, Math.min(POLAROID_FILM_CAPACITY, Math.floor(filmRemaining)))
+    : 0;
+  if (current <= 0) {
+    return { ok: false, nextRemaining: 0 };
+  }
+  return { ok: true, nextRemaining: current - 1 };
+}
+
+export function reloadPolaroidFilmPack(
+  filmRemaining: number,
+  cartridges: number
+): {
+  ok: boolean;
+  nextRemaining: number;
+  nextCartridges: number;
+  reason?: 'full' | 'no_cartridges';
+} {
+  const curFilm = Number.isFinite(filmRemaining)
+    ? Math.max(0, Math.min(POLAROID_FILM_CAPACITY, Math.floor(filmRemaining)))
+    : POLAROID_FILM_CAPACITY;
+  const curPacks = Number.isFinite(cartridges) ? Math.max(0, Math.floor(cartridges)) : 0;
+  if (curFilm >= POLAROID_FILM_CAPACITY) {
+    return { ok: false, nextRemaining: curFilm, nextCartridges: curPacks, reason: 'full' };
+  }
+  if (curPacks <= 0) {
+    return { ok: false, nextRemaining: curFilm, nextCartridges: 0, reason: 'no_cartridges' };
+  }
+  return {
+    ok: true,
+    nextRemaining: POLAROID_FILM_CAPACITY,
+    nextCartridges: curPacks - 1,
+  };
+}
 
 export interface PolaroidMemoMeta {
   memo: string;

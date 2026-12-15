@@ -10,7 +10,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { PhotoGalleryModal } from './components/PhotoGalleryModal';
-import { RecipeBookOverlay } from './components/RecipeBookOverlay';
 import { RetroOverlayModal } from './components/RetroOverlayModal';
 import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -121,9 +120,15 @@ const INITIAL_HUD: HudSnapshot = {
   holdingEmptyFlask: false,
   holdingWateringCan: false,
   holdingBestiary: false,
+  holdingRecipeBook: false,
+  holdingPolaroidFilm: false,
   polaroidViewfinderActive: false,
   polaroidEquipPhase: 'stored',
   polaroidShotsCount: 0,
+  polaroidFilmRemaining: 10,
+  polaroidFilmMax: 10,
+  polaroidFilmCartridges: 0,
+  polaroidReloading: false,
   polaroidZoom: 1,
   polaroidMinZoom: 1,
   polaroidMaxZoom: 2.2,
@@ -139,6 +144,11 @@ const INITIAL_HUD: HudSnapshot = {
   bestiaryFlipping: false,
   bestiaryCurrentPhotoDataUrl: null,
   bestiaryAlertText: null,
+  recipeBookPhase: 'closed',
+  recipeBookSpread: 0,
+  recipeBookTotalSpreads: 33,
+  recipeBookPageBounds: null,
+  recipeBookFlipping: false,
   photoGalleryItems: [],
   photoGallerySelectedId: null,
   backpackOpen: false,
@@ -623,6 +633,8 @@ export default function App() {
               onUnequipRaincoat={() => engineRef.current?.unequipRaincoat()}
               onTogglePolaroid={() => engineRef.current?.togglePolaroidViewfinder()}
               onShootPolaroid={() => engineRef.current?.capturePolaroidPhoto()}
+              onReloadPolaroid={() => engineRef.current?.reloadPolaroidFilm()}
+              onEquipPolaroidFilm={() => engineRef.current?.equipPolaroidFilmInHand()}
               onAdjustPolaroidZoom={(deltaSteps) => engineRef.current?.adjustPolaroidZoom(deltaSteps)}
               onToggleBestiary={() => engineRef.current?.toggleBestiaryInHand()}
               onBestiaryPrevPage={() => engineRef.current?.stepBestiaryPage(-1)}
@@ -630,6 +642,14 @@ export default function App() {
               onBestiaryIndex={() => engineRef.current?.jumpBestiaryToSpread(0)}
               onBestiaryJumpToSpread={(spread) => engineRef.current?.jumpBestiaryToSpread(spread)}
               onBestiaryCloseBook={() => engineRef.current?.closeBestiaryBook(false)}
+              onToggleRecipeBook={() => engineRef.current?.toggleRecipeBookInHand()}
+              onRecipeBookPrevPage={() => engineRef.current?.stepRecipeBookPage(-1)}
+              onRecipeBookNextPage={() => engineRef.current?.stepRecipeBookPage(1)}
+              onRecipeBookIndex={() => engineRef.current?.jumpRecipeBookToSpread(0)}
+              onRecipeBookJumpToSpread={(spread) =>
+                engineRef.current?.jumpRecipeBookToSpread(spread)
+              }
+              onRecipeBookCloseBook={() => engineRef.current?.closeRecipeBook(false)}
               onRequestLock={() => engineRef.current?.requestPointerLock()}
               onSkipWakeCutscene={() => engineRef.current?.skipWakeCutscene()}
             />
@@ -649,12 +669,18 @@ export default function App() {
               onUnequipRaincoat={() => engineRef.current?.unequipRaincoat()}
               onTogglePolaroid={() => engineRef.current?.togglePolaroidViewfinder()}
               onShootPolaroid={() => engineRef.current?.capturePolaroidPhoto()}
+              onReloadPolaroid={() => engineRef.current?.reloadPolaroidFilm()}
               onAdjustPolaroidZoom={(deltaSteps) => engineRef.current?.adjustPolaroidZoom(deltaSteps)}
               onToggleBestiary={() => engineRef.current?.toggleBestiaryInHand()}
               onBestiaryPrevPage={() => engineRef.current?.stepBestiaryPage(-1)}
               onBestiaryNextPage={() => engineRef.current?.stepBestiaryPage(1)}
               onBestiaryIndex={() => engineRef.current?.jumpBestiaryToSpread(0)}
               onBestiaryCloseBook={() => engineRef.current?.closeBestiaryBook(false)}
+              onToggleRecipeBook={() => engineRef.current?.toggleRecipeBookInHand()}
+              onRecipeBookPrevPage={() => engineRef.current?.stepRecipeBookPage(-1)}
+              onRecipeBookNextPage={() => engineRef.current?.stepRecipeBookPage(1)}
+              onRecipeBookIndex={() => engineRef.current?.jumpRecipeBookToSpread(0)}
+              onRecipeBookCloseBook={() => engineRef.current?.closeRecipeBook(false)}
             />
           </>
         )}
@@ -664,13 +690,6 @@ export default function App() {
             hud={hud}
             onClose={() => engineRef.current?.closeOverlay()}
             onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
-          />
-        )}
-
-        {hud.mode === 'playing' && hud.activeOverlay === 'recipe_book' && (
-          <RecipeBookOverlay
-            hud={hud}
-            onClose={() => engineRef.current?.closeOverlay(true)}
           />
         )}
 

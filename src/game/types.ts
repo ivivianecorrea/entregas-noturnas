@@ -10,9 +10,13 @@ export type LeftHandItem =
   | 'empty_flask'
   | 'ingredient'
   | 'watering_can'
-  | 'bestiary';
+  | 'bestiary'
+  | 'recipe_book'
+  | 'polaroid_film';
 
-export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'gallery' | 'recipe_book';
+export type ShelfSlotItem = PotionId | 'polaroid_film';
+
+export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'gallery';
 
 export type LanternMode = 'strong' | 'low' | 'off';
 
@@ -186,6 +190,7 @@ export interface SpecialConsumables {
   sprintTonics: number; // Tônico de Corrida [K]
   hotTeas: number; // Chá Quente [H]
   warmElixirs: number; // Elixir Térmico [J]
+  polaroidFilmCartridges: number; // Cartuchos de Filme Polaroid (10 poses cada)
 }
 
 export interface AabbCollider {
@@ -377,9 +382,15 @@ export interface HudSnapshot {
   holdingEmptyFlask: boolean;
   holdingWateringCan: boolean;
   holdingBestiary: boolean;
+  holdingRecipeBook: boolean;
+  holdingPolaroidFilm: boolean;
   polaroidViewfinderActive: boolean;
   polaroidEquipPhase: 'stored' | 'raising' | 'ready' | 'lowering';
   polaroidShotsCount: number;
+  polaroidFilmRemaining: number;
+  polaroidFilmMax: number;
+  polaroidFilmCartridges: number;
+  polaroidReloading: boolean;
   polaroidZoom: number;
   polaroidMinZoom: number;
   polaroidMaxZoom: number;
@@ -395,6 +406,11 @@ export interface HudSnapshot {
   bestiaryFlipping: boolean;
   bestiaryCurrentPhotoDataUrl: string | null;
   bestiaryAlertText: string | null;
+  recipeBookPhase: 'closed' | 'opening' | 'open' | 'closing';
+  recipeBookSpread: number;
+  recipeBookTotalSpreads: number;
+  recipeBookPageBounds: BestiarySpreadScreenBounds | null;
+  recipeBookFlipping: boolean;
   photoGalleryItems: PolaroidGalleryItem[];
   photoGallerySelectedId: string | null;
   backpackOpen: boolean;

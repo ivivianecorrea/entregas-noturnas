@@ -17,12 +17,18 @@ interface TouchControlsProps {
   onUnequipRaincoat: () => void;
   onTogglePolaroid: () => void;
   onShootPolaroid: () => void;
+  onReloadPolaroid: () => void;
   onAdjustPolaroidZoom: (deltaSteps: number) => void;
   onToggleBestiary: () => void;
   onBestiaryPrevPage: () => void;
   onBestiaryNextPage: () => void;
   onBestiaryIndex: () => void;
   onBestiaryCloseBook: () => void;
+  onToggleRecipeBook: () => void;
+  onRecipeBookPrevPage: () => void;
+  onRecipeBookNextPage: () => void;
+  onRecipeBookIndex: () => void;
+  onRecipeBookCloseBook: () => void;
 }
 
 const STICK_MAX_RADIUS = 38;
@@ -43,12 +49,18 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onUnequipRaincoat,
   onTogglePolaroid,
   onShootPolaroid,
+  onReloadPolaroid,
   onAdjustPolaroidZoom,
   onToggleBestiary,
   onBestiaryPrevPage,
   onBestiaryNextPage,
   onBestiaryIndex,
   onBestiaryCloseBook,
+  onToggleRecipeBook,
+  onRecipeBookPrevPage,
+  onRecipeBookNextPage,
+  onRecipeBookIndex,
+  onRecipeBookCloseBook,
 }) => {
   const stickZoneRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
@@ -254,6 +266,24 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             >
               +Zoom
             </button>
+            {hud.polaroidFilmRemaining < hud.polaroidFilmMax && hud.polaroidFilmCartridges > 0 && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onReloadPolaroid();
+                }}
+                className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                  hud.polaroidFilmRemaining <= 0
+                    ? 'border-[#68e884] bg-[#16361f]/90 text-[#9effb5]'
+                    : 'border-white/90 bg-black/55 text-white'
+                }`}
+              >
+                {en ? 'Reload' : 'Recarregar'} ({hud.polaroidFilmCartridges})
+              </button>
+            )}
             <button
               type="button"
               tabIndex={-1}
@@ -274,65 +304,90 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 e.preventDefault();
                 onShootPolaroid();
               }}
-              className="font-pixel ps1-hud-text min-h-[48px] touch-none cursor-pointer border-2 border-[#ffe885] bg-[#5c4308]/85 px-4 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
+              className={`font-pixel ps1-hud-text min-h-[48px] touch-none cursor-pointer border-2 px-4 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                hud.polaroidFilmRemaining <= 0
+                  ? 'border-[#ff7a7a] bg-[#451717]/85 text-[#ffb3b3]'
+                  : 'border-[#ffe885] bg-[#5c4308]/85 text-[#fff08a]'
+              }`}
             >
-              {en ? 'Snap' : 'Fotografar'}
+              {hud.polaroidFilmRemaining <= 0
+                ? en
+                  ? 'No Film'
+                  : 'Sem Filme'
+                : en
+                ? 'Snap'
+                : 'Fotografar'}
             </button>
           </div>
-        ) : hud.holdingBestiary && hud.bestiaryBookPhase === 'open' ? (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.bestiaryBookSpread <= 0}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onBestiaryPrevPage();
-              }}
-              className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
-            >
-              {en ? '< Page' : '< Pág'}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.bestiaryBookSpread === 0}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onBestiaryIndex();
-              }}
-              className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-45"
-            >
-              {en ? 'Index' : 'Índice'}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.bestiaryBookSpread >= hud.bestiaryBookTotalSpreads - 1}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onBestiaryNextPage();
-              }}
-              className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
-            >
-              {en ? 'Page >' : 'Pág >'}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onBestiaryCloseBook();
-              }}
-              className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-[#ffe885] bg-[#4a3210]/80 px-3 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
-            >
-              {en ? 'Close' : 'Fechar'}
-            </button>
-          </div>
+        ) : (hud.holdingBestiary && hud.bestiaryBookPhase === 'open') ||
+          (hud.holdingRecipeBook && hud.recipeBookPhase === 'open') ? (
+          (() => {
+            const isRecipe = hud.holdingRecipeBook && hud.recipeBookPhase === 'open';
+            const spread = isRecipe ? hud.recipeBookSpread : hud.bestiaryBookSpread;
+            const totalSpreads = isRecipe
+              ? hud.recipeBookTotalSpreads
+              : hud.bestiaryBookTotalSpreads;
+            const onPrev = isRecipe ? onRecipeBookPrevPage : onBestiaryPrevPage;
+            const onIndex = isRecipe ? onRecipeBookIndex : onBestiaryIndex;
+            const onNext = isRecipe ? onRecipeBookNextPage : onBestiaryNextPage;
+            const onClose = isRecipe ? onRecipeBookCloseBook : onBestiaryCloseBook;
+
+            return (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  disabled={spread <= 0}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onPrev();
+                  }}
+                  className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
+                >
+                  {en ? '< Page' : '< Pág'}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  disabled={spread === 0}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onIndex();
+                  }}
+                  className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-45"
+                >
+                  {en ? 'Index' : 'Índice'}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  disabled={spread >= totalSpreads - 1}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onNext();
+                  }}
+                  className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/55 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95 disabled:opacity-40"
+                >
+                  {en ? 'Page >' : 'Pág >'}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onClose();
+                  }}
+                  className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-[#ffe885] bg-[#4a3210]/80 px-3 py-2 text-sm font-bold uppercase text-[#fff08a] shadow-[2px_2px_0px_#000000] active:scale-95"
+                >
+                  {en ? 'Close' : 'Fechar'}
+                </button>
+              </div>
+            );
+          })()
         ) : (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button
@@ -364,6 +419,23 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               ? 'Lantern'
               : 'Lampião'}
           </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={en ? 'Recipes' : 'Receitas'}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onToggleRecipeBook();
+            }}
+            className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+              hud.holdingRecipeBook
+                ? 'border-[#95c97a] bg-[#1f3a24]/85 text-[#d7f5b5]'
+                : 'border-white/90 bg-black/50 text-white'
+            }`}
+          >
+            {en ? 'Recipes' : 'Receitas'}
+          </button>
           {hud.hasBestiaryKit && (
             <>
               <button
@@ -375,10 +447,29 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                   e.preventDefault();
                   onTogglePolaroid();
                 }}
-                className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-white/90 bg-black/50 px-3 py-2 text-sm font-bold uppercase text-white shadow-[2px_2px_0px_#000000] active:scale-95"
+                className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                  hud.polaroidFilmRemaining <= 0
+                    ? 'border-[#ff7a7a] bg-[#361414]/75 text-[#ffb3b3]'
+                    : 'border-white/90 bg-black/50 text-white'
+                }`}
               >
-                {en ? 'Camera' : 'Câmera'}
+                {en ? 'Camera' : 'Câmera'} ({hud.polaroidFilmRemaining}/{hud.polaroidFilmMax})
               </button>
+              {hud.polaroidFilmCartridges > 0 && hud.polaroidFilmRemaining < hud.polaroidFilmMax && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={en ? 'Reload Polaroid film' : 'Recarregar filme Polaroid'}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onReloadPolaroid();
+                  }}
+                  className="font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 border-[#68e884] bg-[#16361f]/85 px-3 py-2 text-sm font-bold uppercase text-[#9effb5] shadow-[2px_2px_0px_#000000] active:scale-95"
+                >
+                  {en ? 'Film' : 'Filme'} ({hud.polaroidFilmCartridges})
+                </button>
+              )}
               <button
                 type="button"
                 tabIndex={-1}

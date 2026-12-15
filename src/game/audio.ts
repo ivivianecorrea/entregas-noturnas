@@ -219,8 +219,9 @@ export function computeNightAmbienceProfile(
   const nf = clamp(nightFactor, 0, 1);
   const outdoorScale = outdoors ? 1.0 : 0.34;
   const cricketFade = clamp((nf - 0.14) / 0.5, 0, 1);
+  const droneFade = clamp((nf - 0.14) / 0.5, 0, 1);
   return {
-    droneGain: 0.028 + nf * 0.042,
+    droneGain: droneFade * 0.07,
     windGain: (0.03 + nf * 0.082) * (outdoors ? 1.0 : 0.34),
     cricketBedGain: cricketFade * 0.038 * outdoorScale,
     nightEventRate: nf > 0.18 ? (0.45 + nf * 0.85) * (outdoors ? 1.0 : 0.4) : 0,
@@ -1740,6 +1741,7 @@ export class GameAudio {
 
   private droneGain: GainNode | null = null;
   private droneOsc: OscillatorNode | null = null;
+  private lastDroneTarget = 0;
   private windGain: GainNode | null = null;
   private windSource: AudioBufferSourceNode | null = null;
   private windLfo: OscillatorNode | null = null;
@@ -1916,7 +1918,7 @@ export class GameAudio {
     }
     const now = this.ctx?.currentTime ?? 0;
     if (this.droneGain && this.ctx) {
-      this.droneGain.gain.setTargetAtTime(muted ? 0 : 0.042, now, 0.08);
+      this.droneGain.gain.setTargetAtTime(muted ? 0 : this.lastDroneTarget, now, 0.08);
     }
     if (this.windGain && this.ctx) {
       this.windGain.gain.setTargetAtTime(muted ? 0 : 0.036, now, 0.12);
@@ -2283,7 +2285,7 @@ export class GameAudio {
       osc.frequency.value = 64;
       filter.type = 'lowpass';
       filter.frequency.value = 160;
-      gain.gain.value = this.muted ? 0 : 0.036;
+      gain.gain.value = 0;
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(this.getBus(ctx, 'ambience'));
@@ -2352,6 +2354,7 @@ export class GameAudio {
 
     if (this.droneGain) {
       const targetDrone = this.muted ? 0 : inCabin ? profile.droneGain * 0.55 : profile.droneGain;
+      this.lastDroneTarget = inCabin ? profile.droneGain * 0.55 : profile.droneGain;
       this.droneGain.gain.setTargetAtTime(targetDrone, now, 0.25);
     }
     if (this.windGain) {
@@ -2393,14 +2396,11 @@ export class GameAudio {
       if (this.nightAmbientTimer <= 0) {
         this.nightAmbientTimer = outdoors ? 2.8 + Math.random() * 3.8 : 4.5 + Math.random() * 5.0;
         if (outdoors) {
-          const naturalCandidates: readonly NightForestSoundVariant[] =
-            nf > 0.34 ? ['owl_hoot', 'leaf_rustle', 'twig_snap'] : ['leaf_rustle', 'twig_snap'];
+          // Sons aleatórios de coruja removidos daqui: corujas só cantam onde há corujas reais via stepForestFaunaSounds
+          const naturalCandidates: readonly NightForestSoundVariant[] = ['leaf_rustle', 'twig_snap'];
           const chosen = selectNextAmbientVariant(naturalCandidates, this.lastNightEventKind);
           this.lastNightEventKind = chosen;
           switch (chosen) {
-            case 'owl_hoot':
-              this.playNightOwlHoot();
-              break;
             case 'twig_snap':
               this.playNightTwigSnap();
               break;
@@ -2422,29 +2422,9 @@ export class GameAudio {
         this.dayNatureTimer =
           dayProfile.intervalMinSec +
           Math.random() * (dayProfile.intervalMaxSec - dayProfile.intervalMinSec);
-        const chosenDay = selectNextAmbientVariant(
-          DAY_NATURE_SOUND_VARIANTS,
-          this.lastDayEventKind
-        );
-        this.lastDayEventKind = chosenDay;
-        switch (chosenDay) {
-          case 'day_bird_soft':
-            this.playDaySoftBirdsong();
-            break;
-          case 'day_bird_coo':
-            this.playDayWoodDoveCoo();
-            break;
-          case 'day_cricket':
-            this.playDayGentleCricket();
-            break;
-          case 'day_cicada':
-            this.playDayDistantCicada();
-            break;
-          case 'day_breeze':
-          default:
-            this.playDaySoftBreezeLeaves();
-            break;
-        }
+        // Durante o dia, apenas brisa suave nas folhas; sons de animais só vêm onde há aquele animal no mundo
+        this.lastDayEventKind = 'day_breeze';
+        this.playDaySoftBreezeLeaves();
       }
     }
   }
@@ -2658,9 +2638,10 @@ export class GameAudio {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const dayProfile = computeNightAmbienceProfile(0, false);
+    this.lastDroneTarget = 0;
     if (this.droneGain) {
       this.droneGain.gain.cancelScheduledValues(now);
-      this.droneGain.gain.setValueAtTime(this.muted ? 0 : dayProfile.droneGain * 0.55, now);
+      this.droneGain.gain.setValueAtTime(0, now);
     }
     if (this.windGain) {
       this.windGain.gain.cancelScheduledValues(now);
@@ -5905,6 +5886,104 @@ export class GameAudio {
     slideSrc.start(now);
     slideSrc.stop(now + 0.46);
     this.scheduleDisconnect(slideGain, 550);
+  }
+
+  public playPolaroidEmptyClick() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+
+    // Dry mechanical shutter button click with no motor advance
+    const tickSrc = ctx.createBufferSource();
+    tickSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.045);
+    const tickBp = ctx.createBiquadFilter();
+    tickBp.type = 'bandpass';
+    tickBp.frequency.value = 2100;
+    tickBp.Q.value = 2.4;
+    const tickGain = ctx.createGain();
+    tickGain.gain.setValueAtTime(0.001, now);
+    tickGain.gain.linearRampToValueAtTime(0.14, now + 0.003);
+    tickGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.036);
+    tickSrc.connect(tickBp);
+    tickBp.connect(tickGain);
+    tickGain.connect(this.getBus(ctx, 'sfx'));
+    tickSrc.start(now);
+    tickSrc.stop(now + 0.042);
+    this.scheduleDisconnect(tickGain, 100);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.028);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.03);
+    osc.connect(gain);
+    gain.connect(this.getBus(ctx, 'sfx'));
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
+  public playPolaroidReload() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+
+    // 1. Latch open click
+    this.playTone(460, 0.04, 'triangle', 0.08, 'sfx');
+
+    // 2. Cardboard/plastic cartridge slide-in friction (0.10s..0.34s)
+    const slideSrc = ctx.createBufferSource();
+    slideSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.28);
+    const slideBp = ctx.createBiquadFilter();
+    slideBp.type = 'bandpass';
+    slideBp.frequency.setValueAtTime(920, now + 0.09);
+    slideBp.frequency.exponentialRampToValueAtTime(1750, now + 0.34);
+    slideBp.Q.value = 1.7;
+    const slideGain = ctx.createGain();
+    slideGain.gain.setValueAtTime(0.0008, now + 0.09);
+    slideGain.gain.linearRampToValueAtTime(0.095, now + 0.14);
+    slideGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.34);
+    slideSrc.connect(slideBp);
+    slideBp.connect(slideGain);
+    slideGain.connect(this.getBus(ctx, 'sfx'));
+    slideSrc.start(now + 0.09);
+    slideSrc.stop(now + 0.36);
+    this.scheduleDisconnect(slideGain, 420);
+
+    // 3. Snap latch shut + quick motor prime chirp at 0.38s
+    const snapT = now + 0.36;
+    const snapOsc = ctx.createOscillator();
+    snapOsc.type = 'square';
+    snapOsc.frequency.setValueAtTime(760, snapT);
+    snapOsc.frequency.exponentialRampToValueAtTime(240, snapT + 0.038);
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.095, snapT);
+    snapGain.gain.exponentialRampToValueAtTime(0.0006, snapT + 0.042);
+    snapOsc.connect(snapGain);
+    snapGain.connect(this.getBus(ctx, 'sfx'));
+    snapOsc.start(snapT);
+    snapOsc.stop(snapT + 0.05);
+
+    const primeT = now + 0.42;
+    const primeOsc = ctx.createOscillator();
+    primeOsc.type = 'sawtooth';
+    primeOsc.frequency.setValueAtTime(175, primeT);
+    primeOsc.frequency.linearRampToValueAtTime(235, primeT + 0.14);
+    const primeBp = ctx.createBiquadFilter();
+    primeBp.type = 'bandpass';
+    primeBp.frequency.value = 640;
+    primeBp.Q.value = 2.0;
+    const primeGain = ctx.createGain();
+    primeGain.gain.setValueAtTime(0.0008, primeT);
+    primeGain.gain.linearRampToValueAtTime(0.085, primeT + 0.03);
+    primeGain.gain.exponentialRampToValueAtTime(0.0006, primeT + 0.18);
+    primeOsc.connect(primeBp);
+    primeBp.connect(primeGain);
+    primeGain.connect(this.getBus(ctx, 'sfx'));
+    primeOsc.start(primeT);
+    primeOsc.stop(primeT + 0.2);
+    this.scheduleDisconnect(primeGain, 700);
   }
 
   public playBestiaryBookToggle(opening: boolean) {

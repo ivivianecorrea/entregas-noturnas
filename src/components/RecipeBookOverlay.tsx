@@ -1,38 +1,64 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CAULDRON_RECIPE_BOOK, INGREDIENT_LIST } from '../game/alchemy';
+import { adaptControlPromptText } from '../game/inputMode';
 import {
-  ALL_POTION_IDS,
-  getRecipePosterEntries,
-  INGREDIENT_LIST,
-  isComplexPotion,
-  POTION_RECIPES,
-} from '../game/alchemy';
-import {
-  getIngredientName,
-  getIngredientShortHint,
-  getPotionName,
-} from '../game/i18n';
-import {
+  drawPixelSprite,
+  drawBlackSilhouetteSprite,
   INGREDIENT_SPRITES,
   RECIPE_RESULT_SPRITES,
   type PixelSpriteSpec,
 } from '../game/ingredientSprites';
-import type { HudSnapshot, IngredientId, PotionId, RecipeId } from '../game/types';
+import {
+  getRecipeBookCategoryIndexRows,
+  getRecipeBookEntryCopy,
+  getRecipeBookEntryForSpread,
+  RECIPE_BOOK_CATEGORIES,
+  type RecipeBookCategoryId,
+  type RecipeBookCategoryMeta,
+} from '../game/recipeBook';
+import type {
+  BestiaryPageScreenRect,
+  HudSnapshot,
+  IngredientId,
+  PotionId,
+  RecipeId,
+} from '../game/types';
 
-type RecipeTab = 'all' | 'deliveries' | 'field' | 'ingredients';
+const CATEGORY_BY_ID: Record<RecipeBookCategoryId, RecipeBookCategoryMeta> =
+  RECIPE_BOOK_CATEGORIES.reduce(
+    (acc, cat) => {
+      acc[cat.id] = cat;
+      return acc;
+    },
+    {} as Record<RecipeBookCategoryId, RecipeBookCategoryMeta>
+  );
 
-interface PixelSpriteIconProps {
+interface RecipeBookOverlayProps {
+  hud: HudSnapshot;
+  onRecipeBookPrevPage: () => void;
+  onRecipeBookNextPage: () => void;
+  onRecipeBookIndex: () => void;
+  onRecipeBookJumpToSpread: (spread: number) => void;
+  onRecipeBookCloseBook: () => void;
+}
+
+const COMPACT_BREAKPOINT_PX = 680;
+
+function toPageBoxStyle(rect: BestiaryPageScreenRect): React.CSSProperties {
+  return {
+    left: `${rect.leftPct}%`,
+    top: `${rect.topPct}%`,
+    width: `${rect.widthPct}%`,
+    height: `${rect.heightPct}%`,
+  };
+}
+
+const PixelSpriteCanvas: React.FC<{
   spec: PixelSpriteSpec;
   discovered: boolean;
   sizeClass?: string;
   alt: string;
-}
-
-const PixelSpriteIcon: React.FC<PixelSpriteIconProps> = ({
-  spec,
-  discovered,
-  sizeClass = 'h-8 w-8',
-  alt,
-}) => {
+}> = ({ spec, discovered, sizeClass = 'h-12 w-12', alt }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -40,17 +66,13 @@ const PixelSpriteIcon: React.FC<PixelSpriteIconProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, 16, 16);
-    spec.rows.forEach((row, y) => {
-      for (let x = 0; x < row.length; x++) {
-        const ch = row[x];
-        if (ch === '.' || !ch) continue;
-        const hex = spec.palette[ch];
-        if (!hex) continue;
-        ctx.fillStyle = discovered ? hex : '#1c1510';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    });
+    if (discovered) {
+      drawPixelSprite(ctx, spec, 0, 0, 1);
+    } else {
+      drawBlackSilhouetteSprite(ctx, spec, 0, 0, 1, '#1a140f');
+    }
   }, [spec, discovered]);
 
   return (
@@ -65,54 +87,28 @@ const PixelSpriteIcon: React.FC<PixelSpriteIconProps> = ({
   );
 };
 
-interface RecipeBookOverlayProps {
-  hud: HudSnapshot;
-  onClose: () => void;
-}
+export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
+  hud,
+  onRecipeBookPrevPage,
+  onRecipeBookNextPage,
+  onRecipeBookIndex,
+  onRecipeBookJumpToSpread,
+  onRecipeBookCloseBook,
+}) => {
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
 
-const DELIVERY_POTION_SET = new Set<string>(ALL_POTION_IDS);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
-function getRecipeEffectHint(recipeId: RecipeId, en: boolean): string {
-  switch (recipeId) {
-    case 'elixir_orvalho':
-    case 'tonico_nevoa':
-    case 'essencia_cinzas':
-      return en ? 'Basic 2-ingredient delivery potion' : 'Poção básica de entrega (2 ing.)';
-    case 'nectar_campestre':
-    case 'infusao_silvestre':
-    case 'filtro_lacustre':
-    case 'elixir_crepusculo':
-      return en ? 'Complex 3-ingredient potion (Night 3+)' : 'Poção complexa (3 ing. · Noite 3+)';
-    case 'oleo_solar':
-    case 'oleo_brasa':
-      return en ? 'Refills Oil Flasks (+1 flask)' : 'Recarrega Frascos de Óleo (+1 frasco)';
-    case 'oleo_plumagem':
-      return en ? 'Refills Oil Flasks (+2 flasks)' : 'Recarrega Frascos de Óleo (+2 frascos)';
-    case 'oleo_cristalino':
-      return en ? '1x Fairy Sweet [T]' : '1x Doce de Fada [T]';
-    case 'oleo_cinzas':
-      return en ? '1x Swift Tonic [K] + 15% oil' : '1x Tônico Veloz [K] + 15% óleo';
-    case 'cura_campestre':
-      return en ? '1x Healing Flask + 25 HP' : '1x Frasco de Cura + 25 Vida';
-    case 'frasco_suspiro':
-      return en ? '1x Sigh Sound Flask [G]' : '1x Frasco Sonoro [G]';
-    case 'tonico_agilidade':
-      return en ? '1x Swift Tonic [K]' : '1x Tônico Veloz [K]';
-    case 'elixir_termico':
-      return en ? '1x Thermal Elixir [J]' : '1x Elixir Térmico [J]';
-    case 'tonico_floral':
-      return en ? '1x Healing Flask + 1x Swift Tonic [K]' : '1x Frasco de Cura + 1x Tônico Veloz [K]';
-    case 'unguento_lacustre':
-      return en ? '1x Thermal Elixir [J] + 20 HP' : '1x Elixir Térmico [J] + 20 Vida';
-    default:
-      return '';
-  }
-}
-
-export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({ hud, onClose }) => {
-  const [tab, setTab] = useState<RecipeTab>('all');
   const lang = hud.settings.language;
   const en = lang === 'en';
+  const spread = hud.recipeBookSpread;
+  const entry = spread === 0 ? null : getRecipeBookEntryForSpread(spread);
 
   const discoveredIngSet = useMemo(
     () => new Set<IngredientId>(hud.discoveredIngredients ?? []),
@@ -123,285 +119,487 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({ hud, onClo
     [hud.discoveredRecipes]
   );
 
-  const entries = useMemo(
-    () => getRecipePosterEntries(discoveredIngSet, discoveredRecSet, lang),
+  const categoryRows = useMemo(
+    () => getRecipeBookCategoryIndexRows(discoveredIngSet, discoveredRecSet, lang),
     [discoveredIngSet, discoveredRecSet, lang]
   );
 
-  const knownRecipesCount = entries.filter((e) => e.recipeDiscovered).length;
-  const knownIngredientsCount = INGREDIENT_LIST.filter((ing) =>
-    discoveredIngSet.has(ing.id)
-  ).length;
+  const entryCopy = entry
+    ? getRecipeBookEntryCopy(entry, discoveredIngSet, discoveredRecSet, lang)
+    : null;
+  const catMeta = entry ? CATEGORY_BY_ID[entry.category] : null;
+  const bounds = hud.recipeBookPageBounds;
 
-  const filteredEntries = useMemo(() => {
-    if (tab === 'deliveries') {
-      return entries.filter((e) => DELIVERY_POTION_SET.has(e.id));
-    }
-    if (tab === 'field') {
-      return entries.filter((e) => !DELIVERY_POTION_SET.has(e.id));
-    }
-    return entries;
-  }, [entries, tab]);
+  const knownRecipesCount = useMemo(
+    () => CAULDRON_RECIPE_BOOK.filter((r) => discoveredRecSet.has(r.id)).length,
+    [discoveredRecSet]
+  );
+  const knownIngredientsCount = useMemo(
+    () => INGREDIENT_LIST.filter((i) => discoveredIngSet.has(i.id)).length,
+    [discoveredIngSet]
+  );
+
+  const bagCount =
+    entry?.kind === 'ingredient'
+      ? hud.ingredients[entry.id] ?? 0
+      : entry?.kind === 'recipe' && entry.category !== 'field'
+      ? hud.craftedPotions[entry.id as PotionId] ?? 0
+      : null;
+
+  const isCompactViewport = viewportWidth < COMPACT_BREAKPOINT_PX;
+
+  if (isCompactViewport) {
+    return (
+      <div
+        className="pointer-events-auto fixed inset-x-3 bottom-28 top-14 z-20 mx-auto flex max-w-[460px] flex-col overflow-y-auto border-4 border-[#1f3a24] bg-[#f6edd7] p-4 font-pixel text-[#1a0d05] shadow-[6px_6px_0px_#000000]"
+        role="region"
+        aria-label={en ? 'Alchemy Recipe Book' : 'Livro de Receitas Alquímicas'}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2 border-b-2 border-[#1f3a24]/50 pb-2">
+          <span className="text-xs font-bold uppercase tracking-wide text-[#2c4a32]">
+            {entry && entryCopy
+              ? `${entryCopy.categoryShort} · #${String(entry.number).padStart(2, '0')}`
+              : en
+              ? 'Recipes · Index'
+              : 'Receitas · Índice'}
+          </span>
+          <div className="flex items-center gap-2">
+            {spread > 0 && (
+              <button
+                type="button"
+                onClick={onRecipeBookIndex}
+                className="cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2] px-2 py-1 text-xs font-bold uppercase text-[#1a0d05]"
+              >
+                {en ? 'Index' : 'Índice'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRecipeBookCloseBook}
+              className="cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#1f3a24] px-2 py-1 text-xs font-bold uppercase text-[#f6edd7]"
+            >
+              {en ? 'Close' : 'Fechar'}
+            </button>
+          </div>
+        </div>
+
+        {spread === 0 ? (
+          <div className="flex flex-1 flex-col gap-3">
+            <div>
+              <h2 className="text-lg font-bold tracking-wide text-[#1a0d05]">
+                {en ? 'RECIPES' : 'RECEITAS'}
+              </h2>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#2c4a32]">
+                {en ? 'Alchemy Grimoire' : 'Grimório Alquímico'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] px-2.5 py-2 text-center">
+                <div className="text-base font-bold text-[#1a0d05]">
+                  {knownRecipesCount}/{CAULDRON_RECIPE_BOOK.length}
+                </div>
+                <div className="text-[11px] font-bold uppercase text-[#2c4a32]">
+                  {en ? 'Formulas' : 'Receitas'}
+                </div>
+              </div>
+              <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] px-2.5 py-2 text-center">
+                <div className="text-base font-bold text-[#1a0d05]">
+                  {knownIngredientsCount}/{INGREDIENT_LIST.length}
+                </div>
+                <div className="text-[11px] font-bold uppercase text-[#2c4a32]">
+                  {en ? 'Materials' : 'Materiais'}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {categoryRows.map((row) => (
+                <button
+                  key={row.category.id}
+                  type="button"
+                  onClick={() => onRecipeBookJumpToSpread(row.startSpread)}
+                  className="flex w-full cursor-pointer flex-col border-2 bg-[#e7d7b2] p-2.5 text-left transition-colors hover:bg-[#dec99b]"
+                  style={{ borderColor: row.category.accentHex }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-sm font-bold"
+                      style={{ color: row.category.accentHex }}
+                    >
+                      {row.category.title}
+                    </span>
+                    <span className="shrink-0 text-xs font-bold text-[#4f3520]">
+                      {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
+                    </span>
+                  </div>
+                  <span className="mt-0.5 text-xs font-bold text-[#2b1a0c]">
+                    {row.discoveredCount}/{row.totalCount}{' '}
+                    {en ? 'discovered' : 'descobertos'}
+                  </span>
+                  <span className="mt-1 text-xs leading-snug text-[#4f3520]">
+                    {row.category.subtitle}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : entry && entryCopy && catMeta ? (
+          <div className="flex flex-1 flex-col gap-3">
+            <div className="mx-auto flex w-48 -rotate-1 flex-col items-center border-2 border-[#6e7b52] bg-[#faf5e8] p-2.5 shadow-[3px_3px_0px_rgba(0,0,0,0.25)]">
+              <div className="flex h-24 w-full items-center justify-center border border-[#4d5c38] bg-[#ede0c2]">
+                <PixelSpriteCanvas
+                  spec={
+                    entry.kind === 'ingredient'
+                      ? INGREDIENT_SPRITES[entry.id]
+                      : RECIPE_RESULT_SPRITES[entry.id]
+                  }
+                  discovered={entryCopy.isDiscovered}
+                  sizeClass="h-16 w-16"
+                  alt={entryCopy.title}
+                />
+              </div>
+              {entry.kind === 'recipe' && (
+                <div className="mt-2 flex items-center justify-center gap-1.5 border border-[#6b5333] bg-[#e7d7b4] px-2 py-1.5">
+                  {entryCopy.formulaParts.map((part, i) => (
+                    <React.Fragment key={part.id + i}>
+                      <div className="flex h-7 w-7 items-center justify-center border border-[#5c462b] bg-[#faf2de]">
+                        <PixelSpriteCanvas
+                          spec={INGREDIENT_SPRITES[part.id]}
+                          discovered={part.discovered}
+                          sizeClass="h-5 w-5"
+                          alt={part.label}
+                        />
+                      </div>
+                      {i < entryCopy.formulaParts.length - 1 && (
+                        <span className="text-xs font-bold text-[#3b2412]">+</span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+              <span className="mt-2 text-center text-xs font-bold text-[#1a0d05]">
+                {entryCopy.title}
+              </span>
+            </div>
+
+            <div>
+              <h2 className="text-base font-bold leading-snug text-[#1a0d05]">
+                {entryCopy.title}
+              </h2>
+              <p className="mt-1 text-xs font-bold text-[#4f3520]">{entryCopy.subtitle}</p>
+            </div>
+
+            {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
+              <div className="border-2 border-[#6b5333]/60 bg-[#e7d7b2] px-2.5 py-2 text-xs font-bold text-[#241308]">
+                {entryCopy.formulaParts.map((p) => p.label).join(' + ')}
+              </div>
+            )}
+
+            <p className="border-t-2 border-[#1f3a24]/35 pt-2 text-xs leading-relaxed text-[#241308]">
+              {entryCopy.loreText}
+            </p>
+
+            <div className="border-2 border-[#1f3a24] bg-[#e7d7b2] p-2.5">
+              <div
+                className="text-xs font-bold uppercase tracking-wide"
+                style={{ color: catMeta.accentHex }}
+              >
+                {entryCopy.highlightTitle}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#1a0d05]">
+                {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
+              </p>
+            </div>
+
+            {bagCount !== null && (
+              <div className="text-xs font-bold text-[#2c4a32]">
+                {en ? `In bag: ${bagCount}` : `Na mochila: ${bagCount}`}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        <div className="mt-4 flex items-center justify-between gap-2 border-t-2 border-[#1f3a24]/50 pt-3">
+          <button
+            type="button"
+            disabled={spread <= 0}
+            onClick={onRecipeBookPrevPage}
+            className="min-h-[40px] cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2] px-3 py-1.5 text-xs font-bold text-[#1a0d05] disabled:opacity-40"
+          >
+            {en ? '< Prev. Pg' : '< Pág. Ant.'}
+          </button>
+          <span className="text-xs font-bold text-[#2c4a32]">
+            {spread}/{hud.recipeBookTotalSpreads - 1}
+          </span>
+          <button
+            type="button"
+            disabled={spread >= hud.recipeBookTotalSpreads - 1}
+            onClick={onRecipeBookNextPage}
+            className="min-h-[40px] cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2] px-3 py-1.5 text-xs font-bold text-[#1a0d05] disabled:opacity-40"
+          >
+            {en ? 'Next Pg >' : 'Próx. Pág. >'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!bounds) return null;
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-3 sm:p-5"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="pointer-events-none fixed inset-0 z-10 overflow-hidden font-pixel text-[#1a0d05]"
+      role="region"
+      aria-label={en ? 'Alchemy Recipe Book' : 'Livro de Receitas Alquímicas'}
     >
+      {/* LEFT PAGE OVERLAY (aligned over 3D leftPagePlane) */}
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="recipe-book-title"
-        className="font-pixel flex max-h-[92vh] w-full max-w-4xl flex-col border-4 border-[#57361d] bg-[#e9d7b1] text-[#241409] shadow-2xl"
+        className="pointer-events-none fixed flex flex-col justify-between overflow-hidden px-[1.4%] py-[1.4%]"
+        style={toPageBoxStyle(bounds.left)}
       >
-        {/* Cabeçalho do Livro de Receitas */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#7b5532]/65 bg-[#dec696] px-4 py-3 sm:px-6">
-          <div>
-            <h2
-              id="recipe-book-title"
-              className="font-map-title text-xl font-bold tracking-wide text-[#241409] sm:text-2xl"
-            >
-              {en ? 'Alchemy Recipe Book' : 'Livro de Receitas Alquímicas'}
-            </h2>
-            <p className="mt-0.5 text-xs font-bold text-[#4f3018] sm:text-sm">
-              {en
-                ? `Recipes: ${knownRecipesCount}/${entries.length} · Ingredients: ${knownIngredientsCount}/${INGREDIENT_LIST.length}`
-                : `Receitas: ${knownRecipesCount}/${entries.length} · Ingredientes: ${knownIngredientsCount}/${INGREDIENT_LIST.length}`}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer border-2 border-[#57361d] bg-[#f7ebd1] px-3 py-1.5 text-xs font-bold text-[#241409] hover:bg-[#fff5e0] sm:text-sm"
-          >
-            {en ? '[Q / Esc] Close' : '[Q / Esc] Fechar'}
-          </button>
-        </div>
+        {spread === 0 ? (
+          <>
+            <div className="flex flex-1 flex-col justify-center gap-2.5 px-2 text-left sm:gap-3">
+              <div className="border-b-2 border-[#1f3a24]/70 pb-2 text-center">
+                <h2 className="text-base font-bold tracking-wider text-[#1a0d05] lg:text-xl">
+                  {en ? 'RECIPES' : 'RECEITAS'}
+                </h2>
+                <p className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-[#2c4a32] lg:text-xs">
+                  {en ? 'Alchemy Grimoire' : 'Grimório Alquímico'}
+                </p>
+              </div>
 
-        {/* Abas de Navegação */}
-        <div className="flex flex-wrap items-center gap-2 border-b-2 border-[#7b5532]/40 bg-[#e3cc9f] px-4 py-2.5 sm:px-6">
-          {(
-            [
-              { id: 'all', pt: `Todas (${entries.length})`, en: `All (${entries.length})` },
-              {
-                id: 'deliveries',
-                pt: `Entregas (${ALL_POTION_IDS.length})`,
-                en: `Deliveries (${ALL_POTION_IDS.length})`,
-              },
-              {
-                id: 'field',
-                pt: `Óleos & Tônicos (${entries.length - ALL_POTION_IDS.length})`,
-                en: `Oils & Tonics (${entries.length - ALL_POTION_IDS.length})`,
-              },
-              {
-                id: 'ingredients',
-                pt: `Ingredientes (${INGREDIENT_LIST.length})`,
-                en: `Ingredients (${INGREDIENT_LIST.length})`,
-              },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`cursor-pointer border-2 px-3 py-1 text-xs font-bold transition-colors sm:text-sm ${
-                  active
-                    ? 'border-[#3a200f] bg-[#57361d] text-[#fff6df]'
-                    : 'border-[#7b5532]/60 bg-[#f4e5c3] text-[#2c190c] hover:bg-[#fbf0d7]'
-                }`}
-              >
-                {en ? item.en : item.pt}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Conteúdo Rolável Legível */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-          {tab === 'ingredients' ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {INGREDIENT_LIST.map((ing) => {
-                const known = discoveredIngSet.has(ing.id);
-                const count = hud.ingredients[ing.id] ?? 0;
-                const dispName = known
-                  ? getIngredientName(ing.id, lang, ing.name)
-                  : '???';
-                const origin = known
-                  ? getIngredientShortHint(ing.id, lang, ing.shortHint)
-                  : en
-                  ? 'Gather or receive in the world to reveal'
-                  : 'Colete na floresta ou ganhe para revelar';
-                return (
-                  <div
-                    key={ing.id}
-                    className={`flex items-center gap-3 border-2 p-3 ${
-                      known
-                        ? 'border-[#6d4929]/75 bg-[#f7ebd0]'
-                        : 'border-[#7b5532]/40 bg-[#dfd0ad]/80'
-                    }`}
-                  >
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center border-2 border-[#6d4929]/55 bg-[#e6d1a7]">
-                      <PixelSpriteIcon
-                        spec={INGREDIENT_SPRITES[ing.id]}
-                        discovered={known}
-                        sizeClass="h-9 w-9"
-                        alt={dispName}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-base font-bold text-[#1f1208]">
-                          {dispName}
-                        </span>
-                        <span className="shrink-0 border border-[#6d4929]/55 bg-[#e8d5ac] px-2 py-0.5 text-xs font-bold text-[#3b210f]">
-                          {en ? `Bag: ${count}` : `Bolsa: ${count}`}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs leading-snug text-[#4d2f18]">{origin}</p>
-                    </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-2 py-1.5 text-center">
+                  <div className="text-sm font-bold leading-tight text-[#1a0d05] lg:text-base">
+                    {knownRecipesCount}/{CAULDRON_RECIPE_BOOK.length}
                   </div>
-                );
-              })}
+                  <div className="mt-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
+                    {en ? 'Recipes' : 'Receitas'}
+                  </div>
+                </div>
+                <div className="border-2 border-[#1f3a24] bg-[#e7d7b2]/85 px-2 py-1.5 text-center">
+                  <div className="text-sm font-bold leading-tight text-[#1a0d05] lg:text-base">
+                    {knownIngredientsCount}/{INGREDIENT_LIST.length}
+                  </div>
+                  <div className="mt-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
+                    {en ? 'Materials' : 'Materiais'}
+                  </div>
+                </div>
+              </div>
+
+              <ul className="space-y-1.5 text-[11px] leading-[1.42] text-[#241308] lg:text-[13px]">
+                <li>
+                  •{' '}
+                  {en
+                    ? 'Mix matching ingredients in the Cauldron to unlock new formulas.'
+                    : 'Misture os ingredientes certos no Caldeirão para registrar novas receitas.'}
+                </li>
+                <li>
+                  •{' '}
+                  {en
+                    ? 'Gather wild herbs, mushrooms, and tree fruits across the valley.'
+                    : 'Colete ervas, cogumelos e frutos pelo vale para revelar materiais.'}
+                </li>
+                <li>
+                  •{' '}
+                  {en
+                    ? 'Click the pages or scroll wheel to flip through formulas.'
+                    : 'Clique nas páginas ou role o mouse para folhear o grimório.'}
+                </li>
+                <li>
+                  •{' '}
+                  {adaptControlPromptText(
+                    en
+                      ? 'Press [Q] to close or hold the recipe book in hand.'
+                      : 'Aperte [Q] para fechar ou segurar o livro na mão.',
+                    hud.activeControlMode,
+                    lang
+                  )}
+                </li>
+              </ul>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {filteredEntries.map((row) => {
-                const isDelivery = DELIVERY_POTION_SET.has(row.id);
-                const isComplex = isDelivery && isComplexPotion(row.id as PotionId);
-                const recTitle = row.recipeDiscovered
-                  ? isDelivery
-                    ? getPotionName(row.id as PotionId, lang)
-                    : row.name
-                  : '???';
 
-                const ingALabel = row.ingADiscovered
-                  ? getIngredientName(row.ingA, lang)
-                  : '???';
-                const ingBLabel = row.ingBDiscovered
-                  ? getIngredientName(row.ingB, lang)
-                  : '???';
-                const ingCLabel = row.ingC
-                  ? row.ingCDiscovered
-                    ? getIngredientName(row.ingC, lang)
-                    : '???'
-                  : null;
+            <div className="px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
+              {en ? 'Pg. 0' : 'Pág. 0'}
+            </div>
+          </>
+        ) : entry && entryCopy && catMeta ? (
+          <>
+            {/* Top header clearing 3D masking tape */}
+            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-[11px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-xs">
+              <span className="truncate">{entryCopy.categoryShort}</span>
+              <span className="shrink-0">#{String(entry.number).padStart(2, '0')}</span>
+            </div>
 
-                const formulaParts = [ingALabel, ingBLabel];
-                if (ingCLabel) formulaParts.push(ingCLabel);
+            {/* Center remains transparent so 3D pixel specimen card, formula strip & wax seal show cleanly */}
+            <div className="relative flex-1">
+              <div className="absolute left-1/2 top-[80%] w-[60%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.375deg] text-center">
+                <span className="block break-words text-[10px] font-bold leading-[1.2] text-[#1a0d05] lg:text-xs">
+                  {entryCopy.title}
+                </span>
+              </div>
+            </div>
 
-                const resultSprite = RECIPE_RESULT_SPRITES[row.id];
-                const bagCount = isDelivery ? hud.craftedPotions[row.id as PotionId] ?? 0 : null;
-                const reqLen = row.ingC
-                  ? 3
-                  : isDelivery
-                  ? POTION_RECIPES[row.id as PotionId].length
-                  : 2;
+            <div className="px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
+              {en ? 'Pg.' : 'Pág.'} {spread * 2}
+            </div>
+          </>
+        ) : null}
+      </div>
 
-                return (
-                  <div
-                    key={row.id}
-                    className={`flex flex-col justify-between gap-2.5 border-2 p-3.5 ${
-                      row.recipeDiscovered
-                        ? 'border-[#6d4929]/80 bg-[#f8edd5]'
-                        : 'border-[#7b5532]/45 bg-[#dfd0ad]/85'
-                    }`}
+      {/* RIGHT PAGE OVERLAY (aligned over 3D rightPagePlane) */}
+      <div
+        className="pointer-events-none fixed flex flex-col justify-between overflow-hidden px-[1.4%] py-[1.4%]"
+        style={toPageBoxStyle(bounds.right)}
+      >
+        {spread === 0 ? (
+          <>
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
+              <div className="shrink-0 border-b-2 border-[#1f3a24]/70 pb-1 text-center">
+                <h2 className="text-sm font-bold tracking-wider text-[#1a0d05] lg:text-base">
+                  {en ? 'INDEX' : 'ÍNDICE'}
+                </h2>
+                <p className="text-[9.5px] font-bold uppercase tracking-wide text-[#2c4a32] lg:text-[11px]">
+                  {en ? 'Select a Section' : 'Selecione uma Seção'}
+                </p>
+              </div>
+
+              <div className="pointer-events-auto flex min-h-0 flex-1 flex-col justify-evenly gap-1.5 overflow-y-auto py-1">
+                {categoryRows.map((row) => (
+                  <button
+                    key={row.category.id}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.blur();
+                      onRecipeBookJumpToSpread(row.startSpread);
+                    }}
+                    className="pointer-events-auto flex w-full shrink-0 cursor-pointer flex-col border-2 bg-[#e7d7b2]/92 px-2.5 py-1.5 text-left transition-colors hover:bg-[#dec99b] active:translate-y-[1px] lg:px-3 lg:py-2"
+                    style={{ borderColor: row.category.accentHex }}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-base font-bold text-[#1f1208]">{recTitle}</div>
-                        <div className="mt-0.5 text-xs font-bold text-[#5a3619]">
-                          {row.recipeDiscovered
-                            ? getRecipeEffectHint(row.id, en)
-                            : en
-                            ? `Undiscovered (${reqLen} ingredients)`
-                            : `Não descoberta (${reqLen} ingredientes)`}
-                        </div>
-                      </div>
+                    <div className="flex items-baseline justify-between gap-2">
                       <span
-                        className={`shrink-0 border px-2 py-0.5 text-[11px] font-bold uppercase ${
-                          isComplex
-                            ? 'border-[#7c3f1d] bg-[#f2d0a4] text-[#4e2208]'
-                            : isDelivery
-                            ? 'border-[#3e6142] bg-[#d6ead4] text-[#1c3920]'
-                            : 'border-[#4a5772] bg-[#d8e1f0] text-[#1c2840]'
-                        }`}
+                        className="truncate text-[11px] font-bold leading-tight lg:text-[13px]"
+                        style={{ color: row.category.accentHex }}
                       >
-                        {isComplex
-                          ? en
-                            ? 'Complex · 3x'
-                            : 'Complexa · 3x'
-                          : isDelivery
-                          ? en
-                            ? 'Delivery'
-                            : 'Entrega'
-                          : en
-                          ? 'Field/Oil'
-                          : 'Campo/Óleo'}
+                        {row.category.title}
+                      </span>
+                      <span className="shrink-0 text-[9.5px] font-bold text-[#4f3520] lg:text-[10.5px]">
+                        {en ? 'Pp.' : 'Pág.'} {row.startSpread * 2}–{row.endSpread * 2 + 1}
                       </span>
                     </div>
-
-                    {/* Fórmula visual pixel-art + seta */}
-                    <div className="flex flex-wrap items-center gap-1.5 border border-[#7b5532]/35 bg-[#ecdcba] px-2.5 py-2">
-                      <div className="flex h-9 w-9 items-center justify-center border border-[#7b5532]/45 bg-[#f7ebd1]">
-                        <PixelSpriteIcon
-                          spec={INGREDIENT_SPRITES[row.ingA]}
-                          discovered={row.ingADiscovered}
-                          sizeClass="h-7 w-7"
-                          alt={ingALabel}
-                        />
-                      </div>
-                      <span className="text-sm font-bold text-[#4a2b13]">+</span>
-                      <div className="flex h-9 w-9 items-center justify-center border border-[#7b5532]/45 bg-[#f7ebd1]">
-                        <PixelSpriteIcon
-                          spec={INGREDIENT_SPRITES[row.ingB]}
-                          discovered={row.ingBDiscovered}
-                          sizeClass="h-7 w-7"
-                          alt={ingBLabel}
-                        />
-                      </div>
-                      {row.ingC && (
-                        <>
-                          <span className="text-sm font-bold text-[#4a2b13]">+</span>
-                          <div className="flex h-9 w-9 items-center justify-center border border-[#7b5532]/45 bg-[#f7ebd1]">
-                            <PixelSpriteIcon
-                              spec={INGREDIENT_SPRITES[row.ingC]}
-                              discovered={row.ingCDiscovered}
-                              sizeClass="h-7 w-7"
-                              alt={ingCLabel ?? '???'}
-                            />
-                          </div>
-                        </>
-                      )}
-                      <span className="px-1 text-base font-bold text-[#5c2d1e]">→</span>
-                      <div className="flex h-9 w-9 items-center justify-center border-2 border-[#6d4929]/75 bg-[#f9f0dc]">
-                        <PixelSpriteIcon
-                          spec={resultSprite}
-                          discovered={row.recipeDiscovered}
-                          sizeClass="h-7 w-7"
-                          alt={recTitle}
-                        />
-                      </div>
-                      {bagCount !== null && row.recipeDiscovered && (
-                        <span className="ml-auto text-xs font-bold text-[#472b15]">
-                          {en ? `In bag: ${bagCount}` : `Bolsa: ${bagCount}`}
-                        </span>
-                      )}
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] font-bold text-[#241308] lg:text-[10.5px]">
+                        {row.discoveredCount}/{row.totalCount}{' '}
+                        {en ? 'discovered' : 'descobertos'}
+                      </span>
                     </div>
-
-                    {/* Texto nítido dos ingredientes necessários */}
-                    <div className="text-xs font-bold leading-snug text-[#2f1c0e] sm:text-sm">
-                      {formulaParts.join(' + ')}
-                    </div>
-                  </div>
-                );
-              })}
+                    <p className="mt-0.5 truncate text-[9px] leading-tight text-[#4f3520] lg:text-[10.5px]">
+                      {row.category.subtitle}
+                    </p>
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
-        </div>
+
+            <div className="flex items-center justify-between gap-2 px-2 text-[10px] font-bold text-[#2c4a32] lg:text-xs">
+              <span className="truncate">
+                {adaptControlPromptText(
+                  en
+                    ? 'Click page to flip · [Q] Close'
+                    : 'Clique na página para folhear · [Q] Fechar',
+                  hud.activeControlMode,
+                  lang
+                )}
+              </span>
+              <span className="shrink-0">{en ? 'Pg. 1' : 'Pág. 1'}</span>
+            </div>
+          </>
+        ) : entry && entryCopy && catMeta ? (
+          <>
+            <div className="flex items-center justify-between gap-2 px-2 pt-0.5">
+              {entryCopy.isDiscovered ? (
+                <span
+                  className="border-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide lg:text-[11px]"
+                  style={{
+                    borderColor: catMeta.accentHex,
+                    color: catMeta.accentHex,
+                  }}
+                >
+                  {entryCopy.categoryShort}
+                </span>
+              ) : (
+                <span className="border-2 border-[#6a5844] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#5a4128] lg:text-[11px]">
+                  {en ? 'Unknown' : 'Desconhecido'}
+                </span>
+              )}
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  onRecipeBookIndex();
+                }}
+                className="pointer-events-auto cursor-pointer whitespace-nowrap border-2 border-[#1f3a24] bg-[#e7d7b2]/92 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#1a0d05] transition-colors hover:bg-[#d8c495] lg:text-[11px]"
+              >
+                {en ? 'Index' : 'Índice'}
+              </button>
+            </div>
+
+            <div className="flex flex-1 flex-col justify-center gap-2 px-2 py-1.5">
+              <div>
+                <h2 className="text-sm font-bold leading-snug text-[#1a0d05] lg:text-base">
+                  {entryCopy.title}
+                </h2>
+                <p className="mt-1 text-[11px] font-bold leading-snug text-[#2c4a32] lg:text-xs">
+                  {entryCopy.subtitle}
+                </p>
+              </div>
+
+              {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
+                <div className="border-2 border-[#6b5333]/65 bg-[#e7d7b2]/85 px-2 py-1.5 text-[11px] font-bold leading-snug text-[#241308] lg:text-xs">
+                  {entryCopy.formulaParts.map((part) => part.label).join(' + ')}
+                </div>
+              )}
+
+              <div className="border-t-2 border-[#1f3a24]/35 pt-2">
+                <p className="text-[11px] leading-[1.42] text-[#241308] lg:text-[12.5px]">
+                  {entryCopy.loreText}
+                </p>
+              </div>
+
+              <div className="border-2 border-[#1f3a24]/80 bg-[#e7d7b2]/85 px-2.5 py-2">
+                <div
+                  className="text-[10px] font-bold uppercase tracking-wide lg:text-xs"
+                  style={{ color: catMeta.accentHex }}
+                >
+                  {entryCopy.highlightTitle}
+                </div>
+                <p className="mt-1 text-[11px] leading-[1.38] text-[#1a0d05] lg:text-[12px]">
+                  {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-2 text-[11px] font-bold text-[#2c4a32] lg:text-xs">
+              <span>
+                {bagCount !== null
+                  ? en
+                    ? `In bag: ${bagCount}`
+                    : `Na mochila: ${bagCount}`
+                  : ''}
+              </span>
+              <span>
+                {en ? 'Pg.' : 'Pág.'} {spread * 2 + 1}
+              </span>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );

@@ -18,6 +18,7 @@ export type ShopSpriteId =
   | 'shortcut_chart'
   | 'camera_telephoto'
   | 'camera_wide_angle'
+  | 'polaroid_film'
   | 'fairy_sweets'
   | 'sprint_tonic'
   | 'hot_tea'
@@ -289,6 +290,37 @@ const SHOP_SPRITES: Record<ShopSpriteId, SpriteSpec> = {
       '.KYYBBBBBBBBYYK.',
       '..KKYYYYYYYYKK..',
       '....KKKKKKKK....',
+      '................',
+      '................',
+    ],
+  },
+  polaroid_film: {
+    palette: {
+      K: '#141112',
+      C: '#e8dec8',
+      D: '#cfc2a8',
+      B: '#262326',
+      R: '#e03e2d',
+      O: '#eb8c26',
+      Y: '#e8c630',
+      G: '#4ea658',
+      L: '#3a78c2',
+    },
+    rows: [
+      '................',
+      '..KKKKKKKKKKKK..',
+      '.KCCCCCCCCCCCCK.',
+      '.KCBBBBBBBBBBCK.',
+      '.KCBKKKKKKKKBCK.',
+      '.KCBBBBBBBBBBCK.',
+      '.KCCCCCCCCCCCCK.',
+      '.KCDDDDDDDDDDCK.',
+      '.KCROYGLCCCCDCK.',
+      '.KCROYGLCCCCDCK.',
+      '.KCROYGLCDDDDCK.',
+      '.KCDDDDDDDDDDCK.',
+      '.KDDDDDDDDDDDDK.',
+      '..KKKKKKKKKKKK..',
       '................',
       '................',
     ],

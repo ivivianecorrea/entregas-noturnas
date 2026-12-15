@@ -8,6 +8,7 @@ import {
   canStartHealPotion,
   CAULDRON_RECIPE_BOOK,
   COMPLEX_POTION_IDS,
+  countShelfPolaroidFilms,
   countShelfPotions,
   createEmptyIngredients,
   createEmptyPackedBoxes,
@@ -40,6 +41,7 @@ import {
   packOrderIntoCarriedParcels,
   packPotionIntoBox,
   pickIndependentRandomTownId,
+  placePolaroidFilmInShelfSlot,
   placePotionInShelfSlot,
   previewCraft,
   replenishDeliveredOrderSlot,
@@ -50,6 +52,7 @@ import {
   stepHealingPotionAnim,
   storePotionInShelf,
   swapCarriedParcelSlots,
+  takePolaroidFilmFromShelfSlot,
   takePotionFromShelfInventory,
   takePotionFromShelfSlot,
   TOWN_IDS,
@@ -256,6 +259,7 @@ import {
   computeDragonflyWingBeatParams,
   computeFaunaVocalizationIntervalSec,
   computeNightAmbienceProfile,
+  computeNightSuspenseProfile,
   computePlushSqueezeAudioParams,
   computeRainAudioProfile,
   computeScatteredNaturePosition,
@@ -289,9 +293,11 @@ import {
 } from './lakes';
 import {
   CABIN_FLORA_PROTECTED_RADIUS,
+  computeDayButterflyVisibility,
   computeDayFlowerFireflyVisibility,
   fbmNoise2D,
   generateDayFlowerFireflyParticles,
+  generateDayGlowingButterflies,
   generateTerrestrialFloraLayout,
   isCabinPerimeterSafe,
   proceduralNoise2D,
@@ -398,6 +404,7 @@ import {
   clampBestiarySpread,
   clampCameraZoom,
   computePhotoGallerySlotLayouts,
+  consumePolaroidShot,
   drawBestiarySpreadPages,
   drawCabinPhotoGalleryCanvas,
   ensureBestiaryPixelFontLoaded,
@@ -407,12 +414,15 @@ import {
   getBestiarySpreadForEntry,
   getCameraFovForZoom,
   getCameraZoomBounds,
+  MAX_POLAROID_FILM_CARTRIDGES,
   MAX_SCENIC_POLAROID_PHOTOS,
   PHOTO_GALLERY_CANVAS_HEIGHT,
   PHOTO_GALLERY_CANVAS_WIDTH,
   PHOTO_GALLERY_MAX_SLOTS,
+  POLAROID_FILM_CAPACITY,
   RECIPIENT_BESTIARY_ID_BY_NAME,
   registerBestiaryPhotoSubjects,
+  reloadPolaroidFilmPack,
   resolveIndexCategoryClick,
   sanitizePolaroidMemosMap,
   sanitizePolaroidMemoMeta,
@@ -433,6 +443,17 @@ import {
   evaluateStudyPickupChoreography,
   POLAROID_PRINT_STRAP_SEGMENTS,
 } from './viewmodel';
+import {
+  clampRecipeBookSpread,
+  getRecipeBookCategoryIndexRows,
+  getRecipeBookEntryCopy,
+  getRecipeBookEntryForSpread,
+  RECIPE_BOOK_CATEGORIES,
+  RECIPE_BOOK_ENTRIES,
+  RECIPE_BOOK_TOTAL_SPREADS,
+  resolveRecipeIndexCategoryClick,
+  resolveTwoStepBookToggle,
+} from './recipeBook';
 
 test('time cycle transitions across all 4 phases (Tarde, Anoitecer, Noite, Madrugada)', () => {
   assert.equal(getTimePhase(13.5), 'Tarde');
@@ -8584,3 +8605,294 @@ test('daytime glowing fireflies appear around forest flowers by day and fade at 
     assert.ok(p.orbitRadius > 0.15 && Math.abs(p.orbitSpeed) > 0.3, 'Particles orbit around flowers');
   }
 });
+
+test('unified two-step book toggle equips closed book in hand on 1st press, opens on 2nd press, and closes back to hand on 3rd press', () => {
+  // 1st press while unheld or holding another item -> equip closed book in hand
+  assert.equal(resolveTwoStepBookToggle(false, 'closed'), 'equip');
+  assert.equal(resolveTwoStepBookToggle(false, 'open'), 'equip');
+  assert.equal(resolveTwoStepBookToggle(false, 'closing'), 'equip');
+
+  // 2nd press while already holding closed book in hand -> open book
+  assert.equal(resolveTwoStepBookToggle(true, 'closed'), 'open');
+  assert.equal(resolveTwoStepBookToggle(true, 'closing'), 'open');
+
+  // 3rd press while open or opening -> close cover back to hand
+  assert.equal(resolveTwoStepBookToggle(true, 'opening'), 'close_to_hand');
+  assert.equal(resolveTwoStepBookToggle(true, 'open'), 'close_to_hand');
+});
+
+test('recipe book covers all recipes and ingredients with index categories, raycast jumps, discovery masking, and PT/EN localization', () => {
+  assert.equal(RECIPE_BOOK_ENTRIES.length, 32);
+  assert.equal(RECIPE_BOOK_TOTAL_SPREADS, 33);
+  assert.equal(clampRecipeBookSpread(-5), 0);
+  assert.equal(clampRecipeBookSpread(999), 32);
+  assert.equal(getRecipeBookEntryForSpread(0), null);
+
+  // Entries are numbered sequentially 1..32 across all 4 categories
+  const numbers = RECIPE_BOOK_ENTRIES.map((e) => e.number);
+  assert.deepEqual(
+    numbers,
+    Array.from({ length: 32 }, (_, idx) => idx + 1)
+  );
+  assert.deepEqual(
+    RECIPE_BOOK_CATEGORIES.map((c) => c.id),
+    ['deliveries', 'complex', 'field', 'ingredients']
+  );
+
+  // Index rows & 3D UV click resolution jump cleanly into each category first spread
+  const indexRows = getRecipeBookCategoryIndexRows([], []);
+  assert.equal(indexRows.length, 4);
+  for (const row of indexRows) {
+    assert.ok(row.totalCount > 0);
+    assert.equal(row.discoveredCount, 0);
+    assert.ok(row.startSpread >= 1 && row.startSpread <= 32);
+  }
+  assert.equal(resolveRecipeIndexCategoryClick(0.26), indexRows[0].startSpread);
+  assert.equal(resolveRecipeIndexCategoryClick(0.42), indexRows[1].startSpread);
+  assert.equal(resolveRecipeIndexCategoryClick(0.58), indexRows[2].startSpread);
+  assert.equal(resolveRecipeIndexCategoryClick(0.74), indexRows[3].startSpread);
+  assert.equal(resolveRecipeIndexCategoryClick(0.1), null);
+
+  // Undiscovered recipe hides title and uses mystery copy in both languages
+  const firstRecipe = getRecipeBookEntryForSpread(1)!;
+  assert.equal(firstRecipe.kind, 'recipe');
+  const unknownPt = getRecipeBookEntryCopy(firstRecipe, [], [], 'pt-BR');
+  const unknownEn = getRecipeBookEntryCopy(firstRecipe, [], [], 'en');
+  assert.equal(unknownPt.isDiscovered, false);
+  assert.equal(unknownPt.title, '???');
+  assert.equal(unknownEn.title, '???');
+  assert.notEqual(unknownPt.loreText, unknownEn.loreText);
+
+  // Discovered recipe shows localized title, ingredients, and effect/tip
+  const knownPt = getRecipeBookEntryCopy(
+    firstRecipe,
+    ['flor_orvalho', 'cogumelo_vidro'],
+    ['elixir_orvalho'],
+    'pt-BR'
+  );
+  const knownEn = getRecipeBookEntryCopy(
+    firstRecipe,
+    ['flor_orvalho', 'cogumelo_vidro'],
+    ['elixir_orvalho'],
+    'en'
+  );
+  assert.equal(knownPt.isDiscovered, true);
+  assert.equal(knownEn.isDiscovered, true);
+  assert.notEqual(knownPt.title, '???');
+  assert.notEqual(knownEn.title, '???');
+  assert.notEqual(knownPt.title, knownEn.title);
+  assert.equal(knownPt.formulaParts.length, 2);
+  assert.equal(knownEn.formulaParts.length, 2);
+  assert.ok(knownPt.formulaParts.every((p) => p.discovered && p.label !== '???'));
+  assert.ok(knownPt.highlightText.length > 5 && knownEn.highlightText.length > 5);
+
+  // Ingredient spread masks unknown origin and reveals localized lore when discovered
+  const firstIngredientSpread = indexRows[3].startSpread;
+  const ingEntry = getRecipeBookEntryForSpread(firstIngredientSpread)!;
+  assert.equal(ingEntry.kind, 'ingredient');
+  const ingUnknown = getRecipeBookEntryCopy(ingEntry, [], [], 'en');
+  assert.equal(ingUnknown.title, '???');
+  const ingKnown = getRecipeBookEntryCopy(ingEntry, [ingEntry.id as IngredientId], [], 'en');
+  assert.notEqual(ingKnown.title, '???');
+  assert.ok(ingKnown.loreText.length > 5);
+  assert.ok(ingKnown.highlightText.length > 5);
+});
+
+test('suspense audio and dark ambient drone stay silent during daytime and activate only at night outdoors', () => {
+  // Daytime ambience profile has zero dark drone and zero night event rate
+  const dayOutdoors = computeNightAmbienceProfile(0, true);
+  assert.equal(dayOutdoors.droneGain, 0);
+  assert.equal(dayOutdoors.cricketBedGain, 0);
+  assert.equal(dayOutdoors.nightEventRate, 0);
+
+  // Dawn/dusk threshold (nf <= 0.14) still keeps drone at 0
+  assert.equal(computeNightAmbienceProfile(0.14, true).droneGain, 0);
+  assert.ok(computeNightAmbienceProfile(0.85, true).droneGain > 0.04);
+
+  // Night suspense director never activates when nightFactor is 0 (daytime)
+  const daySuspense = computeNightSuspenseProfile({
+    nightFactor: 0,
+    escalation: 0.4,
+    day: 3,
+    completedDeliveriesCount: 2,
+    inCabin: false,
+    inCabinSafeZone: false,
+    hasVisibleOrChasingMonster: false,
+  });
+  assert.equal(daySuspense.active, false);
+  assert.equal(daySuspense.gainScale, 0);
+
+  // Night suspense activates outdoors at night outside the cabin safe zone
+  const nightSuspense = computeNightSuspenseProfile({
+    nightFactor: 0.8,
+    escalation: 0.55,
+    day: 2,
+    completedDeliveriesCount: 1,
+    inCabin: false,
+    inCabinSafeZone: false,
+    hasVisibleOrChasingMonster: false,
+  });
+  assert.equal(nightSuspense.active, true);
+  assert.ok(nightSuspense.gainScale > 0);
+});
+
+test('daytime glowing butterflies appear during clear daytime, hide at night or heavy rain, and stay outside cabin bounds', () => {
+  assert.equal(computeDayButterflyVisibility(0, 0), 1);
+  assert.ok(computeDayButterflyVisibility(0.14, 0) > 0.99);
+  assert.equal(computeDayButterflyVisibility(0.7, 0), 0);
+  assert.equal(computeDayButterflyVisibility(1, 0), 0);
+  assert.equal(computeDayButterflyVisibility(0, 0.9), 0);
+
+  const butterflies = generateDayGlowingButterflies({
+    flowerAnchors: [
+      { x: 0.5, z: 0.5, scale: 1 }, // inside cabin bounds -> filtered out
+      { x: -18, z: 32, scale: 1.1 },
+      { x: 26, z: 95, scale: 1.0 },
+    ],
+    groundHeightAt: (x) => (x < 0 ? 1.4 : 2.1),
+    cabinCenter: { x: 0, z: 0 },
+    maxButterflies: 24,
+    rand: () => 0.35,
+  });
+
+  assert.equal(butterflies.length, 2);
+  for (const bf of butterflies) {
+    assert.ok(Math.abs(bf.anchorX) >= 5.0 || Math.abs(bf.anchorZ) >= 5.0);
+    const baseY = bf.anchorX < 0 ? 1.4 : 2.1;
+    assert.ok(bf.anchorY > baseY + 0.7);
+    assert.ok(bf.flapSpeed >= 9.5);
+    assert.ok(bf.scale >= 0.82);
+    assert.ok(bf.colorHex > 0 && bf.glowHex > 0);
+  }
+});
+
+test('Polaroid consumable film enforces 10-shot cap, reloads via cartridges, stocks in shop & backpack, stores on cabin shelf, and persists in saveData', () => {
+  // 1. Consumption 10 -> 0 and dry shutter block at 0/10
+  let film = POLAROID_FILM_CAPACITY;
+  assert.equal(film, 10);
+  for (let i = 0; i < 10; i++) {
+    const res = consumePolaroidShot(film);
+    assert.equal(res.ok, true);
+    film = res.nextRemaining;
+  }
+  assert.equal(film, 0);
+  const emptyAttempt = consumePolaroidShot(film);
+  assert.equal(emptyAttempt.ok, false);
+  assert.equal(emptyAttempt.nextRemaining, 0);
+
+  // 2. Reload validation: empty bag fails, full camera fails, <10 + cartridge succeeds
+  const noCart = reloadPolaroidFilmPack(0, 0);
+  assert.equal(noCart.ok, false);
+  assert.equal(noCart.reason, 'no_cartridges');
+  assert.equal(noCart.nextRemaining, 0);
+  const alreadyFull = reloadPolaroidFilmPack(10, 2);
+  assert.equal(alreadyFull.ok, false);
+  assert.equal(alreadyFull.reason, 'full');
+  assert.equal(alreadyFull.nextCartridges, 2);
+  const reloaded = reloadPolaroidFilmPack(0, 2);
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.nextRemaining, 10);
+  assert.equal(reloaded.nextCartridges, 1);
+
+  // 3. Shop purchase in map_stall respects cost (28) & MAX_POLAROID_FILM_CARTRIDGES cap (6)
+  const upgrades = createInitialUpgrades();
+  let consumables = createInitialConsumables();
+  assert.equal(consumables.polaroidFilmCartridges, 0);
+  let coins = 250;
+  for (let i = 0; i < MAX_POLAROID_FILM_CARTRIDGES; i++) {
+    const buy = purchaseShopOffer('map_stall', 'polaroid_film', coins, upgrades, consumables, undefined, 'pt-BR');
+    assert.equal(buy.ok, true);
+    coins = buy.barkCoins;
+    consumables = buy.consumables;
+  }
+  assert.equal(coins, 250 - 28 * MAX_POLAROID_FILM_CARTRIDGES);
+  assert.equal(consumables.polaroidFilmCartridges, MAX_POLAROID_FILM_CARTRIDGES);
+  const overCap = purchaseShopOffer('map_stall', 'polaroid_film', coins, upgrades, consumables, undefined, 'en');
+  assert.equal(overCap.ok, false);
+  assert.equal(overCap.consumables.polaroidFilmCartridges, MAX_POLAROID_FILM_CARTRIDGES);
+
+  const filmOffer = SHOP_CATALOG.map_stall.offers.find((o) => o.id === 'polaroid_film')!;
+  const filmOfferEn = getShopOfferCopy('polaroid_film', 'en', filmOffer);
+  assert.notEqual(filmOfferEn.name, filmOffer.name);
+  assert.notEqual(filmOfferEn.effectText, filmOffer.effectText);
+  assert.equal(localizeShopStatusLabel('Na mochila: 2/6', 'en'), 'In bag: 2/6');
+
+  // 4. Backpack entries show polaroid_film when cartridges > 0 and omit when 0
+  const bagWithFilm = buildBackpackInventoryEntries({
+    craftedPotions: createEmptyPotions(),
+    healingPotions: 0,
+    emptyFlasks: 0,
+    ingredients: createEmptyIngredients(),
+    polaroidFilmCartridges: 2,
+    hasWateringCan: false,
+    hasBestiaryKit: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
+  }, 'en');
+  const filmEntry = bagWithFilm.find((e) => e.kind === 'polaroid_film');
+  assert.ok(filmEntry);
+  assert.equal(filmEntry.count, 2);
+
+  const bagWithoutFilm = buildBackpackInventoryEntries({
+    craftedPotions: createEmptyPotions(),
+    healingPotions: 0,
+    emptyFlasks: 0,
+    ingredients: createEmptyIngredients(),
+    polaroidFilmCartridges: 0,
+    hasWateringCan: false,
+    hasBestiaryKit: true,
+    hasRaincoat: false,
+    wearingRaincoat: false,
+  }, 'pt-BR');
+  assert.equal(bagWithoutFilm.some((e) => e.kind === 'polaroid_film'), false);
+
+  // 5. Cabin shelf stores and takes polaroid_film cleanly alongside potions
+  let shelf = createEmptyShelfSlots();
+  let potions = { ...createEmptyPotions(), elixir_orvalho: 1 };
+  const potPlace = placePotionInShelfSlot(0, 'elixir_orvalho', potions, shelf, 'pt-BR');
+  assert.equal(potPlace.ok, true);
+  potions = potPlace.craftedPotions;
+  shelf = potPlace.shelfSlots;
+
+  let bagCarts = 2;
+  const filmPlace = placePolaroidFilmInShelfSlot(4, bagCarts, shelf, 'en');
+  assert.equal(filmPlace.ok, true);
+  bagCarts = filmPlace.cartridges;
+  shelf = filmPlace.shelfSlots;
+  assert.equal(bagCarts, 1);
+  assert.equal(countShelfPotions(shelf).elixir_orvalho, 1);
+  assert.equal(countShelfPolaroidFilms(shelf), 1);
+
+  const blockedTake = takePolaroidFilmFromShelfSlot(4, MAX_POLAROID_FILM_CARTRIDGES, MAX_POLAROID_FILM_CARTRIDGES, shelf, 'en');
+  assert.equal(blockedTake.ok, false);
+  const filmTake = takePolaroidFilmFromShelfSlot(4, bagCarts, MAX_POLAROID_FILM_CARTRIDGES, shelf, 'en');
+  assert.equal(filmTake.ok, true);
+  assert.equal(filmTake.cartridges, 2);
+  assert.equal(countShelfPolaroidFilms(filmTake.shelfSlots), 0);
+
+  // 6. Save sanitization & Firestore <= 40 top-level keys preserve filmRemaining, cartridges & mixed shelfSlots
+  const sanitized = sanitizeSerializableProgress({
+    day: 4,
+    consumables: { ...createInitialConsumables(), polaroidFilmCartridges: 3 },
+    shelfSlots: shelf,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: ['fog_stalker'],
+      lastPage: 2,
+      filmRemaining: 4,
+    },
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.consumables.polaroidFilmCartridges, 3);
+  assert.equal(sanitized.bestiary?.filmRemaining, 4);
+  assert.equal(sanitized.shelfSlots[0], 'elixir_orvalho');
+  assert.equal(sanitized.shelfSlots[4], 'polaroid_film');
+
+  const payload = buildFirestoreSavePayload('uid_film_test', sanitized);
+  assert.ok(Object.keys(payload.snapshot).length <= 40);
+  assert.equal(payload.snapshot.bestiary?.filmRemaining, 4);
+  assert.equal(payload.snapshot.consumables.polaroidFilmCartridges, 3);
+});
+
+
+

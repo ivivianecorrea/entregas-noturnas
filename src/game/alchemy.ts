@@ -29,6 +29,7 @@ import type {
   PotionId,
   PotionInventory,
   RecipeId,
+  ShelfSlotItem,
   TownId,
 } from './types';
 
@@ -1007,21 +1008,29 @@ export function takePotionFromShelfInventory(
 
 export const SHELF_SLOT_COUNT = 15;
 
-export function createEmptyShelfSlots(): (PotionId | null)[] {
+export function createEmptyShelfSlots(): (ShelfSlotItem | null)[] {
   return Array.from({ length: SHELF_SLOT_COUNT }, () => null);
 }
 
-export function countShelfPotions(slots: (PotionId | null)[]): PotionInventory {
+export function countShelfPotions(slots: readonly (ShelfSlotItem | null)[]): PotionInventory {
   const counts = createEmptyPotions();
   for (const item of slots) {
-    if (item) {
+    if (item && item !== 'polaroid_film') {
       counts[item] += 1;
     }
   }
   return counts;
 }
 
-export function findFirstEmptyShelfSlot(slots: (PotionId | null)[]): number {
+export function countShelfPolaroidFilms(slots: readonly (ShelfSlotItem | null)[]): number {
+  let count = 0;
+  for (const item of slots) {
+    if (item === 'polaroid_film') count += 1;
+  }
+  return count;
+}
+
+export function findFirstEmptyShelfSlot(slots: readonly (ShelfSlotItem | null)[]): number {
   return slots.findIndex((s) => s === null);
 }
 
@@ -1029,12 +1038,12 @@ export function placePotionInShelfSlot(
   slotIndex: number,
   potionId: PotionId,
   craftedPotions: PotionInventory,
-  shelfSlots: (PotionId | null)[],
+  shelfSlots: (ShelfSlotItem | null)[],
   lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   craftedPotions: PotionInventory;
-  shelfSlots: (PotionId | null)[];
+  shelfSlots: (ShelfSlotItem | null)[];
   message: string;
 } {
   const en = lang === 'en';
@@ -1081,13 +1090,13 @@ export function placePotionInShelfSlot(
 export function takePotionFromShelfSlot(
   slotIndex: number,
   craftedPotions: PotionInventory,
-  shelfSlots: (PotionId | null)[],
+  shelfSlots: (ShelfSlotItem | null)[],
   lang: GameLanguage = 'pt-BR'
 ): {
   ok: boolean;
   potionId: PotionId | null;
   craftedPotions: PotionInventory;
-  shelfSlots: (PotionId | null)[];
+  shelfSlots: (ShelfSlotItem | null)[];
   message: string;
 } {
   const en = lang === 'en';
@@ -1100,16 +1109,17 @@ export function takePotionFromShelfSlot(
       message: en ? 'Invalid shelf slot.' : 'Espaço inválido na estante.',
     };
   }
-  const potionId = shelfSlots[slotIndex];
-  if (!potionId) {
+  const slotItem = shelfSlots[slotIndex];
+  if (!slotItem || slotItem === 'polaroid_film') {
     return {
       ok: false,
       potionId: null,
       craftedPotions,
       shelfSlots,
-      message: en ? 'Empty shelf slot.' : 'Espaço vazio na estante.',
+      message: en ? 'No potion in this shelf slot.' : 'Sem poção neste espaço da estante.',
     };
   }
+  const potionId = slotItem;
   const nextSlots = [...shelfSlots];
   nextSlots[slotIndex] = null;
   const potionDisp = getPotionName(potionId, lang);
@@ -1122,6 +1132,107 @@ export function takePotionFromShelfSlot(
     },
     shelfSlots: nextSlots,
     message: en ? `Took ${potionDisp} from the shelf.` : `${potionDisp} pega da estante.`,
+  };
+}
+
+export function placePolaroidFilmInShelfSlot(
+  slotIndex: number,
+  cartridges: number,
+  shelfSlots: (ShelfSlotItem | null)[],
+  lang: GameLanguage = 'pt-BR'
+): {
+  ok: boolean;
+  cartridges: number;
+  shelfSlots: (ShelfSlotItem | null)[];
+  message: string;
+} {
+  const en = lang === 'en';
+  if (slotIndex < 0 || slotIndex >= shelfSlots.length) {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en ? 'Invalid shelf slot.' : 'Espaço inválido na estante.',
+    };
+  }
+  if (shelfSlots[slotIndex] !== null) {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en ? 'This shelf slot is already occupied.' : 'Este espaço na estante já está ocupado.',
+    };
+  }
+  if (cartridges <= 0) {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en
+        ? 'No Polaroid Film cartridges in your backpack to store.'
+        : 'Você não tem Filme Polaroid na mochila para guardar.',
+    };
+  }
+  const nextSlots = [...shelfSlots];
+  nextSlots[slotIndex] = 'polaroid_film';
+  return {
+    ok: true,
+    cartridges: cartridges - 1,
+    shelfSlots: nextSlots,
+    message: en
+      ? 'Polaroid Film stored on the shelf.'
+      : 'Filme Polaroid guardado na estante.',
+  };
+}
+
+export function takePolaroidFilmFromShelfSlot(
+  slotIndex: number,
+  cartridges: number,
+  maxCartridges: number,
+  shelfSlots: (ShelfSlotItem | null)[],
+  lang: GameLanguage = 'pt-BR'
+): {
+  ok: boolean;
+  cartridges: number;
+  shelfSlots: (ShelfSlotItem | null)[];
+  message: string;
+} {
+  const en = lang === 'en';
+  if (slotIndex < 0 || slotIndex >= shelfSlots.length) {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en ? 'Invalid shelf slot.' : 'Espaço inválido na estante.',
+    };
+  }
+  if (shelfSlots[slotIndex] !== 'polaroid_film') {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en ? 'No Polaroid Film in this shelf slot.' : 'Sem Filme Polaroid neste espaço.',
+    };
+  }
+  if (cartridges >= maxCartridges) {
+    return {
+      ok: false,
+      cartridges,
+      shelfSlots,
+      message: en
+        ? `Film pouch full (${cartridges}/${maxCartridges}).`
+        : `Bolsa de filmes cheia (${cartridges}/${maxCartridges}).`,
+    };
+  }
+  const nextSlots = [...shelfSlots];
+  nextSlots[slotIndex] = null;
+  return {
+    ok: true,
+    cartridges: cartridges + 1,
+    shelfSlots: nextSlots,
+    message: en
+      ? 'Took Polaroid Film from the shelf.'
+      : 'Filme Polaroid pego da estante.',
   };
 }
 

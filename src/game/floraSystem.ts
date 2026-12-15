@@ -879,3 +879,84 @@ export function generateDayFlowerFireflyParticles(params: {
 
   return particles;
 }
+
+export interface DayButterflySpec {
+  anchorX: number;
+  anchorY: number;
+  anchorZ: number;
+  wanderRadiusX: number;
+  wanderRadiusZ: number;
+  wanderSpeed: number;
+  bobAmp: number;
+  flapSpeed: number;
+  phase: number;
+  scale: number;
+  colorHex: number;
+  glowHex: number;
+}
+
+export function computeDayButterflyVisibility(
+  nightFactor: number,
+  rainIntensity = 0
+): number {
+  const nf = Math.max(0, Math.min(1, nightFactor));
+  const rain = Math.max(0, Math.min(1, rainIntensity));
+  // Forte ao longo do dia (Manhã e Tarde); recolhe-se ao anoitecer e desaparece à noite
+  const dayT = 1 - Math.max(0, Math.min(1, (nf - 0.14) / 0.42));
+  // Borboletas buscam abrigo quando chove forte
+  const rainAtten = Math.max(0, 1 - rain * 1.18);
+  return Math.max(0, Math.min(1, dayT * rainAtten));
+}
+
+export function generateDayGlowingButterflies(params: {
+  flowerAnchors: ReadonlyArray<{ x: number; z: number; scale?: number }>;
+  groundHeightAt: (x: number, z: number) => number;
+  cabinCenter?: { x: number; z: number };
+  maxButterflies?: number;
+  rand?: () => number;
+}): DayButterflySpec[] {
+  const rand = params.rand ?? Math.random;
+  const maxButterflies = Math.max(8, params.maxButterflies ?? 116);
+  const cabinCenter = params.cabinCenter ?? { x: 0, z: 0 };
+  const anchors = params.flowerAnchors;
+  if (anchors.length === 0) return [];
+
+  const palettes: Array<{ wing: number; glow: number }> = [
+    { wing: 0xffe46b, glow: 0xfff6b8 }, // Dourado solar
+    { wing: 0x76f3ff, glow: 0xc2fcff }, // Ciano etéreo
+    { wing: 0xff9ee8, glow: 0xffd6f7 }, // Rosa-lavanda
+    { wing: 0x90ffba, glow: 0xd4ffe4 }, // Menta luminosa
+    { wing: 0xffb275, glow: 0xffe0bf }, // Pêssego âmbar
+  ];
+
+  const butterflies: DayButterflySpec[] = [];
+  const stride = Math.max(1, Math.floor(anchors.length / maxButterflies));
+
+  for (let i = 0; i < anchors.length && butterflies.length < maxButterflies; i += stride) {
+    const fl = anchors[i];
+    // Mantém borboletas fora das paredes e interior da cabana
+    const dxCab = fl.x - cabinCenter.x;
+    const dzCab = fl.z - cabinCenter.z;
+    if (Math.abs(dxCab) < 5.0 && Math.abs(dzCab) < 5.0) continue;
+
+    const gy = params.groundHeightAt(fl.x, fl.z);
+    const pal = palettes[Math.floor(rand() * palettes.length)];
+    butterflies.push({
+      anchorX: fl.x + (rand() - 0.5) * 1.2,
+      anchorY: gy + 0.72 + rand() * 1.45,
+      anchorZ: fl.z + (rand() - 0.5) * 1.2,
+      wanderRadiusX: 1.15 + rand() * 2.15,
+      wanderRadiusZ: 1.15 + rand() * 2.15,
+      wanderSpeed: (rand() > 0.5 ? 1 : -1) * (0.34 + rand() * 0.44),
+      bobAmp: 0.22 + rand() * 0.34,
+      flapSpeed: 9.5 + rand() * 5.5,
+      phase: rand() * Math.PI * 2,
+      scale: 0.82 + rand() * 0.48,
+      colorHex: pal.wing,
+      glowHex: pal.glow,
+    });
+  }
+
+  return butterflies;
+}
+

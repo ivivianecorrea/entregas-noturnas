@@ -28,6 +28,7 @@ import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelCelestialIcon } from './PixelCelestialIcon';
 import { PixelRaincoatIcon } from './PixelRaincoatIcon';
 import { PixelShopItemIcon } from './PixelShopItemIcon';
+import { RecipeBookOverlay } from './RecipeBookOverlay';
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -35,7 +36,7 @@ interface GameHudProps {
   onTogglePause: () => void;
   onToggleMute: () => void;
   onToggleHeadBob: () => void;
-  onToggleOverlay: (overlay: 'list' | 'map' | 'backpack' | 'recipe_book') => void;
+  onToggleOverlay: (overlay: 'list' | 'map' | 'backpack') => void;
   onToggleWateringCan: () => void;
   onToggleCarryBox: () => void;
   onUseOilFlask: () => void;
@@ -47,6 +48,8 @@ interface GameHudProps {
   onUnequipRaincoat: () => void;
   onTogglePolaroid: () => void;
   onShootPolaroid: () => void;
+  onReloadPolaroid: () => void;
+  onEquipPolaroidFilm: () => void;
   onAdjustPolaroidZoom: (deltaSteps: number) => void;
   onToggleBestiary: () => void;
   onBestiaryPrevPage: () => void;
@@ -54,6 +57,12 @@ interface GameHudProps {
   onBestiaryIndex: () => void;
   onBestiaryJumpToSpread: (spread: number) => void;
   onBestiaryCloseBook: () => void;
+  onToggleRecipeBook: () => void;
+  onRecipeBookPrevPage: () => void;
+  onRecipeBookNextPage: () => void;
+  onRecipeBookIndex: () => void;
+  onRecipeBookJumpToSpread: (spread: number) => void;
+  onRecipeBookCloseBook: () => void;
   onRequestLock: () => void;
   onSkipWakeCutscene: () => void;
 }
@@ -229,6 +238,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUnequipRaincoat,
   onTogglePolaroid,
   onShootPolaroid,
+  onReloadPolaroid,
+  onEquipPolaroidFilm,
   onAdjustPolaroidZoom,
   onToggleBestiary,
   onBestiaryPrevPage,
@@ -236,6 +247,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   onBestiaryIndex,
   onBestiaryJumpToSpread,
   onBestiaryCloseBook,
+  onToggleRecipeBook,
+  onRecipeBookPrevPage,
+  onRecipeBookNextPage,
+  onRecipeBookIndex,
+  onRecipeBookJumpToSpread,
+  onRecipeBookCloseBook,
   onRequestLock,
   onSkipWakeCutscene,
 }) => {
@@ -548,9 +565,12 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
       {/* Nova interface clássica do Visor Óptico Polaroid (alinhada à estética pixel/PS1 do jogo) */}
       {hud.polaroidViewfinderActive && !modalOpen && (() => {
-        const packCapacity = 10;
-        const filmRemaining = packCapacity - (hud.polaroidShotsCount % packCapacity);
-        const flashReady = !hud.polaroidDeveloping;
+        const packCapacity = hud.polaroidFilmMax || 10;
+        const filmRemaining = Math.max(0, Math.min(packCapacity, hud.polaroidFilmRemaining));
+        const outOfFilm = filmRemaining <= 0;
+        const lowFilm = filmRemaining > 0 && filmRemaining <= 3;
+        const flashReady = !hud.polaroidDeveloping && !hud.polaroidReloading && !outOfFilm;
+        const canReload = filmRemaining < packCapacity && hud.polaroidFilmCartridges > 0;
         return (
           <div
             className="ps1-polaroid-viewfinder-enter pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between p-4 sm:p-8"
@@ -566,7 +586,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="ps1-hud-text relative z-10 mt-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-2 border-[#e6dcc6]/85 bg-[#191512]/90 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#f5ecd8] shadow-[2px_2px_0px_#000000] sm:mt-14 sm:text-sm">
               <span
                 className={`inline-flex items-center gap-1.5 ${
-                  flashReady ? 'text-[#68e884]' : 'text-[#ffd166]'
+                  outOfFilm
+                    ? 'text-[#ff7a7a]'
+                    : flashReady
+                    ? 'text-[#68e884]'
+                    : 'text-[#ffd166]'
                 }`}
               >
                 <svg
@@ -585,13 +609,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <rect x="2" y="12" width="3" height="2" fill="currentColor" />
                 </svg>
                 <span>
-                  {flashReady
+                  {outOfFilm
+                    ? en
+                      ? 'NO FILM'
+                      : 'SEM FILME'
+                    : flashReady
                     ? en
                       ? 'FLASH READY'
                       : 'FLASH PRONTO'
                     : en
                     ? 'CHARGING'
-                    : 'RECARREGANDO'}
+                    : 'CARREGANDO'}
                 </span>
               </span>
 
@@ -607,7 +635,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                 ·
               </span>
 
-              <span className="inline-flex items-center gap-1.5 text-[#f5ecd8]">
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  outOfFilm
+                    ? 'text-[#ff7a7a]'
+                    : lowFilm
+                    ? 'text-[#ffd166]'
+                    : 'text-[#f5ecd8]'
+                }`}
+              >
                 <svg
                   width="14"
                   height="12"
@@ -620,7 +656,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <rect x="2" y="9" width="10" height="2" fill="#c9bea6" />
                 </svg>
                 <span>
-                  {en ? 'FILM' : 'POSES'} {String(filmRemaining).padStart(2, '0')}/10
+                  {en ? 'POSES' : 'POSES'} {String(filmRemaining).padStart(2, '0')}/{packCapacity}
+                  {hud.polaroidFilmCartridges > 0 ? ` (+${hud.polaroidFilmCartridges})` : ''}
                 </span>
               </span>
             </div>
@@ -672,7 +709,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
-            {/* Barra de disparo, zoom e saída do visor */}
+            {/* Barra de disparo, recarga, zoom e saída do visor */}
             <div className="pointer-events-auto relative z-10 mb-20 flex flex-wrap items-center justify-center gap-2 sm:mb-16">
               <button
                 type="button"
@@ -698,6 +735,25 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 + Zoom
               </button>
+              {canReload && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onReloadPolaroid();
+                  }}
+                  className={`ps1-hud-btn cursor-pointer border-2 px-3 py-1 text-sm font-bold shadow-[2px_2px_0px_#000000] ${
+                    outOfFilm
+                      ? 'border-[#68e884] bg-[#16361f]/95 text-[#9effb5]'
+                      : 'border-[#e6dcc6]/90 bg-[#191512]/85 text-[#f5ecd8]'
+                  }`}
+                >
+                  {isTouch
+                    ? `${en ? 'Reload' : 'Recarregar'} (${hud.polaroidFilmCartridges})`
+                    : `${en ? '[R] Reload' : '[R] Recarregar'} (${hud.polaroidFilmCartridges})`}
+                </button>
+              )}
               <button
                 type="button"
                 tabIndex={-1}
@@ -705,9 +761,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   e.currentTarget.blur();
                   onShootPolaroid();
                 }}
-                className="ps1-hud-btn cursor-pointer border-2 border-[#ffe885] bg-[#241b13]/95 px-3.5 py-1 text-sm font-bold text-[#ffe885] shadow-[2px_2px_0px_#000000]"
+                className={`ps1-hud-btn cursor-pointer border-2 px-3.5 py-1 text-sm font-bold shadow-[2px_2px_0px_#000000] ${
+                  outOfFilm
+                    ? 'border-[#ff7a7a] bg-[#361414]/95 text-[#ffb3b3]'
+                    : 'border-[#ffe885] bg-[#241b13]/95 text-[#ffe885]'
+                }`}
               >
-                {isTouch
+                {outOfFilm
+                  ? en
+                    ? 'Out of Film (0/10)'
+                    : 'Sem Filme (0/10)'
+                  : isTouch
                   ? en
                     ? 'Snap'
                     : 'Fotografar'
@@ -720,6 +784,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                   ? en
                     ? 'Tap Camera to put away'
                     : 'Toque em Câmera para guardar'
+                  : canReload
+                  ? en
+                    ? '[R] Reload · [Scroll] Zoom · [X] Put Away'
+                    : '[R] Recarregar · [Scroll] Zoom · [X] Guardar'
                   : en
                   ? '[Scroll] Zoom · [X] Put Away'
                   : '[Scroll] Zoom · [X] Guardar'}
@@ -1022,7 +1090,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           {tutorialStep &&
             !modalOpen &&
             !hud.polaroidViewfinderActive &&
-            !(hud.holdingBestiary && hud.bestiaryBookPhase !== 'closed') && (
+            !(hud.holdingBestiary && hud.bestiaryBookPhase !== 'closed') &&
+            !(hud.holdingRecipeBook && hud.recipeBookPhase !== 'closed') && (
             tutorialCollapsed ? (
               <button
                 type="button"
@@ -1163,7 +1232,8 @@ export const GameHud: React.FC<GameHudProps> = ({
         {!hud.isPointerLocked &&
           !modalOpen &&
           !isTouch &&
-          !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') && (
+          !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') &&
+          !(hud.holdingRecipeBook && hud.recipeBookPhase === 'open') && (
           <button
             type="button"
             tabIndex={-1}
@@ -1185,7 +1255,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!hud.backpackOpen &&
         !hud.polaroidViewfinderActive &&
         hud.polaroidEquipPhase === 'stored' &&
-        !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') && (
+        !(hud.holdingBestiary && hud.bestiaryBookPhase === 'open') &&
+        !(hud.holdingRecipeBook && hud.recipeBookPhase === 'open') && (
         <div className="pointer-events-none fixed left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
           <div
             className={`bg-white shadow-[2px_2px_0px_#000000] transition-transform duration-150 ${
@@ -1222,76 +1293,115 @@ export const GameHud: React.FC<GameHudProps> = ({
           />
         )}
 
-      {/* DIEGETIC 3D BESTIARY PAGE NAVIGATION BAR (No 2D Pop-up!) */}
-      {hud.holdingBestiary &&
+      {/* CRISP UI TYPOGRAPHY OVERLAY FOR OPEN 3D RECIPE BOOK */}
+      {hud.holdingRecipeBook &&
+        hud.recipeBookPhase === 'open' &&
+        !modalOpen &&
+        !hud.polaroidViewfinderActive && (
+          <RecipeBookOverlay
+            hud={hud}
+            onRecipeBookPrevPage={onRecipeBookPrevPage}
+            onRecipeBookNextPage={onRecipeBookNextPage}
+            onRecipeBookIndex={onRecipeBookIndex}
+            onRecipeBookJumpToSpread={onRecipeBookJumpToSpread}
+            onRecipeBookCloseBook={onRecipeBookCloseBook}
+          />
+        )}
+
+      {/* DIEGETIC 3D BOOK PAGE NAVIGATION BAR (Bestiary or Recipe Book) */}
+      {(hud.holdingBestiary || hud.holdingRecipeBook) &&
         !modalOpen &&
         !hud.polaroidViewfinderActive &&
-        !(isTouch && hud.bestiaryBookPhase === 'open') && (
-        <div className="pointer-events-auto fixed bottom-16 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 sm:bottom-20">
-          {hud.bestiaryBookPhase === 'open' ? (
-            <>
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={hud.bestiaryBookSpread <= 0}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onBestiaryPrevPage();
-                }}
-                className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
-              >
-                {en ? '< Prev. Pg' : '< Pág. Ant.'}
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={hud.bestiaryBookSpread === 0}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onBestiaryIndex();
-                }}
-                className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-45 sm:text-sm"
-              >
-                {en ? 'Index' : 'Índice'} ({hud.bestiaryBookSpread}/
-                {hud.bestiaryBookTotalSpreads - 1})
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={hud.bestiaryBookSpread >= hud.bestiaryBookTotalSpreads - 1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onBestiaryNextPage();
-                }}
-                className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
-              >
-                {en ? 'Next Pg >' : 'Próx. Pág. >'}
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onBestiaryCloseBook();
-                }}
-                className="ps1-hud-btn cursor-pointer border border-[#ffe885]/85 bg-black/55 px-2.5 py-1 text-xs font-bold text-[#ffe885] sm:text-sm"
-              >
-                {en ? 'Close Cover' : 'Fechar Capa'}
-              </button>
-            </>
-          ) : hud.bestiaryBookPhase === 'closed' ? (
-            <span className="ps1-hud-text pointer-events-none text-xs font-bold text-white/95 sm:text-sm">
-              {isTouch
-                ? en
-                  ? 'Tap book to open Bestiary'
-                  : 'Toque no livro para abrir o Bestiário'
-                : en
-                ? '[Click Book] Open Bestiary'
-                : '[Clique no Livro] Abrir Bestiário'}
-            </span>
-          ) : null}
-        </div>
-      )}
+        !(
+          isTouch &&
+          ((hud.holdingBestiary && hud.bestiaryBookPhase === 'open') ||
+            (hud.holdingRecipeBook && hud.recipeBookPhase === 'open'))
+        ) && (() => {
+          const isRecipe = hud.holdingRecipeBook;
+          const phase = isRecipe ? hud.recipeBookPhase : hud.bestiaryBookPhase;
+          const spread = isRecipe ? hud.recipeBookSpread : hud.bestiaryBookSpread;
+          const totalSpreads = isRecipe
+            ? hud.recipeBookTotalSpreads
+            : hud.bestiaryBookTotalSpreads;
+          const onPrev = isRecipe ? onRecipeBookPrevPage : onBestiaryPrevPage;
+          const onIndex = isRecipe ? onRecipeBookIndex : onBestiaryIndex;
+          const onNext = isRecipe ? onRecipeBookNextPage : onBestiaryNextPage;
+          const onClose = isRecipe ? onRecipeBookCloseBook : onBestiaryCloseBook;
+
+          return (
+            <div className="pointer-events-auto fixed bottom-16 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 sm:bottom-20">
+              {phase === 'open' ? (
+                <>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={spread <= 0}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onPrev();
+                    }}
+                    className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
+                  >
+                    {en ? '< Prev. Pg' : '< Pág. Ant.'}
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={spread === 0}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onIndex();
+                    }}
+                    className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-45 sm:text-sm"
+                  >
+                    {en ? 'Index' : 'Índice'} ({spread}/{totalSpreads - 1})
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={spread >= totalSpreads - 1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onNext();
+                    }}
+                    className="ps1-hud-btn cursor-pointer border border-white/80 bg-black/55 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40 sm:text-sm"
+                  >
+                    {en ? 'Next Pg >' : 'Próx. Pág. >'}
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onClose();
+                    }}
+                    className="ps1-hud-btn cursor-pointer border border-[#ffe885]/85 bg-black/55 px-2.5 py-1 text-xs font-bold text-[#ffe885] sm:text-sm"
+                  >
+                    {en ? 'Close Cover' : 'Fechar Capa'}
+                  </button>
+                </>
+              ) : phase === 'closed' ? (
+                <span className="ps1-hud-text pointer-events-none text-xs font-bold text-white/95 sm:text-sm">
+                  {isTouch
+                    ? isRecipe
+                      ? en
+                        ? 'Tap book to open Recipes'
+                        : 'Toque no livro para abrir Receitas'
+                      : en
+                      ? 'Tap book to open Bestiary'
+                      : 'Toque no livro para abrir o Bestiário'
+                    : isRecipe
+                    ? en
+                      ? '[Q / Click Book] Open Recipes'
+                      : '[Q / Clique no Livro] Abrir Receitas'
+                    : en
+                    ? '[Z / Click Book] Open Bestiary'
+                    : '[Z / Clique no Livro] Abrir Bestiário'}
+                </span>
+              ) : null}
+            </div>
+          );
+        })()}
 
       {/* 3D BACKPACK HOVER TOOLTIP & CONTROLS HINT */}
       {hud.backpackOpen && hud.backpackHoveredItem && (
@@ -1399,13 +1509,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
-                onToggleOverlay('recipe_book');
+                onToggleRecipeBook();
               }}
               className={`ps1-hud-btn cursor-pointer text-base font-bold ${
-                hud.activeOverlay === 'recipe_book' ? 'underline decoration-2 underline-offset-4' : ''
+                hud.holdingRecipeBook
+                  ? 'text-[#c8e3b0] underline decoration-2 underline-offset-4'
+                  : ''
               } ${isTouch ? 'py-1' : ''}`}
             >
-              {hud.activeOverlay === 'recipe_book' ? '> ' : ''}
+              {hud.holdingRecipeBook ? '> ' : ''}
               {keyTag('[Q]')}
               {en ? 'Recipes' : 'Receitas'} ({hud.discoveredRecipes.length}/
               {CAULDRON_RECIPE_BOOK.length})
@@ -1454,12 +1566,14 @@ export const GameHud: React.FC<GameHudProps> = ({
             hud.consumables.sprintTonics > 0 ||
             hud.consumables.hotTeas > 0 ||
             hud.consumables.warmElixirs > 0 ||
+            hud.polaroidFilmCartridges > 0 ||
             hud.hasWateringCan ||
             hud.hasBestiaryKit ||
             (hud.hasRaincoat && hud.wearingRaincoat) ||
             hud.equippedPotionId !== null ||
             hud.equippedIngredientId !== null ||
             hud.holdingEmptyFlask ||
+            hud.holdingPolaroidFilm ||
             hud.carryingPurchasedOilBarrel ||
             totalPackedBoxes > 0) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
@@ -1471,6 +1585,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.holdingEmptyFlask && !hud.isCarryingBox && (
                 <span className="ps1-hud-text text-base font-bold">
                   {en ? 'Holding: Empty Flask' : 'Em mãos: Frasco Vazio'}
+                </span>
+              )}
+              {hud.holdingPolaroidFilm && !hud.isCarryingBox && (
+                <span className="ps1-hud-text text-base font-bold text-[#ffe885]">
+                  {en ? 'Holding: Polaroid Film' : 'Em mãos: Filme Polaroid'}
                 </span>
               )}
               {hud.equippedIngredientId && !hud.isCarryingBox && (
@@ -1501,12 +1620,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                     className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
                       hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising'
                         ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
+                        : hud.polaroidFilmRemaining <= 0
+                        ? 'text-[#ff8f8f]'
                         : ''
                     } ${isTouch ? 'py-1' : ''}`}
                   >
                     {hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising' ? '> ' : ''}
                     {keyTag('[X]')}
-                    {en ? 'Camera' : 'Câmera'}
+                    {en ? 'Camera' : 'Câmera'} ({hud.polaroidFilmRemaining}/{hud.polaroidFilmMax})
                   </button>
                   <button
                     type="button"
@@ -1527,6 +1648,32 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {hud.bestiaryTotalCount})
                   </button>
                 </>
+              )}
+              {hud.polaroidFilmCartridges > 0 && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    if (hud.hasBestiaryKit && hud.polaroidFilmRemaining < hud.polaroidFilmMax) {
+                      onReloadPolaroid();
+                    } else {
+                      onEquipPolaroidFilm();
+                    }
+                  }}
+                  className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                    hud.holdingPolaroidFilm
+                      ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
+                      : hud.hasBestiaryKit && hud.polaroidFilmRemaining <= 0
+                      ? 'text-[#9effb5]'
+                      : ''
+                  } ${isTouch ? 'py-1' : ''}`}
+                >
+                  {hud.holdingPolaroidFilm ? '> ' : ''}
+                  {hud.hasBestiaryKit && hud.polaroidFilmRemaining < hud.polaroidFilmMax
+                    ? `${keyTag('[R]')}${en ? 'Reload Film' : 'Recarregar Filme'} (${hud.polaroidFilmCartridges})`
+                    : `${en ? 'Film' : 'Filme'} (${hud.polaroidFilmCartridges})`}
+                </button>
               )}
               {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
                 <button
