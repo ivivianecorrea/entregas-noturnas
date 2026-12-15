@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual } from './monsterBuilder';
 import {
   abandonActiveOrder,
@@ -148,12 +150,14 @@ import {
   START_HOUR,
 } from './timeCycle';
 import {
+  CABIN_WINDOW_CURTAIN_HITBOX,
   createCabinDoorAndKeychainPhysics,
   createCabinLampPullPhysics,
   createDragonflyPlushSquishState,
   evaluateDragonflyPlushPose,
   impulseCabinLampPull,
   PLUSH_SQUISH_DURATION,
+  resolveDeskAndCurtainRaycastPriority,
   stepCabinDoorAndKeychainPhysics,
   stepCabinLampPullPhysics,
   stepDragonflyPlushSquish,
@@ -9950,6 +9954,246 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
     }
   }
 });
+
+test('window curtain hitbox stays clear of study desk, raycast prioritizes 3 individual desk pickups, and save/tutorial track all 3 items', () => {
+  // 1. East window curtain collider (winGroup y=1.85, x=3.45, rotY=+PI/2) stays strictly on curtain/window
+  //    without descending onto the desk items (y ~ 0.98..1.10, x = 2.62)
+  const eastWinY = 1.85;
+  const eastWinX = 3.45;
+  const curtainBottomY =
+    eastWinY + CABIN_WINDOW_CURTAIN_HITBOX.localY - CABIN_WINDOW_CURTAIN_HITBOX.height / 2;
+  const curtainInnerWorldX =
+    eastWinX + CABIN_WINDOW_CURTAIN_HITBOX.localZ - CABIN_WINDOW_CURTAIN_HITBOX.depth / 2;
+  const deskPropsTopY = 0.2 + STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookStackedDeskY + 0.03;
+  assert.ok(
+    curtainBottomY > deskPropsTopY + 0.25,
+    `Curtain collider bottom (${curtainBottomY}) must stay well above desk props (${deskPropsTopY})`
+  );
+  assert.ok(
+    curtainInnerWorldX > 3.06,
+    `Curtain collider inner X (${curtainInnerWorldX}) must not protrude over the study desk (<= 3.06)`
+  );
+
+  // 2. Raycast priority prefers tabletop collectibles over window_curtain and takes Recipe Book before Bestiary on stack
+  const camOverCurtain = resolveDeskAndCurtainRaycastPriority(
+    [
+      { id: 'window_curtain_east', kind: 'window_curtain', distance: 1.9 },
+      { id: 'cabin_polaroid_camera', kind: 'polaroid_camera', distance: 2.1 },
+    ],
+    { hasPolaroidCamera: false, hasBestiaryKit: false, hasRecipeBook: false }
+  );
+  assert.equal(camOverCurtain?.id, 'cabin_polaroid_camera');
+
+  const stackFirstTakesRecipe = resolveDeskAndCurtainRaycastPriority(
+    [
+      { id: 'window_curtain_east', kind: 'window_curtain', distance: 1.8 },
+      { id: 'cabin_study_desk', kind: 'study_desk', distance: 2.0 },
+      { id: 'cabin_recipe_book', kind: 'recipe_book', distance: 2.02 },
+    ],
+    { hasPolaroidCamera: false, hasBestiaryKit: false, hasRecipeBook: false }
+  );
+  assert.equal(stackFirstTakesRecipe?.id, 'cabin_recipe_book');
+
+  // Even if ray grazes bottom Bestiary while Recipe Book sits atop it, 1st [E] still collects Recipe Book first
+  const grazeBottomWhileStacked = resolveDeskAndCurtainRaycastPriority(
+    [{ id: 'cabin_study_desk', kind: 'study_desk', distance: 2.0 }],
+    { hasPolaroidCamera: false, hasBestiaryKit: false, hasRecipeBook: false }
+  );
+  assert.equal(grazeBottomWhileStacked?.id, 'cabin_recipe_book');
+
+  // After Recipe Book is removed, 2nd [E] on the stack selects Bestiary underneath
+  const stackSecondTakesBestiary = resolveDeskAndCurtainRaycastPriority(
+    [
+      { id: 'window_curtain_east', kind: 'window_curtain', distance: 1.8 },
+      { id: 'cabin_study_desk', kind: 'study_desk', distance: 2.0 },
+    ],
+    { hasPolaroidCamera: false, hasBestiaryKit: false, hasRecipeBook: true }
+  );
+  assert.equal(stackSecondTakesBestiary?.id, 'cabin_study_desk');
+
+  // Plain curtain hit when aiming solely at the curtain still toggles curtain
+  const curtainOnly = resolveDeskAndCurtainRaycastPriority(
+    [{ id: 'window_curtain_east', kind: 'window_curtain', distance: 2.1 }],
+    { hasPolaroidCamera: false, hasBestiaryKit: false, hasRecipeBook: false }
+  );
+  assert.equal(curtainOnly?.id, 'window_curtain_east');
+
+  // 3. Individual localized prompts for camera & bestiary
+  const camEn = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_polaroid_camera',
+      kind: 'polaroid_camera',
+      label: 'Câmera Polaroid',
+      hint: '[E] Pegar Câmera Polaroid',
+      x: 2.62,
+      y: 1.04,
+      z: -0.49,
+      radius: 3.0,
+    },
+    'en'
+  );
+  assert.equal(camEn.label, 'Polaroid Camera');
+  assert.ok(camEn.hint.includes('Polaroid Camera'));
+
+  const bestEn = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_study_desk',
+      kind: 'study_desk',
+      label: 'Bestiário',
+      hint: '[E] Pegar Bestiário',
+      x: 2.62,
+      y: 1.01,
+      z: -0.79,
+      radius: 3.0,
+    },
+    'en'
+  );
+  assert.equal(bestEn.label, 'Bestiary');
+  assert.ok(bestEn.hint.includes('Bestiary'));
+
+  // 4. Save sanitization preserves independent cameraUnlocked vs bestiary.unlocked & migrates legacy saves
+  const camOnlySave = sanitizeSerializableProgress({
+    day: 1,
+    bestiary: { unlocked: false, cameraUnlocked: true, discoveredIds: [], lastPage: 0 },
+  });
+  assert.ok(camOnlySave);
+  assert.ok(Object.keys(camOnlySave).length <= 40);
+  assert.equal(camOnlySave.bestiary?.cameraUnlocked, true);
+  assert.equal(camOnlySave.bestiary?.unlocked, false);
+
+  const legacyKitSave = sanitizeSerializableProgress({
+    day: 2,
+    bestiary: { unlocked: true, discoveredIds: [], lastPage: 0 },
+  });
+  assert.ok(legacyKitSave);
+  assert.equal(legacyKitSave.bestiary?.unlocked, true);
+  assert.equal(legacyKitSave.bestiary?.cameraUnlocked, true);
+
+  // 5. Tutorial Step 1 explicitly guides collecting all 3 items on the desk and tracks each item 1 by 1
+  const order = createOrdersForDay(1, 1)[0];
+  const baseTut = {
+    completedDeliveriesCount: 0,
+    deliveries: [order],
+    activeContractOrderId: null as string | null,
+    hourFloat: 13.0,
+    hasPolaroidCamera: false,
+    hasBestiaryKit: false,
+    hasRecipeBook: false,
+    hasRaincoat: false,
+    wearingRaincoat: false,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    cauldronIngredients: [] as IngredientId[],
+    packingBenchPotionId: null as PotionId | null,
+    equippedIngredientId: null as IngredientId | null,
+    equippedPotionId: null as PotionId | null,
+    holdingEmptyFlask: false,
+    packedBoxes: createEmptyPackedBoxes(),
+    isCarryingBox: false,
+    isMounted: false,
+    playerX: 0,
+    playerZ: 0,
+  };
+
+  for (const lang of ['pt-BR', 'en'] as const) {
+    const all3 = getFirstDeliveryTutorialStep(baseTut, lang)!;
+    assert.equal(all3.stepNumber, 1);
+    assert.ok(all3.instruction.includes('3'));
+    assert.ok(!/\[E\]/i.test(`${all3.instruction} ${all3.tip}`));
+
+    const twoLeft = getFirstDeliveryTutorialStep(
+      { ...baseTut, hasPolaroidCamera: true },
+      lang
+    )!;
+    assert.equal(twoLeft.stepNumber, 1);
+    assert.ok(twoLeft.instruction.includes('2'));
+    assert.match(twoLeft.instruction, lang === 'en' ? /Recipe Book/ : /Livro de Receitas/);
+    assert.match(twoLeft.instruction, lang === 'en' ? /Bestiary/ : /Bestiário/);
+
+    const oneLeft = getFirstDeliveryTutorialStep(
+      { ...baseTut, hasPolaroidCamera: true, hasRecipeBook: true, hasBestiaryKit: false },
+      lang
+    )!;
+    assert.equal(oneLeft.stepNumber, 1);
+    assert.match(oneLeft.instruction, lang === 'en' ? /Bestiary/ : /Bestiário/);
+
+    const done3 = getFirstDeliveryTutorialStep(
+      { ...baseTut, hasPolaroidCamera: true, hasRecipeBook: true, hasBestiaryKit: true },
+      lang
+    )!;
+    assert.equal(done3.stepNumber, 2);
+  }
+});
+
+test('interaction prompt shows single self-contained action line without top label and flower particles are removed', () => {
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(!hudSrc.includes('{hud.activePrompt.label &&'), 'GameHud must not render top object label line');
+  assert.ok(hudSrc.includes('hud.activePrompt.hint || hud.activePrompt.label'), 'GameHud renders single centered action line');
+
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(!worldSrc.includes('dayFlowerFirefliesPoints'), 'worldBuilder must not spawn flower particles');
+  assert.ok(!engineSrc.includes('dayFlowerFirefliesPoints'), 'engine must not update flower particles');
+
+  const wildEn = getLocalizedInteractablePrompt(
+    {
+      id: 'flower-campo-1',
+      kind: 'wild_plant',
+      label: 'Flor do Campo',
+      hint: '[E] Colher Flor do Campo',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 3.3,
+      ingredientId: 'flor_campo',
+    },
+    'en'
+  );
+  assert.equal(wildEn.hint, '[E] Harvest Meadow Daisy (+Seed)');
+
+  const plushEn = getLocalizedInteractablePrompt(
+    {
+      id: 'dragonfly_plush',
+      kind: 'dragonfly_plush',
+      label: 'Pelúcia de Libélula',
+      hint: '[E] Apertar Pelúcia',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2.2,
+    },
+    'en'
+  );
+  assert.equal(plushEn.hint, '[E] Squeeze Plushie');
+
+  const shopEn = getLocalizedInteractablePrompt(
+    {
+      id: 'shop-lantern_atelier',
+      kind: 'shop_counter',
+      shopId: 'lantern_atelier',
+      label: 'Ateliê das Lanternas',
+      hint: '[E] Falar e Comprar · Ateliê das Lanternas',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 4.1,
+    },
+    'en'
+  );
+  assert.ok(shopEn.hint.includes('Lantern Atelier'));
+});
+
+
 
 
 

@@ -107,6 +107,7 @@ const INITIAL_HUD: HudSnapshot = {
   packedBoxes: createEmptyPackedBoxes(),
   activeParcelTownId: null,
   hasWateringCan: false,
+  hasPolaroidCamera: false,
   hasBestiaryKit: false,
   hasRecipeBook: false,
   hasRaincoat: false,
@@ -308,17 +309,17 @@ export default function App() {
 
   useEffect(() => {
     if (hud.mode !== 'title') {
-      setTitleSettingsOpen(false);
-      setAuthModalOpen(false);
+      setTitleSettingsOpen((prev) => (prev ? false : prev));
+      setAuthModalOpen((prev) => (prev ? false : prev));
     }
   }, [hud.mode]);
 
   useEffect(() => {
     if (hud.mode === 'gameover' || hud.mode === 'playing') {
-      setSoundSettingsOpen(false);
+      setSoundSettingsOpen((prev) => (prev ? false : prev));
     }
     if (hud.mode === 'playing') {
-      setConfirmAction(null);
+      setConfirmAction((prev) => (prev !== null ? null : prev));
     }
   }, [hud.mode]);
 
@@ -555,11 +556,56 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
+  const handleCloseAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
+  const handleAuthenticated = useCallback((acc: AuthAccountSummary) => {
+    accountRef.current = acc;
+    setAccount(acc);
+  }, []);
+
+  const handleOpenTitleSettings = useCallback(() => {
+    setTitleSettingsOpen(true);
+  }, []);
+
+  const handleCloseTitleSettings = useCallback(() => {
+    setTitleSettingsOpen(false);
+  }, []);
+
+  const handleOpenSoundSettings = useCallback(() => {
+    setSoundSettingsOpen(true);
+  }, []);
+
+  const handleCloseSoundSettings = useCallback(() => {
+    setSoundSettingsOpen(false);
+  }, []);
+
   const handleOpenAchievements = useCallback(() => {
     if (hudModeRef.current === 'playing') {
       engineRef.current?.togglePause();
     }
     setAchievementsModalOpen(true);
+  }, []);
+
+  const handleCloseAchievements = useCallback(() => {
+    setAchievementsModalOpen(false);
+  }, []);
+
+  const handleCancelConfirm = useCallback(() => {
+    setConfirmAction(null);
+  }, []);
+
+  const handleCloseOverlay = useCallback(() => {
+    engineRef.current?.closeOverlay();
+  }, []);
+
+  const handleCloseOverlaySilent = useCallback(() => {
+    engineRef.current?.closeOverlay(false);
+  }, []);
+
+  const handleCloseStationModal = useCallback(() => {
+    engineRef.current?.closeStationModal();
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -615,7 +661,7 @@ export default function App() {
                 engineRef.current?.startNewGame();
               }
             }}
-            onOpenSettings={() => setTitleSettingsOpen(true)}
+            onOpenSettings={handleOpenTitleSettings}
             onOpenAuth={handleOpenAuthModal}
             onLogout={handleLogout}
           />
@@ -697,7 +743,7 @@ export default function App() {
         {hud.mode === 'playing' && (
           <RetroOverlayModal
             hud={hud}
-            onClose={() => engineRef.current?.closeOverlay()}
+            onClose={handleCloseOverlay}
             onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
           />
         )}
@@ -710,14 +756,14 @@ export default function App() {
               engineRef.current?.updatePolaroidMemo(id, memo, dateStamp)
             }
             onResetMemo={(id) => engineRef.current?.resetPolaroidMemo(id)}
-            onClose={() => engineRef.current?.closeOverlay(false)}
+            onClose={handleCloseOverlaySilent}
           />
         )}
 
         {hud.mode === 'playing' && (
           <CabinStationModal
             hud={hud}
-            onClose={() => engineRef.current?.closeStationModal()}
+            onClose={handleCloseStationModal}
             onSelectOrder={(orderId) => engineRef.current?.selectActiveOrder(orderId)}
             onAbandonOrder={(orderId) => engineRef.current?.abandonActiveOrder(orderId)}
             onPlantSeed={(seedId) => engineRef.current?.plantSeedInActiveBed(seedId)}
@@ -737,7 +783,7 @@ export default function App() {
           <GameModals
             hud={hud}
             onOpenAchievements={handleOpenAchievements}
-            onOpenSoundSettings={() => setSoundSettingsOpen(true)}
+            onOpenSoundSettings={handleOpenSoundSettings}
             onResume={() => engineRef.current?.resumeGame()}
             onRestartDay={() => setConfirmAction('restart_day')}
             onNextDay={() => engineRef.current?.startNextDay()}
@@ -766,9 +812,9 @@ export default function App() {
           onChangeBottomHudHints={(enabled) =>
             engineRef.current?.setBottomHudHintsEnabled(enabled)
           }
-          onOpenSoundSettings={() => setSoundSettingsOpen(true)}
+          onOpenSoundSettings={handleOpenSoundSettings}
           onOpenAchievements={handleOpenAchievements}
-          onClose={() => setTitleSettingsOpen(false)}
+          onClose={handleCloseTitleSettings}
         />
 
         <SoundSettingsModal
@@ -794,7 +840,7 @@ export default function App() {
             engineRef.current?.setVolumeSettings({ [key]: val }, cat);
           }}
           onReset={() => engineRef.current?.resetVolumeSettings()}
-          onClose={() => setSoundSettingsOpen(false)}
+          onClose={handleCloseSoundSettings}
         />
 
         <AchievementsModal
@@ -802,25 +848,22 @@ export default function App() {
           language={hud.settings.language}
           achievements={hud.achievements}
           account={account}
-          onClose={() => setAchievementsModalOpen(false)}
+          onClose={handleCloseAchievements}
         />
 
         <AuthModal
           open={hud.mode === 'title' && authModalOpen}
           language={hud.settings.language}
-          onClose={() => setAuthModalOpen(false)}
-          onAuthenticated={(acc) => {
-            accountRef.current = acc;
-            setAccount(acc);
-          }}
-          onPlayAsGuest={() => setAuthModalOpen(false)}
+          onClose={handleCloseAuthModal}
+          onAuthenticated={handleAuthenticated}
+          onPlayAsGuest={handleCloseAuthModal}
         />
 
         <ConfirmActionModal
           action={confirmAction}
           language={hud.settings.language}
           day={confirmAction === 'new_shift' ? (savedProgress?.day ?? hud.day) : hud.day}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={handleCancelConfirm}
           onConfirm={() => {
             const action = confirmAction;
             setConfirmAction(null);

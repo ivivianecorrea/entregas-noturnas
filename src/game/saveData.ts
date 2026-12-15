@@ -68,6 +68,7 @@ function clampVolumeUnit(val: unknown, fallback = 1): number {
 
 export interface SerializableBestiaryProgress {
   unlocked: boolean;
+  cameraUnlocked?: boolean;
   discoveredIds: BestiaryEntryId[];
   lastPage: number;
   photoMemos?: Record<string, PolaroidMemoMeta>;
@@ -481,6 +482,10 @@ export function sanitizeSerializableProgress(
     settings,
     bestiary: {
       unlocked: Boolean(src.bestiary?.unlocked),
+      cameraUnlocked:
+        src.bestiary?.cameraUnlocked !== undefined
+          ? Boolean(src.bestiary.cameraUnlocked)
+          : Boolean(src.bestiary?.unlocked),
       discoveredIds: Array.isArray(src.bestiary?.discoveredIds)
         ? Array.from(
             new Set(src.bestiary.discoveredIds.filter((id): id is BestiaryEntryId => isValidBestiaryEntryId(id)))

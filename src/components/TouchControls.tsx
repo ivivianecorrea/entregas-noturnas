@@ -438,7 +438,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               {en ? 'Recipes' : 'Receitas'}
             </button>
           )}
-          {hud.hasBestiaryKit && (
+          {hud.hasPolaroidCamera && (
             <>
               <button
                 type="button"
@@ -472,24 +472,26 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                   {en ? 'Film' : 'Filme'} ({hud.polaroidFilmCartridges})
                 </button>
               )}
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={en ? 'Bestiary' : 'Bestiário'}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onToggleBestiary();
-                }}
-                className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
-                  hud.holdingBestiary
-                    ? 'border-[#ffe047] bg-[#5c4308]/75 text-[#fff08a]'
-                    : 'border-white/90 bg-black/50 text-white'
-                }`}
-              >
-                {en ? 'Bestiary' : 'Bestiário'}
-              </button>
             </>
+          )}
+          {hud.hasBestiaryKit && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={en ? 'Bestiary' : 'Bestiário'}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleBestiary();
+              }}
+              className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                hud.holdingBestiary
+                  ? 'border-[#ffe047] bg-[#5c4308]/75 text-[#fff08a]'
+                  : 'border-white/90 bg-black/50 text-white'
+              }`}
+            >
+              {en ? 'Bestiary' : 'Bestiário'}
+            </button>
           )}
           {hud.consumables.hotTeas > 0 && (
             <button

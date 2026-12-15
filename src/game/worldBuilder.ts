@@ -40,7 +40,6 @@ import {
   sampleLakeStateAt,
 } from './lakes';
 import {
-  generateDayFlowerFireflyParticles,
   generateDayGlowingButterflies,
   generateTerrestrialFloraLayout,
   type BerryBushNode,
@@ -192,6 +191,7 @@ export interface WorldRefs {
   wildPlants: Map<string, WildPlantNode>;
   wateringCanProp: THREE.Group;
   syncRaincoatRack: (hasRaincoatOnRack: boolean) => void;
+  syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
   syncPhotoGalleryBoard: (
@@ -313,12 +313,6 @@ export interface WorldRefs {
   firefliesUniforms: {
     uTime: { value: number };
     uNightFactor: { value: number };
-    uPixelRatio: { value: number };
-  };
-  dayFlowerFirefliesPoints: THREE.Points;
-  dayFlowerFirefliesUniforms: {
-    uTime: { value: number };
-    uDayFactor: { value: number };
     uPixelRatio: { value: number };
   };
   dayButterfliesMesh: THREE.Mesh;
@@ -2270,7 +2264,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: wc.id,
       kind: 'wild_plant',
       label: wc.label,
-      hint: '[E] Colher Ingrediente + Muda para Canteiro',
+      hint: `[E] Colher ${wc.label} (+Muda)`,
       x: wc.x,
       y: gy + 0.45,
       z: wc.z,
@@ -2415,7 +2409,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: fc.id,
       kind: 'wild_plant',
       label: fc.label,
-      hint: '[E] Colher Flor Silvestre',
+      hint: `[E] Colher ${fc.label}`,
       x: fc.x,
       y: gy + 0.42,
       z: fc.z,
@@ -2458,7 +2452,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         id: fid,
         kind: 'wild_plant',
         label: "Lótus d'Água",
-        hint: '[E] Colher Flor Aquática',
+        hint: "[E] Colher Lótus d'Água",
         x: fx,
         y: lake.waterLevel + 0.35,
         z: fz,
@@ -5011,119 +5005,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   firefliesPoints.frustumCulled = false;
   root.add(firefliesPoints);
 
-  // Daytime atmospheric glowing fireflies & golden pollen motes drifting around forest flowers
-  const dayFlowerParticles = [
-    ...generateDayFlowerFireflyParticles({
-      flowerAnchors: landFlowerConfigs.map((fc) => ({ x: fc.x, z: fc.z, scale: 1.18 })),
-      groundHeightAt: sampleTerrainSurfaceY,
-      maxParticles: 64,
-      rand,
-    }),
-    ...generateDayFlowerFireflyParticles({
-      flowerAnchors: [
-        ...floraLayout.forestBells,
-        ...floraLayout.forestOrchids,
-        ...floraLayout.meadowDaisies.filter((fl) => Math.hypot(fl.x - CABIN_CENTER.x, fl.z - CABIN_CENTER.z) > 18),
-      ],
-      groundHeightAt: sampleTerrainSurfaceY,
-      maxParticles: 660,
-      rand,
-    }),
-  ];
-  const dayCount = dayFlowerParticles.length;
-  const dayPos = new Float32Array(dayCount * 3);
-  const dayOrbit = new Float32Array(dayCount * 4);
-  const dayColors = new Float32Array(dayCount * 3);
-  const dayScales = new Float32Array(dayCount);
-  const daySeedColor = new THREE.Color();
-  dayFlowerParticles.forEach((dp, idx) => {
-    dayPos[idx * 3] = dp.anchorX;
-    dayPos[idx * 3 + 1] = dp.anchorY;
-    dayPos[idx * 3 + 2] = dp.anchorZ;
-    dayOrbit[idx * 4] = dp.orbitRadius;
-    dayOrbit[idx * 4 + 1] = dp.orbitSpeed;
-    dayOrbit[idx * 4 + 2] = dp.bobAmp;
-    dayOrbit[idx * 4 + 3] = dp.phase;
-    daySeedColor.setHex(dp.colorHex);
-    dayColors[idx * 3] = daySeedColor.r;
-    dayColors[idx * 3 + 1] = daySeedColor.g;
-    dayColors[idx * 3 + 2] = daySeedColor.b;
-    dayScales[idx] = dp.scale;
-  });
-
-  const dayFfGeo = trackGeo(new THREE.BufferGeometry());
-  dayFfGeo.setAttribute('position', new THREE.BufferAttribute(dayPos, 3));
-  dayFfGeo.setAttribute('aOrbit', new THREE.BufferAttribute(dayOrbit, 4));
-  dayFfGeo.setAttribute('aColor', new THREE.BufferAttribute(dayColors, 3));
-  dayFfGeo.setAttribute('aScale', new THREE.BufferAttribute(dayScales, 1));
-
-  const dayFlowerFirefliesUniforms = {
-    uTime: { value: 0 },
-    uDayFactor: { value: 1 },
-    uPixelRatio: { value: 1 },
-  };
-  const dayFfMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: dayFlowerFirefliesUniforms,
-      vertexShader: `
-        attribute vec4 aOrbit;
-        attribute vec3 aColor;
-        attribute float aScale;
-        uniform float uTime;
-        uniform float uDayFactor;
-        uniform float uPixelRatio;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          float radius = aOrbit.x;
-          float speed = aOrbit.y;
-          float bobAmp = aOrbit.z;
-          float phase = aOrbit.w;
-
-          float t = uTime * speed + phase;
-          vec3 p = position;
-          p.x += cos(t) * radius + sin(t * 1.7 + phase) * 0.14;
-          p.y += sin(t * 1.35 + phase * 0.7) * bobAmp + cos(uTime * 2.1 + phase) * 0.06;
-          p.z += sin(t) * radius * 0.88 + cos(t * 1.4 - phase) * 0.14;
-
-          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
-          float dist = -mvPos.z;
-          gl_Position = projectionMatrix * mvPos;
-
-          float distFade = smoothstep(58.0, 20.0, dist) * smoothstep(0.35, 1.3, dist);
-          float twinkle = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * 2.4 + phase * 3.7), 1.6);
-          vAlpha = distFade * twinkle * uDayFactor;
-          vColor = aColor;
-
-          float rawSize = (28.0 * aScale / max(dist, 1.0)) * uPixelRatio;
-          gl_PointSize = clamp(rawSize, 3.0, 15.0);
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          if (vAlpha < 0.025) discard;
-          vec2 uv = gl_PointCoord - vec2(0.5);
-          float d = length(uv) * 2.0;
-          if (d > 1.0) discard;
-          float core = exp(-d * d * 8.5);
-          float halo = pow(max(0.0, 1.0 - d), 2.2) * 0.62;
-          float intensity = min(1.0, core + halo);
-          vec3 col = mix(vColor, vec3(1.0, 0.99, 0.9), core * 0.65);
-          gl_FragColor = vec4(col * (0.85 + core * 0.45), vAlpha * intensity);
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    })
-  );
-  const dayFlowerFirefliesPoints = new THREE.Points(dayFfGeo, dayFfMat);
-  dayFlowerFirefliesPoints.frustumCulled = false;
-  root.add(dayFlowerFirefliesPoints);
-
   // Daytime atmospheric glowing 3D butterflies fluttering across forest flowers & clearings
   const dayButterflySpecs = generateDayGlowingButterflies({
     flowerAnchors: [
@@ -5535,14 +5416,13 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinLight,
     cabinLights: cabinDecor.cabinLights,
     cabinDecor,
+    syncPolaroidCameraDeskProp: cabinDecor.syncPolaroidCameraDeskProp,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,
     syncPhotoGalleryBoard: cabinDecor.syncPhotoGalleryBoard,
     getPhotoGalleryCanvasPointFromWorld: cabinDecor.getPhotoGalleryCanvasPointFromWorld,
     firefliesPoints,
     firefliesUniforms,
-    dayFlowerFirefliesPoints,
-    dayFlowerFirefliesUniforms,
     dayButterfliesMesh,
     dayButterfliesGlowPoints,
     dayButterfliesUniforms,

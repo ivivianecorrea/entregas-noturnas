@@ -73,13 +73,13 @@ export function getOrderBoardSlipPrompt(
   if (lang === 'en') {
     return {
       label: `Order #${order.orderNumber} · ${townDisp}${accepted ? ' (Accepted)' : ''}`,
-      hint: '[E] Read Order Parchment',
+      hint: `[E] Read Order #${order.orderNumber} · ${townDisp}${accepted ? ' (Accepted)' : ''}`,
       available: true,
     };
   }
   return {
     label: `Pedido #${order.orderNumber} · ${townDisp}${accepted ? ' (Aceito)' : ''}`,
-    hint: '[E] Ler Pergaminho do Pedido',
+    hint: `[E] Ler Pedido #${order.orderNumber} · ${townDisp}${accepted ? ' (Aceito)' : ''}`,
     available: true,
   };
 }
@@ -94,14 +94,14 @@ export function getOrderBoardEmptyPrompt(
       return {
         label: 'Order Board',
         hint: hasActiveContract
-          ? 'No new orders during daytime · Your contract awaits dusk'
-          : 'No orders available during daytime · Return at dusk',
+          ? 'Order Board · No new orders by day (contract awaits dusk)'
+          : 'Order Board · No orders by day (return at dusk)',
         available: false,
       };
     }
     return {
       label: 'Order Board',
-      hint: 'All orders completed · Rest in bed until tomorrow',
+      hint: 'Order Board · All orders done (rest in bed until tomorrow)',
       available: false,
     };
   }
@@ -109,14 +109,14 @@ export function getOrderBoardEmptyPrompt(
     return {
       label: 'Mural de Pedidos',
       hint: hasActiveContract
-        ? 'Nenhum novo pedido de dia · Seu contrato aguarda o anoitecer'
-        : 'Nenhum pedido disponível de dia · Volte ao anoitecer',
+        ? 'Mural de Pedidos · Sem novos pedidos de dia (aguarde o anoitecer)'
+        : 'Mural de Pedidos · Sem pedidos de dia (volte ao anoitecer)',
       available: false,
     };
   }
   return {
     label: 'Mural de Pedidos',
-    hint: 'Todos os pedidos concluídos · Descanse na cama até amanhã',
+    hint: 'Mural de Pedidos · Pedidos concluídos (descanse na cama até amanhã)',
     available: false,
   };
 }

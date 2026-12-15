@@ -66,6 +66,14 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
   });
 
   const commitAnim = (next: ListScrollAnimState) => {
+    const cur = animRef.current;
+    if (
+      cur.phase === next.phase &&
+      cur.progress === next.progress &&
+      cur.contentVisible === next.contentVisible
+    ) {
+      return;
+    }
     animRef.current = next;
     setScrollAnim(next);
   };

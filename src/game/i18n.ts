@@ -1501,8 +1501,8 @@ export function getLocalizedInteractablePrompt(
             ? `Wild ${ingName}`
             : ingName,
         hint: isGardenPlant
-          ? '[E] Harvest Ingredient + Seed for Garden'
-          : '[E] Gather Wild Flower',
+          ? `[E] Harvest ${ingName} (+Seed)`
+          : `[E] Gather ${ingName}`,
       };
     }
     case 'bat':
@@ -1520,10 +1520,15 @@ export function getLocalizedInteractablePrompt(
         label: 'Cabin Coat Rack',
         hint: '[E] Put On / Hang Yellow Raincoat',
       };
+    case 'polaroid_camera':
+      return {
+        label: 'Polaroid Camera',
+        hint: '[E] Pick Up Polaroid Camera',
+      };
     case 'study_desk':
       return {
-        label: 'Study Desk',
-        hint: '[E] Pick Up Polaroid Camera & Bestiary',
+        label: 'Bestiary',
+        hint: '[E] Pick Up Bestiary',
       };
     case 'recipe_book':
       return {
@@ -1533,7 +1538,7 @@ export function getLocalizedInteractablePrompt(
     case 'dragonfly_plush':
       return {
         label: 'Dragonfly Plushie',
-        hint: '[E] Squeeze',
+        hint: '[E] Squeeze Plushie',
       };
     case 'dragonfly':
       return {
@@ -1595,11 +1600,19 @@ export function getLocalizedInteractablePrompt(
         label: 'Solar Oil Barrel',
         hint: '[E] Refill Lantern / Take Oil',
       };
-    case 'shop_counter':
+    case 'shop_counter': {
+      const shopName = item.shopId
+        ? getShopCopy(item.shopId, 'en', {
+            shopName: item.label,
+            keeperName: '',
+            greeting: '',
+          }).shopName
+        : item.label;
       return {
-        label: item.shopId ? getShopCopy(item.shopId, 'en', { shopName: item.label, keeperName: '', greeting: '' }).shopName : item.label,
-        hint: '[E] Talk & Browse Shop',
+        label: shopName,
+        hint: `[E] Talk & Browse ${shopName}`,
       };
+    }
     case 'signpost':
       return getTownSignInteractableCopy(item.id, 'en', item.label, item.hint);
     case 'delivery_box':

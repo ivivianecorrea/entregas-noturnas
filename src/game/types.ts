@@ -246,6 +246,7 @@ export type InteractableKind =
   | 'lamp_cord'
   | 'window_curtain'
   | 'cabin_door'
+  | 'polaroid_camera'
   | 'study_desk'
   | 'recipe_book'
   | 'photo_gallery'
@@ -383,6 +384,7 @@ export interface HudSnapshot {
   packedBoxes: PackedBoxInventory;
   activeParcelTownId: TownId | null;
   hasWateringCan: boolean;
+  hasPolaroidCamera: boolean;
   hasBestiaryKit: boolean;
   hasRecipeBook: boolean;
   hasRaincoat: boolean;

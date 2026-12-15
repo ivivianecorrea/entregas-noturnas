@@ -1282,7 +1282,7 @@ export function buildThreeTowns(
       shopId: shop.id,
       townId: shop.townId,
       label: `${shop.name} · ${shop.keeperName}`,
-      hint: `[E] Falar e Comprar (${shop.townName})`,
+      hint: `[E] Falar e Comprar · ${shop.name}`,
       x: townCenter.x + counterX,
       y: ty + 1.25,
       z: townCenter.z + counterZ,

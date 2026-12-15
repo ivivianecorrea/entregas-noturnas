@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { LANGUAGE_OPTIONS, type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS, INPUT_MODE_ORDER } from '../game/inputMode';
 import type { ActiveControlMode, InputModePreference } from '../game/types';
@@ -45,17 +45,20 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
 }) => {
   const en = language === 'en';
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open || disabledEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, disabledEscape, onClose]);
+  }, [open, disabledEscape]);
 
   if (!open) return null;
 

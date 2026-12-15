@@ -299,7 +299,10 @@ export const GameHud: React.FC<GameHudProps> = ({
     hud.activeOverlay !== 'none' ||
     hud.backpackOpen;
 
-  const healthPct = Math.max(0, Math.min(100, (hud.health / Math.max(1, hud.maxHealth)) * 100));
+  const rawHealthPct = (hud.health / Math.max(1, hud.maxHealth)) * 100;
+  const healthPct = Number.isFinite(rawHealthPct)
+    ? Math.max(0, Math.min(100, rawHealthPct))
+    : 0;
   const [displayedHealthPct, setDisplayedHealthPct] = useState(healthPct);
   const displayedHealthRef = useRef(healthPct);
 
@@ -307,7 +310,9 @@ export const GameHud: React.FC<GameHudProps> = ({
     const startPct = displayedHealthRef.current;
     if (healthPct <= startPct) {
       displayedHealthRef.current = healthPct;
-      setDisplayedHealthPct(healthPct);
+      if (Math.abs(healthPct - startPct) > 1e-4) {
+        setDisplayedHealthPct(healthPct);
+      }
       return;
     }
 
@@ -1286,16 +1291,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               hud.activePrompt?.available ? 'h-2.5 w-2.5 scale-125' : 'h-1.5 w-1.5'
             }`}
           />
-          {hud.activePrompt && (
+          {hud.activePrompt && (hud.activePrompt.hint || hud.activePrompt.label) && (
             <div className="ps1-hud-text mt-4 text-center text-base">
-              {hud.activePrompt.label && (
-                <div className="font-bold leading-snug">{hud.activePrompt.label}</div>
-              )}
-              {hud.activePrompt.hint && (
-                <div className="font-bold leading-snug">
-                  {adaptControlPromptText(hud.activePrompt.hint, hud.activeControlMode, lang)}
-                </div>
-              )}
+              <div className="font-bold leading-snug">
+                {adaptControlPromptText(
+                  hud.activePrompt.hint || hud.activePrompt.label,
+                  hud.activeControlMode,
+                  lang
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1601,6 +1605,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 hud.consumables.warmElixirs > 0 ||
                 hud.polaroidFilmCartridges > 0 ||
                 hud.hasWateringCan ||
+                hud.hasPolaroidCamera ||
                 hud.hasBestiaryKit ||
                 hud.leftHandItem !== 'none' ||
                 hud.polaroidViewfinderActive ||
@@ -1641,46 +1646,46 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {hud.maxCabinOilCharges})
                 </span>
               )}
+              {showBottomHints && hud.hasPolaroidCamera && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTogglePolaroid();
+                  }}
+                  className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                    hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising'
+                      ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
+                      : hud.polaroidFilmRemaining <= 0
+                      ? 'text-[#ff8f8f]'
+                      : ''
+                  } ${isTouch ? 'py-1' : ''}`}
+                >
+                  {hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising' ? '> ' : ''}
+                  {keyTag('[X]')}
+                  {en ? 'Camera' : 'Câmera'} ({hud.polaroidFilmRemaining}/{hud.polaroidFilmMax})
+                </button>
+              )}
               {showBottomHints && hud.hasBestiaryKit && (
-                <>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onTogglePolaroid();
-                    }}
-                    className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
-                      hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising'
-                        ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
-                        : hud.polaroidFilmRemaining <= 0
-                        ? 'text-[#ff8f8f]'
-                        : ''
-                    } ${isTouch ? 'py-1' : ''}`}
-                  >
-                    {hud.polaroidViewfinderActive || hud.polaroidEquipPhase === 'raising' ? '> ' : ''}
-                    {keyTag('[X]')}
-                    {en ? 'Camera' : 'Câmera'} ({hud.polaroidFilmRemaining}/{hud.polaroidFilmMax})
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onToggleBestiary();
-                    }}
-                    className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
-                      hud.holdingBestiary
-                        ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
-                        : ''
-                    } ${isTouch ? 'py-1' : ''}`}
-                  >
-                    {hud.holdingBestiary ? '> ' : ''}
-                    {keyTag('[Z]')}
-                    {en ? 'Bestiary' : 'Bestiário'} ({hud.bestiaryDiscoveredCount}/
-                    {hud.bestiaryTotalCount})
-                  </button>
-                </>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleBestiary();
+                  }}
+                  className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                    hud.holdingBestiary
+                      ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
+                      : ''
+                  } ${isTouch ? 'py-1' : ''}`}
+                >
+                  {hud.holdingBestiary ? '> ' : ''}
+                  {keyTag('[Z]')}
+                  {en ? 'Bestiary' : 'Bestiário'} ({hud.bestiaryDiscoveredCount}/
+                  {hud.bestiaryTotalCount})
+                </button>
               )}
               {showBottomHints && hud.polaroidFilmCartridges > 0 && (
                 <button
@@ -1688,7 +1693,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   tabIndex={-1}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    if (hud.hasBestiaryKit && hud.polaroidFilmRemaining < hud.polaroidFilmMax) {
+                    if (hud.hasPolaroidCamera && hud.polaroidFilmRemaining < hud.polaroidFilmMax) {
                       onReloadPolaroid();
                     } else {
                       onEquipPolaroidFilm();
@@ -1697,13 +1702,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
                     hud.holdingPolaroidFilm
                       ? 'text-[#ffe885] underline decoration-2 underline-offset-4'
-                      : hud.hasBestiaryKit && hud.polaroidFilmRemaining <= 0
+                      : hud.hasPolaroidCamera && hud.polaroidFilmRemaining <= 0
                       ? 'text-[#9effb5]'
                       : ''
                   } ${isTouch ? 'py-1' : ''}`}
                 >
                   {hud.holdingPolaroidFilm ? '> ' : ''}
-                  {hud.hasBestiaryKit && hud.polaroidFilmRemaining < hud.polaroidFilmMax
+                  {hud.hasPolaroidCamera && hud.polaroidFilmRemaining < hud.polaroidFilmMax
                     ? `${keyTag('[R]')}${en ? 'Reload Film' : 'Recarregar Filme'} (${hud.polaroidFilmCartridges})`
                     : `${en ? 'Film' : 'Filme'} (${hud.polaroidFilmCartridges})`}
                 </button>

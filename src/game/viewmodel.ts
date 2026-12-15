@@ -302,6 +302,7 @@ export interface ViewmodelRig {
   ) => void;
   setPolaroidCapturedImage: (source: CanvasImageSource | null) => void;
   setPolaroidFilmStatus: (remaining: number, max?: number) => void;
+  setStudyPickupMode: (mode: 'kit' | 'camera_only') => void;
   refreshBestiarySpread: (
     spread: number,
     discoveredIds: ReadonlyArray<string>,
@@ -1319,6 +1320,7 @@ export function createViewmodelRig(): ViewmodelRig {
   scene.add(bestiaryGroup);
 
   let rigDisposed = false;
+  let studyPickupMode: 'kit' | 'camera_only' = 'kit';
   let activeBookKind: 'bestiary' | 'recipe_book' = 'bestiary';
   let lastBestiarySpread = 0;
   let lastBestiaryDiscoveredIds: ReadonlyArray<string> = [];
@@ -1764,7 +1766,7 @@ export function createViewmodelRig(): ViewmodelRig {
     // 1) Study Kit Pickup Choreography (4 stages across 1.6s) OR Polaroid Neck-to-Eye Equip/Unequip
     if (showStudyPickup) {
       const pose = evaluateStudyPickupChoreography(studyPickupProgress);
-      pickupBookGroup.visible = pose.bookVisible;
+      pickupBookGroup.visible = pose.bookVisible && studyPickupMode !== 'camera_only';
       if (pose.bookVisible) {
         pickupBookGroup.position.set(pose.bookPos[0], pose.bookPos[1], pose.bookPos[2]);
         pickupBookGroup.rotation.set(pose.bookRot[0], pose.bookRot[1], pose.bookRot[2]);
@@ -2109,6 +2111,9 @@ export function createViewmodelRig(): ViewmodelRig {
     updateParcelBoxTexture,
     setPolaroidCapturedImage,
     setPolaroidFilmStatus: drawFilmCounterCanvas,
+    setStudyPickupMode: (mode: 'kit' | 'camera_only') => {
+      studyPickupMode = mode;
+    },
     refreshBestiarySpread,
     refreshRecipeBookSpread,
     setLanguage,

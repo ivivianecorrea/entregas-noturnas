@@ -50,21 +50,31 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
 
   const selectedId = selectedItem?.id ?? null;
 
+  const selectedMemo = selectedItem?.customMemo;
+  const selectedDateStamp = selectedItem?.dateStamp;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) {
-      setFilter('all');
-      setJustSaved(false);
-      return;
+      setFilter((prev) => (prev === 'all' ? prev : 'all'));
+      setJustSaved((prev) => (prev ? false : prev));
     }
-    if (selectedItem) {
-      setMemoDraft(selectedItem.customMemo);
-      setDateDraft(selectedItem.dateStamp);
-      setJustSaved(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (selectedId !== null) {
+      const nextMemo = selectedMemo ?? '';
+      const nextDate = selectedDateStamp ?? '';
+      setMemoDraft((prev) => (prev === nextMemo ? prev : nextMemo));
+      setDateDraft((prev) => (prev === nextDate ? prev : nextDate));
     } else {
-      setMemoDraft('');
-      setDateDraft('');
+      setMemoDraft((prev) => (prev === '' ? prev : ''));
+      setDateDraft((prev) => (prev === '' ? prev : ''));
     }
-  }, [open, selectedId, selectedItem?.customMemo, selectedItem?.dateStamp]);
+    setJustSaved((prev) => (prev ? false : prev));
+  }, [open, selectedId, selectedMemo, selectedDateStamp]);
 
   useEffect(() => {
     if (!open) return;
@@ -81,12 +91,12 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
           return;
         }
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKey, true);
     return () => window.removeEventListener('keydown', handleKey, true);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

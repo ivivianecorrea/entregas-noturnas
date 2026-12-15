@@ -428,6 +428,7 @@ export function getFirstDeliveryTutorialStep(
   > & {
     playerX?: number;
     playerZ?: number;
+    hasPolaroidCamera?: boolean;
     hasBestiaryKit?: boolean;
     hasRecipeBook?: boolean;
     hasRaincoat?: boolean;
@@ -484,21 +485,38 @@ export function getFirstDeliveryTutorialStep(
     : null;
 
   if (!activeContract) {
-    const needsDeskStudyKit = !hud.hasBestiaryKit;
+    const needsCamera =
+      hud.hasPolaroidCamera === undefined ? !hud.hasBestiaryKit : !hud.hasPolaroidCamera;
+    const needsBestiary = !hud.hasBestiaryKit;
     const needsRecipeBook = hud.hasRecipeBook === false;
-    if ((needsDeskStudyKit || needsRecipeBook) && !isNight) {
+    if ((needsCamera || needsBestiary || needsRecipeBook) && !isNight) {
+      const remainingItems: string[] = [];
+      if (needsCamera) remainingItems.push(en ? 'Polaroid Camera' : 'Câmera Polaroid');
+      if (needsRecipeBook) remainingItems.push(en ? 'Recipe Book' : 'Livro de Receitas');
+      if (needsBestiary) remainingItems.push(en ? 'Bestiary' : 'Bestiário');
+
+      const joinItems = (items: string[]): string => {
+        if (items.length === 1) return items[0];
+        if (items.length === 2) {
+          return en ? `${items[0]} and ${items[1]}` : `${items[0]} e ${items[1]}`;
+        }
+        return en
+          ? `${items[0]}, ${items[1]}, and ${items[2]}`
+          : `${items[0]}, ${items[1]} e ${items[2]}`;
+      };
+
       const instruction =
-        needsDeskStudyKit && needsRecipeBook
+        remainingItems.length === 3
           ? en
-            ? 'Collect the Polaroid Camera, Bestiary, and Recipe Book stacked on the desk.'
-            : 'Recolha a Câmera Polaroid, o Bestiário e o Livro de Receitas na escrivaninha.'
-          : needsDeskStudyKit
+            ? 'Pick up the 3 items on top of the desk before heading out: Polaroid Camera, Recipe Book, and Bestiary.'
+            : 'Pegue os 3 itens em cima da mesa antes de sair: Câmera Polaroid, Livro de Receitas e Bestiário.'
+          : remainingItems.length === 2
           ? en
-            ? 'Pick up the Polaroid Camera and Bestiary from the desk.'
-            : 'Pegue a Câmera Polaroid e o Bestiário na escrivaninha.'
+            ? `Pick up the remaining 2 items on the desk before heading out: ${joinItems(remainingItems)}.`
+            : `Pegue os 2 itens restantes em cima da mesa antes de sair: ${joinItems(remainingItems)}.`
           : en
-          ? 'Collect the Recipe Book from the desk as well.'
-          : 'Recolha também o Livro de Receitas na escrivaninha.';
+          ? `Pick up the last item on top of the desk: ${remainingItems[0]}.`
+          : `Pegue o último item em cima da mesa: ${remainingItems[0]}.`;
       return {
         stepNumber: 1,
         totalSteps: TOTAL_STEPS,
@@ -506,8 +524,8 @@ export function getFirstDeliveryTutorialStep(
         heading: en ? 'Study Desk' : 'Escrivaninha de Estudos',
         instruction,
         tip: en
-          ? 'Bestiary [Z] & Recipes [Q] open in 2 steps: hold in hand, then open. Polaroid [X] holds 10 shots per film.'
-          : 'Bestiário [Z] e Receitas [Q] abrem em 2 passos: equipe na mão e abra. A Polaroid [X] leva 10 poses por filme.',
+          ? 'Aim at each item on the desk to collect it one by one. Bestiary [Z] & Recipes [Q] open in 2 steps; Polaroid [X] holds 10 shots per film.'
+          : 'Mire em cada item na mesa para pegar um de cada vez. Bestiário [Z] e Receitas [Q] abrem em 2 passos; Polaroid [X] leva 10 poses por filme.',
       };
     }
 

@@ -13,7 +13,7 @@ import {
   computeCabinLightDayNightBalance,
   computeCabinWindowAppearance,
 } from './timeCycle';
-import type { InteractableInfo } from './types';
+import type { InteractableInfo, InteractableKind } from './types';
 import type { GameLanguage } from './i18n';
 
 export interface CabinLampPullPhysics {
@@ -251,6 +251,64 @@ export const STUDY_DESK_BOOK_STACK_LAYOUT = {
   recipeBookBottomLocalOffsetY: -0.026, // rbCoverBottom bottom (-0.02 - 0.006)
 } as const;
 
+export const CABIN_WINDOW_CURTAIN_HITBOX = {
+  width: 1.24,
+  height: 1.02, // cobre janela + cortinas sem descer abaixo do peitoril até a mesa
+  depth: 0.22, // rente ao plano da janela/cortina sem avançar sobre o tampo da escrivaninha
+  localX: 0,
+  localY: 0.04,
+  localZ: -0.2,
+} as const;
+
+export interface CabinRaycastCandidateHit {
+  id: string;
+  kind: InteractableKind;
+  distance: number;
+}
+
+export interface DeskRaycastPriorityState {
+  hasPolaroidCamera: boolean;
+  hasBestiaryKit: boolean;
+  hasRecipeBook: boolean;
+}
+
+const DESK_COLLECTIBLE_KINDS: ReadonlySet<InteractableKind> = new Set([
+  'polaroid_camera',
+  'recipe_book',
+  'study_desk',
+]);
+
+/**
+ * Resolve prioridade de mira (raycast) na área da escrivaninha e cortina lateral:
+ * - Itens coletáveis sobre a mesa (Câmera, Livro de Receitas, Bestiário) têm prioridade
+ *   absoluta sobre a cortina da janela caso ambos estejam na linha de mira.
+ * - Na pilha de livros (Livro de Receitas em cima do Bestiário), enquanto o Livro de Receitas
+ *   ainda estiver sobre a pilha (`!hasRecipeBook`), o primeiro [E] coleta o Livro de Receitas
+ *   de cima, expondo o Bestiário embaixo para o segundo [E].
+ */
+export function resolveDeskAndCurtainRaycastPriority(
+  hits: ReadonlyArray<CabinRaycastCandidateHit>,
+  state: DeskRaycastPriorityState
+): CabinRaycastCandidateHit | null {
+  if (hits.length === 0) return null;
+
+  const firstDeskHit = hits.find((h) => DESK_COLLECTIBLE_KINDS.has(h.kind));
+  if (firstDeskHit) {
+    if (firstDeskHit.kind === 'study_desk' && !state.hasRecipeBook) {
+      const recipeHit = hits.find((h) => h.kind === 'recipe_book');
+      if (recipeHit) return recipeHit;
+      return {
+        id: 'cabin_recipe_book',
+        kind: 'recipe_book',
+        distance: firstDeskHit.distance,
+      };
+    }
+    return firstDeskHit;
+  }
+
+  return hits[0];
+}
+
 export interface CabinDecorRefs {
   cabinLights: THREE.PointLight[];
   windowControllers: Map<string, CabinWindowController>;
@@ -262,6 +320,7 @@ export interface CabinDecorRefs {
   setDoorOpenImmediate: (open: boolean) => void;
   resetMorningDefaults: () => void;
   getDoorOpenProgress: () => number;
+  syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
   syncPhotoGalleryBoard: (
@@ -787,7 +846,13 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const curtainRodGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 1.38, 6));
   const finialGeo = trackGeo(new THREE.SphereGeometry(0.04, 5, 5));
   const curtainPanelGeo = trackGeo(new THREE.BoxGeometry(0.51, 1.04, 0.055));
-  const curtainHitGeo = trackGeo(new THREE.BoxGeometry(1.36, 1.24, 0.56));
+  const curtainHitGeo = trackGeo(
+    new THREE.BoxGeometry(
+      CABIN_WINDOW_CURTAIN_HITBOX.width,
+      CABIN_WINDOW_CURTAIN_HITBOX.height,
+      CABIN_WINDOW_CURTAIN_HITBOX.depth
+    )
+  );
   const winBeamGeo = trackGeo(new THREE.PlaneGeometry(0.98, 1.48));
   const winPoolGeo = trackGeo(new THREE.PlaneGeometry(1.24, 1.22));
   const winSillGlowGeo = trackGeo(new THREE.PlaneGeometry(0.98, 0.86));
@@ -939,7 +1004,11 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     rightCurtain.scale.set(0.36, 1, 1);
 
     const hitProxy = new THREE.Mesh(curtainHitGeo, hitProxyMat);
-    hitProxy.position.set(0, 0.04, -0.24);
+    hitProxy.position.set(
+      CABIN_WINDOW_CURTAIN_HITBOX.localX,
+      CABIN_WINDOW_CURTAIN_HITBOX.localY,
+      CABIN_WINDOW_CURTAIN_HITBOX.localZ
+    );
 
     winGroup.add(
       pane,
@@ -990,10 +1059,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       kind: 'window_curtain',
       label: spec.label,
       hint: '[E] Fechar Cortina',
-      x: spec.bounceOffset[0] * 0.92,
+      x: spec.x - Math.sin(spec.rotY) * 0.24,
       y: baseY + spec.y,
-      z: spec.bounceOffset[2] * 0.92,
-      radius: 2.85,
+      z: spec.z - Math.cos(spec.rotY) * 0.24,
+      radius: 3.05,
     });
   }
 
@@ -1217,13 +1286,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   chairGroup.add(chairSeat, chairCushion, backPostL, backPostR, backRail, backMid);
   studyDeskGroup.add(chairGroup);
 
-  // Collectible Study Kit on top of Desk: 3D Polaroid Camera (with strap) + Bestiary Book
-  const studyDeskKitGroup = new THREE.Group();
-  studyDeskKitGroup.position.set(0.01, 0.782, 0.11);
-
-  // 1) Polaroid Camera with rainbow stripe & neck strap
+  // Collectible Desk Items (3 independent pickups): Polaroid Camera, Bestiary Book, Recipe Book
+  // 1) Polaroid Camera with rainbow stripe & neck strap (right side of blotter)
   const deskCamGroup = new THREE.Group();
-  deskCamGroup.position.set(0.15, 0.05, 0.01);
+  deskCamGroup.position.set(0.16, 0.832, 0.12);
   deskCamGroup.rotation.y = -0.34;
   const camBodyWhite = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.16, 0.095, 0.13)),
@@ -1264,14 +1330,41 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
   camStrap.rotation.x = Math.PI / 2 - 0.14;
   camStrap.position.set(-0.02, -0.022, -0.04);
-  deskCamGroup.add(camBodyWhite, camBaseDark, camLens, camLensGlass, camRedBtn, camStripe, camStrap);
+  const camKitProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.2, 0.125, 0.18)),
+    hitProxyMat
+  );
+  camKitProxy.position.set(0, 0.032, 0.005);
+  deskCamGroup.add(
+    camBodyWhite,
+    camBaseDark,
+    camLens,
+    camLensGlass,
+    camRedBtn,
+    camStripe,
+    camStrap,
+    camKitProxy
+  );
+  tagObj(deskCamGroup, 'cabin_polaroid_camera');
+  studyDeskGroup.add(deskCamGroup);
+  interactableTargets.push(deskCamGroup);
+  interactables.push({
+    id: 'cabin_polaroid_camera',
+    kind: 'polaroid_camera',
+    label: 'Câmera Polaroid',
+    hint: '[E] Pegar Câmera Polaroid',
+    x: 2.62,
+    y: baseY + 1.04,
+    z: -0.49,
+    radius: 3.0,
+  });
 
-  // 2) Bestiary Book resting right beside the Polaroid camera
+  // 2) Bestiary Book resting beneath the Recipe Book on left/center of blotter
   const deskBookGroup = new THREE.Group();
   deskBookGroup.position.set(
-    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskX - 0.01,
-    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskY - STUDY_DESK_BOOK_STACK_LAYOUT.blotterTopLocalY,
-    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskZ - 0.11
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskX,
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskY,
+    STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskZ
   );
   deskBookGroup.rotation.y = STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryRotationY;
   const dbCoverMat = mats.makeMat({
@@ -1286,37 +1379,24 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   dbCoverTop.position.y = 0.022;
   const dbEmblem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 0.008, 0.09)), mats.brassMat);
   dbEmblem.position.set(0, 0.028, 0);
-  deskBookGroup.add(dbCoverBottom, dbPages, dbCoverTop, dbEmblem);
-
-  const studyDeskKitProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.54, 0.075, 0.28)),
+  const bestiaryBookProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.215, 0.056, 0.265)),
     hitProxyMat
   );
-  studyDeskKitProxy.position.set(0, 0.0205, 0.01);
-  const camKitProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.22, 0.125, 0.2)),
-    hitProxyMat
-  );
-  camKitProxy.position.set(0.15, 0.06, 0.01);
-
-  studyDeskKitGroup.add(deskCamGroup, deskBookGroup, studyDeskKitProxy, camKitProxy);
-  studyDeskGroup.add(studyDeskKitGroup);
-
-  const studyDeskProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.35, 0.78, 0.85)), hitProxyMat);
-  studyDeskProxy.position.set(0, 0.39, 0.04);
-  studyDeskGroup.add(studyDeskProxy);
-
-  tagObj(studyDeskGroup, 'cabin_study_desk');
+  bestiaryBookProxy.position.set(0, 0.002, 0);
+  deskBookGroup.add(dbCoverBottom, dbPages, dbCoverTop, dbEmblem, bestiaryBookProxy);
+  tagObj(deskBookGroup, 'cabin_study_desk');
+  studyDeskGroup.add(deskBookGroup);
   cabinGroup.add(studyDeskGroup);
-  interactableTargets.push(studyDeskGroup);
+  interactableTargets.push(deskBookGroup);
   interactables.push({
     id: 'cabin_study_desk',
     kind: 'study_desk',
-    label: 'Escrivaninha de Estudos',
-    hint: '[E] Pegar Câmera Polaroid e Bestiário',
-    x: 2.66,
-    y: baseY + 1.0,
-    z: -0.65,
+    label: 'Bestiário',
+    hint: '[E] Pegar Bestiário',
+    x: 2.62,
+    y: baseY + 1.01,
+    z: -0.79,
     radius: 3.0,
   });
 
@@ -1364,10 +1444,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const rbRibbon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.006, 0.048)), rbRibbonMat);
   rbRibbon.position.set(0.045, 0.0, 0.135);
   const recipeBookProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.22, 0.075, 0.27)),
+    trackGeo(new THREE.BoxGeometry(0.21, 0.054, 0.26)),
     hitProxyMat
   );
-  recipeBookProxy.position.set(0, 0.006, 0);
+  recipeBookProxy.position.set(0, 0.001, 0);
   deskRecipeBookGroup.add(rbCoverBottom, rbPages, rbCoverTop, rbEmblem, rbRibbon, recipeBookProxy);
   tagObj(deskRecipeBookGroup, 'cabin_recipe_book');
   studyDeskGroup.add(deskRecipeBookGroup);
@@ -1384,8 +1464,11 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   };
   interactables.push(recipeBookInteractable);
 
+  const syncPolaroidCameraDeskProp = (visible: boolean) => {
+    deskCamGroup.visible = visible;
+  };
   const syncStudyDeskKit = (visible: boolean) => {
-    studyDeskKitGroup.visible = visible;
+    deskBookGroup.visible = visible;
     deskRecipeBookGroup.position.y = visible ? RECIPE_BOOK_STACKED_Y : RECIPE_BOOK_DESK_Y;
     recipeBookInteractable.y = baseY + (visible ? 1.07 : 1.01);
   };
@@ -2469,7 +2552,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'dragonfly_plush',
     kind: 'dragonfly_plush',
     label: 'Pelúcia de Libélula',
-    hint: '[E] Apertar',
+    hint: '[E] Apertar Pelúcia',
     x: plushWorldLocalX,
     y: baseY + plushWorldLocalY + 0.16,
     z: plushWorldLocalZ,
@@ -3187,6 +3270,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     setDoorOpenImmediate,
     resetMorningDefaults,
     getDoorOpenProgress,
+    syncPolaroidCameraDeskProp,
     syncStudyDeskKit,
     syncRecipeBookDeskProp,
     syncPhotoGalleryBoard,

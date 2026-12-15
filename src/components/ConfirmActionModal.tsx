@@ -23,6 +23,8 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   onCancel,
 }) => {
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!action) return;
@@ -31,12 +33,12 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onCancel();
+        onCancelRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [action, onCancel]);
+  }, [action]);
 
   if (!action) return null;
 

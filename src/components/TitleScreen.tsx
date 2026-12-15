@@ -111,7 +111,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   useEffect(() => {
     if (!account) {
-      setAccountMenuOpen(false);
+      setAccountMenuOpen((prev) => (prev ? false : prev));
     }
   }, [account]);
 

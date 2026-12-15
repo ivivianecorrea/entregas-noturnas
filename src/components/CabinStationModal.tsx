@@ -70,9 +70,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
   const currentInspectedOrder = hud.activeOrderBoardOrderId
     ? hud.deliveries.find((d) => d.id === hud.activeOrderBoardOrderId) ?? null
     : null;
-  if (isOrderBoardOpen && currentInspectedOrder) {
-    lastViewedOrderRef.current = currentInspectedOrder;
-  }
+  const activeContractsKey = (hud.activeContractOrderIds ?? []).join(',');
 
   const scrollAnimRef = useRef<SingleScrollAnimState>({
     phase: 'closed',
@@ -82,20 +80,34 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
   const [scrollAnim, setScrollAnim] = useState<SingleScrollAnimState>(() => scrollAnimRef.current);
 
   const commitScrollAnim = (next: SingleScrollAnimState) => {
+    const cur = scrollAnimRef.current;
+    if (
+      cur.phase === next.phase &&
+      cur.progress === next.progress &&
+      cur.contentVisible === next.contentVisible
+    ) {
+      return;
+    }
     scrollAnimRef.current = next;
     setScrollAnim(next);
   };
 
   useEffect(() => {
+    if (isOrderBoardOpen && currentInspectedOrder) {
+      lastViewedOrderRef.current = currentInspectedOrder;
+    }
+  }, [isOrderBoardOpen, currentInspectedOrder]);
+
+  useEffect(() => {
     if (hud.activeStation !== 'order_board') {
-      setConfirmAbandon(false);
-      setBoardWarning(null);
+      setConfirmAbandon((prev) => (prev ? false : prev));
+      setBoardWarning((prev) => (prev !== null ? null : prev));
     }
   }, [hud.activeStation]);
 
   useEffect(() => {
-    setConfirmAbandon(false);
-  }, [hud.activeContractOrderIds, hud.activeOrderBoardOrderId]);
+    setConfirmAbandon((prev) => (prev ? false : prev));
+  }, [activeContractsKey, hud.activeOrderBoardOrderId]);
 
   useEffect(() => {
     const stopRaf = () => {
