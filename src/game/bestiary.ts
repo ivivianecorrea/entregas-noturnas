@@ -202,10 +202,10 @@ export const BESTIARY_ENTRIES: BestiaryEntryDef[] = [
     kind: 'monster',
     name: 'Reflexo Afogado',
     habitat: "Ponte do Espelho d'Água",
-    lore: "Aparição encharcada que emerge das poças nos canais da Ponte do Espelho d'Água.",
+    lore: "Aparição encharcada que emerge das brumas próximas aos canais da Ponte do Espelho d'Água.",
     survivalTitle: 'COMO SOBREVIVER',
     survivalTip:
-      'NUNCA pise nas poças de água perto dele e mantenha o olhar firme ao cruzar a estrada.',
+      'Mantenha o olhar firme sobre ele enquanto cruza a estrada — desviar a visão permite que ele avance e o arraste.',
     silhouetteKind: 'drowned',
     portraitColors: ['#0d1822', '#264b61', '#77b6c4'],
   },
@@ -1088,6 +1088,42 @@ export function reloadPolaroidFilmPack(
     nextRemaining: POLAROID_FILM_CAPACITY,
     nextCartridges: curPacks - 1,
   };
+}
+
+export type PolaroidKeyXAction =
+  | 'insert_film'
+  | 'blocked_no_camera'
+  | 'blocked_full'
+  | 'blocked_empty'
+  | 'toggle_viewfinder';
+
+export function resolvePolaroidKeyXAction(params: {
+  holdingPolaroidFilm: boolean;
+  hasPolaroidCamera: boolean;
+  filmRemaining: number;
+  cartridges: number;
+  maxFilmCapacity?: number;
+}): PolaroidKeyXAction {
+  if (!params.holdingPolaroidFilm) {
+    return 'toggle_viewfinder';
+  }
+  if (!params.hasPolaroidCamera) {
+    return 'blocked_no_camera';
+  }
+  const capacity = params.maxFilmCapacity ?? POLAROID_FILM_CAPACITY;
+  const curFilm = Number.isFinite(params.filmRemaining)
+    ? Math.max(0, Math.floor(params.filmRemaining))
+    : capacity;
+  if (curFilm >= capacity) {
+    return 'blocked_full';
+  }
+  const curPacks = Number.isFinite(params.cartridges)
+    ? Math.max(0, Math.floor(params.cartridges))
+    : 0;
+  if (curPacks <= 0) {
+    return 'blocked_empty';
+  }
+  return 'insert_film';
 }
 
 export interface PolaroidMemoMeta {

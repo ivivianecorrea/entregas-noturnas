@@ -1,0 +1,337 @@
+import type { GameLanguage } from './i18n';
+
+export const DRAGONFLY_DEHYDRATION_DAYS = 2;
+export const MAX_WATERING_CAN_WATER = 4;
+
+export type WellBucketState =
+  | 'top_empty'
+  | 'bottom_water'
+  | 'top_full'
+  | 'in_hand_full'
+  | 'in_hand_empty';
+
+export interface DragonflyCareState {
+  dryDays: number;
+  hydratedToday: boolean;
+  wellBucketState: WellBucketState;
+  wateringCanWater: number;
+}
+
+const VALID_BUCKET_STATES: ReadonlySet<WellBucketState> = new Set([
+  'top_empty',
+  'bottom_water',
+  'top_full',
+  'in_hand_full',
+  'in_hand_empty',
+]);
+
+export function createInitialDragonflyCareState(): DragonflyCareState {
+  return {
+    dryDays: 0,
+    hydratedToday: false,
+    wellBucketState: 'top_empty',
+    wateringCanWater: MAX_WATERING_CAN_WATER,
+  };
+}
+
+export function sanitizeDragonflyCareState(raw: unknown): DragonflyCareState {
+  const defaults = createInitialDragonflyCareState();
+  if (typeof raw !== 'object' || raw === null) return defaults;
+  const src = raw as Partial<DragonflyCareState>;
+  const dryDays =
+    typeof src.dryDays === 'number' && Number.isFinite(src.dryDays)
+      ? Math.max(0, Math.min(99, Math.floor(src.dryDays)))
+      : defaults.dryDays;
+  const wellBucketState: WellBucketState =
+    typeof src.wellBucketState === 'string' &&
+    VALID_BUCKET_STATES.has(src.wellBucketState as WellBucketState)
+      ? (src.wellBucketState as WellBucketState)
+      : defaults.wellBucketState;
+  const wateringCanWater =
+    typeof src.wateringCanWater === 'number' && Number.isFinite(src.wateringCanWater)
+      ? Math.max(0, Math.min(MAX_WATERING_CAN_WATER, Math.floor(src.wateringCanWater)))
+      : defaults.wateringCanWater;
+  return {
+    dryDays,
+    hydratedToday: Boolean(src.hydratedToday),
+    wellBucketState,
+    wateringCanWater,
+  };
+}
+
+export function canDragonflySprint(
+  state: Pick<DragonflyCareState, 'dryDays'>
+): boolean {
+  return state.dryDays < DRAGONFLY_DEHYDRATION_DAYS;
+}
+
+export function isHoldingWellBucket(
+  state: Pick<DragonflyCareState, 'wellBucketState'>
+): boolean {
+  return (
+    state.wellBucketState === 'in_hand_full' ||
+    state.wellBucketState === 'in_hand_empty'
+  );
+}
+
+export function doesHeldBucketHaveWater(
+  state: Pick<DragonflyCareState, 'wellBucketState'>
+): boolean {
+  return state.wellBucketState === 'in_hand_full';
+}
+
+export function resetWellBucketForNewDay(
+  state: DragonflyCareState
+): DragonflyCareState {
+  if (state.wellBucketState === 'in_hand_full') {
+    return { ...state, wellBucketState: 'top_full' };
+  }
+  if (state.wellBucketState === 'in_hand_empty') {
+    return { ...state, wellBucketState: 'top_empty' };
+  }
+  return state;
+}
+
+export function advanceDragonflyHydrationNight(state: DragonflyCareState): {
+  nextState: DragonflyCareState;
+  becameDehydrated: boolean;
+  dryDays: number;
+} {
+  const base = resetWellBucketForNewDay(state);
+  const nextDryDays = base.hydratedToday ? 0 : Math.min(99, base.dryDays + 1);
+  const becameDehydrated =
+    base.dryDays < DRAGONFLY_DEHYDRATION_DAYS &&
+    nextDryDays >= DRAGONFLY_DEHYDRATION_DAYS;
+  return {
+    nextState: {
+      ...base,
+      dryDays: nextDryDays,
+      hydratedToday: false,
+    },
+    becameDehydrated,
+    dryDays: nextDryDays,
+  };
+}
+
+export function hydrateDragonflyWithBucket(
+  state: DragonflyCareState,
+  lang: GameLanguage = 'pt-BR'
+): {
+  ok: boolean;
+  nextState: DragonflyCareState;
+  restoredSprint: boolean;
+  recoveredNight: boolean;
+  message: string;
+} {
+  const en = lang === 'en';
+  if (state.wellBucketState !== 'in_hand_full') {
+    return {
+      ok: false,
+      nextState: state,
+      restoredSprint: false,
+      recoveredNight: false,
+      message: en
+        ? 'You need a bucket full of well water to hydrate the dragonfly.'
+        : 'Você precisa do balde cheio com água do poço para hidratar a libélula.',
+    };
+  }
+  if (state.hydratedToday && state.dryDays === 0) {
+    return {
+      ok: false,
+      nextState: state,
+      restoredSprint: false,
+      recoveredNight: false,
+      message: en
+        ? 'The dragonfly already drank enough water today! Return the bucket to the well.'
+        : 'A libélula já bebeu água hoje! Devolva o balde ao poço.',
+    };
+  }
+
+  const wasDehydrated = !canDragonflySprint(state);
+  const hadMissedNight = state.dryDays > 0;
+  const nextState: DragonflyCareState = {
+    ...state,
+    dryDays: 0,
+    hydratedToday: true,
+    wellBucketState: 'in_hand_empty',
+  };
+
+  const message = wasDehydrated
+    ? en
+      ? 'Dragonfly hydrated! Recovered from past nights and [Shift] fast flight is restored! Return the empty bucket to the well.'
+      : 'Libélula hidratada! Ela se recuperou e o voo rápido no [Shift] foi restaurado! Devolva o balde vazio ao poço.'
+    : hadMissedNight
+    ? en
+      ? 'Dragonfly hydrated and recovered from last night! Return the empty bucket to the well.'
+      : 'Libélula hidratada e recuperada da noite passada! Devolva o balde vazio ao poço.'
+    : en
+    ? 'Dragonfly refreshed with cool well water! Return the empty bucket to the well.'
+    : 'Libélula hidratada com água fresca do poço! Devolva o balde vazio ao poço.';
+
+  return {
+    ok: true,
+    nextState,
+    restoredSprint: wasDehydrated,
+    recoveredNight: hadMissedNight,
+    message,
+  };
+}
+
+export function lowerWellBucket(
+  state: DragonflyCareState,
+  lang: GameLanguage = 'pt-BR'
+): { ok: boolean; nextState: DragonflyCareState; message: string } {
+  const en = lang === 'en';
+  if (state.wellBucketState !== 'top_empty') {
+    return {
+      ok: false,
+      nextState: state,
+      message: en
+        ? 'The well bucket is not ready to be lowered.'
+        : 'O balde do poço não está pronto para descer.',
+    };
+  }
+  return {
+    ok: true,
+    nextState: { ...state, wellBucketState: 'bottom_water' },
+    message: en
+      ? 'Lowered the bucket into the cool well water! Press [E] to wind it back up.'
+      : 'Balde descido até a água do poço! Pressione [E] para puxá-lo cheio.',
+  };
+}
+
+export function raiseWellBucket(
+  state: DragonflyCareState,
+  lang: GameLanguage = 'pt-BR'
+): { ok: boolean; nextState: DragonflyCareState; message: string } {
+  const en = lang === 'en';
+  if (state.wellBucketState !== 'bottom_water') {
+    return {
+      ok: false,
+      nextState: state,
+      message: en
+        ? 'Lower the bucket into the well first.'
+        : 'Desça o balde no poço primeiro.',
+    };
+  }
+  return {
+    ok: true,
+    nextState: { ...state, wellBucketState: 'top_full' },
+    message: en
+      ? 'Pulled up the bucket full of fresh water! Pick it up or refill your watering can with [E].'
+      : 'Balde puxado cheio de água fresca! Pegue o balde ou encha o regador com [E].',
+  };
+}
+
+export function takeFilledWellBucket(
+  state: DragonflyCareState,
+  lang: GameLanguage = 'pt-BR'
+): { ok: boolean; nextState: DragonflyCareState; message: string } {
+  const en = lang === 'en';
+  if (state.wellBucketState !== 'top_full') {
+    return {
+      ok: false,
+      nextState: state,
+      message: en
+        ? 'Pull up a bucket full of water at the well first.'
+        : 'Puxe primeiro um balde cheio de água no poço.',
+    };
+  }
+  return {
+    ok: true,
+    nextState: { ...state, wellBucketState: 'in_hand_full' },
+    message: en
+      ? 'Picked up the water bucket! Bring it to the dragonfly or place it back on the well.'
+      : 'Pegou o balde com água! Leve até a libélula ou devolva ao poço.',
+  };
+}
+
+export function returnBucketToWell(
+  state: DragonflyCareState,
+  lang: GameLanguage = 'pt-BR'
+): { ok: boolean; nextState: DragonflyCareState; message: string } {
+  const en = lang === 'en';
+  if (!isHoldingWellBucket(state)) {
+    return {
+      ok: false,
+      nextState: state,
+      message: en ? 'You are not holding the well bucket.' : 'Você não está segurando o balde.',
+    };
+  }
+  const nextBucketState: WellBucketState =
+    state.wellBucketState === 'in_hand_full' ? 'top_full' : 'top_empty';
+  return {
+    ok: true,
+    nextState: { ...state, wellBucketState: nextBucketState },
+    message:
+      nextBucketState === 'top_full'
+        ? en
+          ? 'Placed the filled water bucket back onto the well.'
+          : 'Balde com água colocado de volta no poço.'
+        : en
+        ? 'Returned the empty bucket to the well.'
+        : 'Balde vazio devolvido ao poço.',
+  };
+}
+
+export function refillWateringCanAtWell(
+  state: DragonflyCareState,
+  hasWateringCan: boolean,
+  holdingWateringCan: boolean,
+  lang: GameLanguage = 'pt-BR'
+): { ok: boolean; changed: boolean; nextState: DragonflyCareState; message: string } {
+  const en = lang === 'en';
+  if (!hasWateringCan || !holdingWateringCan) {
+    return {
+      ok: false,
+      changed: false,
+      nextState: state,
+      message: en
+        ? 'Hold the Watering Can in hand to refill it from the well bucket.'
+        : 'Segure o Regador na mão para enchê-lo no balde do poço.',
+    };
+  }
+  if (state.wellBucketState !== 'top_full') {
+    return {
+      ok: false,
+      changed: false,
+      nextState: state,
+      message: en
+        ? 'Draw a full bucket of water at the well first.'
+        : 'Puxe primeiro um balde com água no poço.',
+    };
+  }
+  if (state.wateringCanWater >= MAX_WATERING_CAN_WATER) {
+    return {
+      ok: false,
+      changed: false,
+      nextState: state,
+      message: en
+        ? `Watering Can is already full (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER}).`
+        : `O Regador já está cheio (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER}).`,
+    };
+  }
+  return {
+    ok: true,
+    changed: true,
+    nextState: { ...state, wateringCanWater: MAX_WATERING_CAN_WATER },
+    message: en
+      ? `Watering Can refilled with fresh well water (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER})!`
+      : `Regador enchido com água do poço (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER})!`,
+  };
+}
+
+/**
+ * Returns 0..1 indicating how strongly the mounted dragonfly should switch from
+ * aerial wing-hovering to running on its 6 little legs along dry ground.
+ */
+export function computeDragonflyGroundRunBlend(
+  altitudeOverGround: number,
+  overWater = false
+): number {
+  if (overWater || !Number.isFinite(altitudeOverGround)) return 0;
+  if (altitudeOverGround <= 0.98) return 1;
+  if (altitudeOverGround >= 1.24) return 0;
+  const t = (altitudeOverGround - 0.98) / (1.24 - 0.98);
+  return 1 - t * t * (3 - 2 * t);
+}

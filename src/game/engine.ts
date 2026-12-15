@@ -62,6 +62,7 @@ import {
   POLAROID_FILM_CAPACITY,
   registerBestiaryPhotoSubjects,
   reloadPolaroidFilmPack,
+  resolvePolaroidKeyXAction,
   sanitizePolaroidDateStampText,
   sanitizePolaroidMemosMap,
   sanitizePolaroidMemoText,
@@ -134,6 +135,25 @@ import {
   type RouteEncounterSlot,
 } from './nightMonsters';
 import {
+  advanceDragonflyHydrationNight,
+  canDragonflySprint,
+  computeDragonflyGroundRunBlend,
+  createInitialDragonflyCareState,
+  doesHeldBucketHaveWater,
+  hydrateDragonflyWithBucket,
+  isHoldingWellBucket,
+  lowerWellBucket,
+  MAX_WATERING_CAN_WATER,
+  raiseWellBucket,
+  refillWateringCanAtWell,
+  resetWellBucketForNewDay,
+  returnBucketToWell,
+  sanitizeDragonflyCareState,
+  takeFilledWellBucket,
+  type DragonflyCareState,
+} from './dragonflyCare';
+import { sampleLakeStateAt, waterSurfaceHeightAt } from './lakes';
+import {
   CABIN_CENTER,
   CAMERA_NEAR_PLANE,
   canSafelyDismount,
@@ -158,7 +178,6 @@ import {
 import {
   getPlayerRouteProgress,
   isPointInMirrorPuddle,
-  MIRROR_PUDDLES,
   nearestRoadPoint,
   resolveCrossroadsSignSideForViewer,
   sampleRoutePoint,
@@ -231,6 +250,7 @@ import {
 } from './townLayout';
 import {
   canDirectTapCabinProp,
+  canLeftClickStorePolaroidFilmOnShelf,
   canTriggerWithLeftClick,
   detectInitialControlMode,
   hasAnyHandOrUiToUnequip,
@@ -597,6 +617,9 @@ export class VesperaEngine {
   private stealthAnimalHintShown = false;
   private animalStealthHintText: string | null = null;
   private animalStealthHintTimer = 0;
+  private polaroidFilmHintShown = false;
+  private polaroidFilmHintText: string | null = null;
+  private polaroidFilmHintTimer = 0;
   private activeCampfireIndices: number[] = pickCampfireIndicesForNight();
   private campfirePositions: Array<{ x: number; y: number; z: number }> = [];
   private nearCampfireWarmth = false;
@@ -615,6 +638,16 @@ export class VesperaEngine {
   private ceilingToastCooldown = 0;
   private dragonflyBankAngle = 0;
   private dragonflyParkBaseY = this.world.dragonflyRestPos.y;
+  private dragonflyCare: DragonflyCareState = createInitialDragonflyCareState();
+  private wellCrankAnimKind: 'none' | 'lowering' | 'raising' = 'none';
+  private wellCrankAnimTimer = 0;
+  private readonly wellCrankAnimDuration = 0.65;
+  private dragonflyPetAnimTimer = 0;
+  private dragonflyPetCount = 0;
+  private dragonflyGroundRunBlend = 0;
+  private lastDragonflyStepDist = 0;
+  private dehydratedSprintToastCooldown = 0;
+  private bucketPourAnimTimer = 0;
   private hasWateringCan = false;
   private hasPolaroidCamera = false;
   private hasBestiaryKit = false;
@@ -742,6 +775,7 @@ export class VesperaEngine {
     packingBenchPotions?: PotionId[];
     cabinOilCharges: number;
     carryingPurchasedOilBarrel: boolean;
+    dragonflyCare?: DragonflyCareState;
   } | null = null;
 
   private raincoatReminderCooldown = 0;
@@ -1175,6 +1209,15 @@ export class VesperaEngine {
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = MAX_CABIN_OIL_CHARGES;
     this.carryingPurchasedOilBarrel = false;
+    this.dragonflyCare = createInitialDragonflyCareState();
+    this.wellCrankAnimKind = 'none';
+    this.wellCrankAnimTimer = 0;
+    this.dragonflyPetAnimTimer = 0;
+    this.dragonflyGroundRunBlend = 0;
+    this.lastDragonflyStepDist = 0;
+    this.dehydratedSprintToastCooldown = 0;
+    this.bucketPourAnimTimer = 0;
+    this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
     this.hasWateringCan = false;
     this.hasPolaroidCamera = false;
     this.hasBestiaryKit = false;
@@ -1217,6 +1260,9 @@ export class VesperaEngine {
     this.stealthAnimalHintShown = false;
     this.animalStealthHintText = null;
     this.animalStealthHintTimer = 0;
+    this.polaroidFilmHintShown = false;
+    this.polaroidFilmHintText = null;
+    this.polaroidFilmHintTimer = 0;
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
     this.hasRaincoat = false;
@@ -1260,6 +1306,8 @@ export class VesperaEngine {
     this.wearingRaincoat = false;
     this.persistColdState();
     this.persistRaincoatState();
+    const hydrationTransition = advanceDragonflyHydrationNight(this.dragonflyCare);
+    this.dragonflyCare = hydrationTransition.nextState;
     this.resetForNewDay(true, true);
     this.placeBodyBesideBed();
     this.captureDayStartSnapshot();
@@ -1318,6 +1366,13 @@ export class VesperaEngine {
               `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`,
               `Day ${this.day}: quiet afternoon at the cabin — gather ingredients until dusk!`
             );
+    }
+
+    if (hydrationTransition.becameDehydrated) {
+      wakeToast += this.t(
+        ' Atenção: sua libélula ficou 2 dias sem água e perdeu o voo rápido no [Shift]! Dê água do poço.',
+        ' Warning: your dragonfly went 2 days without water and lost [Shift] fast flight! Give her water from the well.'
+      );
     }
 
     this.wakeCutsceneToastOverride = wakeToast;
@@ -1408,6 +1463,9 @@ export class VesperaEngine {
     this.packingSealedFlashTimer = 0;
     this.cabinOilCharges = snap.cabinOilCharges;
     this.carryingPurchasedOilBarrel = snap.carryingPurchasedOilBarrel;
+    this.dragonflyCare = snap.dragonflyCare
+      ? sanitizeDragonflyCareState(snap.dragonflyCare)
+      : createInitialDragonflyCareState();
     this.resetForNewDay(false, this.activeContractOrderIds.length > 0);
 
     const playCutscene = Boolean(
@@ -1503,6 +1561,7 @@ export class VesperaEngine {
       packingBenchPotions: [...this.packingBenchPotions],
       cabinOilCharges: this.cabinOilCharges,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
+      dragonflyCare: { ...this.dragonflyCare },
     };
   }
 
@@ -1571,6 +1630,15 @@ export class VesperaEngine {
     this.equippedPotionId = null;
     this.equippedIngredientId = null;
     this.emptyFlasks = 0;
+    this.dragonflyCare = resetWellBucketForNewDay(this.dragonflyCare);
+    this.wellCrankAnimKind = 'none';
+    this.wellCrankAnimTimer = 0;
+    this.dragonflyPetAnimTimer = 0;
+    this.dragonflyGroundRunBlend = 0;
+    this.lastDragonflyStepDist = 0;
+    this.dehydratedSprintToastCooldown = 0;
+    this.bucketPourAnimTimer = 0;
+    this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
     this.polaroidViewfinderActive = false;
     this.polaroidEquipPhase = 'stored';
     this.polaroidRaiseProgress = 0;
@@ -1683,6 +1751,8 @@ export class VesperaEngine {
     this.crouchProgress = 0;
     this.animalStealthHintText = null;
     this.animalStealthHintTimer = 0;
+    this.polaroidFilmHintText = null;
+    this.polaroidFilmHintTimer = 0;
     this.audio.updateRainAudio(0, false, false);
 
     this.maturedBedsToastCount = 0;
@@ -2218,17 +2288,7 @@ export class VesperaEngine {
         this.equipBestiaryInHand();
       }
     } else if (entry.kind === 'polaroid_film') {
-      if (
-        this.isCameraInsideCabin() ||
-        !this.hasPolaroidCamera ||
-        this.polaroidFilmRemaining >= POLAROID_FILM_CAPACITY
-      ) {
-        this.equipPolaroidFilmInHand();
-      } else {
-        this.closeBackpack3D();
-        this.reloadPolaroidFilm();
-        return;
-      }
+      this.equipPolaroidFilmInHand();
     }
     this.closeBackpack3D();
   }
@@ -2485,11 +2545,41 @@ export class VesperaEngine {
     return this.hasWateringCan && this.leftHandItem === 'watering_can';
   }
 
+  public isHoldingWaterBucket(): boolean {
+    return this.leftHandItem === 'water_bucket' && isHoldingWellBucket(this.dragonflyCare);
+  }
+
+  private blockIfCarryingWellBucket(): boolean {
+    if (!this.isHoldingWaterBucket()) return false;
+    this.audio.playHurt();
+    this.showToast(
+      this.t(
+        'Devolva o balde ao poço ao lado da cabana primeiro!',
+        'Place the bucket back on the well beside the cabin first!'
+      )
+    );
+    return true;
+  }
+
   public isHoldingPolaroidFilm(): boolean {
     return this.leftHandItem === 'polaroid_film' && this.consumables.polaroidFilmCartridges > 0;
   }
 
+  private showPolaroidFilmHintOnce(): boolean {
+    if (this.polaroidFilmHintShown) return false;
+    this.polaroidFilmHintShown = true;
+    this.polaroidFilmHintTimer = 8.0;
+    this.polaroidFilmHintText = this.t(
+      'Dica: pegue o Filme Polaroid na mão pelo inventário e aperte [X] para inseri-lo na câmera.',
+      'Tip: take Polaroid Film into your hand from the inventory and press [X] to insert it into the camera.'
+    );
+    this.notifyProgressChanged(false);
+    this.emitHud();
+    return true;
+  }
+
   public equipPolaroidFilmInHand() {
+    if (this.blockIfCarryingWellBucket()) return;
     if (this.consumables.polaroidFilmCartridges <= 0) {
       this.audio.playHurt();
       this.showToast(
@@ -2512,12 +2602,15 @@ export class VesperaEngine {
     this.activeOverlay = 'none';
     this.keysHeld.clear();
     this.audio.playItemCollect('tool');
-    this.showToast(
-      this.t(
-        'Filme Polaroid em mãos: [R]/[F] para recarregar · [E] na estante para guardar.',
-        'Holding Polaroid Film: [R]/[F] to reload · [E] at shelf to store.'
-      )
-    );
+    const shownFirstTime = this.showPolaroidFilmHintOnce();
+    if (!shownFirstTime) {
+      this.showToast(
+        this.t(
+          'Filme Polaroid em mãos: [X] para inserir na câmera · [Clique / E] na estante para guardar.',
+          'Holding Polaroid Film: [X] to load camera · [Click / E] at shelf to store.'
+        )
+      );
+    }
     this.emitHud();
   }
 
@@ -2570,6 +2663,8 @@ export class VesperaEngine {
     if (this.leftHandItem === 'polaroid_film') {
       this.leftHandItem = 'none';
     }
+    this.polaroidFilmHintText = null;
+    this.polaroidFilmHintTimer = 0;
     if (this.polaroidViewfinderActive || this.polaroidEquipPhase !== 'stored') {
       this.closePolaroidViewfinder(false, true);
     }
@@ -2627,6 +2722,12 @@ export class VesperaEngine {
       }
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
+    } else if (this.leftHandItem === 'water_bucket') {
+      if (!isHoldingWellBucket(this.dragonflyCare)) {
+        this.leftHandItem = 'none';
+      }
+      this.equippedPotionId = null;
+      this.equippedIngredientId = null;
     } else {
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
@@ -2634,6 +2735,7 @@ export class VesperaEngine {
   }
 
   public equipPotionInHand(potionId: PotionId) {
+    if (this.blockIfCarryingWellBucket()) return;
     const lang = this.settings.language;
     if (this.craftedPotions[potionId] <= 0) {
       this.audio.playHurt();
@@ -2656,6 +2758,7 @@ export class VesperaEngine {
   }
 
   public equipIngredientInHand(ingredientId: IngredientId) {
+    if (this.blockIfCarryingWellBucket()) return;
     const lang = this.settings.language;
     if (this.ingredients[ingredientId] <= 0) {
       this.audio.playHurt();
@@ -2678,6 +2781,7 @@ export class VesperaEngine {
   }
 
   public equipEmptyFlaskInHand() {
+    if (this.blockIfCarryingWellBucket()) return;
     this.emptyFlasks = Math.max(1, this.emptyFlasks);
     this.leftHandItem = 'empty_flask';
     this.equippedPotionId = null;
@@ -2690,6 +2794,7 @@ export class VesperaEngine {
   }
 
   public unequipHandItem() {
+    if (this.blockIfCarryingWellBucket()) return;
     this.leftHandItem = 'none';
     this.equippedPotionId = null;
     this.equippedIngredientId = null;
@@ -2771,8 +2876,14 @@ export class VesperaEngine {
       this.camera.updateProjectionMatrix();
     }
 
+    if (!hadOpenModalOrMenu && this.blockIfCarryingWellBucket()) {
+      return;
+    }
+
     const hadParcel = this.leftHandItem === 'parcel_box';
-    this.leftHandItem = 'none';
+    if (!this.isHoldingWaterBucket()) {
+      this.leftHandItem = 'none';
+    }
     this.equippedPotionId = null;
     this.equippedIngredientId = null;
     this.wateringAnimTimer = 0;
@@ -4098,7 +4209,9 @@ export class VesperaEngine {
         discoveredIds: [...this.bestiaryDiscoveredIds],
         lastPage: this.bestiaryLastSpread,
         filmRemaining: this.polaroidFilmRemaining,
+        filmHintShown: this.polaroidFilmHintShown,
         photoMemos: sanitizePolaroidMemosMap(this.polaroidMemos),
+        dragonflyCare: { ...this.dragonflyCare },
       },
     };
   }
@@ -4138,12 +4251,19 @@ export class VesperaEngine {
       typeof snap.bestiary?.filmRemaining === 'number'
         ? Math.max(0, Math.min(POLAROID_FILM_CAPACITY, Math.floor(snap.bestiary.filmRemaining)))
         : POLAROID_FILM_CAPACITY;
+    this.polaroidFilmHintShown = Boolean(snap.bestiary?.filmHintShown);
+    this.polaroidFilmHintText = null;
+    this.polaroidFilmHintTimer = 0;
     this.polaroidReloadTimer = 0;
     this.viewmodel.setPolaroidFilmStatus(this.polaroidFilmRemaining, POLAROID_FILM_CAPACITY);
     this.polaroidMemos = snap.bestiary?.photoMemos
       ? sanitizePolaroidMemosMap(snap.bestiary.photoMemos)
       : {};
     savePolaroidMemosCache(this.polaroidMemos);
+    this.dragonflyCare = resetWellBucketForNewDay(
+      sanitizeDragonflyCareState(snap.bestiary?.dragonflyCare)
+    );
+    this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
     this.activeGalleryPinId = null;
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = snap.hasRaincoat;
@@ -4607,6 +4727,10 @@ export class VesperaEngine {
       this.reloadPolaroidFilm();
       return;
     }
+    if (!this.body.isMounted && this.activeInteractable?.kind === 'dragonfly') {
+      this.petDragonfly();
+      return;
+    }
     if (
       !this.body.isMounted &&
       this.activeInteractable?.kind === 'cauldron' &&
@@ -4668,6 +4792,7 @@ export class VesperaEngine {
   public equipLeftHand(item: LeftHandItem) {
     if (this.studyPickupAnimTimer > 0) return;
     if (item === 'none') {
+      if (this.blockIfCarryingWellBucket()) return;
       this.leftHandItem = 'none';
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
@@ -4679,6 +4804,7 @@ export class VesperaEngine {
       this.toggleOverlay('backpack');
       return;
     }
+    if (this.blockIfCarryingWellBucket()) return;
     if (item === 'empty_flask') {
       this.equipEmptyFlaskInHand();
       return;
@@ -5059,6 +5185,7 @@ export class VesperaEngine {
   }
 
   public equipBestiaryInHand() {
+    if (this.blockIfCarryingWellBucket()) return;
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
       this.showToast(
@@ -5187,6 +5314,7 @@ export class VesperaEngine {
   }
 
   public equipRecipeBookInHand() {
+    if (this.blockIfCarryingWellBucket()) return;
     if (!this.hasRecipeBook) {
       this.audio.playHurt();
       this.showToast(
@@ -5312,6 +5440,33 @@ export class VesperaEngine {
     this.emitHud();
   }
 
+  public handlePolaroidKeyX() {
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
+      this.jumpscareTimer > 0 ||
+      this.activeStation !== 'none' ||
+      this.activeDialogue !== null ||
+      this.activeOverlay !== 'none' ||
+      this.backpackPhase !== 'closed'
+    ) {
+      return;
+    }
+    const action = resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: this.isHoldingPolaroidFilm(),
+      hasPolaroidCamera: this.hasPolaroidCamera,
+      filmRemaining: this.polaroidFilmRemaining,
+      cartridges: this.consumables.polaroidFilmCartridges,
+      maxFilmCapacity: POLAROID_FILM_CAPACITY,
+    });
+    if (action === 'toggle_viewfinder') {
+      this.togglePolaroidViewfinder();
+      return;
+    }
+    this.reloadPolaroidFilm();
+  }
+
   public togglePolaroidViewfinder() {
     if (
       this.mode !== 'playing' ||
@@ -5323,6 +5478,10 @@ export class VesperaEngine {
       this.activeOverlay !== 'none' ||
       this.backpackPhase !== 'closed'
     ) {
+      return;
+    }
+    if (this.isHoldingPolaroidFilm()) {
+      this.reloadPolaroidFilm();
       return;
     }
     if (!this.hasPolaroidCamera) {
@@ -6131,7 +6290,7 @@ export class VesperaEngine {
       if (code === 'KeyT') this.useSweetJustPressed = true;
       if (code === 'KeyK') this.useSprintTonicJustPressed = true;
       if (code === 'KeyZ') this.toggleBestiaryInHand();
-      if (code === 'KeyX') this.togglePolaroidViewfinder();
+      if (code === 'KeyX') this.handlePolaroidKeyX();
       if (code === 'Equal' || code === 'NumpadAdd') this.adjustPolaroidZoom(1);
       if (code === 'Minus' || code === 'NumpadSubtract') this.adjustPolaroidZoom(-1);
       if (code === 'KeyH') this.useHotTeaJustPressed = true;
@@ -6448,6 +6607,34 @@ export class VesperaEngine {
           (this.recipeBookPhase === 'closed' || this.recipeBookPhase === 'open')))
     ) {
       if (this.handleBookClick(e.clientX, e.clientY)) {
+        return;
+      }
+    }
+    if (
+      e.button === 0 &&
+      this.jumpscareTimer <= 0 &&
+      this.roadGiantState.phase === 'idle' &&
+      !this.polaroidViewfinderActive &&
+      this.polaroidEquipPhase === 'stored' &&
+      this.isHoldingPolaroidFilm()
+    ) {
+      const clickedShelfSlot = !this.isPointerLocked
+        ? this.resolvePolaroidFilmShelfSlotAtClientPoint(e.clientX, e.clientY)
+        : null;
+      if (
+        clickedShelfSlot !== null ||
+        canLeftClickStorePolaroidFilmOnShelf({
+          holdingPolaroidFilm: true,
+          isMounted: this.body.isMounted,
+          hasOrderBoardTarget: Boolean(this.activeOrderBoardTarget),
+          shelfTarget: this.activeShelfTarget,
+          modalBlocked: false,
+        })
+      ) {
+        e.preventDefault();
+        this.placeHeldPolaroidFilmOnShelf(
+          clickedShelfSlot !== null ? clickedShelfSlot : this.activeShelfTarget?.slotIndex
+        );
         return;
       }
     }
@@ -7650,6 +7837,13 @@ export class VesperaEngine {
       this.animalStealthHintTimer = Math.max(0, this.animalStealthHintTimer - dt);
       if (this.animalStealthHintTimer <= 0) {
         this.animalStealthHintText = null;
+        this.emitHud();
+      }
+    }
+    if (this.polaroidFilmHintTimer > 0) {
+      this.polaroidFilmHintTimer = Math.max(0, this.polaroidFilmHintTimer - dt);
+      if (this.polaroidFilmHintTimer <= 0) {
+        this.polaroidFilmHintText = null;
         this.emitHud();
       }
     }
@@ -9557,20 +9751,6 @@ export class VesperaEngine {
                 routePointAhead: aheadRoutePt,
               });
 
-              if (chosenArchetype === 'drowned_reflection') {
-                const puddle = MIRROR_PUDDLES.find((p) => {
-                  const pd = Math.hypot(p.x - this.body.x, p.z - this.body.z);
-                  const pDot =
-                    ((p.x - this.body.x) * moveDirX + (p.z - this.body.z) * moveDirZ) /
-                    Math.max(0.001, pd);
-                  return pd >= 8 && pd <= 42 && pDot >= 0.68;
-                });
-                if (puddle) {
-                  spawnX = puddle.x;
-                  spawnZ = puddle.z;
-                }
-              }
-
               m.sim.homeX = spawnX;
               m.sim.homeZ = spawnZ;
               m.sim.x = spawnX;
@@ -9956,8 +10136,8 @@ export class VesperaEngine {
             )
           : m.sim.archetype === 'drowned_reflection'
           ? this.t(
-              'Reflexo Afogado (evite poças e mantenha no olhar!)',
-              'Drowned Reflection (avoid puddles and hold your gaze!)'
+              'Reflexo Afogado (mantenha no olhar ao cruzar a rota!)',
+              'Drowned Reflection (hold your gaze steady along the route!)'
             )
           : m.sim.archetype === 'vine_hanged'
           ? this.t(
@@ -10218,7 +10398,12 @@ export class VesperaEngine {
             this.activeShelfTarget.slotIndex >= 0
               ? {
                   label: '',
-                  hint: this.t(`[E] Guardar ${itemLabel}`, `[E] Store ${itemLabel}`),
+                  hint: isFilm
+                    ? this.t(
+                        `[E] Guardar ${itemLabel} (ou [Clique])`,
+                        `[E] Store ${itemLabel} (or [Click])`
+                      )
+                    : this.t(`[E] Guardar ${itemLabel}`, `[E] Store ${itemLabel}`),
                   available: true,
                 }
               : {
@@ -11230,12 +11415,117 @@ export class VesperaEngine {
         this.inspectPhotoGalleryBoard(targetPinId);
         return;
       }
+      if (
+        (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') &&
+        hit.distance <= 3.6 &&
+        this.isHoldingPolaroidFilm()
+      ) {
+        const slotIdx = hit.object.userData.shelfSlotIndex as number | undefined;
+        if (id.startsWith('potion_shelf_slot_') && slotIdx !== undefined) {
+          if (this.shelfSlots[slotIdx] === null) {
+            this.placeHeldPolaroidFilmOnShelf(slotIdx);
+          }
+          return;
+        }
+        const preferredTier = hit.object.userData.shelfTier as number | undefined;
+        const freeSlot = this.world.getNearestFreeShelfSlotForHit(
+          hit.point,
+          this.shelfSlots,
+          preferredTier
+        );
+        this.placeHeldPolaroidFilmOnShelf(freeSlot !== null ? freeSlot : -1);
+        return;
+      }
       if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
         this.squeezeDragonflyPlush();
         return;
       }
       break;
     }
+  }
+
+  private resolvePolaroidFilmShelfSlotAtClientPoint(clientX: number, clientY: number): number | null {
+    if (this.body.isMounted || !this.isCameraInsideCabin() || !this.isHoldingPolaroidFilm()) {
+      return null;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this._tapNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this._tapNdc, this.camera);
+    this.raycaster.far = 3.6;
+    const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
+    for (const hit of hits) {
+      const id = hit.object.userData.interactableId as string | undefined;
+      if (!id) continue;
+      if (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') {
+        const slotIdx = hit.object.userData.shelfSlotIndex as number | undefined;
+        if (id.startsWith('potion_shelf_slot_') && slotIdx !== undefined) {
+          return this.shelfSlots[slotIdx] === null ? slotIdx : null;
+        }
+        const preferredTier = hit.object.userData.shelfTier as number | undefined;
+        const freeSlot = this.world.getNearestFreeShelfSlotForHit(
+          hit.point,
+          this.shelfSlots,
+          preferredTier
+        );
+        return freeSlot !== null ? freeSlot : -1;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  private placeHeldPolaroidFilmOnShelf(explicitSlotIndex?: number): boolean {
+    if (!this.isHoldingPolaroidFilm() || this.body.isMounted) return false;
+    const slotIndex =
+      explicitSlotIndex !== undefined
+        ? explicitSlotIndex
+        : this.activeShelfTarget?.kind === 'place' && this.activeShelfTarget.item === 'polaroid_film'
+        ? this.activeShelfTarget.slotIndex
+        : -1;
+    if (slotIndex < 0) {
+      this.audio.playHurt();
+      this.showToast(
+        this.t(
+          'A Estante da Cabana está cheia (15/15 espaços).',
+          'The Cabin Shelf is full (15/15 slots).'
+        )
+      );
+      return true;
+    }
+    const res = placePolaroidFilmInShelfSlot(
+      slotIndex,
+      this.consumables.polaroidFilmCartridges,
+      this.shelfSlots,
+      this.settings.language
+    );
+    if (!res.ok) {
+      this.audio.playHurt();
+      this.showToast(res.message);
+      this.emitHud();
+      return true;
+    }
+    this.consumables = {
+      ...this.consumables,
+      polaroidFilmCartridges: res.cartridges,
+    };
+    this.shelfSlots = res.shelfSlots;
+    this.leftHandItem = 'none';
+    this.equippedPotionId = null;
+    this.equippedIngredientId = null;
+    this.activeShelfTarget = null;
+    this.highlightedShelfSlot = null;
+    this.polaroidFilmHintText = null;
+    this.polaroidFilmHintTimer = 0;
+    this.world.syncPotionShelf(this.shelfSlots, null);
+    this.syncBackpackContents();
+    this.audio.playInteract();
+    this.notifyProgressChanged(false);
+    this.emitHud();
+    return true;
   }
 
   private handleInteract() {
@@ -11347,32 +11637,7 @@ export class VesperaEngine {
           return;
         }
         if (this.activeShelfTarget.item === 'polaroid_film' && this.isHoldingPolaroidFilm()) {
-          const res = placePolaroidFilmInShelfSlot(
-            slotIndex,
-            this.consumables.polaroidFilmCartridges,
-            this.shelfSlots,
-            lang
-          );
-          if (!res.ok) {
-            this.audio.playHurt();
-            this.showToast(res.message);
-            this.emitHud();
-            return;
-          }
-          this.consumables = {
-            ...this.consumables,
-            polaroidFilmCartridges: res.cartridges,
-          };
-          this.shelfSlots = res.shelfSlots;
-          this.leftHandItem = 'none';
-          this.equippedPotionId = null;
-          this.activeShelfTarget = null;
-          this.highlightedShelfSlot = null;
-          this.world.syncPotionShelf(this.shelfSlots, null);
-          this.syncBackpackContents();
-          this.audio.playInteract();
-          this.notifyProgressChanged(false);
-          this.emitHud();
+          this.placeHeldPolaroidFilmOnShelf(slotIndex);
           return;
         }
         if (this.equippedPotionId) {
@@ -11432,6 +11697,7 @@ export class VesperaEngine {
           this.world.syncPotionShelf(this.shelfSlots, null);
           this.syncBackpackContents();
           this.audio.playItemCollect('tool');
+          this.showPolaroidFilmHintOnce();
           this.notifyProgressChanged(false);
           this.emitHud();
           return;
@@ -12121,6 +12387,7 @@ export class VesperaEngine {
       this.toastMessage ?? '',
       this.bestiaryAlertText ?? '',
       this.animalStealthHintText ?? '',
+      this.polaroidFilmHintText ?? '',
       this.recentBadgeUnlock?.unlockSeq ?? 0,
       this.settings.language,
       this.settings.graphicsQuality ?? 'high',
@@ -12360,6 +12627,7 @@ export class VesperaEngine {
         this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep'
       ),
       animalStealthHintText: this.animalStealthHintText,
+      polaroidFilmHintText: this.polaroidFilmHintText,
       isMounted: this.body.isMounted,
       isRidingDragonfly: this.body.isMounted,
       isPointerLocked: this.isPointerLocked,

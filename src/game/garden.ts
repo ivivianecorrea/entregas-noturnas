@@ -1,4 +1,5 @@
 import { INGREDIENT_NAMES } from './alchemy';
+import { MAX_WATERING_CAN_WATER } from './dragonflyCare';
 import { getIngredientName, type GameLanguage } from './i18n';
 import type { GardenBedStatus, PlantIngredientId } from './types';
 
@@ -226,7 +227,8 @@ export function plantSeedInBed(
 export function waterGardenBed(
   bed: GardenBedStatus,
   hasWateringCan: boolean,
-  lang: GameLanguage = 'pt-BR'
+  lang: GameLanguage = 'pt-BR',
+  wateringCanWater: number = MAX_WATERING_CAN_WATER
 ): { ok: boolean; message: string } {
   const en = lang === 'en';
   if (!isGardenBedUnlocked(bed)) {
@@ -254,6 +256,14 @@ export function waterGardenBed(
       message: en
         ? 'Pick up the Watering Can beside the cabin front door before watering!'
         : 'Pegue o Regador ao lado da porta de entrada da cabana antes de regar!',
+    };
+  }
+  if (wateringCanWater <= 0) {
+    return {
+      ok: false,
+      message: en
+        ? 'Your Watering Can is empty! Draw water at the well beside the cabin and press [E] on the full bucket with the watering can in hand.'
+        : 'Seu Regador está vazio! Puxe água no poço ao lado da cabana e pressione [E] no balde cheio segurando o regador.',
     };
   }
   bed.watered = true;

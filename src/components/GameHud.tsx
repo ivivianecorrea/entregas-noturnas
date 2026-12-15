@@ -6,14 +6,12 @@ import {
   getFirstDeliveryTutorialStep,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
-  INGREDIENT_NAMES,
   shouldShowContractHudBlock,
   shouldShowNightRiskHudBlock,
 } from '../game/alchemy';
 import { getCameraZoomBounds } from '../game/bestiary';
 import {
   getCameraLensDisplayName,
-  getIngredientName,
   getPotionName,
   getStalkerJumpscarePhrases,
   getStalkerPrimaryPhrase,
@@ -1200,6 +1198,18 @@ const GameHudInner: React.FC<GameHudProps> = ({
               : '[E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER'}
           </div>
         )}
+        {hud.isMounted && !hud.isBeingDragged && hud.dragonflyGroundRunning && (
+          <div className="ps1-hud-text text-xs font-bold uppercase tracking-wider text-[#d7f5b5] sm:text-sm">
+            {en ? 'RUNNING ON LEGS' : 'CORRENDO NAS PATINHAS'}
+          </div>
+        )}
+        {hud.isMounted && !hud.isBeingDragged && !hud.dragonflyCanSprint && (
+          <div className="ps1-hud-text text-xs font-bold uppercase tracking-wider text-[#ffd166] sm:text-sm">
+            {en
+              ? 'THIRSTY · [SHIFT] FAST FLIGHT DISABLED — GIVE WATER FROM WELL'
+              : 'COM SEDE · VOO RÁPIDO [SHIFT] DESATIVADO — DÊ ÁGUA DO POÇO'}
+          </div>
+        )}
         {!hud.isMounted && hud.waterZone === 'deep' && !hud.isBeingDragged && !isTouch && (
           <div className="ps1-hud-text text-base font-bold leading-snug text-[#a6ecff]">
             {en
@@ -1250,6 +1260,15 @@ const GameHudInner: React.FC<GameHudProps> = ({
             aria-live="polite"
           >
             {adaptControlPromptText(hud.animalStealthHintText, hud.activeControlMode, lang)}
+          </div>
+        )}
+        {hud.polaroidFilmHintText && (
+          <div
+            className="ps1-hud-text max-w-xl border border-[#ffe885]/70 bg-[#1a110a]/80 px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
+            role="status"
+            aria-live="polite"
+          >
+            {adaptControlPromptText(hud.polaroidFilmHintText, hud.activeControlMode, lang)}
           </div>
         )}
         {hud.toastMessage && (
@@ -1592,11 +1611,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
             </div>
           )}
 
-          {((hud.equippedPotionId !== null && !hud.isCarryingBox) ||
-            (hud.holdingEmptyFlask && !hud.isCarryingBox) ||
-            (hud.holdingPolaroidFilm && !hud.isCarryingBox) ||
-            (hud.equippedIngredientId !== null && !hud.isCarryingBox) ||
-            hud.carryingPurchasedOilBarrel ||
+          {(hud.carryingPurchasedOilBarrel ||
             (showBottomHints &&
               (hud.consumables.soundFlasks > 0 ||
                 hud.consumables.fairySweets > 0 ||
@@ -1615,31 +1630,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 totalPackedBoxes > 0 ||
                 (hud.carriedParcels?.length ?? 0) > 0))) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
-              {hud.equippedPotionId && !hud.isCarryingBox && (
-                <span className="ps1-hud-text text-base font-bold">
-                  {en ? 'Holding:' : 'Em mãos:'} {getPotionName(hud.equippedPotionId, lang)}
-                </span>
-              )}
-              {hud.holdingEmptyFlask && !hud.isCarryingBox && (
-                <span className="ps1-hud-text text-base font-bold">
-                  {en ? 'Holding: Empty Flask' : 'Em mãos: Frasco Vazio'}
-                </span>
-              )}
-              {hud.holdingPolaroidFilm && !hud.isCarryingBox && (
-                <span className="ps1-hud-text text-base font-bold text-[#ffe885]">
-                  {en ? 'Holding: Polaroid Film' : 'Em mãos: Filme Polaroid'}
-                </span>
-              )}
-              {hud.equippedIngredientId && !hud.isCarryingBox && (
-                <span className="ps1-hud-text text-base font-bold">
-                  {en ? 'Holding:' : 'Em mãos:'}{' '}
-                  {getIngredientName(
-                    hud.equippedIngredientId,
-                    lang,
-                    INGREDIENT_NAMES[hud.equippedIngredientId]
-                  )}
-                </span>
-              )}
               {hud.carryingPurchasedOilBarrel && (
                 <span className="ps1-hud-text text-base font-bold text-[#ffd98a]">
                   {en ? 'Oil Barrel in cargo' : 'Barril de Óleo na carga'} ({hud.cabinOilCharges}/
@@ -1693,7 +1683,11 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   tabIndex={-1}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    if (hud.hasPolaroidCamera && hud.polaroidFilmRemaining < hud.polaroidFilmMax) {
+                    if (
+                      hud.holdingPolaroidFilm &&
+                      hud.hasPolaroidCamera &&
+                      hud.polaroidFilmRemaining < hud.polaroidFilmMax
+                    ) {
                       onReloadPolaroid();
                     } else {
                       onEquipPolaroidFilm();
@@ -1708,8 +1702,10 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   } ${isTouch ? 'py-1' : ''}`}
                 >
                   {hud.holdingPolaroidFilm ? '> ' : ''}
-                  {hud.hasPolaroidCamera && hud.polaroidFilmRemaining < hud.polaroidFilmMax
-                    ? `${keyTag('[R]')}${en ? 'Reload Film' : 'Recarregar Filme'} (${hud.polaroidFilmCartridges})`
+                  {hud.holdingPolaroidFilm &&
+                  hud.hasPolaroidCamera &&
+                  hud.polaroidFilmRemaining < hud.polaroidFilmMax
+                    ? `${keyTag('[X]')}${en ? 'Insert Film' : 'Inserir Filme'} (${hud.polaroidFilmCartridges})`
                     : `${en ? 'Film' : 'Filme'} (${hud.polaroidFilmCartridges})`}
                 </button>
               )}
@@ -1744,11 +1740,12 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   }}
                   className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
                     hud.holdingWateringCan ? 'underline decoration-2 underline-offset-4' : ''
-                  } ${isTouch ? 'py-1' : ''}`}
+                  } ${hud.wateringCanWater <= 0 ? 'text-[#ffb86c]' : ''} ${isTouch ? 'py-1' : ''}`}
                 >
                   {hud.holdingWateringCan ? '> ' : ''}
                   {keyTag('[5]')}
-                  {en ? 'Watering Can' : 'Regador'}
+                  {en ? 'Watering Can' : 'Regador'} ({hud.wateringCanWater}/
+                  {hud.maxWateringCanWater})
                 </button>
               )}
               {showBottomHints &&

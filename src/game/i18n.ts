@@ -1074,10 +1074,10 @@ const BESTIARY_ENTRIES_EN: Record<BestiaryEntryId, BestiaryEntryLocalizedCopy> =
   drowned_reflection: {
     name: 'Drowned Reflection',
     habitat: 'Mirrorwater Bridge',
-    lore: 'A drenched apparition rising out of canal puddles along the Mirrorwater Bridge road.',
+    lore: 'A drenched apparition rising from the misty canals along the Mirrorwater Bridge route.',
     survivalTitle: 'HOW TO SURVIVE',
     survivalTip:
-      'NEVER step in water puddles near it, and hold your gaze steady while crossing the road.',
+      'Hold your gaze steady on it while crossing the road — looking away lets it lunge and drag you off the path.',
   },
   vine_hanged: {
     name: 'Vine Hanged',
@@ -1543,7 +1543,12 @@ export function getLocalizedInteractablePrompt(
     case 'dragonfly':
       return {
         label: 'Giant Dragonfly',
-        hint: '[E] Mount Giant Dragonfly',
+        hint: '[E] Mount Giant Dragonfly · [F / Click] Pet',
+      };
+    case 'water_well':
+      return {
+        label: 'Water Well',
+        hint: '[E] Lower Bucket into Well',
       };
     case 'dropped_parcel':
       return {

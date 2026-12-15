@@ -137,10 +137,18 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const primaryHighlighted = hud.isBeingDragged || Boolean(hud.activePrompt?.available);
   const showSecondaryAction =
-    !hud.isMounted && Boolean(hud.activePrompt?.hint.includes('[F]'));
+    !hud.isMounted &&
+    Boolean(
+      hud.activePrompt?.hint.includes('[F]') ||
+        hud.activePrompt?.hint.includes('[F /')
+    );
   const hintLower = hud.activePrompt?.hint.toLowerCase() ?? '';
   const secondaryLabel =
-    hintLower.includes('esvaziar') || hintLower.includes('empty')
+    hintLower.includes('carinho') || hintLower.includes('pet')
+      ? en
+        ? 'Pet'
+        : 'Carinho'
+      : hintLower.includes('esvaziar') || hintLower.includes('empty')
       ? en
         ? 'Empty'
         : 'Esvaziar'

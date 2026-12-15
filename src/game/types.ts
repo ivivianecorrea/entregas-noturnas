@@ -1,4 +1,5 @@
 import type { AchievementAccountState, BadgeId } from './achievements';
+import type { WellBucketState } from './dragonflyCare';
 import type { GameLanguage } from './i18n';
 import type { WakeCutsceneHudState } from './wakeCutscene';
 export type TimePhase = 'Manhã' | 'Tarde' | 'Anoitecer' | 'Noite' | 'Madrugada';
@@ -10,6 +11,7 @@ export type LeftHandItem =
   | 'empty_flask'
   | 'ingredient'
   | 'watering_can'
+  | 'water_bucket'
   | 'bestiary'
   | 'recipe_book'
   | 'polaroid_film';
@@ -255,7 +257,8 @@ export type InteractableKind =
   | 'berry_bush'
   | 'fruit_tree'
   | 'fallen_fruit'
-  | 'bat';
+  | 'bat'
+  | 'water_well';
 
 export interface InteractableInfo {
   id: string;
@@ -404,6 +407,11 @@ export interface HudSnapshot {
   equippedIngredientId: IngredientId | null;
   holdingEmptyFlask: boolean;
   holdingWateringCan: boolean;
+  holdingWaterBucket: boolean;
+  waterBucketHasWater: boolean;
+  wateringCanWater: number;
+  maxWateringCanWater: number;
+  wellBucketState: WellBucketState;
   holdingBestiary: boolean;
   holdingRecipeBook: boolean;
   holdingPolaroidFilm: boolean;
@@ -459,6 +467,10 @@ export interface HudSnapshot {
   isCrouching: boolean;
   isMounted: boolean;
   isRidingDragonfly: boolean;
+  dragonflyDryDays: number;
+  dragonflyHydratedToday: boolean;
+  dragonflyCanSprint: boolean;
+  dragonflyGroundRunning: boolean;
   isPointerLocked: boolean;
   nightEscalation: number;
   weatherState: WeatherKind;
@@ -491,6 +503,7 @@ export interface HudSnapshot {
   activePrompt: { label: string; hint: string; available: boolean } | null;
   toastMessage: string | null;
   animalStealthHintText: string | null;
+  polaroidFilmHintText: string | null;
   healAnimActive: boolean;
   healAnimId: number;
   settings: GameSettings;

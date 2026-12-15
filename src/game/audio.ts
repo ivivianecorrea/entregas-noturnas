@@ -30,28 +30,28 @@ export function getRetroItemCollectSequence(
   switch (variant) {
     case 'critter':
       return [
-        { offset: 0, duration: 0.06, freq: 587.33, wave: 'square', volume: 0.11 },
-        { offset: 0.055, duration: 0.06, freq: 739.99, wave: 'square', volume: 0.11 },
-        { offset: 0.11, duration: 0.06, freq: 880.0, wave: 'square', volume: 0.12 },
-        { offset: 0.165, duration: 0.12, freq: 1174.66, wave: 'square', volume: 0.12 },
+        { offset: 0, duration: 0.06, freq: 587.33, wave: 'square', volume: 0.048 },
+        { offset: 0.055, duration: 0.06, freq: 739.99, wave: 'square', volume: 0.048 },
+        { offset: 0.11, duration: 0.06, freq: 880.0, wave: 'square', volume: 0.052 },
+        { offset: 0.165, duration: 0.12, freq: 1174.66, wave: 'square', volume: 0.052 },
       ];
     case 'tool':
       return [
-        { offset: 0, duration: 0.055, freq: 440.0, wave: 'square', volume: 0.105 },
-        { offset: 0.055, duration: 0.095, freq: 659.25, wave: 'square', volume: 0.115 },
+        { offset: 0, duration: 0.055, freq: 440.0, wave: 'square', volume: 0.045 },
+        { offset: 0.055, duration: 0.095, freq: 659.25, wave: 'square', volume: 0.05 },
       ];
     case 'parcel':
       return [
-        { offset: 0, duration: 0.065, freq: 293.66, wave: 'triangle', volume: 0.14 },
-        { offset: 0.055, duration: 0.065, freq: 392.0, wave: 'square', volume: 0.105 },
-        { offset: 0.115, duration: 0.11, freq: 523.25, wave: 'square', volume: 0.115 },
+        { offset: 0, duration: 0.065, freq: 293.66, wave: 'triangle', volume: 0.062 },
+        { offset: 0.055, duration: 0.065, freq: 392.0, wave: 'square', volume: 0.045 },
+        { offset: 0.115, duration: 0.11, freq: 523.25, wave: 'square', volume: 0.05 },
       ];
     case 'herb':
     default:
       return [
-        { offset: 0, duration: 0.05, freq: 523.25, wave: 'square', volume: 0.105 },
-        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.115 },
-        { offset: 0.1, duration: 0.1, freq: 783.99, wave: 'square', volume: 0.115 },
+        { offset: 0, duration: 0.05, freq: 523.25, wave: 'square', volume: 0.045 },
+        { offset: 0.05, duration: 0.055, freq: 659.25, wave: 'square', volume: 0.05 },
+        { offset: 0.1, duration: 0.1, freq: 783.99, wave: 'square', volume: 0.05 },
       ];
   }
 }
@@ -150,6 +150,7 @@ export interface DragonflyFlightAudioInput {
   bankAngle: number;
   boostActive: boolean;
   altitude: number;
+  groundRunFactor?: number;
   dfX: number;
   dfY: number;
   dfZ: number;
@@ -272,22 +273,25 @@ export function computeDragonflyFlightAudioParams(
   const climbEffort = clamp(Math.abs(input.verticalSpeed) / 10, 0, 1);
   const boostFactor = input.boostActive ? 1 : 0;
   const altFactor = clamp(input.altitude / 24, 0, 1);
+  const groundRunFactor = clamp(input.groundRunFactor ?? 0, 0, 1);
+  const aerialMix = 1 - groundRunFactor;
 
   const effort = clamp(speedNorm * 0.65 + climbEffort * 0.25 + boostFactor * 0.35, 0, 1.3);
 
-  const wingGain = 0.095 + effort * 0.056;
+  const wingGain = (0.095 + effort * 0.056) * aerialMix;
   const wingFreqHz = 112 + effort * 24;
   const wingSubFreqHz = wingFreqHz * 2;
   const wingFlutterHz = 21 + effort * 11;
   const wingFilterHz = 460 + effort * 340;
-  const wingNoiseGain = 0.068 + effort * 0.048;
+  const wingNoiseGain = (0.068 + effort * 0.048) * aerialMix;
 
-  // Rushing wind builds with airspeed, altitude, and dive/climb speed
-  const flightWindGain = clamp(
-    0.016 + speedNorm * 0.145 + altFactor * 0.036 + climbEffort * 0.04 + boostFactor * 0.055,
-    0,
-    0.26
-  );
+  // Rushing wind builds with airspeed, altitude, and dive/climb speed (gentler when running on ground)
+  const flightWindGain =
+    clamp(
+      0.016 + speedNorm * 0.145 + altFactor * 0.036 + climbEffort * 0.04 + boostFactor * 0.055,
+      0,
+      0.26
+    ) * (0.28 + 0.72 * aerialMix);
   const flightWindFreqHz = clamp(290 + speedNorm * 680 + climbEffort * 190 + boostFactor * 220, 260, 1380);
   const flightWindPan = clamp(-input.bankAngle * 2.2, -0.35, 0.35);
 
@@ -549,6 +553,11 @@ export const MASTER_HEADROOM_BOOST = 3.25;
 export const SFX_BUS_BOOST = 1.35;
 export const AMBIENCE_BUS_BOOST = 1.45;
 export const VOICES_BUS_BOOST = 1.35;
+
+export const INTERACT_SFX_VOLUMES = {
+  primary: 0.048,
+  secondary: 0.04,
+} as const;
 
 export const MASTER_LIMITER_CONFIG = {
   threshold: -7,
@@ -2586,13 +2595,18 @@ export class GameAudio {
       this.wingFilter.frequency.setTargetAtTime(params.wingFilterHz, now, 0.08);
     }
     if (this.wingNoiseGain) {
-      this.wingNoiseGain.gain.setTargetAtTime(input.mounted ? 0.34 : 0, now, 0.08);
+      this.wingNoiseGain.gain.setTargetAtTime(
+        input.mounted ? 0.34 * (1 - clamp(input.groundRunFactor ?? 0, 0, 1)) : 0,
+        now,
+        0.08
+      );
     }
     if (this.wingGain) {
       this.wingGain.gain.setTargetAtTime(input.active && input.mounted ? params.wingGain * 0.62 : 0, now, 0.07);
     }
 
-    if (input.active && input.mounted) {
+    const isGroundRunning = (input.groundRunFactor ?? 0) > 0.65;
+    if (input.active && input.mounted && !isGroundRunning) {
       if (this.nextWingBeatTime <= 0 || this.nextWingBeatTime < now - 0.16) {
         this.nextWingBeatTime = now + 0.015;
       }
@@ -4743,22 +4757,25 @@ export class GameAudio {
   }
 
   public playInteract() {
-    this.playTone(440, 0.11, 'triangle', 0.15, 'sfx');
-    this.scheduleTimeout(() => this.playTone(587, 0.14, 'triangle', 0.13, 'sfx'), 65);
+    this.playTone(440, 0.11, 'triangle', INTERACT_SFX_VOLUMES.primary, 'sfx');
+    this.scheduleTimeout(
+      () => this.playTone(587, 0.14, 'triangle', INTERACT_SFX_VOLUMES.secondary, 'sfx'),
+      65
+    );
   }
 
   public playDelivery() {
-    this.playTone(523.25, 0.14, 'triangle', 0.16, 'voices');
-    this.scheduleTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.16, 'voices'), 90);
-    this.scheduleTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.18, 'voices'), 180);
+    this.playTone(523.25, 0.14, 'triangle', 0.12, 'voices');
+    this.scheduleTimeout(() => this.playTone(659.25, 0.16, 'triangle', 0.12, 'voices'), 90);
+    this.scheduleTimeout(() => this.playTone(783.99, 0.24, 'sine', 0.14, 'voices'), 180);
   }
 
   public playHurt() {
-    this.playTone(130, 0.2, 'sawtooth', 0.18, 'sfx');
+    this.playTone(130, 0.2, 'sawtooth', 0.095, 'sfx');
   }
 
   public playLanternSwitch(isBright: boolean) {
-    this.playTone(isBright ? 520 : 280, 0.08, 'triangle', 0.125, 'sfx');
+    this.playTone(isBright ? 520 : 280, 0.08, 'triangle', 0.055, 'sfx');
   }
 
   private playChipSequence(
@@ -5162,48 +5179,48 @@ export class GameAudio {
   public playCauldronBubble(ready: boolean, spoiled: boolean) {
     if (!this.canPlaySfxCooldown('cauldronBubble', 70)) return;
     if (spoiled) {
-      this.playTone(170, 0.16, 'sawtooth', 0.15);
-      this.scheduleTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.14), 80);
+      this.playTone(170, 0.16, 'sawtooth', 0.068);
+      this.scheduleTimeout(() => this.playTone(125, 0.22, 'sawtooth', 0.06), 80);
       return;
     }
-    this.playTone(320, 0.09, 'sine', 0.125);
-    this.scheduleTimeout(() => this.playTone(430, 0.09, 'sine', 0.115), 70);
+    this.playTone(320, 0.09, 'sine', 0.056);
+    this.scheduleTimeout(() => this.playTone(430, 0.09, 'sine', 0.052), 70);
     this.scheduleTimeout(
-      () => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.135),
+      () => this.playTone(ready ? 640 : 510, ready ? 0.16 : 0.08, 'triangle', 0.06),
       145
     );
     if (ready) {
-      this.scheduleTimeout(() => this.playTone(860, 0.2, 'sine', 0.125), 240);
+      this.scheduleTimeout(() => this.playTone(860, 0.2, 'sine', 0.056), 240);
     }
   }
 
   public playCauldronEmpty() {
-    this.playTone(240, 0.1, 'triangle', 0.115);
-    this.scheduleTimeout(() => this.playTone(175, 0.14, 'sine', 0.115), 65);
-    this.scheduleTimeout(() => this.playTone(125, 0.18, 'sine', 0.095), 140);
+    this.playTone(240, 0.1, 'triangle', 0.052);
+    this.scheduleTimeout(() => this.playTone(175, 0.14, 'sine', 0.05), 65);
+    this.scheduleTimeout(() => this.playTone(125, 0.18, 'sine', 0.044), 140);
   }
 
   public playBottlingPotion() {
-    this.playTone(540, 0.08, 'sine', 0.125);
-    this.scheduleTimeout(() => this.playTone(680, 0.11, 'triangle', 0.135), 75);
-    this.scheduleTimeout(() => this.playTone(910, 0.16, 'sine', 0.145), 160);
+    this.playTone(540, 0.08, 'sine', 0.056);
+    this.scheduleTimeout(() => this.playTone(680, 0.11, 'triangle', 0.06), 75);
+    this.scheduleTimeout(() => this.playTone(910, 0.16, 'sine', 0.065), 160);
   }
 
   public playBoxPack() {
-    this.playTone(260, 0.07, 'square', 0.095);
-    this.scheduleTimeout(() => this.playTone(390, 0.09, 'triangle', 0.105), 65);
+    this.playTone(260, 0.07, 'square', 0.044);
+    this.scheduleTimeout(() => this.playTone(390, 0.09, 'triangle', 0.048), 65);
   }
 
   public playBoxSeal() {
-    this.playTone(310, 0.08, 'triangle', 0.125);
-    this.scheduleTimeout(() => this.playTone(440, 0.09, 'triangle', 0.125), 75);
-    this.scheduleTimeout(() => this.playTone(620, 0.14, 'sine', 0.145), 160);
+    this.playTone(310, 0.08, 'triangle', 0.056);
+    this.scheduleTimeout(() => this.playTone(440, 0.09, 'triangle', 0.056), 75);
+    this.scheduleTimeout(() => this.playTone(620, 0.14, 'sine', 0.065), 160);
   }
 
   public playOilBarrelRefill() {
     const notes = [210, 260, 320, 410];
     notes.forEach((f, idx) => {
-      this.scheduleTimeout(() => this.playTone(f, 0.12, 'sine', 0.135), idx * 85);
+      this.scheduleTimeout(() => this.playTone(f, 0.12, 'sine', 0.062), idx * 85);
     });
   }
 
@@ -5229,8 +5246,8 @@ export class GameAudio {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.155, now + 0.14);
-    gain.gain.setValueAtTime(0.14, now + 0.56);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.14);
+    gain.gain.setValueAtTime(0.095, now + 0.56);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     src.connect(bandpass);
@@ -5243,19 +5260,19 @@ export class GameAudio {
 
     const dropNotes = [610, 760, 640, 840, 560];
     dropNotes.forEach((freq, i) => {
-      this.scheduleTimeout(() => this.playTone(freq, 0.065, 'sine', 0.052, 'sfx'), 110 + i * 130);
+      this.scheduleTimeout(() => this.playTone(freq, 0.065, 'sine', 0.036, 'sfx'), 110 + i * 130);
     });
   }
 
   public playBackpackOpen() {
-    this.playTone(210, 0.09, 'triangle', 0.115, 'sfx');
-    this.scheduleTimeout(() => this.playTone(340, 0.08, 'sine', 0.095, 'sfx'), 65);
-    this.scheduleTimeout(() => this.playTone(480, 0.06, 'triangle', 0.085, 'sfx'), 140);
+    this.playTone(210, 0.09, 'triangle', 0.05, 'sfx');
+    this.scheduleTimeout(() => this.playTone(340, 0.08, 'sine', 0.044, 'sfx'), 65);
+    this.scheduleTimeout(() => this.playTone(480, 0.06, 'triangle', 0.04, 'sfx'), 140);
   }
 
   public playBackpackClose() {
-    this.playTone(410, 0.06, 'triangle', 0.095, 'sfx');
-    this.scheduleTimeout(() => this.playTone(250, 0.09, 'triangle', 0.105, 'sfx'), 75);
+    this.playTone(410, 0.06, 'triangle', 0.044, 'sfx');
+    this.scheduleTimeout(() => this.playTone(250, 0.09, 'triangle', 0.048, 'sfx'), 75);
   }
 
   public playBackpackHover() {
@@ -5718,6 +5735,314 @@ export class GameAudio {
       this.scheduleDisconnect(clothGain, 320);
       this.scheduleDisconnect(sqGain, 320);
       this.scheduleDisconnect(rebGain, 320);
+    }
+  }
+
+  public playDragonflyPet(
+    petCount = 0,
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted || !this.canPlaySfxCooldown('dragonflyPet', 220)) return;
+    const now = ctx.currentTime;
+    const pitchMod = 0.96 + ((petCount % 4) * 0.04) + (Math.random() - 0.5) * 0.05;
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.5, 9.0, 0.9, 0)
+        : this.getBus(ctx, 'sfx');
+
+    // Soft happy wing rustle
+    const brushSrc = ctx.createBufferSource();
+    brushSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.16);
+    const brushBp = ctx.createBiquadFilter();
+    brushBp.type = 'bandpass';
+    brushBp.frequency.setValueAtTime(640 * pitchMod, now);
+    brushBp.frequency.exponentialRampToValueAtTime(1180 * pitchMod, now + 0.12);
+    brushBp.Q.value = 1.4;
+    const brushGain = ctx.createGain();
+    brushGain.gain.setValueAtTime(0.0005, now);
+    brushGain.gain.linearRampToValueAtTime(0.048, now + 0.02);
+    brushGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.14);
+    brushSrc.connect(brushBp);
+    brushBp.connect(brushGain);
+    brushGain.connect(dest);
+    brushSrc.start(now);
+    brushSrc.stop(now + 0.15);
+
+    // Warm affectionate purr / trill
+    const trill = ctx.createOscillator();
+    trill.type = 'triangle';
+    trill.frequency.setValueAtTime(340 * pitchMod, now);
+    trill.frequency.exponentialRampToValueAtTime(510 * pitchMod, now + 0.09);
+    trill.frequency.exponentialRampToValueAtTime(640 * pitchMod, now + 0.22);
+    const trillLp = ctx.createBiquadFilter();
+    trillLp.type = 'lowpass';
+    trillLp.frequency.value = 1650;
+    const trillGain = ctx.createGain();
+    trillGain.gain.setValueAtTime(0.0005, now);
+    trillGain.gain.linearRampToValueAtTime(0.088, now + 0.03);
+    trillGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.25);
+    trill.connect(trillLp);
+    trillLp.connect(trillGain);
+    trillGain.connect(dest);
+    trill.start(now);
+    trill.stop(now + 0.26);
+
+    const chirpT = now + 0.11;
+    const chirp = ctx.createOscillator();
+    chirp.type = 'sine';
+    chirp.frequency.setValueAtTime(587 * pitchMod, chirpT);
+    chirp.frequency.exponentialRampToValueAtTime(784 * pitchMod, chirpT + 0.13);
+    const chirpGain = ctx.createGain();
+    chirpGain.gain.setValueAtTime(0.0005, chirpT);
+    chirpGain.gain.linearRampToValueAtTime(0.055, chirpT + 0.02);
+    chirpGain.gain.exponentialRampToValueAtTime(0.0005, chirpT + 0.15);
+    chirp.connect(chirpGain);
+    chirpGain.connect(dest);
+    chirp.start(chirpT);
+    chirp.stop(chirpT + 0.16);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 380);
+    } else {
+      this.scheduleDisconnect(brushGain, 380);
+      this.scheduleDisconnect(trillGain, 380);
+      this.scheduleDisconnect(chirpGain, 380);
+    }
+  }
+
+  public playDragonflyDrink(
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.5, 10.0, 0.9, 0)
+        : this.getBus(ctx, 'sfx');
+
+    // Refreshing bucket pour splash
+    const splashSrc = ctx.createBufferSource();
+    splashSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.36);
+    const splashBp = ctx.createBiquadFilter();
+    splashBp.type = 'bandpass';
+    splashBp.frequency.setValueAtTime(920, now);
+    splashBp.frequency.exponentialRampToValueAtTime(1750, now + 0.18);
+    splashBp.frequency.exponentialRampToValueAtTime(640, now + 0.34);
+    splashBp.Q.value = 1.1;
+    const splashGain = ctx.createGain();
+    splashGain.gain.setValueAtTime(0.0008, now);
+    splashGain.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    splashGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.35);
+    splashSrc.connect(splashBp);
+    splashBp.connect(splashGain);
+    splashGain.connect(dest);
+    splashSrc.start(now);
+    splashSrc.stop(now + 0.36);
+
+    // 3 refreshing water gulps + happy chime
+    const gulps = [0.06, 0.17, 0.28];
+    gulps.forEach((off, idx) => {
+      const t = now + off;
+      const gOsc = ctx.createOscillator();
+      gOsc.type = 'sine';
+      const base = 240 + idx * 48;
+      gOsc.frequency.setValueAtTime(base, t);
+      gOsc.frequency.exponentialRampToValueAtTime(base * 1.45, t + 0.085);
+      const gGain = ctx.createGain();
+      gGain.gain.setValueAtTime(0.0005, t);
+      gGain.gain.linearRampToValueAtTime(0.085, t + 0.015);
+      gGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.095);
+      gOsc.connect(gGain);
+      gGain.connect(dest);
+      gOsc.start(t);
+      gOsc.stop(t + 0.1);
+      if (dest === this.getBus(ctx, 'sfx')) this.scheduleDisconnect(gGain, 480);
+    });
+
+    const chimeT = now + 0.36;
+    const chime = ctx.createOscillator();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(523.25, chimeT);
+    chime.frequency.exponentialRampToValueAtTime(783.99, chimeT + 0.16);
+    const chimeGain = ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.0005, chimeT);
+    chimeGain.gain.linearRampToValueAtTime(0.072, chimeT + 0.02);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0005, chimeT + 0.2);
+    chime.connect(chimeGain);
+    chimeGain.connect(dest);
+    chime.start(chimeT);
+    chime.stop(chimeT + 0.21);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 680);
+    } else {
+      this.scheduleDisconnect(splashGain, 680);
+      this.scheduleDisconnect(chimeGain, 680);
+    }
+  }
+
+  public playDragonflyLegStep(
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted || !this.canPlaySfxCooldown('dfLegStep', 55)) return;
+    const now = ctx.currentTime;
+    const jitter = 0.88 + Math.random() * 0.26;
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.2, 8.0, 0.85, 0)
+        : this.getBus(ctx, 'sfx');
+
+    const tapSrc = ctx.createBufferSource();
+    tapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.045);
+    const tapBp = ctx.createBiquadFilter();
+    tapBp.type = 'bandpass';
+    tapBp.frequency.setValueAtTime(980 * jitter, now);
+    tapBp.Q.value = 1.8;
+    const tapGain = ctx.createGain();
+    tapGain.gain.setValueAtTime(0.0004, now);
+    tapGain.gain.linearRampToValueAtTime(0.038, now + 0.005);
+    tapGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.036);
+    tapSrc.connect(tapBp);
+    tapBp.connect(tapGain);
+    tapGain.connect(dest);
+    tapSrc.start(now);
+    tapSrc.stop(now + 0.04);
+
+    const tick = ctx.createOscillator();
+    tick.type = 'triangle';
+    tick.frequency.setValueAtTime(310 * jitter, now);
+    tick.frequency.exponentialRampToValueAtTime(145 * jitter, now + 0.025);
+    const tickGain = ctx.createGain();
+    tickGain.gain.setValueAtTime(0.0004, now);
+    tickGain.gain.linearRampToValueAtTime(0.026, now + 0.003);
+    tickGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.028);
+    tick.connect(tickGain);
+    tickGain.connect(dest);
+    tick.start(now);
+    tick.stop(now + 0.032);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 110);
+    } else {
+      this.scheduleDisconnect(tapGain, 110);
+      this.scheduleDisconnect(tickGain, 110);
+    }
+  }
+
+  public playWellCrank(
+    direction: 'down' | 'up',
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.5, 11.0, 0.9, 0)
+        : this.getBus(ctx, 'sfx');
+
+    const clicks = direction === 'down' ? [0.0, 0.14, 0.28, 0.42] : [0.0, 0.16, 0.32, 0.48];
+    clicks.forEach((off, idx) => {
+      const t = now + off;
+      const woodOsc = ctx.createOscillator();
+      woodOsc.type = 'triangle';
+      const baseFreq = direction === 'down' ? 190 - idx * 14 : 155 + idx * 18;
+      woodOsc.frequency.setValueAtTime(baseFreq, t);
+      woodOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, t + 0.075);
+      const woodGain = ctx.createGain();
+      woodGain.gain.setValueAtTime(0.0005, t);
+      woodGain.gain.linearRampToValueAtTime(0.072, t + 0.012);
+      woodGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.085);
+      woodOsc.connect(woodGain);
+      woodGain.connect(dest);
+      woodOsc.start(t);
+      woodOsc.stop(t + 0.09);
+      if (dest === this.getBus(ctx, 'sfx')) this.scheduleDisconnect(woodGain, 700);
+    });
+
+    const ropeSrc = ctx.createBufferSource();
+    ropeSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.56);
+    const ropeBp = ctx.createBiquadFilter();
+    ropeBp.type = 'bandpass';
+    ropeBp.frequency.setValueAtTime(direction === 'down' ? 620 : 480, now);
+    ropeBp.Q.value = 1.6;
+    const ropeGain = ctx.createGain();
+    ropeGain.gain.setValueAtTime(0.0006, now);
+    ropeGain.gain.linearRampToValueAtTime(0.055, now + 0.06);
+    ropeGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.54);
+    ropeSrc.connect(ropeBp);
+    ropeBp.connect(ropeGain);
+    ropeGain.connect(dest);
+    ropeSrc.start(now);
+    ropeSrc.stop(now + 0.55);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 720);
+    } else {
+      this.scheduleDisconnect(ropeGain, 720);
+    }
+  }
+
+  public playWellWaterSplash(
+    worldX?: number,
+    worldY?: number,
+    worldZ?: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    const dest: AudioNode =
+      worldX !== undefined && worldY !== undefined && worldZ !== undefined
+        ? this.createSpatialOutput3D(ctx, worldX, worldY, worldZ, 1.5, 11.0, 0.9, 0)
+        : this.getBus(ctx, 'sfx');
+
+    const splashSrc = ctx.createBufferSource();
+    splashSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.34);
+    const splashBp = ctx.createBiquadFilter();
+    splashBp.type = 'bandpass';
+    splashBp.frequency.setValueAtTime(760, now);
+    splashBp.frequency.exponentialRampToValueAtTime(1680, now + 0.1);
+    splashBp.frequency.exponentialRampToValueAtTime(520, now + 0.32);
+    splashBp.Q.value = 1.25;
+    const splashGain = ctx.createGain();
+    splashGain.gain.setValueAtTime(0.0008, now);
+    splashGain.gain.linearRampToValueAtTime(0.115, now + 0.03);
+    splashGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.33);
+    splashSrc.connect(splashBp);
+    splashBp.connect(splashGain);
+    splashGain.connect(dest);
+    splashSrc.start(now);
+    splashSrc.stop(now + 0.34);
+
+    const dropOsc = ctx.createOscillator();
+    dropOsc.type = 'sine';
+    dropOsc.frequency.setValueAtTime(360, now + 0.05);
+    dropOsc.frequency.exponentialRampToValueAtTime(720, now + 0.14);
+    const dropGain = ctx.createGain();
+    dropGain.gain.setValueAtTime(0.0005, now + 0.05);
+    dropGain.gain.linearRampToValueAtTime(0.07, now + 0.07);
+    dropGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.16);
+    dropOsc.connect(dropGain);
+    dropGain.connect(dest);
+    dropOsc.start(now + 0.05);
+    dropOsc.stop(now + 0.17);
+
+    if (dest !== this.getBus(ctx, 'sfx')) {
+      this.scheduleDisconnect(dest, 480);
+    } else {
+      this.scheduleDisconnect(splashGain, 480);
+      this.scheduleDisconnect(dropGain, 480);
     }
   }
 

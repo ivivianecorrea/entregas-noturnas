@@ -32,8 +32,10 @@ import {
   TOWN_A,
   TOWN_B,
   TOWN_C,
+  WELL_POS,
   WORLD_RADIUS,
 } from './physics';
+import type { WellBucketState } from './dragonflyCare';
 import {
   FOREST_LAKES,
   lakeDepthAtNormalizedRadius,
@@ -59,7 +61,6 @@ import { createPotionModelKit } from './potionModels';
 import { GARDEN_DRY_GROWTH_DAYS, GARDEN_WATERED_GROWTH_DAYS } from './garden';
 import {
   bridgeDeckHeightAt,
-  MIRROR_PUDDLES,
   NARROW_BRIDGES,
   ROUTE_CROSSROADS,
   sampleRoutePoint,
@@ -270,6 +271,16 @@ export interface WorldBatRig {
   interactable: InteractableInfo;
 }
 
+export interface DragonflyLegRig {
+  side: -1 | 1;
+  index: 0 | 1 | 2;
+  hipPivot: THREE.Group;
+  kneePivot: THREE.Group;
+  baseHipX: number;
+  baseHipY: number;
+  baseHipZ: number;
+}
+
 export interface WorldRefs {
   root: THREE.Group;
   interactables: InteractableInfo[];
@@ -302,12 +313,21 @@ export interface WorldRefs {
   shortcutMarkersGroup: THREE.Group;
   dragonflyGroup: THREE.Group;
   dragonflyWings: THREE.Mesh[];
+  dragonflyLegs: DragonflyLegRig[];
   dragonflyRestPos: THREE.Vector3;
   dragonflyParcelGroup: THREE.Group;
   dragonflyRearRackGroup: THREE.Group;
   dragonflyRearParcelGroup: THREE.Group;
   dragonflyRearParcelGroups: THREE.Group[];
   dragonflyOilBarrelGroup: THREE.Group;
+  syncWaterWell: (
+    bucketState: WellBucketState,
+    crankAnimKind?: 'none' | 'lowering' | 'raising',
+    crankAnimProgress?: number
+  ) => void;
+  triggerDragonflyPetVisual: () => void;
+  triggerDragonflyDrinkVisual: () => void;
+  updateDragonflyEffects: (dt: number) => void;
   updateDragonflyParcelTexture: (
     townName: string,
     potionName: string,
@@ -661,37 +681,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   mergeStaticGroupMeshes(bridgesGroup, {
     trackGeo,
     groundSurfaceSet: bridgeGroundSet,
-    groundSurfaceTargets,
-  });
-
-  // 2C. Roadside Dark Mirror Water Puddles along Ponte do Espelho d'Água route
-  const puddlesGroup = new THREE.Group();
-  const puddleGroundSet = new Set<THREE.Object3D>();
-  for (const puddle of MIRROR_PUDDLES) {
-    const py = groundHeightAt(puddle.x, puddle.z);
-    const pMesh = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(puddle.radius, 12)),
-      mats.darkMirrorWaterMat
-    );
-    pMesh.rotation.x = -Math.PI / 2;
-    pMesh.position.set(puddle.x, py + 0.055, puddle.z);
-    puddlesGroup.add(pMesh);
-
-    const rim = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(puddle.radius * 0.92, puddle.radius * 1.12, 12)),
-      mats.wetStoneMat
-    );
-    rim.rotation.x = -Math.PI / 2;
-    rim.position.set(puddle.x, py + 0.05, puddle.z);
-    puddlesGroup.add(rim);
-    puddleGroundSet.add(pMesh);
-    puddleGroundSet.add(rim);
-    groundSurfaceTargets.push(pMesh, rim);
-  }
-  root.add(puddlesGroup);
-  mergeStaticGroupMeshes(puddlesGroup, {
-    trackGeo,
-    groundSurfaceSet: puddleGroundSet,
     groundSurfaceTargets,
   });
 
@@ -2075,6 +2064,206 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     groundSurfaceTargets,
   });
 
+  // 3B. Exterior PS1 Stone & Timber Water Well beside the cabin (West side)
+  const wellBaseY = groundHeightAt(WELL_POS.x, WELL_POS.z);
+  const waterWellGroup = new THREE.Group();
+  waterWellGroup.position.set(WELL_POS.x, wellBaseY, WELL_POS.z);
+
+  const wellStoneApron = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.1, 1.18, 0.08, 8)),
+    mats.stoneMat
+  );
+  wellStoneApron.position.y = 0.04;
+  wellStoneApron.receiveShadow = true;
+
+  const wellCurb = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.74, 0.8, 0.72, 8)),
+    mats.stoneMat
+  );
+  wellCurb.position.y = 0.4;
+  wellCurb.castShadow = true;
+  wellCurb.receiveShadow = true;
+
+  const wellRimCap = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.68, 0.1, 5, 8)),
+    mats.stoneMat
+  );
+  wellRimCap.rotation.x = Math.PI / 2;
+  wellRimCap.position.y = 0.76;
+
+  const wellPitDarkMat = mats.makeMat({ color: 0x0b1016 });
+  const wellShaftCore = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.58, 0.58, 0.12, 8)),
+    wellPitDarkMat
+  );
+  wellShaftCore.position.y = 0.18;
+
+  const wellWaterDiscMat = mats.makeMat({
+    color: 0x2f7fb8,
+    emissive: 0x13436b,
+    emissiveIntensity: 0.72,
+  });
+  const wellShaftWater = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.56, 0.56, 0.04, 8)),
+    wellWaterDiscMat
+  );
+  wellShaftWater.position.y = 0.25;
+
+  waterWellGroup.add(wellStoneApron, wellCurb, wellRimCap, wellShaftCore, wellShaftWater);
+
+  // Timber roof posts & shingled canopy
+  for (const sx of [-0.74, 0.74]) {
+    const post = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.14, 1.88, 0.14)),
+      mats.barkMat
+    );
+    post.position.set(sx, 1.44, 0);
+    post.castShadow = true;
+    waterWellGroup.add(post);
+  }
+  const wellRoofPanelGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.12, 1.72));
+  const wellRoofL = new THREE.Mesh(wellRoofPanelGeo, mats.roofMat);
+  wellRoofL.position.set(-0.46, 2.52, 0);
+  wellRoofL.rotation.z = 0.58;
+  wellRoofL.castShadow = true;
+  const wellRoofR = new THREE.Mesh(wellRoofPanelGeo, mats.roofMat);
+  wellRoofR.position.set(0.46, 2.52, 0);
+  wellRoofR.rotation.z = -0.58;
+  wellRoofR.castShadow = true;
+  const wellRidge = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.16, 0.12, 1.76)),
+    mats.barkMat
+  );
+  wellRidge.position.set(0, 2.8, 0);
+  waterWellGroup.add(wellRoofL, wellRoofR, wellRidge);
+
+  // Rotating windlass crank & drum
+  const wellCrankPivot = new THREE.Group();
+  wellCrankPivot.position.set(0, 1.72, 0);
+  const wellDrum = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 1.48, 8)),
+    mats.cabinWallMat
+  );
+  wellDrum.rotation.z = Math.PI / 2;
+  const wellRopeSpool = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.115, 0.115, 0.34, 8)),
+    mats.makeMat({ color: 0xc29356, map: mats.cabinWallMat.map })
+  );
+  wellRopeSpool.rotation.z = Math.PI / 2;
+  const crankArm = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.06, 0.34, 0.06)),
+    mats.brassMat
+  );
+  crankArm.position.set(0.84, 0.15, 0);
+  const crankGrip = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.22, 6)),
+    mats.barkMat
+  );
+  crankGrip.rotation.z = Math.PI / 2;
+  crankGrip.position.set(0.95, 0.31, 0);
+  wellCrankPivot.add(wellDrum, wellRopeSpool, crankArm, crankGrip);
+  waterWellGroup.add(wellCrankPivot);
+
+  // Dynamic rope & wooden water bucket
+  const wellRopeMat = mats.makeMat({ color: 0xc29356, map: mats.cabinWallMat.map });
+  const wellRopeMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 1, 5)),
+    wellRopeMat
+  );
+  wellRopeMesh.position.set(0, 1.35, 0);
+  waterWellGroup.add(wellRopeMesh);
+
+  const wellBucketGroup = new THREE.Group();
+  wellBucketGroup.position.set(0, 0.96, 0);
+  const wellBucketWoodMat = mats.makeMat({ color: 0x9b6636, map: mats.cabinWallMat.map });
+  const wellBucketIronMat = mats.makeMat({ color: 0x424a52 });
+  const wbBody = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.21, 0.165, 0.32, 8)),
+    wellBucketWoodMat
+  );
+  const wbHoopTop = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.215, 0.21, 0.036, 8)),
+    wellBucketIronMat
+  );
+  wbHoopTop.position.y = 0.11;
+  const wbHoopBot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.18, 0.172, 0.036, 8)),
+    wellBucketIronMat
+  );
+  wbHoopBot.position.y = -0.1;
+  const wbBail = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.185, 0.018, 4, 8, Math.PI)),
+    wellBucketIronMat
+  );
+  wbBail.position.y = 0.15;
+  const wellBucketWaterMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.188, 0.188, 0.024, 8)),
+    wellWaterDiscMat
+  );
+  wellBucketWaterMesh.position.y = 0.125;
+  wellBucketWaterMesh.visible = false;
+  wellBucketGroup.add(wbBody, wbHoopTop, wbHoopBot, wbBail, wellBucketWaterMesh);
+  waterWellGroup.add(wellBucketGroup);
+
+  const wellProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.75, 2.6, 1.75)),
+    hitProxyMat
+  );
+  wellProxy.position.y = 1.25;
+  waterWellGroup.add(wellProxy);
+
+  tagInteractable(waterWellGroup, 'water_well');
+  root.add(waterWellGroup);
+  interactableTargets.push(waterWellGroup);
+  interactables.push({
+    id: 'water_well',
+    kind: 'water_well',
+    label: 'Poço de Água',
+    hint: '[E] Descer o balde no poço',
+    x: WELL_POS.x,
+    y: wellBaseY + 1.05,
+    z: WELL_POS.z,
+    radius: 3.4,
+  });
+
+  const syncWaterWell = (
+    bucketState: WellBucketState,
+    crankAnimKind: 'none' | 'lowering' | 'raising' = 'none',
+    crankAnimProgress = 0
+  ) => {
+    const inHand = bucketState === 'in_hand_full' || bucketState === 'in_hand_empty';
+    const topBucketY = 0.96;
+    const bottomBucketY = 0.25;
+    let bucketY = topBucketY;
+    let crankRotX = 0;
+
+    if (crankAnimKind === 'lowering') {
+      const s = crankAnimProgress * crankAnimProgress * (3 - 2 * crankAnimProgress);
+      bucketY = THREE.MathUtils.lerp(topBucketY, bottomBucketY, s);
+      crankRotX = s * Math.PI * 5;
+    } else if (crankAnimKind === 'raising') {
+      const s = crankAnimProgress * crankAnimProgress * (3 - 2 * crankAnimProgress);
+      bucketY = THREE.MathUtils.lerp(bottomBucketY, topBucketY, s);
+      crankRotX = (1 - s) * Math.PI * 5;
+    } else if (bucketState === 'bottom_water') {
+      bucketY = bottomBucketY;
+      crankRotX = Math.PI * 5;
+    }
+
+    wellCrankPivot.rotation.x = crankRotX;
+    wellBucketGroup.visible = !inHand;
+    wellBucketGroup.position.y = bucketY;
+    wellBucketWaterMesh.visible =
+      bucketState === 'top_full' || crankAnimKind === 'raising';
+
+    const ropeTopY = 1.72;
+    const ropeEndY = inHand ? 1.22 : bucketY + 0.31;
+    const ropeLen = Math.max(0.18, ropeTopY - ropeEndY);
+    wellRopeMesh.scale.set(1, ropeLen, 1);
+    wellRopeMesh.position.y = ropeEndY + ropeLen * 0.5;
+  };
+  syncWaterWell('top_empty');
+
   // 4. QUINTAL: Até 6 Canteiros de Plantas & Flores (2 iniciais + 4 desbloqueáveis progressivamente)
   const stemMatShared = mats.makeMat({ color: 0x3b7d54 });
   const petalMatShared = mats.makeMat({
@@ -3359,6 +3548,162 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dragonflyGroup.add(wing);
     dragonflyWings.push(wing);
   }
+
+  // 6 articulated low-poly legs under the dragonfly thorax for ground running
+  const dragonflyLegs: DragonflyLegRig[] = [];
+  const legChitinMat = mats.makeMat({ color: 0x26443d, emissive: 0x0b1714, emissiveIntensity: 0.25 });
+  const legFootMat = mats.makeMat({ color: 0x1a2c29 });
+  const femurGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.065, 0.065));
+  const tibiaGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.58, 0.055));
+  const footGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.045, 0.14));
+  const legZOffsets = [0.36, 0.02, -0.32] as const;
+
+  for (let idx = 0; idx < 3; idx++) {
+    const legIndex = idx as 0 | 1 | 2;
+    const baseHipZ = legZOffsets[idx];
+    for (const side of [-1, 1] as const) {
+      const baseHipX = side * 0.34;
+      const baseHipY = -0.22;
+      const hipPivot = new THREE.Group();
+      hipPivot.position.set(baseHipX, baseHipY, baseHipZ);
+
+      const femur = new THREE.Mesh(femurGeo, legChitinMat);
+      femur.position.set(side * 0.18, -0.09, 0);
+      femur.rotation.z = side * -0.46;
+      hipPivot.add(femur);
+
+      const kneePivot = new THREE.Group();
+      kneePivot.position.set(side * 0.34, -0.18, 0);
+      hipPivot.add(kneePivot);
+
+      const tibia = new THREE.Mesh(tibiaGeo, legChitinMat);
+      tibia.position.set(side * 0.02, -0.28, 0);
+      tibia.rotation.z = side * 0.06;
+      kneePivot.add(tibia);
+
+      const foot = new THREE.Mesh(footGeo, legFootMat);
+      foot.position.set(side * 0.04, -0.56, 0.03);
+      kneePivot.add(foot);
+
+      dragonflyGroup.add(hipPivot);
+      dragonflyLegs.push({
+        side,
+        index: legIndex,
+        hipPivot,
+        kneePivot,
+        baseHipX,
+        baseHipY,
+        baseHipZ,
+      });
+    }
+  }
+
+  // Petting floating warm hearts & drink water splash particles attached near dragonfly
+  const heartMat = mats.makeMat({
+    color: 0xff7fa8,
+    emissive: 0xff4b87,
+    emissiveIntensity: 0.95,
+  });
+  const heartGeo = trackGeo(new THREE.OctahedronGeometry(0.085, 0));
+  const petParticles: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    maxAge: number;
+  }> = [];
+  for (let i = 0; i < 8; i++) {
+    const mesh = new THREE.Mesh(heartGeo, heartMat);
+    mesh.visible = false;
+    dragonflyGroup.add(mesh);
+    petParticles.push({ mesh, vx: 0, vy: 0, vz: 0, age: 99, maxAge: 1 });
+  }
+
+  const dfDrinkMat = mats.makeMat({
+    color: 0x6fd0ff,
+    emissive: 0x2b8ad1,
+    emissiveIntensity: 0.75,
+  });
+  const dfDrinkGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.075, 0.075));
+  const drinkParticles: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    maxAge: number;
+  }> = [];
+  for (let i = 0; i < 10; i++) {
+    const mesh = new THREE.Mesh(dfDrinkGeo, dfDrinkMat);
+    mesh.visible = false;
+    dragonflyGroup.add(mesh);
+    drinkParticles.push({ mesh, vx: 0, vy: 0, vz: 0, age: 99, maxAge: 0.7 });
+  }
+
+  const triggerDragonflyPetVisual = () => {
+    petParticles.forEach((p, i) => {
+      const ang = (i / petParticles.length) * Math.PI * 2 + Math.random() * 0.4;
+      p.mesh.position.set(
+        Math.cos(ang) * 0.45,
+        0.55 + (i % 2) * 0.14,
+        0.35 + Math.sin(ang) * 0.45
+      );
+      p.vx = Math.cos(ang) * 0.28;
+      p.vy = 0.85 + Math.random() * 0.45;
+      p.vz = Math.sin(ang) * 0.28;
+      p.age = 0;
+      p.maxAge = 0.85 + Math.random() * 0.35;
+      p.mesh.visible = true;
+      p.mesh.scale.setScalar(1);
+    });
+  };
+
+  const triggerDragonflyDrinkVisual = () => {
+    drinkParticles.forEach((p, i) => {
+      const ang = (i / drinkParticles.length) * Math.PI * 2 + Math.random() * 0.35;
+      p.mesh.position.set(Math.cos(ang) * 0.24, 0.02, 0.96 + Math.sin(ang) * 0.22);
+      p.vx = Math.cos(ang) * (0.45 + Math.random() * 0.35);
+      p.vy = 0.8 + Math.random() * 0.65;
+      p.vz = Math.sin(ang) * (0.45 + Math.random() * 0.35);
+      p.age = 0;
+      p.maxAge = 0.48 + Math.random() * 0.22;
+      p.mesh.visible = true;
+      p.mesh.scale.setScalar(1);
+    });
+  };
+
+  const updateDragonflyEffects = (dt: number) => {
+    for (const p of petParticles) {
+      if (p.age >= p.maxAge) continue;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.mesh.visible = false;
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.rotation.y += dt * 4.5;
+      const sc = Math.max(0.05, (1 - t) * (1 + Math.sin(t * Math.PI) * 0.35));
+      p.mesh.scale.setScalar(sc);
+    }
+    for (const p of drinkParticles) {
+      if (p.age >= p.maxAge) continue;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.mesh.visible = false;
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      p.vy -= 3.6 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.scale.setScalar(Math.max(0.05, 1 - t));
+    }
+  };
 
   const dragonflyProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 2.0, 3.8)), hitProxyMat);
   dragonflyProxy.position.set(0, 0.25, -0.3);
@@ -5570,12 +5915,17 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     shortcutMarkersGroup,
     dragonflyGroup,
     dragonflyWings,
+    dragonflyLegs,
     dragonflyRestPos,
     dragonflyParcelGroup,
     dragonflyRearRackGroup,
     dragonflyRearParcelGroup,
     dragonflyRearParcelGroups,
     dragonflyOilBarrelGroup,
+    syncWaterWell,
+    triggerDragonflyPetVisual,
+    triggerDragonflyDrinkVisual,
+    updateDragonflyEffects,
     updateDragonflyParcelTexture,
     updateDragonflyRearParcelTexture,
     syncDragonflyCargoVisual,

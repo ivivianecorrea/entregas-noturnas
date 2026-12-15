@@ -621,8 +621,8 @@ export function getFirstDeliveryTutorialStep(
         id: 'fly_to_town',
         heading: en ? 'Night Flight' : 'Voo Noturno',
         instruction: en
-          ? `Fly to ${townDisp} toward the beacon (or Map [3]).`
-          : `Voe até ${townDisp} pelo feixe (ou Mapa [3]).`,
+          ? `Fly to ${townDisp} toward the beacon (Map [3]).`
+          : `Voe até ${townDisp} pelo feixe (Mapa [3]).`,
         tip: en
           ? 'Lantern (Right-click):\n1st click: bright · 2nd click: dim · 3rd click: off'
           : 'Lampião (Botão Direito):\n1º clique: forte · 2º clique: baixo · 3º clique: desliga',

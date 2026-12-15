@@ -410,15 +410,7 @@ export interface MirrorPuddleDef {
   radius: number;
 }
 
-export const MIRROR_PUDDLES: MirrorPuddleDef[] = [0.22, 0.37, 0.54, 0.71, 0.85].map((t, idx) => {
-  const pt = sampleRoutePoint('mirror_bridge', t);
-  return {
-    id: `mirror-puddle-${idx + 1}`,
-    x: pt.x + (idx % 2 === 0 ? 0.45 : -0.45),
-    z: pt.z,
-    radius: 2.35,
-  };
-});
+export const MIRROR_PUDDLES: MirrorPuddleDef[] = [];
 
 export function isPointInMirrorPuddle(x: number, z: number): boolean {
   for (const p of MIRROR_PUDDLES) {

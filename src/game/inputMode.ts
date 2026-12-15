@@ -131,6 +131,8 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/aproxime-se agachado \[Ctrl\]/gi, 'aproxime-se usando Agachar'],
   [/\[C \/ Ctrl\]/gi, 'Descer'],
   [/\[Ctrl\]/gi, 'Descer'],
+  [/\[F \/ Clique\]/gi, 'Carinho:'],
+  [/\[F \/ Click\]/gi, 'Pet:'],
   [/\[Clique\]/gi, 'Toque'],
   [/\[Click\]/gi, 'Tap'],
   [/clique em /gi, 'toque em '],
@@ -161,6 +163,10 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/Recipe Book \[Q\]/gi, 'Recipe Book'],
   [/Receitas \[Q\]/gi, 'Receitas'],
   [/Recipes \[Q\]/gi, 'Recipes'],
+  [/aperte \[X\]/gi, 'toque em Câmera'],
+  [/Aperte \[X\]/g, 'Toque em Câmera'],
+  [/press \[X\]/gi, 'tap Camera'],
+  [/Press \[X\]/g, 'Tap Camera'],
   [/\[X\]/gi, 'Câmera'],
   [/\[Z\]/gi, 'Bestiário'],
   [/\[Q\]\s*ou\s*Toque\s*Abrir/gi, 'Toque para abrir'],
@@ -193,6 +199,8 @@ export function adaptControlPromptText(
       .replace(/Bestiary \[Z\]/gi, 'Bestiary')
       .replace(/Recipe Book \[Q\]/gi, 'Recipe Book')
       .replace(/Recipes \[Q\]/gi, 'Recipes')
+      .replace(/press \[X\]/gi, 'tap Camera')
+      .replace(/Press \[X\]/g, 'Tap Camera')
       .replace(/\[X\]/gi, 'Camera')
       .replace(/\[Z\]/gi, 'Bestiary')
       .replace(/\[Q\]\s*or\s*\[Click\]\s*Open/gi, 'Tap to open')
@@ -201,6 +209,7 @@ export function adaptControlPromptText(
       .replace(/crouch softly with \[Ctrl\]/gi, 'tap Crouch softly')
       .replace(/crouch with \[Ctrl\]/gi, 'tap Crouch')
       .replace(/Crouch with \[Ctrl\]/g, 'Tap Crouch')
+      .replace(/\[F \/ Click\]/gi, 'Pet:')
       .replace(/\[C \/ Ctrl\]/gi, 'Descend')
       .replace(/\[Ctrl\]/gi, 'Descend');
   }
@@ -220,6 +229,7 @@ export function adaptControlPromptText(
 
 export type WorldLeftClickTargetKind =
   | 'book'
+  | 'dragonfly'
   | 'window_curtain'
   | 'lamp_cord'
   | 'cabin_door'
@@ -227,7 +237,28 @@ export type WorldLeftClickTargetKind =
   | 'order_board';
 
 export function canTriggerWithLeftClick(kind: WorldLeftClickTargetKind): boolean {
-  return kind === 'book';
+  return kind === 'book' || kind === 'dragonfly';
+}
+
+export function canLeftClickStorePolaroidFilmOnShelf(params: {
+  holdingPolaroidFilm: boolean;
+  isMounted: boolean;
+  hasOrderBoardTarget: boolean;
+  shelfTarget: { kind: 'place' | 'take'; item?: string; slotIndex: number } | null;
+  modalBlocked: boolean;
+}): boolean {
+  if (
+    params.modalBlocked ||
+    params.isMounted ||
+    params.hasOrderBoardTarget ||
+    !params.holdingPolaroidFilm
+  ) {
+    return false;
+  }
+  return (
+    params.shelfTarget?.kind === 'place' &&
+    params.shelfTarget.item === 'polaroid_film'
+  );
 }
 
 export function canDirectTapCabinProp(propId: string): boolean {

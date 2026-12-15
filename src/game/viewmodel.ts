@@ -673,6 +673,78 @@ export function createViewmodelRig(): ViewmodelRig {
   wateringCanGroup.add(spoutGroup);
   scene.add(wateringCanGroup);
 
+  // Wooden well water bucket in lower-left hand when carrying well water to the dragonfly
+  const waterBucketGroup = new THREE.Group();
+  waterBucketGroup.position.set(-0.26, -0.23, -0.45);
+  waterBucketGroup.visible = false;
+
+  const bucketWoodMat = trackMat(
+    {
+      color: 0xffffff,
+      map: canBrassTex,
+      emissive: 0x3b2412,
+      emissiveIntensity: 0.35,
+    },
+    0.45,
+    0.65
+  );
+  const bucketStaveMat = trackMat(
+    {
+      color: 0x9e6736,
+      emissive: 0x2c1a0a,
+      emissiveIntensity: 0.28,
+    },
+    0.45,
+    0.65
+  );
+  const bucketIronMat = trackMat({ color: 0x3c434a, emissive: 0x101215, emissiveIntensity: 0.25 });
+  const bucketWaterMat = trackMat({
+    color: 0x4ca6e6,
+    emissive: 0x1b5c8c,
+    emissiveIntensity: 0.55,
+  });
+
+  const bucketBody = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.092, 0.072, 0.165, 8)),
+    bucketStaveMat
+  );
+  const bucketHoopTop = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.095, 0.093, 0.018, 8)),
+    bucketIronMat
+  );
+  bucketHoopTop.position.y = 0.056;
+  const bucketHoopBot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.079, 0.075, 0.018, 8)),
+    bucketIronMat
+  );
+  bucketHoopBot.position.y = -0.054;
+  const bucketBail = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.085, 0.009, 4, 8, Math.PI)),
+    bucketIronMat
+  );
+  bucketBail.position.y = 0.082;
+  bucketBail.rotation.y = 0.2;
+  const bucketRim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.086, 0.086, 0.008, 8)),
+    bucketWoodMat
+  );
+  bucketRim.position.y = 0.082;
+  const bucketWaterSurface = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.082, 0.082, 0.01, 8)),
+    bucketWaterMat
+  );
+  bucketWaterSurface.position.y = 0.068;
+  bucketWaterSurface.visible = false;
+  waterBucketGroup.add(
+    bucketBody,
+    bucketHoopTop,
+    bucketHoopBot,
+    bucketBail,
+    bucketRim,
+    bucketWaterSurface
+  );
+  scene.add(waterBucketGroup);
+
   // Floating Polaroid Film Cartridge pack in the lower-left corner when equipped from backpack/shelf
   const buildPolaroidFilmMeshGroup = (scale = 1): THREE.Group => {
     const grp = new THREE.Group();
@@ -1614,7 +1686,11 @@ export function createViewmodelRig(): ViewmodelRig {
     studyPickupProgress = 0,
     polaroidRaiseProgress = 0,
     holdingPolaroidFilm = false,
-    polaroidReloadProgress = 0
+    polaroidReloadProgress = 0,
+    holdingWaterBucket = false,
+    waterBucketHasWater = false,
+    wateringCanWater = 4,
+    bucketPourProgress = 0
   ) => {
     const rawDt = lastElapsed < 0 ? 0.016 : elapsed - lastElapsed;
     lastElapsed = elapsed;
@@ -1712,6 +1788,20 @@ export function createViewmodelRig(): ViewmodelRig {
       !showWateringCan &&
       !isMounted &&
       holdingPolaroidFilm;
+    const showWaterBucket =
+      !showStudyPickup &&
+      !showPolaroidReload &&
+      !showPolaroidRaise &&
+      !showPolaroid &&
+      !showBestiary &&
+      !showBox &&
+      !showPotion &&
+      !showEmptyFlask &&
+      !showIngredient &&
+      !showWateringCan &&
+      !showPolaroidFilm &&
+      !isMounted &&
+      holdingWaterBucket;
 
     studyPickupGroup.visible = showStudyPickup || showPolaroidRaise || showPolaroidReload;
     reloadCartridgeGroup.visible = showPolaroidReload;
@@ -1723,7 +1813,10 @@ export function createViewmodelRig(): ViewmodelRig {
     emptyFlaskGroup.visible = showEmptyFlask;
     ingredientGroup.visible = showIngredient;
     wateringCanGroup.visible = showWateringCan;
+    canWaterSurface.visible = wateringCanWater > 0;
     polaroidFilmGroup.visible = showPolaroidFilm;
+    waterBucketGroup.visible = showWaterBucket;
+    bucketWaterSurface.visible = waterBucketHasWater;
     raincoatGroup.visible = wearingRaincoat;
 
     let sneezeDropY = 0;
@@ -2039,6 +2132,23 @@ export function createViewmodelRig(): ViewmodelRig {
     if (showPolaroidFilm) {
       polaroidFilmGroup.position.set(-0.25 + bobX * 0.7, -0.22 + hoverY - bobY * 0.85, -0.44 + sneezeJoltZ);
       polaroidFilmGroup.rotation.set(-0.1 + bobY * 0.45 + sneezePitch, 0.34 + swayRot, -0.06 - bobX * 0.5);
+    }
+
+    if (showWaterBucket) {
+      let pourTilt = 0;
+      if (bucketPourProgress > 0 && bucketPourProgress < 1) {
+        pourTilt = Math.sin(bucketPourProgress * Math.PI);
+      }
+      waterBucketGroup.position.set(
+        -0.26 + bobX * 0.7 + pourTilt * 0.09,
+        -0.23 + hoverY - bobY * 0.85 + pourTilt * 0.05,
+        -0.45 - pourTilt * 0.07 + sneezeJoltZ
+      );
+      waterBucketGroup.rotation.set(
+        -0.06 + bobY * 0.45 - pourTilt * 0.48 + sneezePitch,
+        0.22 + swayRot * 0.55,
+        -0.04 - bobX * 0.45 - pourTilt * 0.42
+      );
     }
 
     // Update blue pixelated water droplets

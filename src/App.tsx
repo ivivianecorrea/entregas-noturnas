@@ -41,6 +41,7 @@ import {
   subscribeAuthAccount,
   type AuthAccountSummary,
 } from './game/cloudSave';
+import { MAX_WATERING_CAN_WATER } from './game/dragonflyCare';
 import { VesperaEngine } from './game/engine';
 import { createInitialGardenBeds } from './game/garden';
 import { loadStoredLanguage } from './game/i18n';
@@ -126,6 +127,11 @@ const INITIAL_HUD: HudSnapshot = {
   equippedIngredientId: null,
   holdingEmptyFlask: false,
   holdingWateringCan: false,
+  holdingWaterBucket: false,
+  waterBucketHasWater: false,
+  wateringCanWater: MAX_WATERING_CAN_WATER,
+  maxWateringCanWater: MAX_WATERING_CAN_WATER,
+  wellBucketState: 'top_empty',
   holdingBestiary: false,
   holdingRecipeBook: false,
   holdingPolaroidFilm: false,
@@ -173,8 +179,13 @@ const INITIAL_HUD: HudSnapshot = {
   isCarryingBox: false,
   isCrouching: false,
   animalStealthHintText: null,
+  polaroidFilmHintText: null,
   isMounted: false,
   isRidingDragonfly: false,
+  dragonflyDryDays: 0,
+  dragonflyHydratedToday: false,
+  dragonflyCanSprint: true,
+  dragonflyGroundRunning: false,
   isPointerLocked: false,
   isBeingDragged: false,
   dragIntensity: 0,

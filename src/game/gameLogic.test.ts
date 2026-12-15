@@ -256,9 +256,12 @@ import {
   computeForestMapActorMarkers,
   distanceToAnyRoad,
   getRouteLength,
+  isPointInMirrorPuddle,
+  MIRROR_PUDDLES,
   NARROW_BRIDGES,
   resolveCrossroadsSignSideForViewer,
   ROUTE_CROSSROADS,
+  sampleRoutePoint,
   TOWN_ROUTES,
   TRUNK_PATH,
 } from './routes';
@@ -311,6 +314,7 @@ import {
   getRetroItemCollectSequence,
   getRetroPotionConsumeSequence,
   getRetroSneezeSequence,
+  INTERACT_SFX_VOLUMES,
   MASTER_HEADROOM_BOOST,
   MASTER_LIMITER_CONFIG,
   NIGHT_FOREST_SOUND_VARIANTS,
@@ -471,6 +475,7 @@ import {
   registerBestiaryPhotoSubjects,
   reloadPolaroidFilmPack,
   resolveIndexCategoryClick,
+  resolvePolaroidKeyXAction,
   sanitizePolaroidMemosMap,
   sanitizePolaroidMemoMeta,
   selectBestiaryCaptureTargets,
@@ -3440,7 +3445,14 @@ test('retro 8-bit chiptune sequences cover dragonfly flight bursts, item collect
   assert.ok(fastBeat.filterHz <= 550);
   assert.ok(fastBeat.durationSec >= 0.02 && fastBeat.durationSec <= 0.05);
 
+  assert.ok(INTERACT_SFX_VOLUMES.primary > 0 && INTERACT_SFX_VOLUMES.primary <= 0.06);
+  assert.ok(INTERACT_SFX_VOLUMES.secondary > 0 && INTERACT_SFX_VOLUMES.secondary <= 0.05);
+  for (const variant of ['herb', 'critter', 'tool', 'parcel'] as const) {
+    assert.ok(getRetroItemCollectSequence(variant).every((n) => n.volume <= 0.07));
+  }
+
   const audio = new GameAudio();
+  audio.playInteract();
   audio.playItemCollect('herb');
   audio.playItemCollect('critter');
   audio.playItemCollect('tool');
@@ -3460,6 +3472,7 @@ import {
   adaptControlPromptText,
   BOTTOM_HUD_HINTS_STORAGE_KEY,
   canDirectTapCabinProp,
+  canLeftClickStorePolaroidFilmOnShelf,
   canTriggerWithLeftClick,
   detectInitialControlMode,
   hasAnyHandOrUiToUnequip,
@@ -10083,6 +10096,13 @@ test('Recipe Book stacks flush atop Bestiary on starting study desk and rewritte
     assert.equal(s12.stepNumber, 12);
     assert.equal(s12.id, 'fly_to_town');
     assert.match(s12.instruction, /\[3\]/);
+    if (lang === 'en') {
+      assert.match(s12.instruction, /\(Map \[3\]\)/);
+      assert.equal(/or Map \[3\]/i.test(s12.instruction), false);
+    } else {
+      assert.match(s12.instruction, /\(Mapa \[3\]\)/);
+      assert.equal(/ou Mapa \[3\]/i.test(s12.instruction), false);
+    }
 
     // Step 13: Deliver at door once near destination town
     const s13 = getFirstDeliveryTutorialStep(
@@ -10565,5 +10585,184 @@ test('night sky stars stay sparse, 1x1 native pixel sized, softly tinted, and re
   assert.ok(worldSrc.includes('depthWrite: false'), 'Stars must not write to depth buffer');
   assert.ok(worldSrc.includes('starsPoints.renderOrder = -1'), 'Stars render before rain/transparent layers');
 });
+
+test('polaroid film hand equip, [X] camera insertion guards, didactic first-time hint, and left-click shelf storage work cleanly', () => {
+  // 1. [X] while holding Polaroid film inserts only when camera is unlocked and not full (< 10)
+  assert.equal(
+    resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: false,
+      hasPolaroidCamera: true,
+      filmRemaining: 10,
+      cartridges: 1,
+    }),
+    'toggle_viewfinder'
+  );
+  assert.equal(
+    resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: true,
+      hasPolaroidCamera: false,
+      filmRemaining: 0,
+      cartridges: 2,
+    }),
+    'blocked_no_camera'
+  );
+  assert.equal(
+    resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: true,
+      hasPolaroidCamera: true,
+      filmRemaining: POLAROID_FILM_CAPACITY,
+      cartridges: 2,
+    }),
+    'blocked_full'
+  );
+  assert.equal(
+    resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: true,
+      hasPolaroidCamera: true,
+      filmRemaining: 3,
+      cartridges: 0,
+    }),
+    'blocked_empty'
+  );
+  assert.equal(
+    resolvePolaroidKeyXAction({
+      holdingPolaroidFilm: true,
+      hasPolaroidCamera: true,
+      filmRemaining: 4,
+      cartridges: 2,
+    }),
+    'insert_film'
+  );
+
+  // 2. Left-click shelf storage requires holding polaroid_film, valid place target, and no modal/mount/order-board conflict
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: true,
+      isMounted: false,
+      hasOrderBoardTarget: false,
+      shelfTarget: { kind: 'place', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: false,
+    }),
+    true
+  );
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: false,
+      isMounted: false,
+      hasOrderBoardTarget: false,
+      shelfTarget: { kind: 'place', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: false,
+    }),
+    false
+  );
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: true,
+      isMounted: true,
+      hasOrderBoardTarget: false,
+      shelfTarget: { kind: 'place', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: false,
+    }),
+    false
+  );
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: true,
+      isMounted: false,
+      hasOrderBoardTarget: true,
+      shelfTarget: { kind: 'place', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: false,
+    }),
+    false
+  );
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: true,
+      isMounted: false,
+      hasOrderBoardTarget: false,
+      shelfTarget: { kind: 'take', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: false,
+    }),
+    false
+  );
+  assert.equal(
+    canLeftClickStorePolaroidFilmOnShelf({
+      holdingPolaroidFilm: true,
+      isMounted: false,
+      hasOrderBoardTarget: false,
+      shelfTarget: { kind: 'place', item: 'polaroid_film', slotIndex: 2 },
+      modalBlocked: true,
+    }),
+    false
+  );
+
+  // 3. Touch prompt adaptation keeps the didactic [X] hint and shelf store prompt natural in PT-BR & EN
+  const ptTouchHint = adaptControlPromptText(
+    'Dica: pegue o Filme Polaroid na mão pelo inventário e aperte [X] para inseri-lo na câmera.',
+    'touch',
+    'pt-BR'
+  );
+  assert.ok(!ptTouchHint.includes('[X]') && ptTouchHint.includes('toque em Câmera'));
+  const enTouchHint = adaptControlPromptText(
+    'Tip: take Polaroid Film into your hand from the inventory and press [X] to insert it into the camera.',
+    'touch',
+    'en'
+  );
+  assert.ok(!enTouchHint.includes('[X]') && enTouchHint.includes('tap Camera'));
+
+  // 4. Save sanitization preserves bestiary.filmHintShown while keeping top-level Firestore snapshot <= 40 keys
+  const sanitized = sanitizeSerializableProgress({
+    day: 2,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: [],
+      lastPage: 0,
+      filmRemaining: 6,
+      filmHintShown: true,
+    },
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.bestiary?.filmHintShown, true);
+  const payload = buildFirestoreSavePayload('uid_film_hint', sanitized);
+  assert.ok(Object.keys(payload.snapshot).length <= 40);
+  assert.equal(payload.snapshot.bestiary?.filmHintShown, true);
+
+  // 5. Engine wiring verifies backpack click equips film in hand without auto-reloading
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(
+    engineSrc.includes("} else if (entry.kind === 'polaroid_film') {\n      this.equipPolaroidFilmInHand();"),
+    'Clicking polaroid_film in backpack must equip it in hand'
+  );
+  assert.ok(
+    engineSrc.includes("if (code === 'KeyX') this.handlePolaroidKeyX();"),
+    'KeyX must route through handlePolaroidKeyX'
+  );
+
+  // 6. Bottom-right HUD omits held-item indicator texts ("Em mãos:" / "Holding:")
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(hudSrc.includes('Em mãos:'), false);
+  assert.equal(hudSrc.includes('Holding:'), false);
+});
+
+test('roads remain clear of procedural roadside mirror puddles and wet-stone rim meshes', () => {
+  assert.equal(MIRROR_PUDDLES.length, 0);
+  for (const t of [0.22, 0.37, 0.54, 0.71, 0.85]) {
+    const pt = sampleRoutePoint('mirror_bridge', t);
+    assert.equal(isPointInMirrorPuddle(pt.x, pt.z), false);
+  }
+  const worldBuilderSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(worldBuilderSrc.includes('puddlesGroup'), false);
+  assert.equal(worldBuilderSrc.includes('MIRROR_PUDDLES'), false);
+});
+
 
 

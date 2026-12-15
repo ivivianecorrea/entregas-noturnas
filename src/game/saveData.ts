@@ -17,6 +17,10 @@ import {
   type BestiaryEntryId,
   type PolaroidMemoMeta,
 } from './bestiary';
+import {
+  sanitizeDragonflyCareState,
+  type DragonflyCareState,
+} from './dragonflyCare';
 import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
 import { INPUT_MODE_ORDER, loadStoredBottomHudHints } from './inputMode';
@@ -74,6 +78,8 @@ export interface SerializableBestiaryProgress {
   lastPage: number;
   photoMemos?: Record<string, PolaroidMemoMeta>;
   filmRemaining?: number;
+  filmHintShown?: boolean;
+  dragonflyCare?: DragonflyCareState;
 }
 
 export interface SerializableGameProgress {
@@ -502,6 +508,8 @@ export function sanitizeSerializableProgress(
         Number.isFinite(src.bestiary.filmRemaining)
           ? Math.max(0, Math.min(POLAROID_FILM_CAPACITY, Math.floor(src.bestiary.filmRemaining)))
           : POLAROID_FILM_CAPACITY,
+      filmHintShown: Boolean(src.bestiary?.filmHintShown),
+      dragonflyCare: sanitizeDragonflyCareState(src.bestiary?.dragonflyCare),
     },
   };
 }

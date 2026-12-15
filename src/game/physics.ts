@@ -59,6 +59,7 @@ export function canSafelyDismount(x: number, y: number, z: number): boolean {
 }
 
 export const CABIN_CENTER = { x: 0, z: 0 };
+export const WELL_POS = { x: -5.85, z: 0.25 };
 export const PIER_CENTER = { x: 0, z: 14 };
 export const CABIN_ROOF_PEAK_HEIGHT = 5.65;
 export const CABIN_CHIMNEY_PEAK_HEIGHT = 6.1;
@@ -124,6 +125,7 @@ export interface MoveInput {
   dragonflySpeedMult?: number;
   dragonflyAgilityMult?: number;
   dragonflyMaxAltitude?: number;
+  dragonflyCanSprint?: boolean;
   walkSpeedMult?: number;
   staminaRegenMult?: number;
   jumpVelocityMult?: number;
@@ -251,6 +253,14 @@ export function createStaticColliders(): AabbCollider[] {
     { minX: -3.55, maxX: -2.74, minZ: 0.08, maxZ: 1.12, maxY: 1.2 },
     // Interior coat & hat rack beside the front doorway (right side)
     { minX: 1.54, maxX: 2.04, minZ: 2.76, maxZ: 3.5, maxY: 1.85 },
+    // Exterior stone water well on the west side of the cabin
+    {
+      minX: WELL_POS.x - 0.8,
+      maxX: WELL_POS.x + 0.8,
+      minZ: WELL_POS.z - 0.8,
+      maxZ: WELL_POS.z + 0.8,
+      maxY: 2.8,
+    },
   ];
 
   addTownStaticColliders(colliders, 'mushroom_skylight');
@@ -572,7 +582,8 @@ export function stepPlayerMovement(
     // Dragonfly flight kinematics: responsive glide + altitude control + Oficina da Libélula upgrades
     const speedUpgrade = input.dragonflySpeedMult ?? 1;
     const agilityUpgrade = input.dragonflyAgilityMult ?? 1;
-    const flySpeed = (input.sprint ? 16.5 : 11.2) * speedUpgrade;
+    const effectiveSprint = Boolean(input.sprint) && input.dragonflyCanSprint !== false;
+    const flySpeed = (effectiveSprint ? 16.5 : 11.2) * speedUpgrade;
     const sinYaw = Math.sin(body.yaw);
     const cosYaw = Math.cos(body.yaw);
 

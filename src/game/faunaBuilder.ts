@@ -826,7 +826,7 @@ export function generateForestFaunaPlacements(
         z: lake.z + Math.sin(ang) * dist,
       };
     }
-    if (slot <= 6) {
+    if (slot <= 6 || MIRROR_PUDDLES.length === 0) {
       const b = NARROW_BRIDGES[(slot + Math.floor(attempt / 14)) % NARROW_BRIDGES.length];
       const sinY = Math.sin(b.yaw);
       const cosY = Math.cos(b.yaw);
