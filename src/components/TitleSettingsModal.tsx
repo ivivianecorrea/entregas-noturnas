@@ -12,12 +12,14 @@ interface TitleSettingsModalProps {
   language: GameLanguage;
   inputModePreference: InputModePreference;
   activeControlMode: ActiveControlMode;
+  bottomHudHintsEnabled: boolean;
   muted: boolean;
   masterVolume: number;
   unlockedAchievementCount: number;
   totalAchievementCount: number;
   onChangeLanguage: (language: GameLanguage) => void;
   onChangeInputMode: (mode: InputModePreference) => void;
+  onChangeBottomHudHints: (enabled: boolean) => void;
   onOpenSoundSettings: () => void;
   onOpenAchievements: () => void;
   onClose: () => void;
@@ -29,12 +31,14 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
   language,
   inputModePreference,
   activeControlMode,
+  bottomHudHintsEnabled,
   muted,
   masterVolume,
   unlockedAchievementCount,
   totalAchievementCount,
   onChangeLanguage,
   onChangeInputMode,
+  onChangeBottomHudHints,
   onOpenSoundSettings,
   onOpenAchievements,
   onClose,
@@ -160,6 +164,57 @@ export const TitleSettingsModal: React.FC<TitleSettingsModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div className="ps1-title-divider border-t-2 pt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-white sm:text-base">
+              <span>{en ? 'Button Prompts' : 'Dicas de Botões'}</span>
+              <span className="text-xs font-normal text-white/90 sm:text-sm">
+                {bottomHudHintsEnabled
+                  ? en
+                    ? 'On'
+                    : 'Ativadas'
+                  : en
+                  ? 'Off'
+                  : 'Desativadas'}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-2 gap-2.5"
+              role="group"
+              aria-label={
+                en ? 'Bottom HUD button prompts' : 'Dicas de botões na parte inferior'
+              }
+            >
+              <button
+                type="button"
+                aria-pressed={bottomHudHintsEnabled}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onChangeBottomHudHints(true);
+                }}
+                className={`${
+                  bottomHudHintsEnabled ? 'ps1-title-btn-selected' : 'ps1-title-btn'
+                } cursor-pointer px-3 py-2 text-sm font-bold text-white sm:text-base`}
+              >
+                {bottomHudHintsEnabled ? '> ' : ''}
+                {en ? 'On' : 'Ativadas'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={!bottomHudHintsEnabled}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onChangeBottomHudHints(false);
+                }}
+                className={`${
+                  !bottomHudHintsEnabled ? 'ps1-title-btn-selected' : 'ps1-title-btn'
+                } cursor-pointer px-3 py-2 text-sm font-bold text-white sm:text-base`}
+              >
+                {!bottomHudHintsEnabled ? '> ' : ''}
+                {en ? 'Off' : 'Desativadas'}
+              </button>
             </div>
           </div>
 

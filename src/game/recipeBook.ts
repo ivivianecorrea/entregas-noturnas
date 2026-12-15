@@ -608,6 +608,67 @@ export function getRecipeBookEntryCopy(
   };
 }
 
+export interface RecipeBookRightPageModel {
+  isDiscovered: boolean;
+  categoryShort: string;
+  title: string;
+  subtitle: string | null;
+  showTextFormulaBox: false;
+  loreText: string;
+  highlightTitle: string;
+  highlightText: string;
+}
+
+export function getRecipeBookRightPageModel(
+  entry: RecipeBookEntryDef,
+  discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>,
+  discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>,
+  lang: GameLanguage = 'pt-BR'
+): RecipeBookRightPageModel {
+  const copy = getRecipeBookEntryCopy(entry, discoveredIngredients, discoveredRecipes, lang);
+  return {
+    isDiscovered: copy.isDiscovered,
+    categoryShort: copy.categoryShort,
+    title: copy.title,
+    subtitle: entry.kind === 'recipe' ? null : copy.subtitle,
+    showTextFormulaBox: false,
+    loreText: copy.loreText,
+    highlightTitle: copy.highlightTitle,
+    highlightText: copy.highlightText,
+  };
+}
+
+export interface RecipeBookLeftCardLabel {
+  kind: 'ingredient' | 'recipe';
+  parts: Array<{ id: string; label: string; discovered: boolean }>;
+  text: string;
+}
+
+export function getRecipeBookLeftCardLabel(
+  entry: RecipeBookEntryDef,
+  discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>,
+  discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>,
+  lang: GameLanguage = 'pt-BR'
+): RecipeBookLeftCardLabel {
+  const copy = getRecipeBookEntryCopy(entry, discoveredIngredients, discoveredRecipes, lang);
+  if (entry.kind === 'ingredient') {
+    return {
+      kind: 'ingredient',
+      parts: [{ id: entry.id, label: copy.title, discovered: copy.isDiscovered }],
+      text: copy.title,
+    };
+  }
+  return {
+    kind: 'recipe',
+    parts: copy.formulaParts.map((part) => ({
+      id: part.id,
+      label: part.label,
+      discovered: part.discovered,
+    })),
+    text: copy.formulaParts.map((part) => part.label).join(' + '),
+  };
+}
+
 function applyCrispLetterSpacing(ctx: CanvasRenderingContext2D, px: string) {
   const anyCtx = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
   if ('letterSpacing' in anyCtx) {

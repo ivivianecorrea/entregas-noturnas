@@ -19,7 +19,7 @@ import {
 } from './bestiary';
 import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
-import { INPUT_MODE_ORDER } from './inputMode';
+import { INPUT_MODE_ORDER, loadStoredBottomHudHints } from './inputMode';
 import { START_HOUR } from './timeCycle';
 import {
   createInitialConsumables,
@@ -85,6 +85,7 @@ export interface SerializableGameProgress {
   oilFlasks: number;
   potionsCarried: number;
   hasWateringCan: boolean;
+  hasRecipeBook?: boolean;
   hasRaincoat: boolean;
   wearingRaincoat: boolean;
   coldState: ColdExposureState;
@@ -385,6 +386,10 @@ export function sanitizeSerializableProgress(
   const settings: GameSettings = {
     headBobEnabled: rawSettings.headBobEnabled !== false,
     ps1JitterEnabled: rawSettings.ps1JitterEnabled !== false,
+    bottomHudHintsEnabled:
+      typeof rawSettings.bottomHudHintsEnabled === 'boolean'
+        ? rawSettings.bottomHudHintsEnabled
+        : loadStoredBottomHudHints(),
     muted: Boolean(rawSettings.muted),
     masterVolume: clampVolumeUnit(
       rawSettings.masterVolume,
@@ -424,6 +429,10 @@ export function sanitizeSerializableProgress(
     oilFlasks: Math.min(10, intNonNeg(src.oilFlasks, 2)),
     potionsCarried: Math.min(20, intNonNeg(src.potionsCarried, 1)),
     hasWateringCan: Boolean(src.hasWateringCan),
+    hasRecipeBook:
+      src.hasRecipeBook !== undefined
+        ? Boolean(src.hasRecipeBook)
+        : Array.isArray(src.discoveredRecipes) && src.discoveredRecipes.length > 0,
     hasRaincoat,
     wearingRaincoat,
     coldState,

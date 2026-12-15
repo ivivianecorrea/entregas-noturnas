@@ -242,15 +242,6 @@ export function buildBackpackInventoryEntries(
     });
   }
 
-  if (inv.hasBestiaryKit) {
-    entries.push({
-      key: 'bestiary',
-      kind: 'bestiary',
-      name: en ? 'Bestiary Journal' : 'Livro Bestiário',
-      count: 1,
-    });
-  }
-
   const filmCartridges = Math.max(0, Math.floor(inv.polaroidFilmCartridges ?? 0));
   if (filmCartridges > 0) {
     entries.push({

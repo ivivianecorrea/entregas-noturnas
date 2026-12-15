@@ -16,6 +16,7 @@ interface GameModalsProps {
   onReturnTitle: () => void;
   onToggleHeadBob: () => void;
   onTogglePs1Jitter: () => void;
+  onToggleBottomHudHints: () => void;
   onCycleInputMode: () => void;
   onChangeLanguage: (language: GameLanguage) => void;
 }
@@ -30,6 +31,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onReturnTitle,
   onToggleHeadBob,
   onTogglePs1Jitter,
+  onToggleBottomHudHints,
   onCycleInputMode,
   onChangeLanguage,
 }) => {
@@ -136,6 +138,29 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   : en
                   ? '[Off]'
                   : '[Desligado]'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleBottomHudHints}
+              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+            >
+              <span>
+                {hud.settings.bottomHudHintsEnabled ? '> ' : ''}
+                {en ? 'Button Prompts' : 'Dicas de Botões'}
+              </span>
+              <span
+                className={
+                  hud.settings.bottomHudHintsEnabled ? 'text-[#ffd966]' : 'text-white/80'
+                }
+              >
+                {hud.settings.bottomHudHintsEnabled
+                  ? en
+                    ? '[On]'
+                    : '[Ativadas]'
+                  : en
+                  ? '[Off]'
+                  : '[Desativadas]'}
               </span>
             </button>
             <button

@@ -12,7 +12,9 @@ import {
   getRecipeBookCategoryIndexRows,
   getRecipeBookEntryCopy,
   getRecipeBookEntryForSpread,
+  getRecipeBookLeftCardLabel,
   getRecipeBookPageSafeInsets,
+  getRecipeBookRightPageModel,
   RECIPE_BOOK_CATEGORIES,
   type RecipeBookCategoryId,
   type RecipeBookCategoryMeta,
@@ -138,6 +140,12 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
   const entryCopy = entry
     ? getRecipeBookEntryCopy(entry, discoveredIngSet, discoveredRecSet, lang)
     : null;
+  const leftCardLabel = entry
+    ? getRecipeBookLeftCardLabel(entry, discoveredIngSet, discoveredRecSet, lang)
+    : null;
+  const rightPageModel = entry
+    ? getRecipeBookRightPageModel(entry, discoveredIngSet, discoveredRecSet, lang)
+    : null;
   const catMeta = entry ? CATEGORY_BY_ID[entry.category] : null;
   const bounds = hud.recipeBookPageBounds;
 
@@ -255,9 +263,9 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
               ))}
             </div>
           </div>
-        ) : entry && entryCopy && catMeta ? (
-          <div className="flex min-w-0 w-full flex-1 flex-col gap-3">
-            <div className="mx-auto flex w-48 max-w-full -rotate-1 flex-col items-center border-2 border-[#6e7b52] bg-[#faf5e8] p-2.5 shadow-[3px_3px_0px_rgba(0,0,0,0.25)]">
+        ) : entry && entryCopy && leftCardLabel && rightPageModel && catMeta ? (
+          <div className="flex min-w-0 w-full flex-1 flex-col gap-3.5">
+            <div className="mx-auto flex w-64 max-w-full -rotate-1 flex-col items-center border-2 border-[#6e7b52] bg-[#faf5e8] p-2.5 shadow-[3px_3px_0px_rgba(0,0,0,0.25)]">
               <div className="flex h-24 w-full items-center justify-center border border-[#4d5c38] bg-[#ede0c2]">
                 <PixelSpriteCanvas
                   spec={
@@ -289,39 +297,50 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
                   ))}
                 </div>
               )}
-              <span className="mt-2 w-full break-words [overflow-wrap:anywhere] text-center text-xs font-bold text-[#1a0d05]">
-                {entryCopy.title}
-              </span>
+              {leftCardLabel.kind === 'recipe' ? (
+                <div className="mt-2 flex min-w-0 w-full flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-center text-[11px] font-bold leading-snug text-[#1a0d05]">
+                  {leftCardLabel.parts.map((part, i) => (
+                    <React.Fragment key={part.id + i}>
+                      <span className="max-w-full break-words">{part.label}</span>
+                      {i < leftCardLabel.parts.length - 1 && (
+                        <span aria-hidden="true" className="text-[#4f3520]">
+                          +
+                        </span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+              ) : (
+                <span className="mt-2 w-full break-words [overflow-wrap:anywhere] text-center text-xs font-bold text-[#1a0d05]">
+                  {leftCardLabel.text}
+                </span>
+              )}
             </div>
 
             <div className="min-w-0 w-full">
               <h2 className="break-words [overflow-wrap:anywhere] text-base font-bold leading-snug text-[#1a0d05]">
-                {entryCopy.title}
+                {rightPageModel.title}
               </h2>
-              <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs font-bold text-[#4f3520]">
-                {entryCopy.subtitle}
-              </p>
+              {rightPageModel.subtitle !== null && (
+                <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs font-bold text-[#4f3520]">
+                  {rightPageModel.subtitle}
+                </p>
+              )}
             </div>
 
-            {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
-              <div className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-2 border-[#6b5333]/60 bg-[#e7d7b2] px-2.5 py-2 text-xs font-bold text-[#241308]">
-                {entryCopy.formulaParts.map((p) => p.label).join(' + ')}
-              </div>
-            )}
-
-            <p className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-t-2 border-[#1f3a24]/35 pt-2 text-xs leading-relaxed text-[#241308]">
-              {entryCopy.loreText}
+            <p className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-t-2 border-[#1f3a24]/35 pt-2.5 text-xs leading-relaxed text-[#241308]">
+              {rightPageModel.loreText}
             </p>
 
-            <div className="min-w-0 w-full border-2 border-[#1f3a24] bg-[#e7d7b2] p-2.5">
+            <div className="min-w-0 w-full border-2 border-[#1f3a24] bg-[#e7d7b2] p-3">
               <div
                 className="break-words text-xs font-bold uppercase tracking-wide"
                 style={{ color: catMeta.accentHex }}
               >
-                {entryCopy.highlightTitle}
+                {rightPageModel.highlightTitle}
               </div>
-              <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[#1a0d05]">
-                {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
+              <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[#1a0d05]">
+                {adaptControlPromptText(rightPageModel.highlightText, hud.activeControlMode, lang)}
               </p>
             </div>
 
@@ -465,11 +484,32 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
         </div>
 
         {/* Tilted specimen label locked cleanly inside the 3D specimen card bottom cream strip */}
-        {spread > 0 && entry && entryCopy && catMeta && (
-          <div className="pointer-events-none absolute left-1/2 top-[72.4%] flex max-h-[9%] w-[48%] max-w-[48%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.375deg] items-center justify-center overflow-hidden px-1 text-center">
-            <span className="block w-full break-words [overflow-wrap:anywhere] text-[9.5px] font-bold leading-[1.18] text-[#1a0d05] lg:text-[11.5px]">
-              {entryCopy.title}
-            </span>
+        {spread > 0 && entry && entryCopy && leftCardLabel && catMeta && (
+          <div className="pointer-events-none absolute left-1/2 top-[73%] flex max-h-[10.8%] w-[54%] max-w-[54%] -translate-x-1/2 -translate-y-1/2 -rotate-[1.375deg] items-center justify-center overflow-hidden px-1 text-center">
+            {leftCardLabel.kind === 'recipe' ? (
+              <div
+                className={`flex min-w-0 w-full flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-center font-bold text-[#1a0d05] ${
+                  leftCardLabel.parts.length >= 3
+                    ? 'text-[7.5px] leading-[1.16] sm:text-[8.5px] lg:text-[9.5px]'
+                    : 'text-[8.5px] leading-[1.2] sm:text-[9.5px] lg:text-[10.5px]'
+                }`}
+              >
+                {leftCardLabel.parts.map((part, i) => (
+                  <React.Fragment key={part.id + i}>
+                    <span className="max-w-full break-words">{part.label}</span>
+                    {i < leftCardLabel.parts.length - 1 && (
+                      <span aria-hidden="true" className="text-[#4f3520]">
+                        +
+                      </span>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+            ) : (
+              <span className="block w-full break-words [overflow-wrap:anywhere] text-[9.5px] font-bold leading-[1.18] text-[#1a0d05] lg:text-[11.5px]">
+                {leftCardLabel.text}
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -547,10 +587,10 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
                 <span className="shrink-0 whitespace-nowrap">{en ? 'Pg. 1' : 'Pág. 1'}</span>
               </div>
             </>
-          ) : entry && entryCopy && catMeta ? (
+          ) : entry && entryCopy && rightPageModel && catMeta ? (
             <>
               <div className="flex shrink-0 min-w-0 w-full items-center justify-between gap-2">
-                {entryCopy.isDiscovered ? (
+                {rightPageModel.isDiscovered ? (
                   <span
                     className="min-w-0 truncate border-2 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide lg:px-2 lg:text-[11px]"
                     style={{
@@ -558,7 +598,7 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
                       color: catMeta.accentHex,
                     }}
                   >
-                    {entryCopy.categoryShort}
+                    {rightPageModel.categoryShort}
                   </span>
                 ) : (
                   <span className="min-w-0 truncate border-2 border-[#6a5844] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[#5a4128] lg:px-2 lg:text-[11px]">
@@ -581,37 +621,37 @@ export const RecipeBookOverlay: React.FC<RecipeBookOverlayProps> = ({
               </div>
 
               <div className="min-h-0 min-w-0 w-full flex-1 overflow-y-auto py-1">
-                <div className="flex min-h-full min-w-0 w-full flex-col justify-center gap-1.5 lg:gap-2">
+                <div className="flex min-h-full min-w-0 w-full flex-col justify-center gap-2.5 lg:gap-3.5">
                   <div className="min-w-0 w-full">
-                    <h2 className="break-words [overflow-wrap:anywhere] text-[13px] font-bold leading-snug text-[#1a0d05] lg:text-base">
-                      {entryCopy.title}
+                    <h2 className="break-words [overflow-wrap:anywhere] text-sm font-bold leading-snug text-[#1a0d05] lg:text-[17px]">
+                      {rightPageModel.title}
                     </h2>
-                    <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[10px] font-bold leading-snug text-[#2c4a32] lg:text-xs">
-                      {entryCopy.subtitle}
+                    {rightPageModel.subtitle !== null && (
+                      <p className="mt-1 break-words [overflow-wrap:anywhere] text-[10.5px] font-bold leading-snug text-[#2c4a32] lg:text-xs">
+                        {rightPageModel.subtitle}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 w-full border-t-2 border-[#1f3a24]/35 pt-2.5">
+                    <p className="break-words [overflow-wrap:anywhere] text-[11px] leading-[1.45] text-[#241308] lg:text-[13px]">
+                      {rightPageModel.loreText}
                     </p>
                   </div>
 
-                  {entry.kind === 'recipe' && entryCopy.formulaParts.length > 0 && (
-                    <div className="min-w-0 w-full break-words [overflow-wrap:anywhere] border-2 border-[#6b5333]/65 bg-[#e7d7b2]/85 px-2 py-1 text-[10px] font-bold leading-snug text-[#241308] lg:py-1.5 lg:text-xs">
-                      {entryCopy.formulaParts.map((part) => part.label).join(' + ')}
-                    </div>
-                  )}
-
-                  <div className="min-w-0 w-full border-t-2 border-[#1f3a24]/35 pt-1.5">
-                    <p className="break-words [overflow-wrap:anywhere] text-[10px] leading-[1.38] text-[#241308] lg:text-[12px]">
-                      {entryCopy.loreText}
-                    </p>
-                  </div>
-
-                  <div className="min-w-0 w-full border-2 border-[#1f3a24]/80 bg-[#e7d7b2]/85 px-2 py-1.5 lg:px-2.5 lg:py-2">
+                  <div className="min-w-0 w-full border-2 border-[#1f3a24]/80 bg-[#e7d7b2]/85 px-2.5 py-2 lg:px-3 lg:py-2.5">
                     <div
-                      className="break-words text-[9.5px] font-bold uppercase tracking-wide lg:text-[11px]"
+                      className="break-words text-[10px] font-bold uppercase tracking-wide lg:text-xs"
                       style={{ color: catMeta.accentHex }}
                     >
-                      {entryCopy.highlightTitle}
+                      {rightPageModel.highlightTitle}
                     </div>
-                    <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[10px] leading-[1.35] text-[#1a0d05] lg:text-[11.5px]">
-                      {adaptControlPromptText(entryCopy.highlightText, hud.activeControlMode, lang)}
+                    <p className="mt-1 break-words [overflow-wrap:anywhere] text-[10.5px] leading-[1.42] text-[#1a0d05] lg:text-[12.5px]">
+                      {adaptControlPromptText(
+                        rightPageModel.highlightText,
+                        hud.activeControlMode,
+                        lang
+                      )}
                     </p>
                   </div>
                 </div>

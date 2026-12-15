@@ -1439,6 +1439,11 @@ export function getLocalizedInteractablePrompt(
         label: 'Study Desk',
         hint: '[E] Pick Up Polaroid Camera & Bestiary',
       };
+    case 'recipe_book':
+      return {
+        label: 'Recipe Book',
+        hint: '[E] Pick Up Recipe Book',
+      };
     case 'dragonfly_plush':
       return {
         label: 'Dragonfly Plushie',

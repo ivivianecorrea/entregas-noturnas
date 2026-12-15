@@ -44,7 +44,10 @@ import {
 import { VesperaEngine } from './game/engine';
 import { createInitialGardenBeds } from './game/garden';
 import { loadStoredLanguage } from './game/i18n';
-import { detectInitialControlMode } from './game/inputMode';
+import {
+  detectInitialControlMode,
+  loadStoredBottomHudHints,
+} from './game/inputMode';
 import { RECIPE_BOOK_TOTAL_SPREADS } from './game/recipeBook';
 import {
   ACCOUNT_CACHE_KEY_PREFIX,
@@ -105,6 +108,7 @@ const INITIAL_HUD: HudSnapshot = {
   activeParcelTownId: null,
   hasWateringCan: false,
   hasBestiaryKit: false,
+  hasRecipeBook: false,
   hasRaincoat: false,
   wearingRaincoat: false,
   hasCold: false,
@@ -205,6 +209,7 @@ const INITIAL_HUD: HudSnapshot = {
   settings: {
     headBobEnabled: true,
     ps1JitterEnabled: true,
+    bottomHudHintsEnabled: loadStoredBottomHudHints(),
     muted: false,
     masterVolume: 1,
     sfxVolume: 1,
@@ -627,6 +632,7 @@ export default function App() {
               onToggleOverlay={(overlay) => engineRef.current?.toggleOverlay(overlay)}
               onToggleWateringCan={() => engineRef.current?.equipLeftHand('watering_can')}
               onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
+              onUnequipHands={() => engineRef.current?.unequipHandItems()}
               onUseOilFlask={() => engineRef.current?.useOilFlask()}
               onUseSoundFlask={() => engineRef.current?.useSoundFlask()}
               onUseFairySweet={() => engineRef.current?.useFairySweet()}
@@ -738,6 +744,7 @@ export default function App() {
             onReturnTitle={() => engineRef.current?.returnToTitle()}
             onToggleHeadBob={() => engineRef.current?.toggleHeadBob()}
             onTogglePs1Jitter={() => engineRef.current?.togglePs1Jitter()}
+            onToggleBottomHudHints={() => engineRef.current?.toggleBottomHudHints()}
             onCycleInputMode={() => engineRef.current?.cycleInputModePreference()}
             onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
           />
@@ -749,12 +756,16 @@ export default function App() {
           language={hud.settings.language}
           inputModePreference={hud.settings.inputModePreference}
           activeControlMode={hud.activeControlMode}
+          bottomHudHintsEnabled={hud.settings.bottomHudHintsEnabled}
           muted={hud.settings.muted}
           masterVolume={hud.settings.masterVolume}
           unlockedAchievementCount={hud.achievements.unlockedIds.length}
           totalAchievementCount={BADGE_DEFINITIONS.length}
           onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
           onChangeInputMode={(pref) => engineRef.current?.setInputModePreference(pref)}
+          onChangeBottomHudHints={(enabled) =>
+            engineRef.current?.setBottomHudHintsEnabled(enabled)
+          }
           onOpenSoundSettings={() => setSoundSettingsOpen(true)}
           onOpenAchievements={handleOpenAchievements}
           onClose={() => setTitleSettingsOpen(false)}

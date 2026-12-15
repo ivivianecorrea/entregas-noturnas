@@ -1,4 +1,10 @@
-import type { ActiveControlMode, InputModePreference } from './types';
+import type {
+  ActiveControlMode,
+  ActiveOverlayScreen,
+  ActiveStationModal,
+  InputModePreference,
+  LeftHandItem,
+} from './types';
 
 export const INPUT_MODE_ORDER: InputModePreference[] = ['auto', 'pc', 'touch'];
 
@@ -191,3 +197,106 @@ export function adaptControlPromptText(
     .replace(/\n[^\S\n]+/g, '\n')
     .trim();
 }
+
+export type WorldLeftClickTargetKind =
+  | 'book'
+  | 'window_curtain'
+  | 'lamp_cord'
+  | 'cabin_door'
+  | 'dragonfly_plush'
+  | 'order_board';
+
+export function canTriggerWithLeftClick(kind: WorldLeftClickTargetKind): boolean {
+  return kind === 'book';
+}
+
+export function canDirectTapCabinProp(propId: string): boolean {
+  if (
+    propId === 'cabin_lamp_cord' ||
+    propId === 'cabin_recipe_book' ||
+    propId.startsWith('window_curtain_')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface UnequipHandStateSnapshot {
+  leftHandItem: LeftHandItem;
+  polaroidViewfinderActive: boolean;
+  polaroidEquipPhase: 'stored' | 'raising' | 'ready' | 'lowering';
+  activeOverlay: ActiveOverlayScreen;
+  activeStation: ActiveStationModal;
+  hasDialogue: boolean;
+  backpackPhase: 'closed' | 'opening' | 'open' | 'closing';
+  bestiaryBookPhase: 'closed' | 'opening' | 'open' | 'closing';
+  recipeBookPhase: 'closed' | 'opening' | 'open' | 'closing';
+  cameraFov?: number;
+}
+
+export function hasAnyHandOrUiToUnequip(state: UnequipHandStateSnapshot): boolean {
+  const hasOpenUi =
+    state.hasDialogue ||
+    state.activeStation !== 'none' ||
+    state.activeOverlay !== 'none' ||
+    state.backpackPhase !== 'closed';
+  const hasHandOrBookOrCamera =
+    state.leftHandItem !== 'none' ||
+    state.polaroidViewfinderActive ||
+    state.polaroidEquipPhase === 'raising' ||
+    state.polaroidEquipPhase === 'ready' ||
+    state.bestiaryBookPhase !== 'closed' ||
+    state.recipeBookPhase !== 'closed' ||
+    (typeof state.cameraFov === 'number' && Math.abs(state.cameraFov - 70) > 0.01);
+  return hasOpenUi || hasHandOrBookOrCamera;
+}
+
+export const BOTTOM_HUD_HINTS_STORAGE_KEY = 'vespera_bottom_hud_hints_v1';
+
+interface BottomHudHintsStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function hasStoredBottomHudHints(
+  storage?: BottomHudHintsStorageLike | null
+): boolean {
+  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!target) return false;
+  try {
+    const raw = target.getItem(BOTTOM_HUD_HINTS_STORAGE_KEY);
+    return raw === 'true' || raw === 'false' || raw === '1' || raw === '0';
+  } catch {
+    return false;
+  }
+}
+
+export function loadStoredBottomHudHints(
+  storage?: BottomHudHintsStorageLike | null
+): boolean {
+  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!target) return true;
+  try {
+    const raw = target.getItem(BOTTOM_HUD_HINTS_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    if (raw === 'true' || raw === '1') return true;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function saveStoredBottomHudHints(
+  enabled: boolean,
+  storage?: BottomHudHintsStorageLike | null
+): void {
+  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!target) return;
+  try {
+    target.setItem(BOTTOM_HUD_HINTS_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // ignore
+  }
+}
+
+

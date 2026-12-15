@@ -193,6 +193,7 @@ export interface WorldRefs {
   wateringCanProp: THREE.Group;
   syncRaincoatRack: (hasRaincoatOnRack: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
+  syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
   syncPhotoGalleryBoard: (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
@@ -5510,6 +5511,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinLights: cabinDecor.cabinLights,
     cabinDecor,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
+    syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,
     syncPhotoGalleryBoard: cabinDecor.syncPhotoGalleryBoard,
     getPhotoGalleryCanvasPointFromWorld: cabinDecor.getPhotoGalleryCanvasPointFromWorld,
     firefliesPoints,

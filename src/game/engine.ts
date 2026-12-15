@@ -216,10 +216,16 @@ import {
 } from './townCatalog';
 import { getDeliverySpotById } from './townLayout';
 import {
+  canDirectTapCabinProp,
+  canTriggerWithLeftClick,
   detectInitialControlMode,
+  hasAnyHandOrUiToUnequip,
+  hasStoredBottomHudHints,
   INPUT_MODE_ORDER,
+  loadStoredBottomHudHints,
   nextInputModePreference,
   resolveActiveControlMode,
+  saveStoredBottomHudHints,
 } from './inputMode';
 import type {
   AabbCollider,
@@ -593,6 +599,7 @@ export class VesperaEngine {
   private dragonflyParkBaseY = this.world.dragonflyRestPos.y;
   private hasWateringCan = false;
   private hasBestiaryKit = false;
+  private hasRecipeBook = false;
   private bestiaryDiscoveredIds: BestiaryEntryId[] = [];
   private bestiaryLastSpread = 0;
   private bestiaryBookPhase: 'closed' | 'opening' | 'open' | 'closing' = 'closed';
@@ -685,6 +692,7 @@ export class VesperaEngine {
     potionsCarried: number;
     hasWateringCan: boolean;
     hasBestiaryKit?: boolean;
+    hasRecipeBook?: boolean;
     bestiaryDiscoveredIds?: BestiaryEntryId[];
     bestiaryLastSpread?: number;
     polaroidFilmRemaining?: number;
@@ -721,6 +729,7 @@ export class VesperaEngine {
   private settings: GameSettings = {
     headBobEnabled: true,
     ps1JitterEnabled: true,
+    bottomHudHintsEnabled: loadStoredBottomHudHints(),
     muted: false,
     masterVolume: DEFAULT_AUDIO_VOLUME_SETTINGS.masterVolume,
     sfxVolume: DEFAULT_AUDIO_VOLUME_SETTINGS.sfxVolume,
@@ -1039,6 +1048,7 @@ export class VesperaEngine {
     this.world.wateringCanProp.visible = !this.hasWateringCan;
     this.world.syncRaincoatRack(!this.hasRaincoat);
     this.world.syncStudyDeskKit(!this.hasBestiaryKit);
+    this.world.syncRecipeBookDeskProp(!this.hasRecipeBook);
   }
 
   private setMode(next: GameMode) {
@@ -1107,6 +1117,7 @@ export class VesperaEngine {
     this.carryingPurchasedOilBarrel = false;
     this.hasWateringCan = false;
     this.hasBestiaryKit = false;
+    this.hasRecipeBook = false;
     this.bestiaryDiscoveredIds = [];
     this.bestiaryLastSpread = 0;
     this.bestiaryBookPhase = 'closed';
@@ -1275,6 +1286,7 @@ export class VesperaEngine {
     this.potionsCarried = snap.potionsCarried;
     this.hasWateringCan = snap.hasWateringCan;
     this.hasBestiaryKit = Boolean(snap.hasBestiaryKit);
+    this.hasRecipeBook = Boolean(snap.hasRecipeBook);
     this.bestiaryDiscoveredIds = snap.bestiaryDiscoveredIds
       ? [...snap.bestiaryDiscoveredIds]
       : [];
@@ -1395,6 +1407,7 @@ export class VesperaEngine {
       potionsCarried: this.potionsCarried,
       hasWateringCan: this.hasWateringCan,
       hasBestiaryKit: this.hasBestiaryKit,
+      hasRecipeBook: this.hasRecipeBook,
       bestiaryDiscoveredIds: [...this.bestiaryDiscoveredIds],
       bestiaryLastSpread: this.bestiaryLastSpread,
       polaroidFilmRemaining: this.polaroidFilmRemaining,
@@ -1519,6 +1532,7 @@ export class VesperaEngine {
     this.refreshRecipeBookView();
     this.syncPhotoGalleryBoard();
     this.world.syncStudyDeskKit(!this.hasBestiaryKit);
+    this.world.syncRecipeBookDeskProp(!this.hasRecipeBook);
     this.syncPackingCrateVisual(false);
     this.world.oilLevelMesh.scale.y = Math.max(0.06, this.cabinOilCharges / MAX_CABIN_OIL_CHARGES);
     this.world.dragonflyOilBarrelGroup.visible = this.carryingPurchasedOilBarrel;
@@ -2533,6 +2547,10 @@ export class VesperaEngine {
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
     } else if (this.leftHandItem === 'recipe_book') {
+      if (!this.hasRecipeBook) {
+        this.leftHandItem = 'none';
+        this.resetRecipeBookState();
+      }
       this.equippedPotionId = null;
       this.equippedIngredientId = null;
     } else if (this.leftHandItem === 'polaroid_film') {
@@ -2610,6 +2628,96 @@ export class VesperaEngine {
     this.wateringAnimTimer = 0;
     this.resetBestiaryBookState();
     this.resetRecipeBookState();
+    this.audio.playTone(280, 0.05, 'triangle', 0.04);
+    this.emitHud();
+  }
+
+  public unequipHandItems() {
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
+      this.jumpscareTimer > 0 ||
+      this.roadGiantState.phase === 'pass_cutscene' ||
+      this.roadGiantState.phase === 'crush_cutscene'
+    ) {
+      return;
+    }
+    const shouldUnequip = hasAnyHandOrUiToUnequip({
+      leftHandItem: this.leftHandItem,
+      polaroidViewfinderActive: this.polaroidViewfinderActive,
+      polaroidEquipPhase: this.polaroidEquipPhase,
+      activeOverlay: this.activeOverlay,
+      activeStation: this.activeStation,
+      hasDialogue: this.activeDialogue !== null,
+      backpackPhase: this.backpackPhase,
+      bestiaryBookPhase: this.bestiaryBookPhase,
+      recipeBookPhase: this.recipeBookPhase,
+      cameraFov: this.camera.fov,
+    });
+    if (!shouldUnequip) {
+      return;
+    }
+
+    const hadOpenModalOrMenu =
+      this.activeDialogue !== null ||
+      this.activeStation !== 'none' ||
+      this.activeOverlay !== 'none' ||
+      this.backpackPhase !== 'closed';
+
+    if (this.activeDialogue !== null) {
+      this.activeDialogue = null;
+    }
+    if (this.activeStation !== 'none') {
+      const wasOrderBoard = this.activeStation === 'order_board';
+      this.activeStation = 'none';
+      this.activeBedId = null;
+      if (wasOrderBoard) {
+        if (this.orderBoardZoomProgress > 0.001) {
+          this.orderBoardFocusPhase = 'zooming_out';
+        } else {
+          this.orderBoardFocusPhase = 'idle';
+          this.activeOrderBoardOrderId = null;
+          this.activeOrderBoardSlotIndex = null;
+        }
+      }
+    }
+    if (this.activeOverlay !== 'none') {
+      this.activeOverlay = 'none';
+      this.activeGalleryPinId = null;
+    }
+    if (this.backpackPhase !== 'closed') {
+      this.snapCloseBackpack3D();
+    }
+
+    if (
+      this.polaroidViewfinderActive ||
+      this.polaroidEquipPhase === 'raising' ||
+      this.polaroidEquipPhase === 'ready' ||
+      Math.abs(this.camera.fov - 70) > 0.01
+    ) {
+      this.polaroidViewfinderActive = false;
+      this.polaroidEquipPhase = 'stored';
+      this.polaroidRaiseProgress = 0;
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const hadParcel = this.leftHandItem === 'parcel_box';
+    this.leftHandItem = 'none';
+    this.equippedPotionId = null;
+    this.equippedIngredientId = null;
+    this.wateringAnimTimer = 0;
+    this.resetBestiaryBookState();
+    this.resetRecipeBookState();
+    if (hadParcel) {
+      this.syncActiveParcelVisual();
+    }
+    if (hadOpenModalOrMenu) {
+      this.keysHeld.clear();
+      this.isDraggingLook = false;
+      this.renderer.domElement.style.cursor = '';
+    }
     this.audio.playTone(280, 0.05, 'triangle', 0.04);
     this.emitHud();
   }
@@ -3887,6 +3995,7 @@ export class VesperaEngine {
       oilFlasks: this.oilFlasks,
       potionsCarried: this.potionsCarried,
       hasWateringCan: this.hasWateringCan,
+      hasRecipeBook: this.hasRecipeBook,
       hasRaincoat: this.hasRaincoat,
       wearingRaincoat: this.hasRaincoat && this.wearingRaincoat,
       coldState: { ...this.coldState },
@@ -3949,6 +4058,7 @@ export class VesperaEngine {
     this.potionsCarried = snap.potionsCarried;
     this.hasWateringCan = snap.hasWateringCan;
     this.hasBestiaryKit = Boolean(snap.bestiary?.unlocked);
+    this.hasRecipeBook = Boolean(snap.hasRecipeBook);
     this.bestiaryDiscoveredIds = snap.bestiary ? [...snap.bestiary.discoveredIds] : [];
     this.bestiaryLastSpread = snap.bestiary ? clampBestiarySpread(snap.bestiary.lastPage) : 0;
     this.polaroidFilmRemaining =
@@ -4002,12 +4112,20 @@ export class VesperaEngine {
     const resolvedLanguage = storedLangExplicit
       ? loadStoredLanguage()
       : snap.settings.language;
+    const storedBottomHintsExplicit = hasStoredBottomHudHints();
+    const resolvedBottomHints = storedBottomHintsExplicit
+      ? loadStoredBottomHudHints()
+      : snap.settings.bottomHudHintsEnabled;
     this.settings = {
       ...snap.settings,
+      bottomHudHintsEnabled: resolvedBottomHints,
       language: resolvedLanguage,
     };
     if (!storedLangExplicit) {
       saveStoredLanguage(resolvedLanguage);
+    }
+    if (!storedBottomHintsExplicit) {
+      saveStoredBottomHudHints(resolvedBottomHints);
     }
     if (typeof document !== 'undefined') {
       document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
@@ -4119,6 +4237,20 @@ export class VesperaEngine {
     this.ps1Uniforms.uPs1Jitter.value = v;
     this.viewmodel.uniforms.uPs1Jitter.value = v;
     this.emitHud();
+  }
+
+  public setBottomHudHintsEnabled(enabled: boolean) {
+    if (this.settings.bottomHudHintsEnabled === enabled) return;
+    this.settings.bottomHudHintsEnabled = enabled;
+    saveStoredBottomHudHints(enabled);
+    if (this.mode !== 'title') {
+      this.notifyProgressChanged(false);
+    }
+    this.emitHud();
+  }
+
+  public toggleBottomHudHints() {
+    this.setBottomHudHintsEnabled(!this.settings.bottomHudHintsEnabled);
   }
 
   private persistAudioSettings() {
@@ -4912,6 +5044,16 @@ export class VesperaEngine {
   }
 
   public equipRecipeBookInHand() {
+    if (!this.hasRecipeBook) {
+      this.audio.playHurt();
+      this.showToast(
+        this.t(
+          'Colete o Livro de Receitas na escrivaninha da cabana.',
+          'Pick up the Recipe Book on the cabin study desk.'
+        )
+      );
+      return;
+    }
     if (this.polaroidViewfinderActive) {
       this.closePolaroidViewfinder(false);
     }
@@ -4933,6 +5075,16 @@ export class VesperaEngine {
 
   public toggleRecipeBookInHand() {
     if (this.mode !== 'playing' || this.wakeCutscene.active || this.studyPickupAnimTimer > 0) return;
+    if (!this.hasRecipeBook) {
+      this.audio.playHurt();
+      this.showToast(
+        this.t(
+          'Colete o Livro de Receitas na escrivaninha da cabana.',
+          'Pick up the Recipe Book on the cabin study desk.'
+        )
+      );
+      return;
+    }
     const action = resolveTwoStepBookToggle(
       this.leftHandItem === 'recipe_book',
       this.recipeBookPhase
@@ -4949,7 +5101,7 @@ export class VesperaEngine {
   }
 
   public openRecipeBook() {
-    if (this.leftHandItem !== 'recipe_book') return;
+    if (!this.hasRecipeBook || this.leftHandItem !== 'recipe_book') return;
     if (this.recipeBookPhase === 'open' || this.recipeBookPhase === 'opening') return;
     if (this.polaroidViewfinderActive) {
       this.closePolaroidViewfinder(false);
@@ -5385,6 +5537,21 @@ export class VesperaEngine {
     this.emitHud();
   }
 
+  private collectRecipeBook() {
+    if (this.hasRecipeBook) return;
+    this.hasRecipeBook = true;
+    this.world.syncRecipeBookDeskProp(false);
+    this.audio.playItemCollect('tool');
+    this.showToast(
+      this.t(
+        'Livro de Receitas [Q] coletado!',
+        'Recipe Book [Q] collected!'
+      )
+    );
+    this.notifyProgressChanged(true);
+    this.emitHud();
+  }
+
   private handleBookClick(clientX: number, clientY: number): boolean {
     const isBestiary = this.leftHandItem === 'bestiary';
     const isRecipeBook = this.leftHandItem === 'recipe_book';
@@ -5596,6 +5763,9 @@ export class VesperaEngine {
       if (code === 'Escape' || code === 'KeyE') {
         e.preventDefault();
         this.closeDialogueModal();
+      } else if ((code === 'Digit6' || code === 'Numpad6') && !e.repeat) {
+        e.preventDefault();
+        this.unequipHandItems();
       }
       return;
     }
@@ -5604,6 +5774,9 @@ export class VesperaEngine {
       if (code === 'Escape' || code === 'KeyE') {
         e.preventDefault();
         this.closeStationModal();
+      } else if ((code === 'Digit6' || code === 'Numpad6') && !e.repeat) {
+        e.preventDefault();
+        this.unequipHandItems();
       }
       return;
     }
@@ -5628,6 +5801,9 @@ export class VesperaEngine {
         e.preventDefault();
         this.snapCloseBackpack3D();
         this.equipLeftHand('watering_can');
+      } else if ((code === 'Digit6' || code === 'Numpad6') && !e.repeat) {
+        e.preventDefault();
+        this.unequipHandItems();
       } else if (code === 'KeyQ' && !e.repeat) {
         e.preventDefault();
         this.snapCloseBackpack3D();
@@ -5705,6 +5881,11 @@ export class VesperaEngine {
           e.preventDefault();
           this.closeOverlay(false);
           this.equipLeftHand('watering_can');
+        }
+      } else if (code === 'Digit6' || code === 'Numpad6') {
+        if (!e.repeat) {
+          e.preventDefault();
+          this.unequipHandItems();
         }
       } else if (code === 'KeyQ') {
         if (!e.repeat) {
@@ -5803,6 +5984,7 @@ export class VesperaEngine {
       if (code === 'KeyQ') this.toggleRecipeBookInHand();
       if (code === 'Digit4') this.equipLeftHand('parcel_box');
       if (code === 'Digit5') this.equipLeftHand('watering_can');
+      if (code === 'Digit6' || code === 'Numpad6') this.unequipHandItems();
       if (
         (code === 'ControlLeft' || code === 'ControlRight') &&
         !this.body.isMounted &&
@@ -6099,28 +6281,9 @@ export class VesperaEngine {
       this.toggleLanternMode();
       return;
     }
-    if (e.button === 0 && !this.isPointerLocked && this.tryDirectOrderBoardClick(e.clientX, e.clientY)) {
-      return;
-    }
-    if (e.button === 0 && !this.isPointerLocked && this.tryDirectDragonflyPlushClick(e.clientX, e.clientY)) {
-      return;
-    }
-    if (e.button === 0 && this.activeOrderBoardTarget?.orderId) {
-      this.openOrderBoardSlip(this.activeOrderBoardTarget.slotIndex);
-      return;
-    }
     if (
       e.button === 0 &&
-      (this.activeInteractable?.kind === 'lamp_cord' ||
-        this.activeInteractable?.kind === 'window_curtain' ||
-        this.activeInteractable?.kind === 'cabin_door' ||
-        this.activeInteractable?.kind === 'dragonfly_plush')
-    ) {
-      this.handleInteract();
-      return;
-    }
-    if (
-      e.button === 0 &&
+      canTriggerWithLeftClick('book') &&
       ((this.leftHandItem === 'bestiary' &&
         (this.bestiaryBookPhase === 'closed' || this.bestiaryBookPhase === 'open')) ||
         (this.leftHandItem === 'recipe_book' &&
@@ -10428,7 +10591,7 @@ export class VesperaEngine {
           hint:
             this.getActiveControlMode() === 'touch'
               ? this.t('Toque ou aperte para espremer', 'Tap or press to squeeze')
-              : this.t('[E] / Clique para apertar', '[E] / Click to squeeze'),
+              : this.t('[E] Apertar', '[E] Squeeze'),
           available: true,
         };
         return;
@@ -10684,6 +10847,7 @@ export class VesperaEngine {
     if (item.kind === 'cabin_door' && this.body.isMounted) return true;
     if (item.kind === 'campfire' && this.body.isMounted) return true;
     if (item.kind === 'study_desk' && this.hasBestiaryKit) return true;
+    if (item.kind === 'recipe_book' && this.hasRecipeBook) return true;
     if (item.kind === 'dropped_parcel' && !this.droppedBoxTownId) return true;
     return false;
   }
@@ -10723,59 +10887,6 @@ export class VesperaEngine {
     this.audio.playPlushSqueeze(count, px, py, pz);
   }
 
-  private tryDirectDragonflyPlushClick(clientX: number, clientY: number): boolean {
-    if (this.body.isMounted || !this.isCameraInsideCabin()) return false;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    this._tapNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1
-    );
-    this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 3.6;
-    const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
-    for (const hit of hits) {
-      const id = hit.object.userData.interactableId as string | undefined;
-      if (!id) continue;
-      if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
-        this.squeezeDragonflyPlush();
-        return true;
-      }
-      break;
-    }
-    return false;
-  }
-
-  private tryDirectOrderBoardClick(clientX: number, clientY: number): boolean {
-    if (this.body.isMounted || !this.isCameraInsideCabin()) return false;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    this._tapNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1
-    );
-    this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 3.9;
-    const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
-    for (const hit of hits) {
-      const id = hit.object.userData.interactableId as string | undefined;
-      if (!id) continue;
-      if (id.startsWith('order_board_slip_') && hit.distance <= 3.8) {
-        const slotIdx = hit.object.userData.orderBoardSlotIndex as number | undefined;
-        if (slotIdx !== undefined && this.getVisibleOrderForBoardSlot(slotIdx)) {
-          this.openOrderBoardSlip(slotIdx);
-          return true;
-        }
-        continue;
-      }
-      if (id === 'order_board_frame' && hit.distance <= 3.8) {
-        return false;
-      }
-      break;
-    }
-    return false;
-  }
-
   private tryDirectTapOnCabinProp(clientX: number, clientY: number) {
     if (this.body.isMounted) return;
     const insideCabin = this.isCameraInsideCabin();
@@ -10791,6 +10902,9 @@ export class VesperaEngine {
     for (const hit of hits) {
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
+      if (!canDirectTapCabinProp(id)) {
+        break;
+      }
       if (id === 'cabin_door' && hit.distance <= 3.1) {
         this.toggleCabinDoor();
         return;
@@ -10809,14 +10923,6 @@ export class VesperaEngine {
       }
       if (id === 'cabin_study_desk' && !this.hasBestiaryKit && hit.distance <= 3.1) {
         this.collectStudyKit();
-        return;
-      }
-      if (id === 'cabin_lamp_cord' && hit.distance <= 2.35) {
-        this.toggleCabinCentralLamp();
-        return;
-      }
-      if (id.startsWith('window_curtain_') && hit.distance <= 3.1) {
-        this.toggleCabinCurtain(id);
         return;
       }
       if (id === 'photo_gallery_board' && hit.distance <= 3.1) {
@@ -11067,6 +11173,10 @@ export class VesperaEngine {
       }
       case 'study_desk': {
         this.collectStudyKit();
+        break;
+      }
+      case 'recipe_book': {
+        this.collectRecipeBook();
         break;
       }
       case 'photo_gallery': {
@@ -11712,6 +11822,7 @@ export class VesperaEngine {
       activeParcelTownId: this.activeParcelTownId,
       hasWateringCan: this.hasWateringCan,
       hasBestiaryKit: this.hasBestiaryKit,
+      hasRecipeBook: this.hasRecipeBook,
       hasRaincoat: this.hasRaincoat,
       wearingRaincoat: this.wearingRaincoat,
       hasCold: this.coldState.hasCold,
@@ -11728,7 +11839,7 @@ export class VesperaEngine {
       holdingEmptyFlask: this.isHoldingEmptyFlask(),
       holdingWateringCan: this.isHoldingWateringCan(),
       holdingBestiary: this.hasBestiaryKit && this.leftHandItem === 'bestiary',
-      holdingRecipeBook: this.leftHandItem === 'recipe_book',
+      holdingRecipeBook: this.hasRecipeBook && this.leftHandItem === 'recipe_book',
       holdingPolaroidFilm: this.isHoldingPolaroidFilm(),
       polaroidViewfinderActive: this.polaroidViewfinderActive,
       polaroidEquipPhase: this.polaroidEquipPhase,

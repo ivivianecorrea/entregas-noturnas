@@ -39,6 +39,7 @@ interface GameHudProps {
   onToggleOverlay: (overlay: 'list' | 'map' | 'backpack') => void;
   onToggleWateringCan: () => void;
   onToggleCarryBox: () => void;
+  onUnequipHands: () => void;
   onUseOilFlask: () => void;
   onUseSoundFlask: () => void;
   onUseFairySweet: () => void;
@@ -229,6 +230,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleOverlay,
   onToggleWateringCan,
   onToggleCarryBox,
+  onUnequipHands,
   onUseOilFlask,
   onUseSoundFlask,
   onUseFairySweet,
@@ -289,6 +291,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     ? hud.deliveries.find((d) => d.townId === hud.activeParcelTownId) ?? null
     : null;
   const isTouch = hud.activeControlMode === 'touch';
+  const showBottomHints = hud.settings.bottomHudHintsEnabled !== false;
   const keyTag = (tag: string) => (isTouch ? '' : `${tag} `);
   const modalOpen =
     hud.activeStation !== 'none' ||
@@ -1400,7 +1403,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {en ? 'Close Cover' : 'Fechar Capa'}
                   </button>
                 </>
-              ) : phase === 'closed' ? (
+              ) : phase === 'closed' && showBottomHints ? (
                 <span className="ps1-hud-text pointer-events-none text-xs font-bold text-white/95 sm:text-sm">
                   {isTouch
                     ? isRecipe
@@ -1437,7 +1440,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {hud.backpackOpen && (
+      {hud.backpackOpen && showBottomHints && (
         <div className="ps1-hud-text pointer-events-none fixed bottom-24 left-1/2 z-20 max-w-[92vw] -translate-x-1/2 text-center text-xs font-bold sm:whitespace-nowrap sm:text-sm">
           {hud.backpackEmpty
             ? isTouch
@@ -1477,72 +1480,76 @@ export const GameHud: React.FC<GameHudProps> = ({
             widthClass="w-36 sm:w-40"
           />
 
-          {/* Linha 3 (Base): [1] Mochila, [2] Lista e [3] Mapa */}
-          <div className="pointer-events-auto mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleOverlay('backpack');
-              }}
-              className={`ps1-hud-btn cursor-pointer text-base font-bold ${
-                hud.backpackOpen ? 'underline decoration-2 underline-offset-4' : ''
-              } ${isTouch ? 'py-1' : ''}`}
-            >
-              {hud.backpackOpen ? '> ' : ''}
-              {keyTag('[1]')}
-              {en ? 'Backpack' : 'Mochila'} ({totalLoosePotions})
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleOverlay('list');
-              }}
-              className={`ps1-hud-btn cursor-pointer text-base font-bold ${
-                hud.activeOverlay === 'list' ? 'underline decoration-2 underline-offset-4' : ''
-              } ${isTouch ? 'py-1' : ''}`}
-            >
-              {hud.activeOverlay === 'list' ? '> ' : ''}
-              {keyTag('[2]')}
-              {en ? 'List' : 'Lista'} ({activeContracts.length}/{maxContracts})
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleOverlay('map');
-              }}
-              className={`ps1-hud-btn cursor-pointer text-base font-bold ${
-                hud.activeOverlay === 'map' ? 'underline decoration-2 underline-offset-4' : ''
-              } ${isTouch ? 'py-1' : ''}`}
-            >
-              {hud.activeOverlay === 'map' ? '> ' : ''}
-              {keyTag('[3]')}
-              {en ? 'Map' : 'Mapa'}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleRecipeBook();
-              }}
-              className={`ps1-hud-btn cursor-pointer text-base font-bold ${
-                hud.holdingRecipeBook
-                  ? 'text-[#c8e3b0] underline decoration-2 underline-offset-4'
-                  : ''
-              } ${isTouch ? 'py-1' : ''}`}
-            >
-              {hud.holdingRecipeBook ? '> ' : ''}
-              {keyTag('[Q]')}
-              {en ? 'Recipes' : 'Receitas'} ({hud.discoveredRecipes.length}/
-              {CAULDRON_RECIPE_BOOK.length})
-            </button>
-          </div>
+          {/* Linha 3 (Base): [1] Mochila, [2] Lista, [3] Mapa e [Q] Receitas */}
+          {showBottomHints && (
+            <div className="pointer-events-auto mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleOverlay('backpack');
+                }}
+                className={`ps1-hud-btn cursor-pointer text-base font-bold ${
+                  hud.backpackOpen ? 'underline decoration-2 underline-offset-4' : ''
+                } ${isTouch ? 'py-1' : ''}`}
+              >
+                {hud.backpackOpen ? '> ' : ''}
+                {keyTag('[1]')}
+                {en ? 'Backpack' : 'Mochila'} ({totalLoosePotions})
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleOverlay('list');
+                }}
+                className={`ps1-hud-btn cursor-pointer text-base font-bold ${
+                  hud.activeOverlay === 'list' ? 'underline decoration-2 underline-offset-4' : ''
+                } ${isTouch ? 'py-1' : ''}`}
+              >
+                {hud.activeOverlay === 'list' ? '> ' : ''}
+                {keyTag('[2]')}
+                {en ? 'List' : 'Lista'} ({activeContracts.length}/{maxContracts})
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleOverlay('map');
+                }}
+                className={`ps1-hud-btn cursor-pointer text-base font-bold ${
+                  hud.activeOverlay === 'map' ? 'underline decoration-2 underline-offset-4' : ''
+                } ${isTouch ? 'py-1' : ''}`}
+              >
+                {hud.activeOverlay === 'map' ? '> ' : ''}
+                {keyTag('[3]')}
+                {en ? 'Map' : 'Mapa'}
+              </button>
+              {hud.hasRecipeBook && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleRecipeBook();
+                  }}
+                  className={`ps1-hud-btn cursor-pointer text-base font-bold ${
+                    hud.holdingRecipeBook
+                      ? 'text-[#c8e3b0] underline decoration-2 underline-offset-4'
+                      : ''
+                  } ${isTouch ? 'py-1' : ''}`}
+                >
+                  {hud.holdingRecipeBook ? '> ' : ''}
+                  {keyTag('[Q]')}
+                  {en ? 'Recipes' : 'Receitas'} ({hud.discoveredRecipes.length}/
+                  {CAULDRON_RECIPE_BOOK.length})
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Bottom-Right: Line 1 (Barra de Óleo) -> Line 2 ([R] Óleo (x/2)) */}
@@ -1581,21 +1588,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
-          {(hud.consumables.soundFlasks > 0 ||
-            hud.consumables.fairySweets > 0 ||
-            hud.consumables.sprintTonics > 0 ||
-            hud.consumables.hotTeas > 0 ||
-            hud.consumables.warmElixirs > 0 ||
-            hud.polaroidFilmCartridges > 0 ||
-            hud.hasWateringCan ||
-            hud.hasBestiaryKit ||
-            (hud.hasRaincoat && hud.wearingRaincoat) ||
-            hud.equippedPotionId !== null ||
-            hud.equippedIngredientId !== null ||
-            hud.holdingEmptyFlask ||
-            hud.holdingPolaroidFilm ||
+          {((hud.equippedPotionId !== null && !hud.isCarryingBox) ||
+            (hud.holdingEmptyFlask && !hud.isCarryingBox) ||
+            (hud.holdingPolaroidFilm && !hud.isCarryingBox) ||
+            (hud.equippedIngredientId !== null && !hud.isCarryingBox) ||
             hud.carryingPurchasedOilBarrel ||
-            totalPackedBoxes > 0) && (
+            (showBottomHints &&
+              (hud.consumables.soundFlasks > 0 ||
+                hud.consumables.fairySweets > 0 ||
+                hud.consumables.sprintTonics > 0 ||
+                hud.consumables.hotTeas > 0 ||
+                hud.consumables.warmElixirs > 0 ||
+                hud.polaroidFilmCartridges > 0 ||
+                hud.hasWateringCan ||
+                hud.hasBestiaryKit ||
+                hud.leftHandItem !== 'none' ||
+                hud.polaroidViewfinderActive ||
+                hud.polaroidEquipPhase === 'raising' ||
+                hud.polaroidEquipPhase === 'ready' ||
+                (hud.hasRaincoat && hud.wearingRaincoat) ||
+                totalPackedBoxes > 0 ||
+                (hud.carriedParcels?.length ?? 0) > 0))) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
               {hud.equippedPotionId && !hud.isCarryingBox && (
                 <span className="ps1-hud-text text-base font-bold">
@@ -1628,7 +1641,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {hud.maxCabinOilCharges})
                 </span>
               )}
-              {hud.hasBestiaryKit && (
+              {showBottomHints && hud.hasBestiaryKit && (
                 <>
                   <button
                     type="button"
@@ -1669,7 +1682,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </>
               )}
-              {hud.polaroidFilmCartridges > 0 && (
+              {showBottomHints && hud.polaroidFilmCartridges > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1695,7 +1708,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     : `${en ? 'Film' : 'Filme'} (${hud.polaroidFilmCartridges})`}
                 </button>
               )}
-              {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
+              {showBottomHints && (totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1716,7 +1729,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     : `${en ? 'Box' : 'Caixa'} (${parcelShortTown ?? totalPackedBoxes})`}
                 </button>
               )}
-              {hud.hasWateringCan && (
+              {showBottomHints && hud.hasWateringCan && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1733,7 +1746,27 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {en ? 'Watering Can' : 'Regador'}
                 </button>
               )}
-              {hud.consumables.soundFlasks > 0 && (
+              {showBottomHints &&
+                (hud.leftHandItem !== 'none' ||
+                  hud.polaroidViewfinderActive ||
+                  hud.polaroidEquipPhase === 'raising' ||
+                  hud.polaroidEquipPhase === 'ready') && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onUnequipHands();
+                    }}
+                    className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                      isTouch ? 'py-1' : ''
+                    }`}
+                  >
+                    {keyTag('[6]')}
+                    {en ? 'Stow' : 'Guardar'}
+                  </button>
+                )}
+              {showBottomHints && hud.consumables.soundFlasks > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1749,7 +1782,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {en ? 'Sigh' : 'Suspiro'} ({hud.consumables.soundFlasks})
                 </button>
               )}
-              {hud.consumables.fairySweets > 0 && (
+              {showBottomHints && hud.consumables.fairySweets > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1765,7 +1798,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {en ? 'Sweets' : 'Doces'} ({hud.consumables.fairySweets})
                 </button>
               )}
-              {hud.consumables.sprintTonics > 0 && (
+              {showBottomHints && hud.consumables.sprintTonics > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1781,7 +1814,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {en ? 'Sprint' : 'Corrida'} ({hud.consumables.sprintTonics})
                 </button>
               )}
-              {hud.consumables.hotTeas > 0 && (
+              {showBottomHints && hud.consumables.hotTeas > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1802,7 +1835,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                 </button>
               )}
-              {hud.consumables.warmElixirs > 0 && (
+              {showBottomHints && hud.consumables.warmElixirs > 0 && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1823,7 +1856,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                 </button>
               )}
-              {hud.hasRaincoat && hud.wearingRaincoat && (
+              {showBottomHints && hud.hasRaincoat && hud.wearingRaincoat && (
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1856,22 +1889,24 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Linha de base (inferior): [R] Óleo (x/2) logo abaixo da barra de óleo */}
-          <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onUseOilFlask();
-              }}
-              className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
-                isTouch ? 'py-1' : ''
-              }`}
-            >
-              {keyTag('[R]')}
-              {en ? 'Oil' : 'Óleo'} ({hud.oilFlasks}/{hud.maxOilFlasks})
-            </button>
-          </div>
+          {showBottomHints && (
+            <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onUseOilFlask();
+                }}
+                className={`ps1-hud-btn cursor-pointer whitespace-nowrap text-base font-bold ${
+                  isTouch ? 'py-1' : ''
+                }`}
+              >
+                {keyTag('[R]')}
+                {en ? 'Oil' : 'Óleo'} ({hud.oilFlasks}/{hud.maxOilFlasks})
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

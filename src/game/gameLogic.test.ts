@@ -467,7 +467,9 @@ import {
   getRecipeBookCategoryIndexRows,
   getRecipeBookEntryCopy,
   getRecipeBookEntryForSpread,
+  getRecipeBookLeftCardLabel,
   getRecipeBookPageSafeInsets,
+  getRecipeBookRightPageModel,
   RECIPE_BOOK_CATEGORIES,
   RECIPE_BOOK_ENTRIES,
   RECIPE_BOOK_PAPER_INNER_BORDER_X_PCT,
@@ -3377,9 +3379,16 @@ test('retro 8-bit chiptune sequences cover dragonfly flight bursts, item collect
 
 import {
   adaptControlPromptText,
+  BOTTOM_HUD_HINTS_STORAGE_KEY,
+  canDirectTapCabinProp,
+  canTriggerWithLeftClick,
   detectInitialControlMode,
+  hasAnyHandOrUiToUnequip,
+  hasStoredBottomHudHints,
+  loadStoredBottomHudHints,
   nextInputModePreference,
   resolveActiveControlMode,
+  saveStoredBottomHudHints,
 } from './inputMode';
 
 test('adaptive input system auto-detects environment, honors manual overrides, and adapts key prompts cleanly', () => {
@@ -3927,6 +3936,7 @@ test('saveData sanitizes progress, enforces raincoat & cold invariants, builds F
     settings: {
       headBobEnabled: true,
       ps1JitterEnabled: true,
+      bottomHudHintsEnabled: true,
       muted: false,
       ...DEFAULT_AUDIO_VOLUME_SETTINGS,
       difficulty: 'normal',
@@ -9299,4 +9309,338 @@ test('recipe book safe page margins stay inside parchment ruled borders and spin
     }
   }
 });
+
+test('left-click world interactions stay restricted to books while curtains and cabin lamp cord require [E]', () => {
+  assert.equal(canTriggerWithLeftClick('book'), true);
+  assert.equal(canTriggerWithLeftClick('window_curtain'), false);
+  assert.equal(canTriggerWithLeftClick('lamp_cord'), false);
+  assert.equal(canTriggerWithLeftClick('cabin_door'), false);
+  assert.equal(canTriggerWithLeftClick('dragonfly_plush'), false);
+  assert.equal(canTriggerWithLeftClick('order_board'), false);
+
+  assert.equal(canDirectTapCabinProp('cabin_lamp_cord'), false);
+  assert.equal(canDirectTapCabinProp('window_curtain_front_left'), false);
+  assert.equal(canDirectTapCabinProp('window_curtain_front_right'), false);
+  assert.equal(canDirectTapCabinProp('window_curtain_east'), false);
+
+  const curtainPt = getLocalizedInteractablePrompt(
+    {
+      id: 'window_curtain_front_left',
+      kind: 'window_curtain',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Janela Frontal',
+      hint: '[E] Abrir / Fechar Cortina',
+    },
+    'pt-BR'
+  );
+  const curtainEn = getLocalizedInteractablePrompt(
+    {
+      id: 'window_curtain_front_left',
+      kind: 'window_curtain',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Janela Frontal',
+      hint: '[E] Abrir / Fechar Cortina',
+    },
+    'en'
+  );
+  const lampPt = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_lamp_cord',
+      kind: 'lamp_cord',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Luminária Central',
+      hint: '[E] Puxar Cordão',
+    },
+    'pt-BR'
+  );
+  const lampEn = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_lamp_cord',
+      kind: 'lamp_cord',
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 2,
+      label: 'Luminária Central',
+      hint: '[E] Puxar Cordão',
+    },
+    'en'
+  );
+
+  assert.ok(curtainPt.hint.includes('[E]') && !/cliqu|click/i.test(curtainPt.hint));
+  assert.ok(curtainEn.hint.includes('[E]') && !/cliqu|click/i.test(curtainEn.hint));
+  assert.ok(lampPt.hint.includes('[E]') && !/cliqu|click/i.test(lampPt.hint));
+  assert.ok(lampEn.hint.includes('[E]') && !/cliqu|click/i.test(lampEn.hint));
+});
+
+test('bottom HUD button hints setting defaults to enabled, persists in storage, and survives save sanitization', () => {
+  const store = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+  };
+
+  assert.equal(hasStoredBottomHudHints(mockStorage), false);
+  assert.equal(loadStoredBottomHudHints(mockStorage), true);
+
+  saveStoredBottomHudHints(false, mockStorage);
+  assert.equal(store.get(BOTTOM_HUD_HINTS_STORAGE_KEY), 'false');
+  assert.equal(hasStoredBottomHudHints(mockStorage), true);
+  assert.equal(loadStoredBottomHudHints(mockStorage), false);
+
+  saveStoredBottomHudHints(true, mockStorage);
+  assert.equal(store.get(BOTTOM_HUD_HINTS_STORAGE_KEY), 'true');
+  assert.equal(loadStoredBottomHudHints(mockStorage), true);
+
+  const disabledSave = sanitizeSerializableProgress({
+    day: 2,
+    settings: {
+      bottomHudHintsEnabled: false,
+    },
+  });
+  assert.ok(disabledSave !== null);
+  assert.equal(disabledSave.settings.bottomHudHintsEnabled, false);
+
+  const legacySave = sanitizeSerializableProgress({
+    day: 2,
+    settings: {
+      headBobEnabled: true,
+    },
+  });
+  assert.ok(legacySave !== null);
+  assert.equal(legacySave.settings.bottomHudHintsEnabled, true);
+});
+
+test('recipe book right page model omits category/count subtitle and repeated text formula box for both discovered and undiscovered recipes', () => {
+  const recipeEntry = getRecipeBookEntryForSpread(1)!;
+  assert.equal(recipeEntry.kind, 'recipe');
+
+  for (const lang of ['pt-BR', 'en'] as const) {
+    // Undiscovered recipe: no subtitle, no text formula box, mystery title + lore + hint kept
+    const unknownRight = getRecipeBookRightPageModel(recipeEntry, [], [], lang);
+    assert.equal(unknownRight.isDiscovered, false);
+    assert.equal(unknownRight.title, '???');
+    assert.equal(unknownRight.subtitle, null);
+    assert.equal(unknownRight.showTextFormulaBox, false);
+    assert.ok(unknownRight.loreText.trim().length > 10);
+    assert.ok(unknownRight.highlightTitle.trim().length > 0);
+    assert.ok(unknownRight.highlightText.trim().length > 10);
+
+    // Discovered recipe: no subtitle, no text formula box, prominent title + lore + effect kept
+    const knownRight = getRecipeBookRightPageModel(
+      recipeEntry,
+      ['flor_orvalho', 'cogumelo_vidro'],
+      ['elixir_orvalho'],
+      lang
+    );
+    assert.equal(knownRight.isDiscovered, true);
+    assert.notEqual(knownRight.title, '???');
+    assert.equal(knownRight.subtitle, null);
+    assert.equal(knownRight.showTextFormulaBox, false);
+    assert.ok(knownRight.loreText.trim().length > 10);
+    assert.ok(knownRight.highlightTitle.trim().length > 0);
+    assert.ok(knownRight.highlightText.trim().length > 10);
+
+    // Left-page icon data (formulaParts) remains untouched
+    const fullCopy = getRecipeBookEntryCopy(
+      recipeEntry,
+      ['flor_orvalho', 'cogumelo_vidro'],
+      ['elixir_orvalho'],
+      lang
+    );
+    assert.equal(fullCopy.formulaParts.length, 2);
+  }
+
+  // Ingredient spreads keep their field-note subtitle while never showing a text formula box
+  const indexRows = getRecipeBookCategoryIndexRows([], [], 'en');
+  const ingEntry = getRecipeBookEntryForSpread(indexRows[3].startSpread)!;
+  assert.equal(ingEntry.kind, 'ingredient');
+  const ingRight = getRecipeBookRightPageModel(ingEntry, [ingEntry.id as IngredientId], [], 'en');
+  assert.ok(ingRight.subtitle !== null && ingRight.subtitle.trim().length > 0);
+  assert.equal(ingRight.showTextFormulaBox, false);
+});
+
+test('recipe book left card label displays ingredient names with + instead of potion name for recipes in PT-BR and EN', () => {
+  const recipeEntry = getRecipeBookEntryForSpread(1)!;
+  assert.equal(recipeEntry.kind, 'recipe');
+
+  const unknownPt = getRecipeBookLeftCardLabel(recipeEntry, [], [], 'pt-BR');
+  assert.equal(unknownPt.kind, 'recipe');
+  assert.equal(unknownPt.text, '??? + ???');
+
+  const partialPt = getRecipeBookLeftCardLabel(recipeEntry, ['flor_orvalho'], [], 'pt-BR');
+  assert.equal(partialPt.text, 'Flor-de-Orvalho + ???');
+
+  const knownPt = getRecipeBookLeftCardLabel(
+    recipeEntry,
+    ['flor_orvalho', 'cogumelo_vidro'],
+    ['elixir_orvalho'],
+    'pt-BR'
+  );
+  assert.equal(knownPt.text, 'Flor-de-Orvalho + Cogumelo Vidro');
+  assert.ok(!knownPt.text.includes('Elixir'));
+
+  const knownEn = getRecipeBookLeftCardLabel(
+    recipeEntry,
+    ['flor_orvalho', 'cogumelo_vidro'],
+    ['elixir_orvalho'],
+    'en'
+  );
+  assert.equal(knownEn.parts.length, 2);
+  assert.ok(!knownEn.text.includes('Dew Elixir'));
+  assert.ok(knownEn.text.includes(' + '));
+
+  // Complex 3-ingredient recipe formats 3 parts with + even when masked
+  const complexIndex = getRecipeBookCategoryIndexRows([], [], 'pt-BR')[1];
+  const complexEntry = getRecipeBookEntryForSpread(complexIndex.startSpread)!;
+  assert.equal(complexEntry.kind, 'recipe');
+  const complexUnknown = getRecipeBookLeftCardLabel(complexEntry, [], [], 'en');
+  assert.equal(complexUnknown.text, '??? + ??? + ???');
+
+  // Ingredient entries still show the ingredient's own name (or ??? if undiscovered)
+  const ingIndex = getRecipeBookCategoryIndexRows([], [], 'en')[3];
+  const ingEntry = getRecipeBookEntryForSpread(ingIndex.startSpread)!;
+  assert.equal(ingEntry.kind, 'ingredient');
+  assert.equal(getRecipeBookLeftCardLabel(ingEntry, [], [], 'en').text, '???');
+  assert.notEqual(
+    getRecipeBookLeftCardLabel(ingEntry, [ingEntry.id as IngredientId], [], 'en').text,
+    '???'
+  );
+});
+
+test('recipe book desk pickup gating, backpack bestiary exclusion, and key [6] unequip helper work cleanly', () => {
+  // 1. Save sanitization defaults hasRecipeBook to false on fresh saves, preserves true when collected,
+  //    and unlocks automatically on legacy saves that already discovered cauldron recipes
+  const freshSave = sanitizeSerializableProgress({ day: 1 });
+  assert.ok(freshSave);
+  assert.equal(freshSave.hasRecipeBook, false);
+
+  const collectedSave = sanitizeSerializableProgress({ day: 2, hasRecipeBook: true });
+  assert.ok(collectedSave);
+  assert.equal(collectedSave.hasRecipeBook, true);
+
+  const legacyRecipeSave = sanitizeSerializableProgress({
+    day: 3,
+    discoveredRecipes: ['elixir_orvalho'],
+  });
+  assert.ok(legacyRecipeSave);
+  assert.equal(legacyRecipeSave.hasRecipeBook, true);
+
+  // 2. Localized prompts for cabin_recipe_book & E-only direct tap restriction
+  const ptPrompt = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_recipe_book',
+      kind: 'recipe_book',
+      label: 'Livro de Receitas',
+      hint: '[E] Pegar Livro de Receitas',
+      x: 2.85,
+      y: 1.0,
+      z: -0.64,
+      radius: 3.0,
+    },
+    'pt-BR'
+  );
+  assert.ok(ptPrompt.hint.includes('[E]'));
+  const enPrompt = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_recipe_book',
+      kind: 'recipe_book',
+      label: 'Livro de Receitas',
+      hint: '[E] Pegar Livro de Receitas',
+      x: 2.85,
+      y: 1.0,
+      z: -0.64,
+      radius: 3.0,
+    },
+    'en'
+  );
+  assert.equal(enPrompt.label, 'Recipe Book');
+  assert.ok(enPrompt.hint.includes('[E]'));
+  assert.equal(canDirectTapCabinProp('cabin_recipe_book'), false);
+
+  // 3. Bestiary never appears inside backpack inventory slots after pickup on study desk
+  const bagWithBestiaryUnlocked = buildBackpackInventoryEntries({
+    craftedPotions: createEmptyPotions(),
+    healingPotions: 1,
+    emptyFlasks: 1,
+    ingredients: createEmptyIngredients(),
+    hasWateringCan: true,
+    hasBestiaryKit: true,
+    hasRaincoat: true,
+    wearingRaincoat: false,
+    polaroidFilmCartridges: 1,
+  });
+  assert.equal(
+    bagWithBestiaryUnlocked.some((e) => e.kind === 'bestiary' || e.key === 'bestiary'),
+    false
+  );
+  assert.equal(
+    bagWithBestiaryUnlocked.some((e) => e.kind === 'watering_can'),
+    true
+  );
+
+  // 4. Key [6] unequip helper returns false when hands are empty & no UI/camera/book open,
+  //    and returns true whenever any held item, camera viewfinder, book, or menu is active
+  const emptyHandsState = {
+    leftHandItem: 'none' as const,
+    polaroidViewfinderActive: false,
+    polaroidEquipPhase: 'stored' as const,
+    activeOverlay: 'none' as const,
+    activeStation: 'none' as const,
+    hasDialogue: false,
+    backpackPhase: 'closed' as const,
+    bestiaryBookPhase: 'closed' as const,
+    recipeBookPhase: 'closed' as const,
+    cameraFov: 70,
+  };
+  assert.equal(hasAnyHandOrUiToUnequip(emptyHandsState), false);
+  assert.equal(
+    hasAnyHandOrUiToUnequip({ ...emptyHandsState, polaroidEquipPhase: 'lowering' }),
+    false
+  );
+  for (const item of [
+    'parcel_box',
+    'potion',
+    'empty_flask',
+    'ingredient',
+    'watering_can',
+    'bestiary',
+    'recipe_book',
+    'polaroid_film',
+  ] as const) {
+    assert.equal(hasAnyHandOrUiToUnequip({ ...emptyHandsState, leftHandItem: item }), true);
+  }
+  assert.equal(
+    hasAnyHandOrUiToUnequip({ ...emptyHandsState, polaroidViewfinderActive: true }),
+    true
+  );
+  assert.equal(
+    hasAnyHandOrUiToUnequip({ ...emptyHandsState, polaroidEquipPhase: 'raising' }),
+    true
+  );
+  assert.equal(
+    hasAnyHandOrUiToUnequip({ ...emptyHandsState, activeOverlay: 'list' }),
+    true
+  );
+  assert.equal(
+    hasAnyHandOrUiToUnequip({ ...emptyHandsState, activeStation: 'order_board' }),
+    true
+  );
+  assert.equal(hasAnyHandOrUiToUnequip({ ...emptyHandsState, hasDialogue: true }), true);
+  assert.equal(hasAnyHandOrUiToUnequip({ ...emptyHandsState, backpackPhase: 'open' }), true);
+});
+
+
+
 

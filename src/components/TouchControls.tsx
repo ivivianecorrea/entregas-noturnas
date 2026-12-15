@@ -419,23 +419,25 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               ? 'Lantern'
               : 'Lampião'}
           </button>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={en ? 'Recipes' : 'Receitas'}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onToggleRecipeBook();
-            }}
-            className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
-              hud.holdingRecipeBook
-                ? 'border-[#95c97a] bg-[#1f3a24]/85 text-[#d7f5b5]'
-                : 'border-white/90 bg-black/50 text-white'
-            }`}
-          >
-            {en ? 'Recipes' : 'Receitas'}
-          </button>
+          {hud.hasRecipeBook && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={en ? 'Recipes' : 'Receitas'}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleRecipeBook();
+              }}
+              className={`font-pixel ps1-hud-text min-h-[42px] touch-none cursor-pointer border-2 px-3 py-2 text-sm font-bold uppercase shadow-[2px_2px_0px_#000000] active:scale-95 ${
+                hud.holdingRecipeBook
+                  ? 'border-[#95c97a] bg-[#1f3a24]/85 text-[#d7f5b5]'
+                  : 'border-white/90 bg-black/50 text-white'
+              }`}
+            >
+              {en ? 'Recipes' : 'Receitas'}
+            </button>
+          )}
           {hud.hasBestiaryKit && (
             <>
               <button

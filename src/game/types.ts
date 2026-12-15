@@ -247,6 +247,7 @@ export type InteractableKind =
   | 'window_curtain'
   | 'cabin_door'
   | 'study_desk'
+  | 'recipe_book'
   | 'photo_gallery'
   | 'dragonfly_plush'
   | 'campfire'
@@ -284,6 +285,7 @@ export interface AudioVolumeSettings {
 export interface GameSettings extends AudioVolumeSettings {
   headBobEnabled: boolean;
   ps1JitterEnabled: boolean;
+  bottomHudHintsEnabled: boolean;
   muted: boolean;
   difficulty: DifficultyId;
   inputModePreference: InputModePreference;
@@ -382,6 +384,7 @@ export interface HudSnapshot {
   activeParcelTownId: TownId | null;
   hasWateringCan: boolean;
   hasBestiaryKit: boolean;
+  hasRecipeBook: boolean;
   hasRaincoat: boolean;
   wearingRaincoat: boolean;
   hasCold: boolean;
