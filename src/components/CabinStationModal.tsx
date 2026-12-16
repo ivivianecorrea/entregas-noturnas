@@ -245,9 +245,24 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
     const orderIngredientNames = getPotionIngredients(displayOrder.potionId).map((ingId) =>
       getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
     );
+    const tutorialTargetOrderId = hud.tutorialDayView?.targetOrderId;
+    const isBlockedByTutorial =
+      Boolean(hud.tutorialDayView) &&
+      !isSelected &&
+      !displayOrder.delivered &&
+      displayOrder.id !== tutorialTargetOrderId;
+    const tutorialBlockMsg =
+      hud.tutorialDayView?.orderRestrictionReason ??
+      (en
+        ? 'Complete the current tutorial order first.'
+        : 'Conclua primeiro o pedido atual do tutorial.');
 
     const handlePickOrder = () => {
       if (isClosing) return;
+      if (isBlockedByTutorial) {
+        setBoardWarning(tutorialBlockMsg);
+        return;
+      }
       const res = onSelectOrder(displayOrder.id);
       if (res && !res.ok) {
         setBoardWarning(res.message);
@@ -379,12 +394,12 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                 </div>
               </div>
 
-              {boardWarning && (
+              {(boardWarning || isBlockedByTutorial) && (
                 <div
                   role="alert"
                   className="mt-3 border border-[#5e1c14] bg-[#d68c74]/55 px-2.5 py-1.5 text-xs font-bold text-[#1f1208]"
                 >
-                  {boardWarning}
+                  {boardWarning || tutorialBlockMsg}
                 </div>
               )}
             </div>
@@ -447,7 +462,12 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                   <button
                     type="button"
                     onClick={handlePickOrder}
-                    className="cursor-pointer border border-[#1f1208]/80 bg-[#d8b878]/85 px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:border-[#1f1208] hover:bg-[#e3b95c]"
+                    disabled={isBlockedByTutorial}
+                    className={`border px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] ${
+                      isBlockedByTutorial
+                        ? 'cursor-not-allowed border-[#1f1208]/35 bg-[#c9b48a]/65 opacity-60'
+                        : 'cursor-pointer border-[#1f1208]/80 bg-[#d8b878]/85 hover:border-[#1f1208] hover:bg-[#e3b95c]'
+                    }`}
                   >
                     {en ? 'Accept Order' : 'Aceitar Pedido'}
                   </button>

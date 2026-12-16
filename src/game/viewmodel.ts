@@ -179,6 +179,43 @@ export function evaluateStudyPickupChoreography(
   };
 }
 
+export interface StudyPickupCameraSwaySample {
+  pitchOffset: number;
+  rollOffset: number;
+  yawOffset: number;
+}
+
+/**
+ * Resposta sutil de câmera durante a animação de colocar a alça da Polaroid no pescoço:
+ * - Início (0.0..0.25): leve inclinação para baixo ao erguer a câmera da mesa
+ * - Meio (0.25..0.65): leve erguida/inclinação de cabeça enquanto a alça passa por cima
+ * - Final (0.65..1.0): acomodação suave no peito retornando exatamente a 0 nas extremidades
+ */
+export function evaluateStudyPickupCameraSway(
+  progress: number
+): StudyPickupCameraSwaySample {
+  const u = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  if (u <= 0 || u >= 1) {
+    return { pitchOffset: 0, rollOffset: 0, yawOffset: 0 };
+  }
+  const edgeFade = Math.sin(u * Math.PI);
+  const liftNod = -0.014 * Math.sin(Math.min(1, u / 0.28) * Math.PI);
+  const overheadTilt =
+    u > 0.22 && u < 0.72
+      ? 0.026 * Math.sin(((u - 0.22) / 0.5) * Math.PI)
+      : 0;
+  const settleNod =
+    u > 0.62
+      ? -0.024 * Math.sin(((u - 0.62) / 0.38) * Math.PI)
+      : 0;
+  const pitchOffset = (liftNod + overheadTilt + settleNod) * (0.4 + 0.6 * edgeFade);
+  const rollOffset =
+    (0.016 * Math.sin(u * Math.PI * 1.5) - 0.01 * Math.sin(u * Math.PI * 3.1)) *
+    edgeFade;
+  const yawOffset = -0.012 * Math.sin(u * Math.PI * 1.15) * edgeFade;
+  return { pitchOffset, rollOffset, yawOffset };
+}
+
 export interface PolaroidRaisePose {
   camPos: [number, number, number];
   camRot: [number, number, number];
@@ -315,6 +352,17 @@ export interface ViewmodelRig {
     discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>,
     lang?: GameLanguage
   ) => void;
+  preloadBookAssets: (params: {
+    activeBook: 'bestiary' | 'recipe_book';
+    bestiarySpread: number;
+    bestiaryDiscoveredIds: ReadonlyArray<string>;
+    bestiaryPhotoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>;
+    recipeSpread: number;
+    discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>;
+    discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>;
+    lang: GameLanguage;
+  }) => void;
+  snapOpenBookPose: (kind?: 'bestiary' | 'recipe_book') => void;
   setLanguage: (lang: GameLanguage) => void;
   raycastBestiaryClick: (
     ndcX: number,
@@ -1416,6 +1464,83 @@ export function createViewmodelRig(): ViewmodelRig {
     coverFaceMat.needsUpdate = true;
   };
 
+  const leftPageCtx = leftPageCanvas.getContext('2d');
+  const rightPageCtx = rightPageCanvas.getContext('2d');
+  const MAX_BOOK_SPREAD_CACHE = 48;
+  const bookSpreadCanvasCache = new Map<
+    string,
+    { left: HTMLCanvasElement; right: HTMLCanvasElement }
+  >();
+  let currentDrawnSpreadKey = '';
+
+  const cloneSpreadPair = (
+    srcLeft: HTMLCanvasElement,
+    srcRight: HTMLCanvasElement
+  ): { left: HTMLCanvasElement; right: HTMLCanvasElement } => {
+    const cLeft = document.createElement('canvas');
+    cLeft.width = srcLeft.width;
+    cLeft.height = srcLeft.height;
+    cLeft.getContext('2d')?.drawImage(srcLeft, 0, 0);
+    const cRight = document.createElement('canvas');
+    cRight.width = srcRight.width;
+    cRight.height = srcRight.height;
+    cRight.getContext('2d')?.drawImage(srcRight, 0, 0);
+    return { left: cLeft, right: cRight };
+  };
+
+  const storeSpreadCache = (key: string) => {
+    if (bookSpreadCanvasCache.size >= MAX_BOOK_SPREAD_CACHE) {
+      const oldestKey = bookSpreadCanvasCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        bookSpreadCanvasCache.delete(oldestKey);
+      }
+    }
+    bookSpreadCanvasCache.set(key, cloneSpreadPair(leftPageCanvas, rightPageCanvas));
+  };
+
+  const tryApplyCachedSpread = (key: string): boolean => {
+    if (currentDrawnSpreadKey === key) {
+      return true;
+    }
+    const cached = bookSpreadCanvasCache.get(key);
+    if (!cached || !leftPageCtx || !rightPageCtx) {
+      return false;
+    }
+    leftPageCtx.clearRect(0, 0, leftPageCanvas.width, leftPageCanvas.height);
+    leftPageCtx.drawImage(cached.left, 0, 0);
+    rightPageCtx.clearRect(0, 0, rightPageCanvas.width, rightPageCanvas.height);
+    rightPageCtx.drawImage(cached.right, 0, 0);
+    leftPageTex.needsUpdate = true;
+    rightPageTex.needsUpdate = true;
+    currentDrawnSpreadKey = key;
+    return true;
+  };
+
+  const makeBestiarySpreadKey = (
+    spread: number,
+    discoveredIds: ReadonlyArray<string>,
+    photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
+    lang: GameLanguage
+  ): string => {
+    const discKey = discoveredIds.join(',');
+    const photoKeys = Object.keys(photoImages)
+      .filter((k) => Boolean(photoImages[k as BestiaryEntryId]))
+      .sort()
+      .join(',');
+    return `b|${lang}|${spread}|${discKey}|${photoKeys}`;
+  };
+
+  const makeRecipeSpreadKey = (
+    spread: number,
+    discoveredIngredients: ReadonlyArray<IngredientId>,
+    discoveredRecipes: ReadonlyArray<RecipeId>,
+    lang: GameLanguage
+  ): string => {
+    const ingKey = [...discoveredIngredients].sort().join(',');
+    const recKey = [...discoveredRecipes].sort().join(',');
+    return `r|${lang}|${spread}|${ingKey}|${recKey}`;
+  };
+
   const refreshBestiarySpread = (
     spread: number,
     discoveredIds: ReadonlyArray<string>,
@@ -1427,12 +1552,18 @@ export function createViewmodelRig(): ViewmodelRig {
     lastBestiarySpread = spread;
     lastBestiaryDiscoveredIds = discoveredIds;
     lastBestiaryPhotoImages = photoImages;
+    const key = makeBestiarySpreadKey(spread, discoveredIds, photoImages, lang);
+    if (tryApplyCachedSpread(key)) {
+      return;
+    }
     drawBestiarySpreadPages(leftPageCanvas, rightPageCanvas, spread, discoveredIds, photoImages, {
       drawText: false,
       lang,
     });
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
+    currentDrawnSpreadKey = key;
+    storeSpreadCache(key);
   };
 
   const refreshRecipeBookSpread = (
@@ -1446,6 +1577,15 @@ export function createViewmodelRig(): ViewmodelRig {
     lastRecipeSpread = spread;
     lastRecipeDiscoveredIngredients = Array.from(discoveredIngredients);
     lastRecipeDiscoveredRecipes = Array.from(discoveredRecipes);
+    const key = makeRecipeSpreadKey(
+      spread,
+      lastRecipeDiscoveredIngredients,
+      lastRecipeDiscoveredRecipes,
+      lang
+    );
+    if (tryApplyCachedSpread(key)) {
+      return;
+    }
     drawRecipeBookSpreadPages(
       leftPageCanvas,
       rightPageCanvas,
@@ -1459,6 +1599,69 @@ export function createViewmodelRig(): ViewmodelRig {
     );
     leftPageTex.needsUpdate = true;
     rightPageTex.needsUpdate = true;
+    currentDrawnSpreadKey = key;
+    storeSpreadCache(key);
+  };
+
+  const preloadBookAssets = (params: {
+    activeBook: 'bestiary' | 'recipe_book';
+    bestiarySpread: number;
+    bestiaryDiscoveredIds: ReadonlyArray<string>;
+    bestiaryPhotoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>;
+    recipeSpread: number;
+    discoveredIngredients: ReadonlySet<IngredientId> | ReadonlyArray<IngredientId>;
+    discoveredRecipes: ReadonlySet<RecipeId> | ReadonlyArray<RecipeId>;
+    lang: GameLanguage;
+  }) => {
+    const ingArr = Array.from(params.discoveredIngredients);
+    const recArr = Array.from(params.discoveredRecipes);
+
+    // Pre-render & cache spread 0 + active spread for both books on offscreen canvases
+    const ensureBestiaryCached = (sp: number) => {
+      const k = makeBestiarySpreadKey(sp, params.bestiaryDiscoveredIds, params.bestiaryPhotoImages, params.lang);
+      if (bookSpreadCanvasCache.has(k)) return;
+      drawBestiarySpreadPages(
+        leftPageCanvas,
+        rightPageCanvas,
+        sp,
+        params.bestiaryDiscoveredIds,
+        params.bestiaryPhotoImages,
+        { drawText: false, lang: params.lang }
+      );
+      currentDrawnSpreadKey = k;
+      storeSpreadCache(k);
+    };
+
+    const ensureRecipeCached = (sp: number) => {
+      const k = makeRecipeSpreadKey(sp, ingArr, recArr, params.lang);
+      if (bookSpreadCanvasCache.has(k)) return;
+      drawRecipeBookSpreadPages(leftPageCanvas, rightPageCanvas, sp, ingArr, recArr, {
+        drawText: false,
+        lang: params.lang,
+      });
+      currentDrawnSpreadKey = k;
+      storeSpreadCache(k);
+    };
+
+    ensureBestiaryCached(0);
+    if (params.bestiarySpread !== 0) {
+      ensureBestiaryCached(params.bestiarySpread);
+    }
+    ensureRecipeCached(0);
+    if (params.recipeSpread !== 0) {
+      ensureRecipeCached(params.recipeSpread);
+    }
+
+    if (params.activeBook === 'recipe_book') {
+      refreshRecipeBookSpread(params.recipeSpread, ingArr, recArr, params.lang);
+    } else {
+      refreshBestiarySpread(
+        params.bestiarySpread,
+        params.bestiaryDiscoveredIds,
+        params.bestiaryPhotoImages,
+        params.lang
+      );
+    }
   };
 
   refreshBestiarySpread(0, [], {}, currentLang);
@@ -1466,6 +1669,8 @@ export function createViewmodelRig(): ViewmodelRig {
   const setLanguage = (lang: GameLanguage) => {
     if (currentLang === lang) return;
     currentLang = lang;
+    currentDrawnSpreadKey = '';
+    bookSpreadCanvasCache.clear();
     drawBestiaryCoverCanvas(coverCanvas, lang);
     coverTex.needsUpdate = true;
     drawRecipeBookCoverCanvas(recipeCoverCanvas, lang);
@@ -1493,31 +1698,27 @@ export function createViewmodelRig(): ViewmodelRig {
 
   void ensureBestiaryPixelFontLoaded().then(() => {
     if (rigDisposed) return;
+    currentDrawnSpreadKey = '';
+    bookSpreadCanvasCache.clear();
     drawBestiaryCoverCanvas(coverCanvas, currentLang);
     coverTex.needsUpdate = true;
     drawRecipeBookCoverCanvas(recipeCoverCanvas, currentLang);
     recipeCoverTex.needsUpdate = true;
     if (activeBookKind === 'recipe_book') {
-      drawRecipeBookSpreadPages(
-        leftPageCanvas,
-        rightPageCanvas,
+      refreshRecipeBookSpread(
         lastRecipeSpread,
         lastRecipeDiscoveredIngredients,
         lastRecipeDiscoveredRecipes,
-        { drawText: false, lang: currentLang }
+        currentLang
       );
     } else {
-      drawBestiarySpreadPages(
-        leftPageCanvas,
-        rightPageCanvas,
+      refreshBestiarySpread(
         lastBestiarySpread,
         lastBestiaryDiscoveredIds,
         lastBestiaryPhotoImages,
-        { drawText: false, lang: currentLang }
+        currentLang
       );
     }
-    leftPageTex.needsUpdate = true;
-    rightPageTex.needsUpdate = true;
   });
 
   const bestiaryRaycaster = new THREE.Raycaster();
@@ -1600,6 +1801,28 @@ export function createViewmodelRig(): ViewmodelRig {
   };
 
   let lastBestiaryOpenT = 0;
+  const snapOpenBookPose = (kind: 'bestiary' | 'recipe_book' = activeBookKind) => {
+    setActiveBookKind(kind);
+    const openZ = -0.298;
+    const halfFovRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
+    const visibleH = 2 * Math.abs(openZ) * Math.tan(halfFovRad);
+    const visibleW = visibleH * Math.max(0.45, camera.aspect);
+    const targetOpenScale = Math.min(
+      1.26,
+      Math.max(0.55, Math.min((visibleH * 0.72) / COVER_H, (visibleW * 0.9) / (COVER_W * 2)))
+    );
+    bestiaryGroup.visible = true;
+    bestiaryGroup.position.set(0.0, 0.022, openZ);
+    bestiaryGroup.rotation.set(-0.02, 0.0, 0.0);
+    bestiaryGroup.scale.setScalar(targetOpenScale);
+    frontCoverPivot.rotation.y = -Math.PI * 0.975;
+    rightSideGroup.rotation.y = -0.04;
+    flipPagePivot.visible = false;
+    lastBestiaryOpenT = 1;
+    bestiaryGroup.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+  };
+
   const getBestiaryOpenPageBounds = (): BestiarySpreadScreenBounds | null => {
     if (!bestiaryGroup.visible || lastBestiaryOpenT < 0.995) return null;
     bestiaryGroup.updateMatrixWorld(true);
@@ -2222,12 +2445,15 @@ export function createViewmodelRig(): ViewmodelRig {
     },
     refreshBestiarySpread,
     refreshRecipeBookSpread,
+    preloadBookAssets,
+    snapOpenBookPose,
     setLanguage,
     raycastBestiaryClick,
     getBestiaryOpenPageBounds,
     update,
     dispose: () => {
       rigDisposed = true;
+      bookSpreadCanvasCache.clear();
       potionKit.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

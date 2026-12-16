@@ -21,8 +21,8 @@ export const ORDER_HISTORY_MAX_ENTRIES = 24;
 
 export const STAMP_IMPACT_ANIM_MS = 460;
 export const STAMP_STAGGER_MS = 720;
-export const STAMP_HOLD_AFTER_LAST_MS = 4500;
-export const STAMP_FADE_OUT_MS = 380;
+export const STAMP_HOLD_AFTER_LAST_MS = 950;
+export const STAMP_FADE_OUT_MS = 260;
 
 export const ALL_REPUTATION_TOWN_IDS: readonly TownId[] = [
   'mushroom_skylight',
@@ -288,7 +288,6 @@ export function sanitizeOrderHistory(raw: unknown): OrderHistoryEntry[] {
       potionId: obj.potionId as OrderHistoryEntry['potionId'],
       requiredCount: typeof obj.requiredCount === 'number' ? Math.max(1, Math.floor(obj.requiredCount)) : 1,
       tag:
-        obj.tag === 'frasco frágil' ||
         obj.tag === 'entrega urgente' ||
         obj.tag === 'receita pura' ||
         obj.tag === 'selo noturno'

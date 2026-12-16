@@ -106,15 +106,18 @@ export function getDifficultyCopy(
 }
 
 const ORDER_TAG_EN: Record<OrderTag, string> = {
-  'frasco frágil': 'fragile glass',
   'entrega urgente': 'urgent delivery',
   'receita pura': 'pure recipe',
   'selo noturno': 'night seal',
 };
 
 export function getOrderTagLabel(tag: OrderTag, lang: GameLanguage): string {
-  if (lang === 'en') return ORDER_TAG_EN[tag] ?? tag;
-  return tag;
+  const safeTag: OrderTag =
+    tag === 'entrega urgente' || tag === 'receita pura' || tag === 'selo noturno'
+      ? tag
+      : 'receita pura';
+  if (lang === 'en') return ORDER_TAG_EN[safeTag] ?? safeTag;
+  return safeTag;
 }
 
 // =========================================================================
@@ -552,7 +555,7 @@ const SHOP_OFFER_EN: Record<string, { name: string; effectText: string }> = {
   },
   sturdy_seal: {
     name: 'Pitch-Reinforced Box',
-    effectText: 'Stops Packed Boxes from breaking on falls or grabs (+25 coins on fragile orders).',
+    effectText: 'Stops Packed Boxes from breaking during high falls or monster grabs.',
   },
   hot_tea: {
     name: 'Hot Tea [H]',
@@ -1312,7 +1315,7 @@ const BESTIARY_ENTRIES_EN: Record<BestiaryEntryId, BestiaryEntryLocalizedCopy> =
     lore: 'Spends long evenings blowing slender ampoules and mirrors inside canal-side workshops.',
     survivalTitle: 'PREFERENCES & ROUTINE',
     survivalTip:
-      'Orders Mist Tonic to cool his throat beside the kilns. Values sturdy seals on fragile parcels.',
+      'Orders Mist Tonic to cool his throat beside the kilns. Values sturdy seals on his parcels.',
   },
   res_rolha: {
     name: 'Old Cork',
@@ -1416,8 +1419,6 @@ export interface RecipientDialoguePack {
 
 export const RECIPIENT_DIALOGUES_BY_TAG_EN: RecipientDialoguePack = {
   greetings: {
-    'frasco frágil':
-      'Careful with that glass! I have been waiting with lantern lit at the door.',
     'entrega urgente':
       'Thank goodness you made it through the mist! Did you bring my sealed bottle in time?',
     'receita pura':
@@ -1426,8 +1427,6 @@ export const RECIPIENT_DIALOGUES_BY_TAG_EN: RecipientDialoguePack = {
       'What a calm night at the porch... did you brave the dark woods to bring my bottle?',
   },
   thankYous: {
-    'frasco frágil':
-      'Not a single crack! You handle these dark trails like a true master.',
     'entrega urgente':
       'Right on time! Here is your fair pay for racing through the forest mist.',
     'receita pura':

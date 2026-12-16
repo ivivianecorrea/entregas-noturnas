@@ -1570,8 +1570,6 @@ export function buildThreeTowns(
       emissive: meta.accentHex,
       emissiveIntensity: 1.65,
     });
-    const parcelMat = mats.makeMat({ color: 0xd9a86c, map: mats.cabinWallMat.map });
-    const waxSealMat = mats.makeMat({ color: 0xc22b3e, emissive: 0x6b111d, emissiveIntensity: 0.45 });
 
     const buildStreetLoop = (side: 'west' | 'east', idxOffset: number) => {
       const westSide: Array<{ x: number; z: number }> = [
@@ -1666,15 +1664,7 @@ export function buildThreeTowns(
       postGroup.add(beacon);
 
       const parcelGroup = new THREE.Group();
-      parcelGroup.position.y = 1.28;
-      const parcelBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.38, 0.52)), parcelMat);
-      const parcelTwineA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.55, 0.41, 0.08)), mats.barkMat);
-      const parcelTwineB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.41, 0.55)), mats.barkMat);
-      const waxSeal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.1, 0.04, 6)), waxSealMat);
-      waxSeal.position.y = 0.21;
-      parcelGroup.add(parcelBody, parcelTwineA, parcelTwineB, waxSeal);
       parcelGroup.visible = false;
-      postGroup.add(parcelGroup);
 
       const postProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 2.2, 1.9)), hitProxyMat);
       postProxy.position.y = 1.1;

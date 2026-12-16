@@ -290,7 +290,7 @@ export const SHOP_CATALOG: Record<ShopId, ShopDefinition> = {
         name: 'Caixa Reforçada de Breu',
         cost: 90,
         getCost: (u) => steppedLevelCost([90, 150, 220], u.fragileSeals),
-        effectText: 'Impede que Caixas Embaladas quebrem em quedas ou puxões (+25 moedas se frágil)',
+        effectText: 'Impede que Caixas Embaladas quebrem em quedas altas ou puxões de monstros',
         isAvailable: (u) => u.fragileSeals < 3,
         statusLabel: (u) => `Reforços: ${u.fragileSeals}/3`,
       },
@@ -893,23 +893,6 @@ export function computeDeliveryReward(
     coins += urgBonus;
     score += 75;
     notes.push(en ? `+${urgBonus} coins (urgent)` : `+${urgBonus} moedas (urgência)`);
-  } else if (order.tag === 'frasco frágil') {
-    if (upgrades.fragileSeals > 0) {
-      const sealBonus = complex ? 16 : 14;
-      coins += sealBonus;
-      score += 100;
-      consumedSeal = true;
-      notes.push(en ? `+${sealBonus} coins (Sturdy Seal)` : `+${sealBonus} moedas (Lacre Resistente)`);
-    } else if (upgrades.bagLevel > 0) {
-      const bagBonus = complex ? 11 : 9;
-      coins += bagBonus;
-      score += 60;
-      notes.push(en ? `+${bagBonus} coins (Padded Bag)` : `+${bagBonus} moedas (Mochila Acolchoada)`);
-    } else {
-      const fragBonus = 5;
-      coins += fragBonus;
-      notes.push(en ? `+${fragBonus} coins (fragile glass)` : `+${fragBonus} moedas (frasco frágil)`);
-    }
   } else {
     coins += complex ? 8 : 6;
   }

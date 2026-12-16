@@ -205,7 +205,6 @@ const INITIAL_HUD: HudSnapshot = {
   dragonflyDryDays: 0,
   dragonflyHydratedToday: false,
   dragonflyCanSprint: true,
-  dragonflyGroundRunning: false,
   isPointerLocked: false,
   isBeingDragged: false,
   dragIntensity: 0,
@@ -796,7 +795,7 @@ export default function App() {
             townReputation={hud.townReputation}
             lang={hud.settings.language}
             onStampHit={(success) => engineRef.current?.playStampSfx(success)}
-            onComplete={() => engineRef.current?.dismissOrderStampCutscene()}
+            onComplete={(eventId) => engineRef.current?.dismissOrderStampCutscene(eventId)}
           />
         )}
 

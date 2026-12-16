@@ -602,7 +602,7 @@ export const BESTIARY_ENTRIES: BestiaryEntryDef[] = [
     lore: 'Passa horas soprando ampolas e espelhos finos nas oficinas dos sobrados à beira do canal.',
     survivalTitle: 'PREFERÊNCIAS & ROTINA',
     survivalTip:
-      'Pede Tônico de Névoa para resfriar o fôlego perto das fornalhas. Valoriza lacres bem feitos em frascos frágeis.',
+      'Pede Tônico de Névoa para resfriar o fôlego perto das fornalhas. Valoriza lacres bem feitos em suas encomendas.',
     silhouetteKind: 'resident',
     portraitColors: ['#171928', '#464d6e', '#c2d4ff'],
   },
@@ -1752,6 +1752,26 @@ export const BESTIARY_PIXEL_FONT_FAMILY = '"Silkscreen", "Press Start 2P", monos
 export const POLAROID_HANDWRITING_FONT_FAMILY = '"Caveat", "IM Fell English", Georgia, cursive';
 
 let bestiaryFontReadyPromise: Promise<boolean> | null = null;
+let bestiaryFontReadySync = false;
+
+export function isBestiaryPixelFontReady(): boolean {
+  if (bestiaryFontReadySync) return true;
+  if (typeof document === 'undefined' || !('fonts' in document) || !document.fonts) {
+    return false;
+  }
+  try {
+    const ready =
+      document.fonts.check('400 36px "Silkscreen"') ||
+      document.fonts.check('700 36px "Silkscreen"') ||
+      document.fonts.check('400 32px "Press Start 2P"');
+    if (ready) {
+      bestiaryFontReadySync = true;
+    }
+    return ready;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Awaits Google Fonts (`Silkscreen`, `Press Start 2P`, and `Caveat` handwriting)
@@ -1775,13 +1795,15 @@ export function ensureBestiaryPixelFontLoaded(): Promise<boolean> {
   ])
     .then(() => {
       try {
-        return (
+        const ok =
           fontSet.check('400 36px "Silkscreen"') ||
           fontSet.check('700 36px "Silkscreen"') ||
           fontSet.check('400 32px "Press Start 2P"') ||
-          fontSet.check('700 28px "Caveat"')
-        );
+          fontSet.check('700 28px "Caveat"');
+        if (ok) bestiaryFontReadySync = true;
+        return ok;
       } catch {
+        bestiaryFontReadySync = true;
         return true;
       }
     })
@@ -1791,8 +1813,15 @@ export function ensureBestiaryPixelFontLoaded(): Promise<boolean> {
     setTimeout(() => resolve(false), 3000);
   });
 
-  bestiaryFontReadyPromise = Promise.race([loadFonts, timeoutGuard]);
+  bestiaryFontReadyPromise = Promise.race([loadFonts, timeoutGuard]).then((res) => {
+    if (res) bestiaryFontReadySync = true;
+    return res;
+  });
   return bestiaryFontReadyPromise;
+}
+
+if (typeof document !== 'undefined') {
+  void ensureBestiaryPixelFontLoaded();
 }
 
 function applyCrispLetterSpacing(ctx: CanvasRenderingContext2D, px: string) {

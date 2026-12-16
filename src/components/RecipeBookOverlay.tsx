@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CAULDRON_RECIPE_BOOK, INGREDIENT_LIST } from '../game/alchemy';
 import { adaptControlPromptText } from '../game/inputMode';
 import {
@@ -74,7 +74,7 @@ const PixelSpriteCanvas: React.FC<{
 }> = ({ spec, discovered, sizeClass = 'h-12 w-12', alt }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');

@@ -2816,9 +2816,9 @@ function formatPotionRecipeLabelPt(potionId: PotionId): string {
 const RECIPIENTS_A = ['Boticária Elara', 'Esporólogo Milo', 'Guardião Ivo'];
 const RECIPIENTS_B = ['Faroleiro Orin', 'Barqueira Selene', 'Vidraceiro Bram'];
 const RECIPIENTS_C = ['Tecelã Nori', 'Escultor Tarek', 'Vigia Lira'];
-const TAG_POOL: OrderTag[] = ['frasco frágil', 'entrega urgente', 'receita pura', 'selo noturno'];
+const TAG_POOL: OrderTag[] = ['receita pura', 'entrega urgente', 'selo noturno'];
 // Pedidos urgentes não podem aparecer no Dia 1; apenas a partir do Dia 2 em diante
-const DAY1_TAG_POOL: OrderTag[] = ['frasco frágil', 'receita pura', 'selo noturno'];
+const DAY1_TAG_POOL: OrderTag[] = ['receita pura', 'selo noturno'];
 
 function resolveUrgentDeadlineHoursForOrder(
   tag: OrderTag,
@@ -2843,7 +2843,7 @@ export function generateRandomDeliveryOrder(
   orderNumber: number,
   rng: () => number = Math.random,
   forcedTownId?: TownId,
-  options?: { day?: number; complexityMode?: 'simple' | 'complex' | 'auto' }
+  options?: { day?: number; complexityMode?: 'simple' | 'complex' | 'auto'; forcedTag?: OrderTag }
 ): DeliveryOrder {
   const townId = forcedTownId ?? pickIndependentRandomTownId(rng);
   const spots = TOWN_DELIVERY_SPOTS[townId];
@@ -2869,7 +2869,7 @@ export function generateRandomDeliveryOrder(
   }
 
   const tagPool = day <= 1 ? DAY1_TAG_POOL : TAG_POOL;
-  const tag = tagPool[Math.floor(clampUnitRng(rng) * tagPool.length)];
+  const tag = options?.forcedTag ?? tagPool[Math.floor(clampUnitRng(rng) * tagPool.length)];
   const reqRoll = clampUnitRng(rng);
   let requiredCount = 1;
   if (explicitDay === undefined) {

@@ -1,6 +1,5 @@
 import {
   INGREDIENT_NAMES,
-  TUTORIAL_COMPLETION_COIN_REWARD,
   evaluateCauldronMix,
   getPotionIngredients,
 } from './alchemy';
@@ -12,6 +11,7 @@ import type {
   GardenBedStatus,
   IngredientId,
   IngredientInventory,
+  OrderHistoryEntry,
   PackedBoxInventory,
   PotionId,
   PotionInventory,
@@ -19,9 +19,9 @@ import type {
   TownId,
 } from './types';
 
-export const TUTORIAL_MAX_DAYS = 7;
+export const TUTORIAL_MAX_DAYS = 3;
 
-export type TutorialDayNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type TutorialDayNumber = 1 | 2 | 3;
 
 export interface TutorialMilestoneFlags {
   openedRecipeBook: boolean;
@@ -52,7 +52,7 @@ export interface TutorialDayRewardSpec {
 export const TUTORIAL_DAY_REWARDS: Record<TutorialDayNumber, TutorialDayRewardSpec> = {
   1: {
     day: 1,
-    coins: TUTORIAL_COMPLETION_COIN_REWARD, // 20 bark coins
+    coins: 45,
     consumables: {
       sprintTonics: 1,
     },
@@ -60,9 +60,10 @@ export const TUTORIAL_DAY_REWARDS: Record<TutorialDayNumber, TutorialDayRewardSp
   },
   2: {
     day: 2,
-    coins: 10,
+    coins: 20,
     consumables: {
       sprintTonics: 1,
+      polaroidFilmCartridges: 1,
     },
     ingredients: {
       flor_orvalho: 2,
@@ -70,49 +71,15 @@ export const TUTORIAL_DAY_REWARDS: Record<TutorialDayNumber, TutorialDayRewardSp
   },
   3: {
     day: 3,
-    coins: 10,
+    coins: 30,
     consumables: {
       soundFlasks: 1,
       fairySweets: 1,
-    },
-    ingredients: {},
-  },
-  4: {
-    day: 4,
-    coins: 10,
-    consumables: {
-      polaroidFilmCartridges: 1,
-    },
-    ingredients: {},
-  },
-  5: {
-    day: 5,
-    coins: 15,
-    consumables: {
-      sprintTonics: 1,
+      warmElixirs: 1,
     },
     ingredients: {
       cogumelo_vidro: 2,
     },
-  },
-  6: {
-    day: 6,
-    coins: 15,
-    consumables: {
-      hotTeas: 1,
-      warmElixirs: 1,
-    },
-    ingredients: {},
-  },
-  7: {
-    day: 7,
-    coins: 20,
-    consumables: {
-      sprintTonics: 1,
-      warmElixirs: 1,
-      polaroidFilmCartridges: 1,
-    },
-    ingredients: {},
   },
 };
 
@@ -127,6 +94,17 @@ export interface DailyTutorialHudView {
   body: string;
   rewardHint: string | null;
   readyToSleep: boolean;
+  targetOrderId?: string | null;
+  orderRestrictionReason?: string | null;
+}
+
+export interface TutorialOrderRestriction {
+  restricted: boolean;
+  targetOrderId: string | null;
+  targetOrderNumber: number | null;
+  deliveredToday: boolean;
+  reasonPt: string;
+  reasonEn: string;
 }
 
 export interface DailyTutorialEvalInput {
@@ -161,6 +139,11 @@ export interface DailyTutorialEvalInput {
   polaroidShotsCount: number;
   playerX: number;
   playerZ: number;
+  deliveredTodayCount?: number;
+  orderHistory?: ReadonlyArray<OrderHistoryEntry>;
+  lanternLevel?: number;
+  barkCoins?: number;
+  isCrouching?: boolean;
 }
 
 export function createInitialTutorialMilestoneFlags(): TutorialMilestoneFlags {
@@ -192,11 +175,10 @@ export function sanitizeTutorialProgress(
 ): TutorialProgressState {
   const base = createInitialTutorialProgress();
   if (!raw || typeof raw !== 'object') {
-    // Backwards-compatible migration for older saves created before the 7-day tutorial existed
     const day = typeof fallback?.day === 'number' ? Math.max(1, Math.floor(fallback.day)) : 1;
     if (fallback?.tutorialCompleted) {
       if (day > TUTORIAL_MAX_DAYS) {
-        base.completedDays = [1, 2, 3, 4, 5, 6, 7];
+        base.completedDays = [1, 2, 3];
       } else {
         const done: number[] = [];
         for (let d = 1; d < day; d += 1) {
@@ -250,15 +232,119 @@ export function sanitizeTutorialProgress(
 }
 
 export function isTutorialDayNumber(day: number): day is TutorialDayNumber {
-  return (
-    day === 1 ||
-    day === 2 ||
-    day === 3 ||
-    day === 4 ||
-    day === 5 ||
-    day === 6 ||
-    day === 7
-  );
+  return day === 1 || day === 2 || day === 3;
+}
+
+export function isTutorialActiveForDay(
+  day: number,
+  tutorialProgress: TutorialProgressState
+): boolean {
+  return isTutorialDayNumber(day) && !tutorialProgress.completedDays.includes(day);
+}
+
+export function getDeliveredTodayCount(input: {
+  day: number;
+  deliveries: ReadonlyArray<DeliveryOrder>;
+  deliveredTodayCount?: number;
+  orderHistory?: ReadonlyArray<OrderHistoryEntry>;
+}): number {
+  const fromDeliveries = input.deliveries.filter((d) => d.delivered).length;
+  const fromHistory = (input.orderHistory ?? []).filter(
+    (h) => h.completedDay === input.day
+  ).length;
+  return Math.max(input.deliveredTodayCount ?? 0, fromDeliveries, fromHistory);
+}
+
+export function getTutorialTargetOrderForDay(
+  day: TutorialDayNumber,
+  deliveries: ReadonlyArray<DeliveryOrder>
+): DeliveryOrder | null {
+  const pending = deliveries.filter((d) => !d.delivered);
+  if (pending.length === 0) return null;
+
+  if (day === 1) {
+    return (
+      pending.find((d) => d.tag !== 'entrega urgente') ??
+      pending[0] ??
+      null
+    );
+  }
+
+  if (day === 2) {
+    return (
+      pending.find((d) => d.tag === 'entrega urgente' && d.townId === 'mushroom_skylight') ??
+      pending.find((d) => d.tag === 'entrega urgente') ??
+      pending[0] ??
+      null
+    );
+  }
+
+  return pending[0] ?? null;
+}
+
+export function getTutorialOrderRestriction(params: {
+  day: number;
+  tutorialProgress: TutorialProgressState;
+  deliveries: ReadonlyArray<DeliveryOrder>;
+  deliveredTodayCount?: number;
+  orderHistory?: ReadonlyArray<OrderHistoryEntry>;
+  lanternLevel?: number;
+}): TutorialOrderRestriction {
+  if (!isTutorialActiveForDay(params.day, params.tutorialProgress)) {
+    return {
+      restricted: false,
+      targetOrderId: null,
+      targetOrderNumber: null,
+      deliveredToday: false,
+      reasonPt: '',
+      reasonEn: '',
+    };
+  }
+
+  const day = params.day as TutorialDayNumber;
+  const deliveredToday = getDeliveredTodayCount(params) > 0;
+  if (deliveredToday) {
+    const needsLantern = day === 2 && (params.lanternLevel ?? 0) < 1;
+    return {
+      restricted: true,
+      targetOrderId: null,
+      targetOrderNumber: null,
+      deliveredToday: true,
+      reasonPt: needsLantern
+        ? 'Compre a 1ª melhoria do Lampião em Clarabóia dos Cogumelos antes de pegar novos pedidos.'
+        : 'Entrega do dia concluída! Durma na cabana para avançar no tutorial.',
+      reasonEn: needsLantern
+        ? 'Buy the 1st Lantern upgrade in Mushroom Skylight before taking new orders.'
+        : "Today's delivery is done! Sleep in the cabin to advance the tutorial.",
+    };
+  }
+
+  const targetOrder = getTutorialTargetOrderForDay(day, params.deliveries);
+  if (!targetOrder) {
+    return {
+      restricted: true,
+      targetOrderId: null,
+      targetOrderNumber: null,
+      deliveredToday: false,
+      reasonPt: 'Conclua o pedido atual do tutorial.',
+      reasonEn: 'Complete the current tutorial order.',
+    };
+  }
+
+  return {
+    restricted: true,
+    targetOrderId: targetOrder.id,
+    targetOrderNumber: targetOrder.orderNumber,
+    deliveredToday: false,
+    reasonPt:
+      day === 2
+        ? `No tutorial do Dia 2, aceite e entregue apenas o Pedido Urgente #${targetOrder.orderNumber}.`
+        : `No tutorial, aceite e entregue apenas o Pedido #${targetOrder.orderNumber}.`,
+    reasonEn:
+      day === 2
+        ? `In Day 2 tutorial, accept and deliver only Urgent Order #${targetOrder.orderNumber}.`
+        : `During the tutorial, accept and deliver only Order #${targetOrder.orderNumber}.`,
+  };
 }
 
 export function formatTutorialDayRewardText(
@@ -430,13 +516,24 @@ function isNearTown(townId: TownId, playerX: number, playerZ: number, radius = 8
   return Math.hypot(playerX - t.x, playerZ - t.z) <= radius;
 }
 
-function getActiveOrder(input: DailyTutorialEvalInput): DeliveryOrder | null {
-  if (!input.activeContractOrderId) return null;
-  return (
-    input.deliveries.find(
+function getActiveOrder(
+  input: DailyTutorialEvalInput,
+  preferredTargetOrder: DeliveryOrder | null
+): DeliveryOrder | null {
+  if (input.activeContractOrderId) {
+    const matched = input.deliveries.find(
       (d) => d.id === input.activeContractOrderId && !d.delivered
-    ) ?? null
-  );
+    );
+    if (matched) return matched;
+  }
+  if (
+    preferredTargetOrder &&
+    input.activeContractOrderId === preferredTargetOrder.id &&
+    !preferredTargetOrder.delivered
+  ) {
+    return preferredTargetOrder;
+  }
+  return null;
 }
 
 function getTownOrderBoxReady(input: DailyTutorialEvalInput, order: DeliveryOrder | null): boolean {
@@ -495,13 +592,14 @@ function getMissingIngredientsForPotion(
 
 function formatDayLabel(day: TutorialDayNumber, lang: GameLanguage): string {
   return lang === 'en'
-    ? `Tutorial · Day ${day}/${TUTORIAL_MAX_DAYS}`
-    : `Tutorial · Dia ${day}/${TUTORIAL_MAX_DAYS}`;
+    ? `TUTORIAL - DAY ${day}/${TUTORIAL_MAX_DAYS}`
+    : `TUTORIAL - DIA ${day}/${TUTORIAL_MAX_DAYS}`;
 }
 
 function evaluateDay1(
   input: DailyTutorialEvalInput,
-  lang: GameLanguage
+  lang: GameLanguage,
+  restriction: TutorialOrderRestriction
 ): DailyTutorialHudView {
   const en = lang === 'en';
   const TOTAL = 13;
@@ -509,7 +607,7 @@ function evaluateDay1(
   const rewardText = formatTutorialDayRewardText(1, lang);
   const flags = input.tutorialProgress.flags;
 
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
+  const deliveredToday = getDeliveredTodayCount(input);
   if (deliveredToday > 0) {
     return {
       tutorialDay: 1,
@@ -520,10 +618,12 @@ function evaluateDay1(
       dayLabel,
       heading: en ? 'Sleep in the Cabin' : 'Dormir na Cabana',
       body: en
-        ? 'Return to the cabin (a safe zone where monsters stop chasing) and sleep in bed [E] to finish Day 1.'
-        : 'Volte à cabana (zona segura onde monstros não perseguem) e durma na cama [E] para encerrar o Dia 1.',
+        ? 'Return to the cabin (a safe zone) and sleep in bed [E] to finish Day 1.'
+        : 'Volte à cabana (zona segura) e durma na cama [E] para encerrar o Dia 1.',
       rewardHint: en ? `Day 1 reward: ${rewardText}` : `Recompensa Dia 1: ${rewardText}`,
       readyToSleep: true,
+      targetOrderId: null,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -542,17 +642,19 @@ function evaluateDay1(
         : 'Pegue a câmera, o bestiário e o livro de receitas na mesa da cabana.',
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
-  const targetOrder = input.deliveries[0] ?? null;
+  const targetOrder = getTutorialTargetOrderForDay(1, input.deliveries);
   const targetPotionId: PotionId = targetOrder?.potionId ?? 'elixir_orvalho';
   const targetIngredients = getPotionIngredients(targetPotionId);
   const targetOrderNum = targetOrder?.orderNumber ?? 1;
   const targetPotionName = getPotionName(targetPotionId, lang);
   const targetTownName = targetOrder ? getTownName(targetOrder.townId, lang) : '';
 
-  const activeOrder = getActiveOrder(input);
+  const activeOrder = getActiveOrder(input, targetOrder);
   const hasAnyBox = Object.values(input.packedBoxes).some((n) => n > 0);
   const isEveningOrLater = isNightPeriod(input.hourFloat);
 
@@ -585,6 +687,8 @@ function evaluateDay1(
           : `Pegue ${missingText} na mata. Agache com [Ctrl] perto de animais para não assustá-los.`,
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
@@ -598,10 +702,12 @@ function evaluateDay1(
         dayLabel,
         heading: en ? 'Light the Hearth' : 'Acender a Lareira',
         body: en
-          ? 'Feed or light the hearth under the cauldron [E] with sticks (found around the cabin and in the wood shed).'
-          : 'Acenda ou alimente a lareira sob o caldeirão [E] com gravetos (há gravetos ao redor da cabana e no armazém de madeira).',
+          ? 'Light the hearth under the cauldron [E] using sticks from around the cabin or the wood shed.'
+          : 'Acenda a lareira sob o caldeirão [E] com gravetos de fora ou do armazém de madeira.',
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
@@ -614,10 +720,12 @@ function evaluateDay1(
       dayLabel,
       heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
       body: en
-        ? 'Rest on the bed [E] to advance time until dusk so the night orders are ready.'
+        ? 'Rest on the bed [E] to advance time until dusk and start night deliveries.'
         : 'Descanse na cama [E] para avançar o tempo até o anoitecer e iniciar as entregas.',
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -632,10 +740,12 @@ function evaluateDay1(
       dayLabel,
       heading: en ? `Accept Order #${targetOrderNum}` : `Aceitar Pedido #${targetOrderNum}`,
       body: en
-        ? `At the Order Board, accept Order #${targetOrderNum} (${targetPotionName} — ${targetTownName}), which uses ${exactIngsText}.`
+        ? `At the Order Board, accept Order #${targetOrderNum} (${targetPotionName} — ${targetTownName}) using ${exactIngsText}.`
         : `No Mural de Pedidos, aceite o Pedido #${targetOrderNum} (${targetPotionName} — ${targetTownName}), que usa ${exactIngsText}.`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -655,9 +765,11 @@ function evaluateDay1(
         heading: en ? 'Pick Up Raincoat' : 'Pegar Capa de Chuva',
         body: en
           ? 'Pick up the Raincoat from the rack beside the cabin door [E] to stay dry during night rain.'
-          : 'Pegue a Capa de Chuva no cabideiro ao lado da porta [E] para se proteger da chuva noturna.',
+          : 'Pegue a Capa de Chuva no cabideiro ao lado da porta [E] para se proteger da chuva.',
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
@@ -672,9 +784,11 @@ function evaluateDay1(
         heading: en ? 'Wear Raincoat' : 'Vestir Capa de Chuva',
         body: en
           ? 'Open Backpack [1] and equip the Raincoat so you do not catch a cold in flight.'
-          : 'Abra a Mochila [1] e vista a Capa de Chuva para não pegar resfriado durante o voo.',
+          : 'Abra a Mochila [1] e vista a Capa de Chuva para não pegar resfriado no voo.',
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
@@ -694,9 +808,11 @@ function evaluateDay1(
         heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
         body: en
           ? `Find ${houseText} by its plaque and hand box [4] to the villager outside or at the door.`
-          : `Encontre ${houseText} pela placa e entregue a caixa [4] ao morador na rua ou batendo à porta.`,
+          : `Encontre ${houseText} pela placa e entregue a caixa [4] ao morador ou à porta.`,
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
@@ -713,6 +829,8 @@ function evaluateDay1(
         : `Monte na libélula no cais [E] e voe até ${townName} seguindo o feixe no Mapa [3].`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -727,9 +845,11 @@ function evaluateDay1(
       heading: en ? 'Seal Delivery Box' : 'Lacrar Caixa',
       body: en
         ? `Place ${potionName} on the Packing Bench [E] to seal delivery box [4].`
-        : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa de entrega [4].`,
+        : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa [4].`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -751,6 +871,8 @@ function evaluateDay1(
         : `Pegue um Frasco Vazio no cesto [E] e engarrafe ${potionName} pronta no caldeirão.`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -776,109 +898,103 @@ function evaluateDay1(
     body: brewBody,
     rewardHint: null,
     readyToSleep: false,
+    targetOrderId: restriction.targetOrderId,
+    orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
   };
 }
 
 function evaluateDay2(
   input: DailyTutorialEvalInput,
-  lang: GameLanguage
+  lang: GameLanguage,
+  restriction: TutorialOrderRestriction
 ): DailyTutorialHudView {
   const en = lang === 'en';
-  const TOTAL = 8;
+  const TOTAL = 7;
   const dayLabel = formatDayLabel(2, lang);
   const rewardText = formatTutorialDayRewardText(2, lang);
-  const flags = input.tutorialProgress.flags;
 
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
+  const deliveredToday = getDeliveredTodayCount(input);
   if (deliveredToday > 0) {
+    if ((input.lanternLevel ?? 0) < 1) {
+      const townName = getTownName('mushroom_skylight', lang);
+      return {
+        tutorialDay: 2,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 6,
+        totalSteps: TOTAL,
+        stepId: 'd2_buy_lantern_upgrade',
+        dayLabel,
+        heading: en ? 'Upgrade Your Lantern' : 'Melhorar o Lampião',
+        body: en
+          ? `Visit the Lantern Atelier [E] in ${townName} and buy the 1st Upgraded Lantern (longer oil duration).`
+          : `Vá ao Ateliê de Lanternas [E] em ${townName} e compre a 1ª melhoria do Lampião Aprimorado.`,
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: null,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 8,
+      stepNumber: 7,
       totalSteps: TOTAL,
       stepId: 'd2_sleep_finish',
       dayLabel,
       heading: en ? 'Sleep in the Cabin' : 'Dormir na Cabana',
       body: en
-        ? 'Return to the cabin and sleep in bed [E] to finish Day 2. Pending orders get stamped X when you sleep.'
-        : 'Volte à cabana e durma na cama [E] para encerrar o Dia 2. Dormir com pedido pendente carimba X e falha.',
+        ? 'Return to the cabin and sleep in bed [E] to finish Day 2 and advance to the final tutorial day.'
+        : 'Volte à cabana e durma na cama [E] para encerrar o Dia 2 e ir ao último dia do tutorial.',
       rewardHint: en ? `Day 2 reward: ${rewardText}` : `Recompensa Dia 2: ${rewardText}`,
       readyToSleep: true,
+      targetOrderId: null,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
-  const activeOrder = getActiveOrder(input);
+  const targetOrder = getTutorialTargetOrderForDay(2, input.deliveries);
+  const activeOrder = getActiveOrder(input, targetOrder);
   const hasAnyBox = Object.values(input.packedBoxes).some((n) => n > 0);
   const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !hasAnyBox) {
-    const anyBedTended =
-      flags.plantedOrWateredBed ||
-      input.gardenBeds.some((b) => b.watered);
-    if (!anyBedTended) {
-      return {
-        tutorialDay: 2,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 1,
-        totalSteps: TOTAL,
-        stepId: 'd2_garden_beds',
-        dayLabel,
-        heading: en ? 'Tend a Garden Bed' : 'Cuidar de um Canteiro',
-        body: en
-          ? 'Use the Watering Can [5] to plant or water in one of your 2 starter beds (up to 6 beds can be unlocked).'
-          : 'Use o Regador [5] para plantar ou regar em um dos 2 canteiros iniciais (até 6 podem ser liberados).',
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    if (!input.dragonflyHydratedToday && !flags.usedWellOrHydrated) {
-      return {
-        tutorialDay: 2,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 2,
-        totalSteps: TOTAL,
-        stepId: 'd2_well_hydrate',
-        dayLabel,
-        heading: en ? 'Hydrate the Dragonfly' : 'Hidratar a Libélula',
-        body: en
-          ? 'Draw water at the Well [E] and give it to your dragonfly so it keeps fast flight [Shift] and ground running.'
-          : 'Tire água no Poço [E] com o balde e dê para a libélula manter o voo rápido [Shift] e a corrida no chão.',
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
+      stepNumber: 1,
       totalSteps: TOTAL,
       stepId: 'd2_wait_dusk',
       dayLabel,
       heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
       body: en
-        ? 'Rest on the bed [E] to advance time until dusk for Day 2 deliveries.'
-        : 'Descanse na cama [E] para avançar o tempo até o anoitecer do Dia 2.',
+        ? 'Rest on the bed [E] until dusk for your Day 2 urgent delivery.'
+        : 'Descanse na cama [E] até anoitecer para a entrega urgente do Dia 2.',
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
   if (!activeOrder) {
+    const orderNum = targetOrder?.orderNumber ?? 4;
+    const townName = targetOrder ? getTownName(targetOrder.townId, lang) : getTownName('mushroom_skylight', lang);
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 4,
+      stepNumber: 2,
       totalSteps: TOTAL,
       stepId: 'd2_accept_urgent',
       dayLabel,
-      heading: en ? 'Accept an Order' : 'Aceitar Pedido',
+      heading: en ? `Accept Urgent Order #${orderNum}` : `Aceitar Pedido Urgente #${orderNum}`,
       body: en
-        ? 'Accept a contract on the Order Board [E]. From Day 2 on, red-stamped urgent orders have an hour deadline.'
-        : 'Aceite um contrato no Mural [E]. A partir do Dia 2 surgem pedidos urgentes com carimbo vermelho e prazo em horas.',
+        ? `At the Order Board [E], accept Urgent Order #${orderNum} for ${townName} (watch the hour deadline).`
+        : `No Mural [E], aceite o Pedido Urgente #${orderNum} de ${townName} (atenção ao prazo em horas).`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -891,7 +1007,7 @@ function evaluateDay2(
       return {
         tutorialDay: 2,
         totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 6,
+        stepNumber: 4,
         totalSteps: TOTAL,
         stepId: 'd2_pack_order',
         dayLabel,
@@ -901,22 +1017,26 @@ function evaluateDay2(
           : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa [4].`,
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 5,
+      stepNumber: 3,
       totalSteps: TOTAL,
       stepId: 'd2_brew_order',
       dayLabel,
-      heading: en ? 'Brew & Bottle Potion' : 'Preparar a Poção',
+      heading: en ? 'Brew Urgent Potion' : 'Preparar Poção Urgente',
       body: en
         ? `Brew ${potionName} (${formula}) in the lit cauldron and bottle it with an Empty Flask.`
         : `Prepare ${potionName} (${formula}) no caldeirão aceso e engarrafe com um Frasco Vazio.`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
@@ -924,93 +1044,163 @@ function evaluateDay2(
   return {
     tutorialDay: 2,
     totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 7,
+    stepNumber: 5,
     totalSteps: TOTAL,
     stepId: 'd2_deliver_urgent',
     dayLabel,
     heading: en ? `Deliver On Time (${townName})` : `Entregar no Prazo (${townName})`,
     body: en
-      ? `Fly to ${townName} and deliver box [4] before the deadline expires — late orders get stamped X and lower reputation.`
-      : `Voe para ${townName} e entregue a caixa [4] antes do prazo acabar — atrasos carimbam X e baixam a reputação.`,
+      ? `Fly to ${townName} and deliver box [4] before the urgent deadline runs out!`
+      : `Voe para ${townName} e entregue a caixa [4] antes que o prazo urgente acabe!`,
     rewardHint: null,
     readyToSleep: false,
+    targetOrderId: restriction.targetOrderId,
+    orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
   };
 }
 
 function evaluateDay3(
   input: DailyTutorialEvalInput,
-  lang: GameLanguage
+  lang: GameLanguage,
+  restriction: TutorialOrderRestriction
 ): DailyTutorialHudView {
   const en = lang === 'en';
-  const TOTAL = 7;
+  const TOTAL = 9;
   const dayLabel = formatDayLabel(3, lang);
   const rewardText = formatTutorialDayRewardText(3, lang);
+  const flags = input.tutorialProgress.flags;
 
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
+  const deliveredToday = getDeliveredTodayCount(input);
   if (deliveredToday > 0) {
     return {
       tutorialDay: 3,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 7,
+      stepNumber: 9,
       totalSteps: TOTAL,
       stepId: 'd3_sleep_finish',
       dayLabel,
-      heading: en ? 'Sleep in the Cabin' : 'Dormir na Cabana',
+      heading: en ? 'Complete Tutorial' : 'Concluir Tutorial',
       body: en
-        ? 'Return to the cabin safe zone (chasing monsters retreat into the woods) and sleep in bed [E] to finish Day 3.'
-        : 'Volte à zona segura da cabana (monstros recuam para a mata) e durma na cama [E] para encerrar o Dia 3.',
-      rewardHint: en ? `Day 3 reward: ${rewardText}` : `Recompensa Dia 3: ${rewardText}`,
+        ? 'Return to the cabin and sleep in bed [E] to finish the tutorial and unlock all orders!'
+        : 'Volte à cabana e durma na cama [E] para concluir o tutorial e liberar todos os pedidos!',
+      rewardHint: en ? `Final reward: ${rewardText}` : `Recompensa final: ${rewardText}`,
       readyToSleep: true,
+      targetOrderId: null,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
-  const activeOrder = getActiveOrder(input);
-  const boxReady = getTownOrderBoxReady(input, activeOrder);
+  const targetOrder = getTutorialTargetOrderForDay(3, input.deliveries);
+  const activeOrder = getActiveOrder(input, targetOrder);
+  const hasAnyBox = Object.values(input.packedBoxes).some((n) => n > 0);
   const isEveningOrLater = isNightPeriod(input.hourFloat);
 
-  if (!isEveningOrLater && !activeOrder && !boxReady) {
+  if (!isEveningOrLater && !activeOrder && !hasAnyBox) {
+    if (!input.dragonflyHydratedToday && !flags.usedWellOrHydrated) {
+      return {
+        tutorialDay: 3,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 1,
+        totalSteps: TOTAL,
+        stepId: 'd3_well_hydrate',
+        dayLabel,
+        heading: en ? 'Hydrate the Dragonfly' : 'Hidratar a Libélula',
+        body: en
+          ? 'Draw water at the Well [E] with the bucket and pour it for your dragonfly to keep fast flight [Shift].'
+          : 'Tire água no Poço [E] com o balde e dê à libélula para manter o voo rápido [Shift].',
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
+    if (input.polaroidShotsCount <= 0 && !flags.usedPolaroidCamera) {
+      return {
+        tutorialDay: 3,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 2,
+        totalSteps: TOTAL,
+        stepId: 'd3_polaroid_bestiary',
+        dayLabel,
+        heading: en ? 'Stealth & Bestiary Photo' : 'Furtividade e Foto Polaroid',
+        body: en
+          ? 'Crouch [Ctrl] near creatures or snap a photo with Camera [X] to catalog it in Bestiary [Z].'
+          : 'Agache [Ctrl] perto de animais ou tire uma foto com a Câmera [X] para o Bestiário [Z].',
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
+    if (!flags.inspectedTownCrystals) {
+      return {
+        tutorialDay: 3,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 3,
+        totalSteps: TOTAL,
+        stepId: 'd3_town_crystals',
+        dayLabel,
+        heading: en ? 'Check Reputation Crystals' : 'Ver Cristais das Cidades',
+        body: en
+          ? 'Press [E] on the 3 crystals under the Order Board to inspect each town reputation.'
+          : 'Aperte [E] nos 3 cristais sob o Mural de Pedidos para ver a reputação das cidades.',
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
     return {
       tutorialDay: 3,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 1,
+      stepNumber: 4,
       totalSteps: TOTAL,
       stepId: 'd3_wait_dusk',
       dayLabel,
-      heading: en ? 'Rest Until Dusk' : 'Aguardar o Anoitecer',
+      heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
       body: en
-        ? 'From Night 3 on, real monsters prowl the forest. Rest on the bed [E] when you are ready for dusk.'
-        : 'A partir da Noite 3, monstros reais rondam a mata. Descanse na cama [E] quando estiver pronto para anoitecer.',
+        ? 'Rest on the bed [E] until dusk for the final tutorial shift (watch out for night monsters!).'
+        : 'Descanse na cama [E] até anoitecer para o último turno (cuidado com monstros à noite!).',
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
   if (!activeOrder) {
+    const orderNum = targetOrder?.orderNumber ?? 7;
     return {
       tutorialDay: 3,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
+      stepNumber: 5,
       totalSteps: TOTAL,
       stepId: 'd3_accept_order',
       dayLabel,
-      heading: en ? 'Accept Night Order' : 'Aceitar Pedido Noturno',
+      heading: en ? `Accept Order #${orderNum}` : `Aceitar Pedido #${orderNum}`,
       body: en
-        ? 'Accept an order on the Board [E]. Top up lantern oil at the Solar Oil Barrel outside if needed.'
-        : 'Aceite um pedido no Mural [E]. Confira o Barril de Óleo Solar lá fora se o lampião estiver baixo.',
+        ? `Accept Order #${orderNum} on the Board [E] and check Order List [2] or Map [3] anytime.`
+        : `Aceite o Pedido #${orderNum} no Mural [E] e confira a Lista [2] ou o Mapa [3] quando quiser.`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
   const potionName = getPotionName(activeOrder.potionId, lang);
   const formula = formatIngredientList(getPotionIngredients(activeOrder.potionId), lang);
+  const boxReady = getTownOrderBoxReady(input, activeOrder);
 
   if (!boxReady) {
     if (getOrderHasBottledPotion(input, activeOrder)) {
       return {
         tutorialDay: 3,
         totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 4,
+        stepNumber: 7,
         totalSteps: TOTAL,
         stepId: 'd3_pack_order',
         dayLabel,
@@ -1020,625 +1210,45 @@ function evaluateDay3(
           : `Lacre ${potionName} na Bancada de Embalagem [E] para preparar a caixa [4].`,
         rewardHint: null,
         readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
       };
     }
 
     return {
       tutorialDay: 3,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
+      stepNumber: 6,
       totalSteps: TOTAL,
       stepId: 'd3_brew_order',
       dayLabel,
       heading: en ? 'Brew the Potion' : 'Preparar a Poção',
       body: en
-        ? `Brew ${potionName} (${formula}) in the lit cauldron and bottle it with an Empty Flask.`
-        : `Prepare ${potionName} (${formula}) no caldeirão aceso e engarrafe com um Frasco Vazio.`,
+        ? `Check Recipe Book [Q], brew ${potionName} (${formula}) in the cauldron, and bottle it.`
+        : `Confira o Livro [Q], prepare ${potionName} (${formula}) no caldeirão e engarrafe.`,
       rewardHint: null,
       readyToSleep: false,
+      targetOrderId: restriction.targetOrderId,
+      orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
     };
   }
 
   const townName = getTownName(activeOrder.townId, lang);
-  if (isNearTown(activeOrder.townId, input.playerX, input.playerZ)) {
-    return {
-      tutorialDay: 3,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 6,
-      totalSteps: TOTAL,
-      stepId: 'd3_safe_deliver',
-      dayLabel,
-      heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
-      body: en
-        ? `Deliver box [4] in ${townName}. If chased on your way back, retreat straight to the cabin safe zone.`
-        : `Entregue a caixa [4] em ${townName}. Se for perseguido na volta, recue direto para a zona segura da cabana.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
   return {
     tutorialDay: 3,
     totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 5,
+    stepNumber: 8,
     totalSteps: TOTAL,
-    stepId: 'd3_night_survival',
-    dayLabel,
-    heading: en ? 'Fly & Evade Monsters' : 'Voar e Evitar Monstros',
-    body: en
-      ? `Fly to ${townName}. If spotted, crouch [Ctrl] or use Sound Flask [G], Fairy Sweet [T], or Tonic [K].`
-      : `Voe até ${townName}. Se um monstro avistar você, agache [Ctrl] ou use Frasco de Som [G], Doce [T] ou Tônico [K].`,
-    rewardHint: null,
-    readyToSleep: false,
-  };
-}
-
-function evaluateDay4(
-  input: DailyTutorialEvalInput,
-  lang: GameLanguage
-): DailyTutorialHudView {
-  const en = lang === 'en';
-  const TOTAL = 7;
-  const dayLabel = formatDayLabel(4, lang);
-  const rewardText = formatTutorialDayRewardText(4, lang);
-  const flags = input.tutorialProgress.flags;
-
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
-  if (deliveredToday > 0) {
-    return {
-      tutorialDay: 4,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 7,
-      totalSteps: TOTAL,
-      stepId: 'd4_sleep_finish',
-      dayLabel,
-      heading: en ? 'Sleep in the Cabin' : 'Dormir na Cabana',
-      body: en
-        ? 'Return to the cabin (check your snapshots on the Photo Wall) and sleep in bed [E] to finish Day 4.'
-        : 'Volte à cabana (veja suas fotos no Mural de Fotos) e durma na cama [E] para encerrar o Dia 4.',
-      rewardHint: en ? `Day 4 reward: ${rewardText}` : `Recompensa Dia 4: ${rewardText}`,
-      readyToSleep: true,
-    };
-  }
-
-  const activeOrder = getActiveOrder(input);
-  const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = isNightPeriod(input.hourFloat);
-
-  if (!isEveningOrLater && !activeOrder && !boxReady) {
-    if (input.polaroidShotsCount <= 0 && !flags.usedPolaroidCamera) {
-      return {
-        tutorialDay: 4,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 1,
-        totalSteps: TOTAL,
-        stepId: 'd4_polaroid_shoot',
-        dayLabel,
-        heading: en ? 'Take a Polaroid Photo' : 'Tirar uma Foto Polaroid',
-        body: en
-          ? 'Equip Camera [X], aim with Right-click, and snap a creature or landmark to log it in the Bestiary [Z].'
-          : 'Equipe a Câmera [X], mire com Botão Direito e fotografe fauna ou paisagens para registrar no Bestiário [Z].',
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 4,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
-      totalSteps: TOTAL,
-      stepId: 'd4_wait_dusk',
-      dayLabel,
-      heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
-      body: en
-        ? 'Each film holds 10 poses (reload [R], store spares on the Shelf). Rest on the bed [E] until dusk.'
-        : 'Cada filme rende 10 poses (recarregue [R] e guarde extras na Estante). Descanse na cama [E] até anoitecer.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  if (!activeOrder) {
-    return {
-      tutorialDay: 4,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
-      totalSteps: TOTAL,
-      stepId: 'd4_accept_order',
-      dayLabel,
-      heading: en ? 'Accept Night Order' : 'Aceitar Pedido',
-      body: en
-        ? 'Accept a contract on the Order Board [E] — rarer 3-ingredient recipes can now appear.'
-        : 'Aceite um contrato no Mural de Pedidos [E] — receitas mais raras de 3 ingredientes já podem surgir.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const potionName = getPotionName(activeOrder.potionId, lang);
-  const formula = formatIngredientList(getPotionIngredients(activeOrder.potionId), lang);
-
-  if (!boxReady) {
-    if (getOrderHasBottledPotion(input, activeOrder)) {
-      return {
-        tutorialDay: 4,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 5,
-        totalSteps: TOTAL,
-        stepId: 'd4_pack_order',
-        dayLabel,
-        heading: en ? 'Seal Delivery Box' : 'Lacrar Caixa',
-        body: en
-          ? `Place ${potionName} on the Packing Bench [E] to seal box [4].`
-          : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa [4].`,
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 4,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 4,
-      totalSteps: TOTAL,
-      stepId: 'd4_brew_order',
-      dayLabel,
-      heading: en ? 'Brew the Potion' : 'Preparar a Poção',
-      body: en
-        ? `Brew ${potionName} (${formula}) in the lit cauldron (Recipe Book [Q]) and bottle it with an Empty Flask.`
-        : `Prepare ${potionName} (${formula}) no caldeirão aceso (Livro [Q]) e engarrafe com um Frasco Vazio.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const townName = getTownName(activeOrder.townId, lang);
-  return {
-    tutorialDay: 4,
-    totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 6,
-    totalSteps: TOTAL,
-    stepId: 'd4_deliver',
+    stepId: 'd3_deliver_order',
     dayLabel,
     heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
     body: en
-      ? `Fly to ${townName} and deliver box [4]. Keep Camera [X] handy if you spot a rare nocturnal creature.`
-      : `Voe para ${townName} e entregue a caixa [4]. Deixe a Câmera [X] à mão se avistar uma criatura noturna rara.`,
+      ? `Fly to ${townName} and deliver box [4]. Crouch [Ctrl] or retreat to the cabin if a monster spots you.`
+      : `Voe para ${townName} e entregue a caixa [4]. Agache [Ctrl] ou recue à cabana se um monstro avistar você.`,
     rewardHint: null,
     readyToSleep: false,
-  };
-}
-
-function evaluateDay5(
-  input: DailyTutorialEvalInput,
-  lang: GameLanguage
-): DailyTutorialHudView {
-  const en = lang === 'en';
-  const TOTAL = 9;
-  const dayLabel = formatDayLabel(5, lang);
-  const rewardText = formatTutorialDayRewardText(5, lang);
-  const flags = input.tutorialProgress.flags;
-
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
-  if (deliveredToday > 0) {
-    return {
-      tutorialDay: 5,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 9,
-      totalSteps: TOTAL,
-      stepId: 'd5_sleep_finish',
-      dayLabel,
-      heading: en ? 'Sleep in the Cabin' : 'Dormir na Cabana',
-      body: en
-        ? 'Return safely to the cabin (watch for colossal shadows on the roads at night) and sleep in bed [E].'
-        : 'Volte seguro à cabana (cuidado com vultos colossais nas estradas à noite) e durma na cama [E].',
-      rewardHint: en ? `Day 5 reward: ${rewardText}` : `Recompensa Dia 5: ${rewardText}`,
-      readyToSleep: true,
-    };
-  }
-
-  const activeOrder = getActiveOrder(input);
-  const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = isNightPeriod(input.hourFloat);
-
-  if (!isEveningOrLater && !activeOrder && !boxReady) {
-    if (!flags.inspectedTownCrystals) {
-      return {
-        tutorialDay: 5,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 1,
-        totalSteps: TOTAL,
-        stepId: 'd5_town_crystals',
-        dayLabel,
-        heading: en ? 'Inspect Town Crystals' : 'Ver Cristais de Reputação',
-        body: en
-          ? 'Press [E] on the 3 crystals under the Order Board to see each town’s reputation and payout rate.'
-          : 'Aperte [E] nos 3 cristais sob o Mural para ver a reputação e a taxa de pagamento de cada cidade.',
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 5,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
-      totalSteps: TOTAL,
-      stepId: 'd5_wait_dusk',
-      dayLabel,
-      heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
-      body: en
-        ? 'Review your delivery History anytime in Order List [2]. Rest on the bed [E] until dusk.'
-        : 'Consulte seu Histórico de entregas na Lista [2] quando quiser. Descanse na cama [E] até anoitecer.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  if (!activeOrder) {
-    return {
-      tutorialDay: 5,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
-      totalSteps: TOTAL,
-      stepId: 'd5_accept_order',
-      dayLabel,
-      heading: en ? 'Accept Night Order' : 'Aceitar Pedido',
-      body: en
-        ? 'Accept a contract on the Order Board [E] for your Night 5 delivery.'
-        : 'Aceite um contrato no Mural de Pedidos [E] para a entrega da Noite 5.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const potionName = getPotionName(activeOrder.potionId, lang);
-  const formula = formatIngredientList(getPotionIngredients(activeOrder.potionId), lang);
-
-  if (!boxReady) {
-    if (getOrderHasBottledPotion(input, activeOrder)) {
-      return {
-        tutorialDay: 5,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 5,
-        totalSteps: TOTAL,
-        stepId: 'd5_pack_order',
-        dayLabel,
-        heading: en ? 'Seal Delivery Box' : 'Lacrar Caixa',
-        body: en
-          ? `Place ${potionName} on the Packing Bench [E] to seal box [4].`
-          : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa [4].`,
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 5,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 4,
-      totalSteps: TOTAL,
-      stepId: 'd5_brew_order',
-      dayLabel,
-      heading: en ? 'Brew the Potion' : 'Preparar a Poção',
-      body: en
-        ? `Brew ${potionName} (${formula}) in the lit cauldron and bottle it with an Empty Flask.`
-        : `Prepare ${potionName} (${formula}) no caldeirão aceso e engarrafe com um Frasco Vazio.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const townName = getTownName(activeOrder.townId, lang);
-  if (isNearTown(activeOrder.townId, input.playerX, input.playerZ)) {
-    if (!flags.visitedTownShop) {
-      return {
-        tutorialDay: 5,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 7,
-        totalSteps: TOTAL,
-        stepId: 'd5_visit_shop',
-        dayLabel,
-        heading: en ? `Visit ${townName} Shop` : `Visitar Loja de ${townName}`,
-        body: en
-          ? `Check the local Shop [E] for upgrades, film, or supplies — buying from a town also raises its reputation.`
-          : `Confira a Loja local [E] para melhorias, filmes ou suprimentos — comprar na vila também sobe a reputação.`,
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 5,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 8,
-      totalSteps: TOTAL,
-      stepId: 'd5_deliver',
-      dayLabel,
-      heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
-      body: en
-        ? `Deliver box [4] to the indicated house in ${townName}.`
-        : `Entregue a caixa [4] na casa indicada em ${townName}.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  return {
-    tutorialDay: 5,
-    totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 6,
-    totalSteps: TOTAL,
-    stepId: 'd5_fly_town',
-    dayLabel,
-    heading: en ? `Fly to ${townName}` : `Voar para ${townName}`,
-    body: en
-      ? `Fly to ${townName} with box [4] — stay alert for giant shadows crossing the roads at night.`
-      : `Voe para ${townName} com a caixa [4] — fique atento a vultos gigantes cruzando as estradas à noite.`,
-    rewardHint: null,
-    readyToSleep: false,
-  };
-}
-
-function evaluateDay6(
-  input: DailyTutorialEvalInput,
-  lang: GameLanguage
-): DailyTutorialHudView {
-  const en = lang === 'en';
-  const TOTAL = 7;
-  const dayLabel = formatDayLabel(6, lang);
-  const rewardText = formatTutorialDayRewardText(6, lang);
-
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
-  if (deliveredToday > 0) {
-    return {
-      tutorialDay: 6,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 7,
-      totalSteps: TOTAL,
-      stepId: 'd6_sleep_finish',
-      dayLabel,
-      heading: en ? 'Sleep in Warm Cabin' : 'Dormir na Cabana',
-      body: en
-        ? 'Return to the cabin and sleep in bed [E] with the hearth lit so you do not wake up with a cold.'
-        : 'Volte à cabana e durma na cama [E] com a lareira acesa para não acordar resfriado.',
-      rewardHint: en ? `Day 6 reward: ${rewardText}` : `Recompensa Dia 6: ${rewardText}`,
-      readyToSleep: true,
-    };
-  }
-
-  const activeOrder = getActiveOrder(input);
-  const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = isNightPeriod(input.hourFloat);
-
-  if (!isEveningOrLater && !activeOrder && !boxReady) {
-    if (!input.wearingRaincoat) {
-      return {
-        tutorialDay: 6,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 1,
-        totalSteps: TOTAL,
-        stepId: 'd6_wear_raincoat',
-        dayLabel,
-        heading: en ? 'Equip Raincoat' : 'Vestir Capa de Chuva',
-        body: en
-          ? 'Rain and cold can cause a cold (lowering health and stamina). Wear your Raincoat in Backpack [1].'
-          : 'Chuva e friagem podem causar resfriado (reduzindo vida e fôlego). Vista a Capa de Chuva na Mochila [1].',
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 6,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
-      totalSteps: TOTAL,
-      stepId: 'd6_wait_dusk',
-      dayLabel,
-      heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
-      body: en
-        ? 'Keep the hearth warm and rest on the bed [E] until dusk.'
-        : 'Mantenha a lareira aquecida e descanse na cama [E] até o anoitecer.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  if (!activeOrder) {
-    return {
-      tutorialDay: 6,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
-      totalSteps: TOTAL,
-      stepId: 'd6_accept_order',
-      dayLabel,
-      heading: en ? 'Accept Night Order' : 'Aceitar Pedido',
-      body: en
-        ? 'Accept an order on the Board [E]. Drink Hot Tea [H] to cure a cold or Warm Elixir [J] to resist chill.'
-        : 'Aceite um pedido no Mural [E]. Tome Chá Quente [H] contra resfriado ou Elixir Térmico [J] contra frio.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const potionName = getPotionName(activeOrder.potionId, lang);
-  const formula = formatIngredientList(getPotionIngredients(activeOrder.potionId), lang);
-
-  if (!boxReady) {
-    if (getOrderHasBottledPotion(input, activeOrder)) {
-      return {
-        tutorialDay: 6,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 5,
-        totalSteps: TOTAL,
-        stepId: 'd6_pack_order',
-        dayLabel,
-        heading: en ? 'Seal Delivery Box' : 'Lacrar Caixa',
-        body: en
-          ? `Place ${potionName} on the Packing Bench [E] to seal box [4].`
-          : `Apoie ${potionName} na Bancada de Embalagem [E] para lacrar a caixa [4].`,
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 6,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 4,
-      totalSteps: TOTAL,
-      stepId: 'd6_brew_order',
-      dayLabel,
-      heading: en ? 'Brew the Potion' : 'Preparar a Poção',
-      body: en
-        ? `Brew ${potionName} (${formula}) in the lit cauldron and bottle it with an Empty Flask.`
-        : `Prepare ${potionName} (${formula}) no caldeirão aceso e engarrafe com um Frasco Vazio.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const townName = getTownName(activeOrder.townId, lang);
-  return {
-    tutorialDay: 6,
-    totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 6,
-    totalSteps: TOTAL,
-    stepId: 'd6_deliver',
-    dayLabel,
-    heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
-    body: en
-      ? `Fly to ${townName} (warm up near lit forest Campfires for brief cold immunity) and deliver box [4].`
-      : `Voe para ${townName} (aqueça-se perto de Fogueiras acesas na mata contra o frio) e entregue a caixa [4].`,
-    rewardHint: null,
-    readyToSleep: false,
-  };
-}
-
-function evaluateDay7(
-  input: DailyTutorialEvalInput,
-  lang: GameLanguage
-): DailyTutorialHudView {
-  const en = lang === 'en';
-  const TOTAL = 6;
-  const dayLabel = formatDayLabel(7, lang);
-  const rewardText = formatTutorialDayRewardText(7, lang);
-
-  const deliveredToday = input.deliveries.filter((d) => d.delivered).length;
-  if (deliveredToday > 0) {
-    return {
-      tutorialDay: 7,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 6,
-      totalSteps: TOTAL,
-      stepId: 'd7_sleep_finish',
-      dayLabel,
-      heading: en ? 'Graduate Tutorial' : 'Concluir Tutorial',
-      body: en
-        ? 'Fly back to the cabin and sleep in bed [E] to complete the 7-day tutorial and claim your final reward!'
-        : 'Volte à cabana e durma na cama [E] para concluir os 7 dias de tutorial e receber sua recompensa final!',
-      rewardHint: en ? `Day 7 reward: ${rewardText}` : `Recompensa Dia 7: ${rewardText}`,
-      readyToSleep: true,
-    };
-  }
-
-  const activeOrder = getActiveOrder(input);
-  const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = isNightPeriod(input.hourFloat);
-
-  if (!isEveningOrLater && !activeOrder && !boxReady) {
-    return {
-      tutorialDay: 7,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 1,
-      totalSteps: TOTAL,
-      stepId: 'd7_wait_dusk',
-      dayLabel,
-      heading: en ? 'Rest Until Dusk' : 'Descansar até Anoitecer',
-      body: en
-        ? 'The Rear Rack lets you carry extra boxes [4] and fragile orders need Sturdy Seals. Rest on the bed [E] until dusk.'
-        : 'O Bagageiro leva caixas extras [4] e pedidos frágeis pedem Lacre Resistente. Descanse na cama [E] até anoitecer.',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  if (!activeOrder) {
-    return {
-      tutorialDay: 7,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
-      totalSteps: TOTAL,
-      stepId: 'd7_accept_order',
-      dayLabel,
-      heading: en ? 'Accept Final Order' : 'Aceitar Pedido Final',
-      body: en
-        ? 'Accept your final shift contract on the Board [E] and verify its house number in Order List [2].'
-        : 'Aceite seu contrato final no Mural [E] e confira o número da casa na Lista [2].',
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const potionName = getPotionName(activeOrder.potionId, lang);
-  const formula = formatIngredientList(getPotionIngredients(activeOrder.potionId), lang);
-
-  if (!boxReady) {
-    if (getOrderHasBottledPotion(input, activeOrder)) {
-      return {
-        tutorialDay: 7,
-        totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 4,
-        totalSteps: TOTAL,
-        stepId: 'd7_pack_order',
-        dayLabel,
-        heading: en ? 'Seal Delivery Box' : 'Lacrar Caixa',
-        body: en
-          ? `Seal ${potionName} on the Packing Bench [E] to prepare box [4].`
-          : `Lacre ${potionName} na Bancada de Embalagem [E] para preparar a caixa [4].`,
-        rewardHint: null,
-        readyToSleep: false,
-      };
-    }
-
-    return {
-      tutorialDay: 7,
-      totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
-      totalSteps: TOTAL,
-      stepId: 'd7_brew_order',
-      dayLabel,
-      heading: en ? 'Brew the Potion' : 'Preparar a Poção',
-      body: en
-        ? `Brew ${potionName} (${formula}) in the lit cauldron and bottle it with an Empty Flask.`
-        : `Prepare ${potionName} (${formula}) no caldeirão aceso e engarrafe com um Frasco Vazio.`,
-      rewardHint: null,
-      readyToSleep: false,
-    };
-  }
-
-  const townName = getTownName(activeOrder.townId, lang);
-  const houseText = activeOrder.houseNumber
-    ? en
-      ? `House #${activeOrder.houseNumber}`
-      : `Casa Nº ${activeOrder.houseNumber}`
-    : townName;
-
-  return {
-    tutorialDay: 7,
-    totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 5,
-    totalSteps: TOTAL,
-    stepId: 'd7_deliver_right',
-    dayLabel,
-    heading: en ? `Deliver at ${houseText}` : `Entregar na ${houseText}`,
-    body: en
-      ? `Fly to ${townName} and hand the matching box [4] at ${houseText} to finish your final shift.`
-      : `Voe para ${townName} e entregue a caixa [4] exata na ${houseText} para fechar o turno final.`,
-    rewardHint: null,
-    readyToSleep: false,
+    targetOrderId: restriction.targetOrderId,
+    orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
   };
 }
 
@@ -1646,23 +1256,23 @@ export function evaluateDailyTutorialState(
   input: DailyTutorialEvalInput,
   lang: GameLanguage = 'pt-BR'
 ): DailyTutorialHudView | null {
-  if (!isTutorialDayNumber(input.day)) return null;
-  if (input.tutorialProgress.completedDays.includes(input.day)) return null;
+  if (!isTutorialActiveForDay(input.day, input.tutorialProgress)) return null;
 
-  switch (input.day) {
+  const restriction = getTutorialOrderRestriction({
+    day: input.day,
+    tutorialProgress: input.tutorialProgress,
+    deliveries: input.deliveries,
+    deliveredTodayCount: input.deliveredTodayCount,
+    orderHistory: input.orderHistory,
+    lanternLevel: input.lanternLevel,
+  });
+
+  switch (input.day as TutorialDayNumber) {
     case 1:
-      return evaluateDay1(input, lang);
+      return evaluateDay1(input, lang, restriction);
     case 2:
-      return evaluateDay2(input, lang);
+      return evaluateDay2(input, lang, restriction);
     case 3:
-      return evaluateDay3(input, lang);
-    case 4:
-      return evaluateDay4(input, lang);
-    case 5:
-      return evaluateDay5(input, lang);
-    case 6:
-      return evaluateDay6(input, lang);
-    case 7:
-      return evaluateDay7(input, lang);
+      return evaluateDay3(input, lang, restriction);
   }
 }

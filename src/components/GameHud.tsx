@@ -1275,11 +1275,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
               : '[E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER'}
           </div>
         )}
-        {hud.isMounted && !hud.isBeingDragged && hud.dragonflyGroundRunning && (
-          <div className="ps1-hud-text text-xs font-bold uppercase tracking-wider text-[#d7f5b5] sm:text-sm">
-            {en ? 'RUNNING ON LEGS' : 'CORRENDO NAS PATINHAS'}
-          </div>
-        )}
         {hud.isMounted && !hud.isBeingDragged && !hud.dragonflyCanSprint && (
           <div className="ps1-hud-text text-xs font-bold uppercase tracking-wider text-[#ffd166] sm:text-sm">
             {en

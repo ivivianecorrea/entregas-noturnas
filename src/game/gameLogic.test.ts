@@ -114,12 +114,17 @@ import type { CarriedParcel, IngredientId, PotionId, RecipeId } from './types';
 import {
   createInitialTutorialProgress,
   evaluateDailyTutorialState,
+  getTutorialOrderRestriction,
   grantTutorialDayReward,
   sanitizeTutorialProgress,
   TUTORIAL_DAY_REWARDS,
   TUTORIAL_MAX_DAYS,
   type DailyTutorialEvalInput,
 } from './tutorialSystem';
+import {
+  createInitialTownReputation,
+  createOrderHistoryEntry,
+} from './townReputation';
 import {
   advanceGardenBedNight,
   createInitialGardenBeds,
@@ -559,6 +564,7 @@ import {
 import {
   computePolaroidPrintStrapSidePoints,
   evaluatePolaroidRaiseChoreography,
+  evaluateStudyPickupCameraSway,
   evaluateStudyPickupChoreography,
   POLAROID_PRINT_STRAP_SEGMENTS,
 } from './viewmodel';
@@ -989,14 +995,14 @@ test('6 town shops deduct barkCoins, apply persistent upgrades, and reject inval
   assert.equal(r6.consumables.fairySweets, 1);
 });
 
-test('deliveries pay barkCoins with fragile seal bonus and dark-cute dialogue', () => {
-  const orders = createOrdersForDay(1);
-  const fragileOrder = orders.find((o) => o.tag === 'frasco frágil') ?? { ...orders[0], tag: 'frasco frágil' as const };
-  const upgrades = { ...createInitialUpgrades(), fragileSeals: 1 };
+test('deliveries pay barkCoins with urgent bonus and dark-cute dialogue', () => {
+  const orders = createOrdersForDay(2);
+  const urgentOrder = orders.find((o) => o.tag === 'entrega urgente') ?? { ...orders[0], tag: 'entrega urgente' as const };
+  const upgrades = createInitialUpgrades();
 
-  const reward = computeDeliveryReward(fragileOrder, upgrades);
-  assert.equal(reward.consumedSeal, true);
-  assert.equal(reward.coins, 38);
+  const reward = computeDeliveryReward(urgentOrder, upgrades);
+  assert.equal(reward.consumedSeal, false);
+  assert.equal(reward.coins, 34);
   assert.ok(reward.coins <= 100);
 
   for (const order of orders) {
@@ -7974,7 +7980,7 @@ test('nights 1-2 only serve simple 1x orders while day 3 introduces mid complex 
   const maxUpgrades = { ...createInitialUpgrades(), fragileSeals: 3, bagLevel: 3 };
   for (const pid of ALL_POTION_IDS) {
     for (const reqCount of [1, 2] as const) {
-      for (const tag of ['entrega urgente', 'frasco frágil', 'receita pura', 'selo noturno'] as const) {
+      for (const tag of ['entrega urgente', 'receita pura', 'selo noturno'] as const) {
         const reward = computeDeliveryReward(
           {
             id: `test-${pid}-${reqCount}-${tag}`,
@@ -11700,6 +11706,30 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
   assert.ok(listSrc.includes('Pedido aceito às ${acceptedTime}'));
   assert.ok(listSrc.includes('formatOrderUrgentDeadlineText(ordUrgentHours, lang)'));
   assert.ok(listSrc.includes('formatOrderTagWithDeadline(inspectedOrder, lang)'));
+
+  // 6. 'frasco frágil' never spawns, legacy saves migrate cleanly, and 'CORRENDO NAS PATINHAS' HUD banner is removed
+  for (let d = 1; d <= 7; d++) {
+    const nightOrders = createOrdersForDay(d, d * 3);
+    assert.ok(nightOrders.every((o) => (o.tag as string) !== 'frasco frágil'));
+  }
+  for (let step = 0; step < 20; step++) {
+    const randOrder = generateRandomDeliveryOrder(step + 1, () => step / 20, undefined, { day: 3 });
+    assert.notEqual(randOrder.tag as string, 'frasco frágil');
+  }
+  const legacyFragileSave = sanitizeSerializableProgress({
+    day: 2,
+    hourFloat: 19.0,
+    deliveries: [{ ...day2[0], tag: 'frasco frágil' as unknown as (typeof day2)[number]['tag'] }],
+  });
+  assert.ok(legacyFragileSave);
+  assert.notEqual(legacyFragileSave.deliveries[0].tag as string, 'frasco frágil');
+
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(hudSrc.includes('CORRENDO NAS PATINHAS'), false);
+  assert.equal(hudSrc.includes('RUNNING ON LEGS'), false);
 });
 
 test('independent per-town reputation affects payouts, recovers faster on deliveries than shop buys, and persists within Firestore 40-key limit', async () => {
@@ -11720,6 +11750,7 @@ test('independent per-town reputation affects payouts, recovers faster on delive
     STAMP_HOLD_AFTER_LAST_MS,
   } = await import('./townReputation');
   const { computeTownCrystalPoses, isUvInsideDiamond } = await import('./townCrystals');
+  const { getOrderTagLabel } = await import('./i18n');
 
   // 1. Independent per-town reputation & payout scaling
   let rep = createInitialTownReputation();
@@ -11777,11 +11808,11 @@ test('independent per-town reputation affects payouts, recovers faster on delive
   assert.equal(formatUrgentRemainingShort(remMid!, 'en'), '45m left');
   assert.equal(isUrgentOrderExpired(urgentLate, 1.05), true); // 01:03 -> > 2h elapsed
 
-  // 3. Sequential multi-order stamp cutscene timing (one-by-one + 4.5s post-stamp hold)
+  // 3. Sequential multi-order stamp cutscene timing (one-by-one + short post-stamp hold)
   const singleTimeline = computeStampCutsceneTimeline(1);
   assert.equal(singleTimeline.stampStartMs.length, 1);
   assert.equal(singleTimeline.fadeStartMs - singleTimeline.lastStampFinishMs, STAMP_HOLD_AFTER_LAST_MS);
-  assert.ok(STAMP_HOLD_AFTER_LAST_MS >= 4000 && STAMP_HOLD_AFTER_LAST_MS <= 5000);
+  assert.ok(STAMP_HOLD_AFTER_LAST_MS >= 700 && STAMP_HOLD_AFTER_LAST_MS <= 1400);
 
   const multiTimeline = computeStampCutsceneTimeline(3);
   assert.equal(multiTimeline.stampStartMs.length, 3);
@@ -11820,31 +11851,56 @@ test('independent per-town reputation affects payouts, recovers faster on delive
   assert.equal(isUvInsideDiamond(0.5, 0.5), true);
   assert.equal(isUvInsideDiamond(0.05, 0.05), false); // corners outside diamond are strictly excluded
   assert.equal(canDirectTapCabinProp('town_crystals'), false);
+
+  // 6. Stamp cutscene runs once without looping on HUD updates, queues sequentially, and never leaves a box at house door
+  const cutsceneSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/OrderStampCutscene.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(cutsceneSrc.includes('processedEventIdsRef'));
+  assert.ok(cutsceneSrc.includes('}, [eventId, timeline]);'));
+  assert.equal(cutsceneSrc.includes('}, [event, timeline]);'), false);
+
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('private orderStampQueue: OrderStampEvent[] = [];'));
+  assert.ok(engineSrc.includes('private processedOrderStampIds = new Set<number>();'));
+  assert.ok(engineSrc.includes('activeOrderStampEvent: this.activeOrderStampEvent,'));
+  assert.equal(engineSrc.includes('recentlyDeliveredSpots'), false);
+  assert.ok(engineSrc.includes('vis.parcel.visible = false;'));
+
+  const townBuilderSrc = fs.readFileSync(
+    fileURLToPath(new URL('./townBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(townBuilderSrc.includes('parcelBody'), false);
+  assert.equal(
+    getOrderTagLabel('frasco frágil' as unknown as 'receita pura', 'pt-BR'),
+    'receita pura'
+  );
+  assert.equal(
+    getOrderTagLabel('frasco frágil' as unknown as 'receita pura', 'en'),
+    'pure recipe'
+  );
 });
 
-test('7-day structured tutorial covers all game mechanics concisely with per-day small rewards and Firestore persistence', () => {
-  assert.equal(TUTORIAL_MAX_DAYS, 7);
+test('3-day structured tutorial covers core mechanics, order restrictions, and Day 2 lantern upgrade with Firestore persistence', () => {
+  assert.equal(TUTORIAL_MAX_DAYS, 3);
 
   const dayOrders = {
     1: createOrdersForDay(1, 1),
     2: createOrdersForDay(2, 4),
     3: createOrdersForDay(3, 8),
-    4: createOrdersForDay(4, 12),
-    5: createOrdersForDay(5, 16),
-    6: createOrdersForDay(6, 20),
-    7: createOrdersForDay(7, 24),
   } as const;
 
   const d1Order = dayOrders[1][0];
   const d1Town = TOWN_CENTER_BY_ID[d1Order.townId];
-  const d2Order = dayOrders[2][0];
+  const d2Order =
+    dayOrders[2].find((o) => o.tag === 'entrega urgente' && o.townId === 'mushroom_skylight') ??
+    dayOrders[2][0];
   const d3Order = dayOrders[3][0];
-  const d3Town = TOWN_CENTER_BY_ID[d3Order.townId];
-  const d4Order = dayOrders[4][0];
-  const d5Order = dayOrders[5][0];
-  const d5Town = TOWN_CENTER_BY_ID[d5Order.townId];
-  const d6Order = dayOrders[6][0];
-  const d7Order = dayOrders[7][0];
 
   const makeBase = (overrides: Partial<DailyTutorialEvalInput> = {}): DailyTutorialEvalInput => ({
     day: 1,
@@ -11886,7 +11942,8 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
     const checkStep = (view: ReturnType<typeof evaluateDailyTutorialState>, expectedId: string) => {
       assert.ok(view, `expected step ${expectedId} in ${lang}`);
       assert.equal(view.stepId, expectedId);
-      assert.equal(view.totalDays, 7);
+      assert.equal(view.totalDays, 3);
+      assert.equal(view.dayLabel, lang === 'en' ? `TUTORIAL - DAY ${view.tutorialDay}/3` : `TUTORIAL - DIA ${view.tutorialDay}/3`);
       assert.equal(view.body.includes('\n'), false, `step ${expectedId} must stay a single paragraph`);
       assert.ok(
         view.body.length <= 195,
@@ -12141,7 +12198,32 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       true
     );
 
-    // Day 2: Garden beds, Well hydration, Rest, Urgent orders (split single-action steps)
+    // Even when slot 0 is replenished after delivery, orderHistory records Day 1 completion -> d1_sleep_finish
+    checkStep(
+      evaluateDailyTutorialState(
+        makeBase({
+          hasPolaroidCamera: true,
+          hasBestiaryKit: true,
+          hasRecipeBook: true,
+          hourFloat: 20.6,
+          deliveries: createOrdersForDay(1, 2),
+          orderHistory: [
+            createOrderHistoryEntry(
+              d1Order,
+              computeDeliveryReward(d1Order, createInitialUpgrades(), lang, createInitialTownReputation()).coins,
+              1,
+              '20:15'
+            ),
+          ],
+        }),
+        lang
+      ),
+      'd1_sleep_finish'
+    );
+
+    // Day 2: Urgent order in Mushroom Skylight + 1st Lantern Atelier upgrade + Sleep
+    assert.equal(d2Order.tag, 'entrega urgente');
+    assert.equal(d2Order.townId, 'mushroom_skylight');
     const d2Base = makeBase({
       day: 2,
       hourFloat: 16.0,
@@ -12152,20 +12234,7 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       hasRecipeBook: true,
       deliveries: dayOrders[2].map((o) => ({ ...o })),
     });
-    checkStep(evaluateDailyTutorialState(d2Base, lang), 'd2_garden_beds');
-    const wateredBeds = createInitialGardenBeds();
-    wateredBeds[0].watered = true;
-    checkStep(
-      evaluateDailyTutorialState({ ...d2Base, gardenBeds: wateredBeds }, lang),
-      'd2_well_hydrate'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        { ...d2Base, gardenBeds: wateredBeds, dragonflyHydratedToday: true },
-        lang
-      ),
-      'd2_wait_dusk'
-    );
+    checkStep(evaluateDailyTutorialState(d2Base, lang), 'd2_wait_dusk');
     checkStep(
       evaluateDailyTutorialState({ ...d2Base, hourFloat: 19.2 }, lang),
       'd2_accept_urgent'
@@ -12201,19 +12270,35 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       ),
       'd2_deliver_urgent'
     );
-    checkStep(
+    const d2NeedLantern = checkStep(
       evaluateDailyTutorialState(
         {
           ...d2Base,
           hourFloat: 20.5,
-          deliveries: dayOrders[2].map((o, i) => ({ ...o, delivered: i === 0 })),
+          lanternLevel: 0,
+          deliveries: dayOrders[2].map((o) => (o.id === d2Order.id ? { ...o, delivered: true } : { ...o })),
+        },
+        lang
+      ),
+      'd2_buy_lantern_upgrade'
+    );
+    assert.equal(d2NeedLantern.readyToSleep, false);
+
+    const d2Finish = checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          hourFloat: 20.6,
+          lanternLevel: 1,
+          deliveries: dayOrders[2].map((o) => (o.id === d2Order.id ? { ...o, delivered: true } : { ...o })),
         },
         lang
       ),
       'd2_sleep_finish'
     );
+    assert.equal(d2Finish.readyToSleep, true);
 
-    // Day 3: Night monsters & survival tools (split single-action steps)
+    // Day 3: Well hydration, Stealth/Polaroid/Bestiary, Town Crystals, Order List/Map/Recipe Book, Night delivery & Finish
     const d3Base = makeBase({
       day: 3,
       hourFloat: 16.0,
@@ -12224,7 +12309,33 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       hasRecipeBook: true,
       deliveries: dayOrders[3].map((o) => ({ ...o })),
     });
-    checkStep(evaluateDailyTutorialState(d3Base, lang), 'd3_wait_dusk');
+    checkStep(evaluateDailyTutorialState(d3Base, lang), 'd3_well_hydrate');
+    checkStep(
+      evaluateDailyTutorialState({ ...d3Base, dragonflyHydratedToday: true }, lang),
+      'd3_polaroid_bestiary'
+    );
+    checkStep(
+      evaluateDailyTutorialState(
+        { ...d3Base, dragonflyHydratedToday: true, polaroidShotsCount: 1 },
+        lang
+      ),
+      'd3_town_crystals'
+    );
+    checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d3Base,
+          dragonflyHydratedToday: true,
+          polaroidShotsCount: 1,
+          tutorialProgress: {
+            ...d3Base.tutorialProgress,
+            flags: { ...d3Base.tutorialProgress.flags, inspectedTownCrystals: true },
+          },
+        },
+        lang
+      ),
+      'd3_wait_dusk'
+    );
     checkStep(
       evaluateDailyTutorialState({ ...d3Base, hourFloat: 19.2 }, lang),
       'd3_accept_order'
@@ -12258,23 +12369,9 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
         },
         lang
       ),
-      'd3_night_survival'
+      'd3_deliver_order'
     );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d3Base,
-          hourFloat: 19.8,
-          activeContractOrderId: d3Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d3Order.townId]: 1 },
-          playerX: d3Town.x,
-          playerZ: d3Town.z,
-        },
-        lang
-      ),
-      'd3_safe_deliver'
-    );
-    checkStep(
+    const d3Finish = checkStep(
       evaluateDailyTutorialState(
         {
           ...d3Base,
@@ -12285,332 +12382,74 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       ),
       'd3_sleep_finish'
     );
+    assert.equal(d3Finish.readyToSleep, true);
+    assert.ok(d3Finish.rewardHint);
 
-    // Day 4: Polaroid photography, 10-pose film & 3-ingredient recipes (split steps)
-    const d4Base = makeBase({
-      day: 4,
-      hourFloat: 16.0,
-      tutorialCompleted: true,
-      tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1, 2, 3] },
-      hasPolaroidCamera: true,
-      hasBestiaryKit: true,
-      hasRecipeBook: true,
-      deliveries: dayOrders[4].map((o) => ({ ...o })),
-    });
-    checkStep(evaluateDailyTutorialState(d4Base, lang), 'd4_polaroid_shoot');
-    checkStep(
-      evaluateDailyTutorialState({ ...d4Base, polaroidShotsCount: 1 }, lang),
-      'd4_wait_dusk'
-    );
-    checkStep(
-      evaluateDailyTutorialState({ ...d4Base, hourFloat: 19.2 }, lang),
-      'd4_accept_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        { ...d4Base, hourFloat: 19.3, activeContractOrderId: d4Order.id },
-        lang
-      ),
-      'd4_brew_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d4Base,
-          hourFloat: 19.4,
-          activeContractOrderId: d4Order.id,
-          craftedPotions: { ...createEmptyPotions(), [d4Order.potionId]: 1 },
-        },
-        lang
-      ),
-      'd4_pack_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d4Base,
-          hourFloat: 19.5,
-          activeContractOrderId: d4Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d4Order.townId]: 1 },
-        },
-        lang
-      ),
-      'd4_deliver'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d4Base,
-          hourFloat: 20.5,
-          deliveries: dayOrders[4].map((o, i) => ({ ...o, delivered: i === 0 })),
-        },
-        lang
-      ),
-      'd4_sleep_finish'
-    );
+    // Day 4+ has no active tutorial overlay
+    assert.equal(evaluateDailyTutorialState({ ...d3Base, day: 4 }, lang), null);
 
-    // Day 5: Town Crystals, Reputation, History, Shops & Road Giant caution (split steps)
-    const d5Base = makeBase({
-      day: 5,
-      hourFloat: 16.0,
-      tutorialCompleted: true,
-      tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1, 2, 3, 4] },
-      hasPolaroidCamera: true,
-      hasBestiaryKit: true,
-      hasRecipeBook: true,
-      deliveries: dayOrders[5].map((o) => ({ ...o })),
-    });
-    checkStep(evaluateDailyTutorialState(d5Base, lang), 'd5_town_crystals');
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          tutorialProgress: {
-            ...d5Base.tutorialProgress,
-            flags: { ...d5Base.tutorialProgress.flags, inspectedTownCrystals: true },
-          },
-        },
-        lang
-      ),
-      'd5_wait_dusk'
-    );
-    checkStep(
-      evaluateDailyTutorialState({ ...d5Base, hourFloat: 19.2 }, lang),
-      'd5_accept_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        { ...d5Base, hourFloat: 19.3, activeContractOrderId: d5Order.id },
-        lang
-      ),
-      'd5_brew_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          hourFloat: 19.4,
-          activeContractOrderId: d5Order.id,
-          craftedPotions: { ...createEmptyPotions(), [d5Order.potionId]: 1 },
-        },
-        lang
-      ),
-      'd5_pack_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          hourFloat: 19.5,
-          activeContractOrderId: d5Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d5Order.townId]: 1 },
-        },
-        lang
-      ),
-      'd5_fly_town'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          hourFloat: 19.7,
-          activeContractOrderId: d5Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d5Order.townId]: 1 },
-          playerX: d5Town.x,
-          playerZ: d5Town.z,
-        },
-        lang
-      ),
-      'd5_visit_shop'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          hourFloat: 19.8,
-          activeContractOrderId: d5Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d5Order.townId]: 1 },
-          playerX: d5Town.x,
-          playerZ: d5Town.z,
-          tutorialProgress: {
-            ...d5Base.tutorialProgress,
-            flags: { ...d5Base.tutorialProgress.flags, visitedTownShop: true },
-          },
-        },
-        lang
-      ),
-      'd5_deliver'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d5Base,
-          hourFloat: 20.5,
-          deliveries: dayOrders[5].map((o, i) => ({ ...o, delivered: i === 0 })),
-        },
-        lang
-      ),
-      'd5_sleep_finish'
-    );
-
-    // Day 6: Weather, Cold, Raincoat, Hot Tea [H], Warm Elixir [J], Forest Campfires (split steps)
-    const d6Base = makeBase({
-      day: 6,
-      hourFloat: 16.0,
-      tutorialCompleted: true,
-      tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1, 2, 3, 4, 5] },
-      hasPolaroidCamera: true,
-      hasBestiaryKit: true,
-      hasRecipeBook: true,
-      deliveries: dayOrders[6].map((o) => ({ ...o })),
-    });
-    checkStep(evaluateDailyTutorialState(d6Base, lang), 'd6_wear_raincoat');
-    checkStep(
-      evaluateDailyTutorialState({ ...d6Base, wearingRaincoat: true }, lang),
-      'd6_wait_dusk'
-    );
-    checkStep(
-      evaluateDailyTutorialState({ ...d6Base, wearingRaincoat: true, hourFloat: 19.2 }, lang),
-      'd6_accept_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        { ...d6Base, wearingRaincoat: true, hourFloat: 19.3, activeContractOrderId: d6Order.id },
-        lang
-      ),
-      'd6_brew_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d6Base,
-          wearingRaincoat: true,
-          hourFloat: 19.4,
-          activeContractOrderId: d6Order.id,
-          craftedPotions: { ...createEmptyPotions(), [d6Order.potionId]: 1 },
-        },
-        lang
-      ),
-      'd6_pack_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d6Base,
-          wearingRaincoat: true,
-          hourFloat: 19.5,
-          activeContractOrderId: d6Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d6Order.townId]: 1 },
-        },
-        lang
-      ),
-      'd6_deliver'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d6Base,
-          hourFloat: 20.5,
-          deliveries: dayOrders[6].map((o, i) => ({ ...o, delivered: i === 0 })),
-        },
-        lang
-      ),
-      'd6_sleep_finish'
-    );
-
-    // Day 7: Multi-orders, Rear Rack, Fragile seals, Wrong-box care & Graduation (split steps)
-    const d7Base = makeBase({
-      day: 7,
-      hourFloat: 16.0,
-      tutorialCompleted: true,
-      tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1, 2, 3, 4, 5, 6] },
-      hasPolaroidCamera: true,
-      hasBestiaryKit: true,
-      hasRecipeBook: true,
-      deliveries: dayOrders[7].map((o) => ({ ...o })),
-    });
-    checkStep(evaluateDailyTutorialState(d7Base, lang), 'd7_wait_dusk');
-    checkStep(
-      evaluateDailyTutorialState({ ...d7Base, hourFloat: 19.2 }, lang),
-      'd7_accept_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        { ...d7Base, hourFloat: 19.3, activeContractOrderId: d7Order.id },
-        lang
-      ),
-      'd7_brew_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d7Base,
-          hourFloat: 19.4,
-          activeContractOrderId: d7Order.id,
-          craftedPotions: { ...createEmptyPotions(), [d7Order.potionId]: 1 },
-        },
-        lang
-      ),
-      'd7_pack_order'
-    );
-    checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d7Base,
-          hourFloat: 19.5,
-          activeContractOrderId: d7Order.id,
-          packedBoxes: { ...createEmptyPackedBoxes(), [d7Order.townId]: 1 },
-        },
-        lang
-      ),
-      'd7_deliver_right'
-    );
-    const d7Finish = checkStep(
-      evaluateDailyTutorialState(
-        {
-          ...d7Base,
-          hourFloat: 20.5,
-          deliveries: dayOrders[7].map((o, i) => ({ ...o, delivered: i === 0 })),
-        },
-        lang
-      ),
-      'd7_sleep_finish'
-    );
-    assert.equal(d7Finish.readyToSleep, true);
-    assert.ok(d7Finish.rewardHint);
-
-    // Day 8+ has no active tutorial overlay
-    assert.equal(
-      evaluateDailyTutorialState({ ...d7Base, day: 8 }, lang),
-      null
-    );
-
-    // Verify all major mechanics appear across the 7 days
+    // Verify all core mechanics appear across the 3 days
     const allText = collectedBodies.join(' ');
     for (const token of [
       /\[Z\]/,
       /\[Q\]/,
       /\[X\]/,
-      /\[R\]/,
       /\[Ctrl\]/,
       /\[Shift\]/,
       /\[1\]/,
       /\[2\]/,
       /\[3\]/,
       /\[4\]/,
-      /\[5\]/,
-      /\[G\]/,
-      /\[T\]/,
-      /\[K\]/,
-      /\[H\]/,
-      /\[J\]/,
     ]) {
       assert.match(allText, token);
     }
   }
 
-  // All 7 daily small rewards grant once per day and persist cleanly within <= 40 Firestore keys
-  let coins = 0;
+  // Order restrictions during tutorial Days 1-3 vs unlocked from Day 4 onward
+  const d1Restrict = getTutorialOrderRestriction({
+    day: 1,
+    tutorialProgress: createInitialTutorialProgress(),
+    deliveries: dayOrders[1],
+  });
+  assert.equal(d1Restrict.restricted, true);
+  assert.equal(d1Restrict.targetOrderId, d1Order.id);
+  assert.equal(d1Restrict.deliveredToday, false);
+
+  const d1AfterDelivery = getTutorialOrderRestriction({
+    day: 1,
+    tutorialProgress: createInitialTutorialProgress(),
+    deliveries: createOrdersForDay(1, 2),
+    orderHistory: [
+      createOrderHistoryEntry(
+        d1Order,
+        computeDeliveryReward(d1Order, createInitialUpgrades(), 'pt-BR', createInitialTownReputation()).coins,
+        1,
+        '20:15'
+      ),
+    ],
+  });
+  assert.equal(d1AfterDelivery.restricted, true);
+  assert.equal(d1AfterDelivery.deliveredToday, true);
+  assert.equal(d1AfterDelivery.targetOrderId, null);
+
+  const d2Restrict = getTutorialOrderRestriction({
+    day: 2,
+    tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1] },
+    deliveries: dayOrders[2],
+  });
+  assert.equal(d2Restrict.restricted, true);
+  assert.equal(d2Restrict.targetOrderId, d2Order.id);
+
+  const d4Restrict = getTutorialOrderRestriction({
+    day: 4,
+    tutorialProgress: { ...createInitialTutorialProgress(), completedDays: [1, 2, 3] },
+    deliveries: dayOrders[3],
+  });
+  assert.equal(d4Restrict.restricted, false);
+  assert.equal(d4Restrict.targetOrderId, null);
+
+  // All 3 daily rewards grant once per day and persist cleanly within <= 40 Firestore keys
+  let coins = 35; // player starting coins
   let cons = createInitialConsumables();
   let ings = createEmptyIngredients();
   let prog = createInitialTutorialProgress();
@@ -12629,7 +12468,7 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
     false
   );
 
-  for (const d of [1, 2, 3, 4, 5, 6, 7] as const) {
+  for (const d of [1, 2, 3] as const) {
     const res = grantTutorialDayReward({
       day: d,
       deliveredCountToday: 1,
@@ -12641,7 +12480,7 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
     });
     assert.equal(res.granted, true);
     assert.equal(res.barkCoins, coins + TUTORIAL_DAY_REWARDS[d].coins);
-    assert.ok(res.rewardSummaryText && res.rewardSummaryText.includes(`${d}/7`));
+    assert.ok(res.rewardSummaryText && res.rewardSummaryText.includes(`${d}/3`));
     coins = res.barkCoins;
     cons = res.consumables;
     ings = res.ingredients;
@@ -12661,24 +12500,34 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
       false
     );
   }
-  assert.deepEqual(prog.completedDays, [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(cons.sprintTonics, 4);
-  assert.equal(cons.soundFlasks, 1);
-  assert.equal(cons.fairySweets, 1);
-  assert.equal(cons.hotTeas, 1);
-  assert.equal(cons.warmElixirs, 2);
-  assert.equal(cons.polaroidFilmCartridges, 2);
-  assert.equal(ings.flor_orvalho, 2);
-  assert.equal(ings.cogumelo_vidro, 2);
+  assert.deepEqual(prog.completedDays, [1, 2, 3]);
+  // Starting 35 + Day 1 order (30) + Day 1 reward (45) + Day 2 urgent order (34) = 144 >= 120 (Lantern upgrade 1 cost)
+  const d1DeliveryCoins = computeDeliveryReward(d1Order, createInitialUpgrades(), 'pt-BR', createInitialTownReputation()).coins;
+  const d2DeliveryCoins = computeDeliveryReward(d2Order, createInitialUpgrades(), 'pt-BR', createInitialTownReputation()).coins;
+  assert.ok(35 + d1DeliveryCoins + TUTORIAL_DAY_REWARDS[1].coins + d2DeliveryCoins >= 120);
+
+  // Day 4 grants no tutorial reward
+  assert.equal(
+    grantTutorialDayReward({
+      day: 4,
+      deliveredCountToday: 1,
+      barkCoins: coins,
+      consumables: cons,
+      ingredients: ings,
+      tutorialProgress: prog,
+      lang: 'pt-BR',
+    }).granted,
+    false
+  );
 
   // Legacy migration + Firestore <= 40 snapshot key check
-  const migratedDay5 = sanitizeTutorialProgress(undefined, { day: 5, tutorialCompleted: true });
-  assert.deepEqual(migratedDay5.completedDays, [1, 2, 3, 4]);
-  const migratedDay8 = sanitizeTutorialProgress(undefined, { day: 8, tutorialCompleted: true });
-  assert.deepEqual(migratedDay8.completedDays, [1, 2, 3, 4, 5, 6, 7]);
+  const migratedDay2 = sanitizeTutorialProgress(undefined, { day: 2, tutorialCompleted: true });
+  assert.deepEqual(migratedDay2.completedDays, [1]);
+  const migratedDay4 = sanitizeTutorialProgress(undefined, { day: 4, tutorialCompleted: true });
+  assert.deepEqual(migratedDay4.completedDays, [1, 2, 3]);
 
   const sanitized = sanitizeSerializableProgress({
-    day: 5,
+    day: 3,
     hourFloat: 18,
     tutorialCompleted: true,
     bestiary: {
@@ -12689,9 +12538,27 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
     },
   });
   assert.ok(sanitized);
-  assert.deepEqual(sanitized.bestiary?.tutorialProgress?.completedDays, [1, 2, 3, 4, 5, 6, 7]);
-  const firestorePayload = buildFirestoreSavePayload('uid_tutorial_7day_test', sanitized);
+  assert.deepEqual(sanitized.bestiary?.tutorialProgress?.completedDays, [1, 2, 3]);
+  const firestorePayload = buildFirestoreSavePayload('uid_tutorial_3day_test', sanitized);
   assert.ok(Object.keys(firestorePayload.snapshot).length <= 40);
+
+  // Instant Bestiary & Recipe Book prewarm/open & synchronous sprite render checks
+  const viewmodelSrc = fs.readFileSync(
+    fileURLToPath(new URL('./viewmodel.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.match(viewmodelSrc, /bookSpreadCanvasCache/);
+  assert.match(viewmodelSrc, /snapOpenBookPose/);
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.match(engineSrc, /prewarmBookCaches/);
+  const recipeOverlaySrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/RecipeBookOverlay.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.match(recipeOverlaySrc, /useLayoutEffect/);
 });
 
 test('town reputation crystals use volumetric 3D faceted rhombohedron geometry and strictly clipped screen polygons', async () => {
@@ -13073,13 +12940,9 @@ test('night-arrival top-of-screen banners are removed and resting on bed immedia
     1: createOrdersForDay(1, 1),
     2: createOrdersForDay(2, 4),
     3: createOrdersForDay(3, 8),
-    4: createOrdersForDay(4, 12),
-    5: createOrdersForDay(5, 16),
-    6: createOrdersForDay(6, 20),
-    7: createOrdersForDay(7, 24),
   } as const;
 
-  const baseInput = (day: 1 | 2 | 3 | 4 | 5 | 6 | 7, hourFloat: number): DailyTutorialEvalInput => ({
+  const baseInput = (day: 1 | 2 | 3, hourFloat: number): DailyTutorialEvalInput => ({
     day,
     hourFloat,
     tutorialCompleted: day > 1,
@@ -13124,17 +12987,13 @@ test('night-arrival top-of-screen banners are removed and resting on bed immedia
     playerZ: 0,
   });
 
-  const expectedByDay: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, [string, string]> = {
+  const expectedByDay: Record<1 | 2 | 3, [string, string]> = {
     1: ['d1_wait_dusk', 'd1_order_board'],
     2: ['d2_wait_dusk', 'd2_accept_urgent'],
     3: ['d3_wait_dusk', 'd3_accept_order'],
-    4: ['d4_wait_dusk', 'd4_accept_order'],
-    5: ['d5_wait_dusk', 'd5_accept_order'],
-    6: ['d6_wait_dusk', 'd6_accept_order'],
-    7: ['d7_wait_dusk', 'd7_accept_order'],
   };
 
-  for (const day of [1, 2, 3, 4, 5, 6, 7] as const) {
+  for (const day of [1, 2, 3] as const) {
     const [beforeId, afterId] = expectedByDay[day];
     assert.equal(evaluateDailyTutorialState(baseInput(day, 16.0), 'pt-BR')?.stepId, beforeId);
     assert.equal(evaluateDailyTutorialState(baseInput(day, bedRest.nextHourFloat), 'pt-BR')?.stepId, afterId);
@@ -13191,8 +13050,8 @@ test('Tutorial Day 1 step 3 uses armazém de madeira instead of barracão', () =
   assert.doesNotMatch(tutorialSrc, /barracão/i);
 });
 
-test('Desk pickup animation (0.3s-0.4s), camera micro-sway, non-locking wiring, and SFX', () => {
-  // 1. Duration is fast (0.3s - 0.4s)
+test('Desk pickup animation keeps books on desk-to-bag glide while Polaroid camera uses dedicated neck-strap animation', () => {
+  // 1. Duration is fast (0.3s - 0.4s) for desk books
   assert.ok(DESK_PICKUP_ANIM_DURATION >= 0.3 && DESK_PICKUP_ANIM_DURATION <= 0.4);
 
   // 2. Motion curve lifts item upward off desk, turns smoothly toward player, glides down, and scales down slightly
@@ -13216,7 +13075,7 @@ test('Desk pickup animation (0.3s-0.4s), camera micro-sway, non-locking wiring, 
   assert.equal(end.turnT, 1);
   assert.ok(end.scale < 0.7 && end.scale > 0.45);
 
-  // 3. Camera micro-tilt/sway is subtle mid-animation and strictly 0 at boundaries
+  // 3. Camera micro-tilt/sway for desk books AND Polaroid neck-strap animation are subtle mid-animation and strictly 0 at boundaries
   const swayStart = evaluateDeskPickupCameraSway(0);
   const swayMid = evaluateDeskPickupCameraSway(0.45);
   const swayEnd = evaluateDeskPickupCameraSway(1);
@@ -13226,35 +13085,51 @@ test('Desk pickup animation (0.3s-0.4s), camera micro-sway, non-locking wiring, 
   assert.ok(Math.abs(swayMid.rollOffset) > 0 && Math.abs(swayMid.rollOffset) < 0.05);
   assert.ok(Math.abs(swayMid.yawOffset) > 0 && Math.abs(swayMid.yawOffset) < 0.05);
 
-  // 4. Engine wiring triggers 3D desk pickup + camera sway + dedicated SFX without locking movement
+  const strapSwayStart = evaluateStudyPickupCameraSway(0);
+  const strapSwayOverhead = evaluateStudyPickupCameraSway(0.48);
+  const strapSwaySettle = evaluateStudyPickupCameraSway(0.8);
+  const strapSwayEnd = evaluateStudyPickupCameraSway(1);
+  assert.deepEqual(strapSwayStart, { pitchOffset: 0, rollOffset: 0, yawOffset: 0 });
+  assert.deepEqual(strapSwayEnd, { pitchOffset: 0, rollOffset: 0, yawOffset: 0 });
+  assert.ok(strapSwayOverhead.pitchOffset > 0 && strapSwayOverhead.pitchOffset < 0.05);
+  assert.ok(strapSwaySettle.pitchOffset < 0 && Math.abs(strapSwaySettle.pitchOffset) < 0.05);
+  assert.ok(Math.abs(strapSwayOverhead.rollOffset) > 0 && Math.abs(strapSwayOverhead.rollOffset) < 0.05);
+  assert.ok(Math.abs(strapSwayOverhead.yawOffset) > 0 && Math.abs(strapSwayOverhead.yawOffset) < 0.05);
+
+  // 4. Engine wiring: Polaroid camera triggers dedicated neck-strap pickup + cloth/strap SFX + sway,
+  //    while Bestiary and Recipe Book keep the desk-to-bag pickup animation isolated
   const engineSrc = fs.readFileSync(
     fileURLToPath(new URL('./engine.ts', import.meta.url)),
     'utf8'
   );
   const camIdx = engineSrc.indexOf('private collectPolaroidCamera()');
   const camSlice = engineSrc.slice(camIdx, camIdx + 550);
-  assert.ok(camSlice.includes("this.world.triggerDeskItemPickup('polaroid_camera')"));
-  assert.ok(camSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
-  assert.ok(camSlice.includes('this.audio.playDeskCameraPickup()'));
-  assert.ok(!camSlice.includes('this.studyPickupAnimTimer ='));
+  assert.ok(camSlice.includes("this.viewmodel.setStudyPickupMode('camera_only')"));
+  assert.ok(camSlice.includes('this.studyPickupAnimTimer = STUDY_PICKUP_ANIM_DURATION'));
+  assert.ok(camSlice.includes('this.audio.playStudyPickupClothAndStrap()'));
+  assert.ok(!camSlice.includes("this.world.triggerDeskItemPickup('polaroid_camera')"));
+  assert.ok(!camSlice.includes('this.deskPickupCamTimer ='));
 
   const bestIdx = engineSrc.indexOf('private collectBestiaryBook()');
   const bestSlice = engineSrc.slice(bestIdx, bestIdx + 450);
   assert.ok(bestSlice.includes("this.world.triggerDeskItemPickup('bestiary')"));
   assert.ok(bestSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
   assert.ok(bestSlice.includes('this.audio.playDeskBookPickup()'));
+  assert.ok(!bestSlice.includes('this.studyPickupAnimTimer ='));
 
   const recIdx = engineSrc.indexOf('private collectRecipeBook()');
   const recSlice = engineSrc.slice(recIdx, recIdx + 450);
   assert.ok(recSlice.includes("this.world.triggerDeskItemPickup('recipe_book')"));
   assert.ok(recSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
   assert.ok(recSlice.includes('this.audio.playDeskBookPickup()'));
+  assert.ok(!recSlice.includes('this.studyPickupAnimTimer ='));
 
   assert.ok(engineSrc.includes('this.world.updateDeskItemPickups(dt, this.camera)'));
+  assert.ok(engineSrc.includes('evaluateStudyPickupCameraSway'));
 
   // 5. Audio pickup SFX safely no-op when uninitialized
   const audio = new GameAudio();
-  audio.playDeskCameraPickup();
+  audio.playStudyPickupClothAndStrap();
   audio.playDeskBookPickup();
 });
 

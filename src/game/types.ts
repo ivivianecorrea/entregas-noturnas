@@ -134,7 +134,7 @@ export type RecipeId =
   | 'elixir_eco_noturno'
   | 'oleo_morcego';
 
-export type OrderTag = 'frasco frágil' | 'entrega urgente' | 'receita pura' | 'selo noturno';
+export type OrderTag = 'entrega urgente' | 'receita pura' | 'selo noturno';
 
 export type IngredientInventory = Record<IngredientId, number>;
 export type PlantSeedInventory = Record<PlantIngredientId, number>;
@@ -536,7 +536,6 @@ export interface HudSnapshot {
   dragonflyDryDays: number;
   dragonflyHydratedToday: boolean;
   dragonflyCanSprint: boolean;
-  dragonflyGroundRunning: boolean;
   isPointerLocked: boolean;
   nightEscalation: number;
   weatherState: WeatherKind;

@@ -31,7 +31,7 @@ interface OrderStampCutsceneProps {
   townReputation: TownReputationMap;
   lang: GameLanguage;
   onStampHit?: (success: boolean) => void;
-  onComplete: () => void;
+  onComplete: (eventId: number) => void;
 }
 
 export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
@@ -44,7 +44,10 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
 }) => {
   const [elapsedMs, setElapsedMs] = useState(0);
   const firedStampIndicesRef = useRef<Set<number>>(new Set());
+  const processedEventIdsRef = useRef<Set<number>>(new Set());
   const completedRef = useRef(false);
+  const eventRef = useRef<OrderStampEvent | null>(event);
+  eventRef.current = event;
   const onStampHitRef = useRef(onStampHit);
   const onCompleteRef = useRef(onComplete);
 
@@ -53,14 +56,25 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
     onCompleteRef.current = onComplete;
   }, [onStampHit, onComplete]);
 
+  const eventId = event?.id ?? null;
+  const orderCount = event?.orders.length ?? 0;
+
   const timeline = useMemo(
-    () => (event ? computeStampCutsceneTimeline(event.orders.length) : null),
-    [event]
+    () => (orderCount > 0 ? computeStampCutsceneTimeline(orderCount) : null),
+    [orderCount]
   );
 
   useEffect(() => {
-    if (!event || !timeline) {
+    if (eventId === null || !timeline) {
       setElapsedMs(0);
+      return;
+    }
+
+    if (processedEventIdsRef.current.has(eventId)) {
+      if (!completedRef.current) {
+        completedRef.current = true;
+        onCompleteRef.current(eventId);
+      }
       return;
     }
 
@@ -75,19 +89,21 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
       const dtMs = Math.max(0, now - startNow);
       setElapsedMs(dtMs);
 
+      const curEvent = eventRef.current;
       for (let i = 0; i < timeline.stampStartMs.length; i++) {
         // Dispara o impacto sonoro exatamente no pico da batida do carimbo
         const hitAt = timeline.stampStartMs[i] + Math.round(STAMP_IMPACT_ANIM_MS * 0.42);
         if (dtMs >= hitAt && !firedStampIndicesRef.current.has(i)) {
           firedStampIndicesRef.current.add(i);
-          onStampHitRef.current?.(event.outcome === 'completed');
+          onStampHitRef.current?.(curEvent?.outcome === 'completed');
         }
       }
 
       if (dtMs >= timeline.totalDurationMs) {
+        processedEventIdsRef.current.add(eventId);
         if (!completedRef.current) {
           completedRef.current = true;
-          onCompleteRef.current();
+          onCompleteRef.current(eventId);
         }
         return;
       }
@@ -98,9 +114,11 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [event, timeline]);
+  }, [eventId, timeline]);
 
-  if (!event || !timeline || event.orders.length === 0) return null;
+  if (!event || !timeline || event.orders.length === 0 || processedEventIdsRef.current.has(event.id)) {
+    return null;
+  }
 
   const en = lang === 'en';
   const isCompleted = event.outcome === 'completed';

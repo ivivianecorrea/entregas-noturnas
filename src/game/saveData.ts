@@ -54,6 +54,7 @@ import type {
   IngredientInventory,
   InputModePreference,
   OrderHistoryEntry,
+  OrderTag,
   PackedBoxInventory,
   PlantSeedInventory,
   PlayerUpgrades,
@@ -300,11 +301,16 @@ export function sanitizeSerializableProgress(
             typeof item.requiredCount === 'number' && Number.isFinite(item.requiredCount)
               ? Math.max(1, Math.min(2, Math.floor(item.requiredCount)))
               : fallback.requiredCount ?? 1;
-          const rawTag = item.tag ?? fallback.tag;
-          const resolvedTag =
-            day <= 1 && !item.delivered && rawTag === 'entrega urgente'
+          const validTag: OrderTag =
+            item.tag === 'entrega urgente' ||
+            item.tag === 'receita pura' ||
+            item.tag === 'selo noturno'
+              ? item.tag
+              : fallback.tag;
+          const resolvedTag: OrderTag =
+            day <= 1 && !item.delivered && validTag === 'entrega urgente'
               ? 'receita pura'
-              : rawTag;
+              : validTag;
           const urgentDeadlineHours =
             resolvedTag === 'entrega urgente'
               ? typeof item.urgentDeadlineHours === 'number' &&

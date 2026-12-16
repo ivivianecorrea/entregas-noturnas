@@ -15,6 +15,7 @@ import {
   ensureOrderBoardSlotsFilled,
   evaluateCauldronMix,
   findFirstEmptyShelfSlot,
+  generateRandomDeliveryOrder,
   getOrderBoardVisibleSlots,
   getOrderBoxScaleFactor,
   getOrderHouseShortLabel,
@@ -38,8 +39,11 @@ import {
 import {
   createInitialTutorialProgress,
   evaluateDailyTutorialState,
+  getDeliveredTodayCount,
+  getTutorialOrderRestriction,
   grantTutorialDayReward,
   sanitizeTutorialProgress,
+  TUTORIAL_MAX_DAYS,
   type TutorialProgressState,
 } from './tutorialSystem';
 import { detectFootstepSurface, GameAudio } from './audio';
@@ -60,6 +64,7 @@ import {
   getBestiaryEntryForSpread,
   getCameraFovForZoom,
   getCameraZoomBounds,
+  isBestiaryPixelFontReady,
   isValidBestiaryEntryId,
   loadBestiaryPhotosCache,
   loadPolaroidMemosCache,
@@ -350,7 +355,10 @@ import {
   resolveBackpackSurfaceY,
   type BackpackItemEntry,
 } from './backpack3d';
-import { createViewmodelRig } from './viewmodel';
+import {
+  createViewmodelRig,
+  evaluateStudyPickupCameraSway,
+} from './viewmodel';
 import {
   COLD_DURATION_NIGHTS,
   getColdWakeupToast,
@@ -633,6 +641,8 @@ export class VesperaEngine {
   private orderHistory: OrderHistoryEntry[] = [];
   private activeOrderStampEvent: OrderStampEvent | null = null;
   private pendingPostWakeStampEvent: OrderStampEvent | null = null;
+  private orderStampQueue: OrderStampEvent[] = [];
+  private processedOrderStampIds = new Set<number>();
   private orderStampSeq = 0;
   private wrongDeliveryCooldowns = new Map<string, number>();
   private crystalFocusPhase: 'idle' | 'rising' | 'inspecting' | 'lowering' = 'idle';
@@ -805,8 +815,6 @@ export class VesperaEngine {
   private nextOrderSequence = 4;
   private lastSleepCanceledOrderCount = 0;
   private lastSleepRefundedPotionCount = 0;
-  private recentlyDeliveredSpots = new Set<string>();
-  private recentlyDeliveredScale = new Map<string, number>();
   private deliveries: DeliveryOrder[] = createOrdersForDay(1, 1);
   private score = 0;
   private bestScore = 0;
@@ -1085,7 +1093,7 @@ export class VesperaEngine {
     this.bestiaryPhotos = loadBestiaryPhotosCache();
     this.scenicPolaroidPhotos = loadScenicPolaroidsCache();
     this.polaroidMemos = loadPolaroidMemosCache();
-    this.hydrateBestiaryPhotoImages();
+    this.prewarmBookCaches();
     this.viewmodel.setLanguage(this.settings.language);
     if (typeof document !== 'undefined') {
       document.documentElement.lang = this.settings.language === 'en' ? 'en' : 'pt-BR';
@@ -1279,8 +1287,6 @@ export class VesperaEngine {
     this.activeContractOrderIds = [];
     this.activeContractOrderId = null;
     this.nextOrderSequence = 4;
-    this.recentlyDeliveredSpots.clear();
-    this.recentlyDeliveredScale.clear();
     this.droppedParcel = null;
     this.stolenParcel = null;
     this.cauldronIngredients = [];
@@ -1365,6 +1371,8 @@ export class VesperaEngine {
     this.orderHistory = [];
     this.activeOrderStampEvent = null;
     this.pendingPostWakeStampEvent = null;
+    this.orderStampQueue = [];
+    this.processedOrderStampIds.clear();
     this.wrongDeliveryCooldowns.clear();
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
@@ -1381,6 +1389,7 @@ export class VesperaEngine {
     this.world.cabinDecor.setDoorOpenImmediate(false);
     syncCabinDoorCollider(this.cabinDoorCollider, 0);
     this.resetForNewDay(false, false);
+    this.prewarmBookCaches();
     this.placeBodyBesideBed();
     this.captureDayStartSnapshot();
     this.wakeCutsceneToastOverride = null;
@@ -1843,8 +1852,6 @@ export class VesperaEngine {
     this.droppedParcel = null;
     this.thiefStolenTownId = null;
     this.stolenParcel = null;
-    this.recentlyDeliveredSpots.clear();
-    this.recentlyDeliveredScale.clear();
     this.traversalLeg = 'cabin';
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
@@ -2592,9 +2599,7 @@ export class VesperaEngine {
     if (isNew) {
       this.discoveredIngredients.add(id);
       this.syncRecipePoster();
-      if (this.leftHandItem === 'recipe_book') {
-        this.refreshRecipeBookView();
-      }
+      this.prewarmBookCaches();
     }
     this.recordAchievementUpdate((s) => {
       if (s.discoveredIngredients.includes(id)) return false;
@@ -2610,9 +2615,7 @@ export class VesperaEngine {
     if (isNew) {
       this.discoveredRecipes.add(recipeId);
       this.syncRecipePoster();
-      if (this.leftHandItem === 'recipe_book') {
-        this.refreshRecipeBookView();
-      }
+      this.prewarmBookCaches();
     }
     this.recordAchievementUpdate((s) => {
       if (s.discoveredRecipes.includes(recipeId)) return false;
@@ -2719,13 +2722,8 @@ export class VesperaEngine {
           this.getOrderSpotId(d) === spotId
       );
       vis.beacon.visible = hasActive;
-      const showDelivered = !hasActive && this.recentlyDeliveredSpots.has(spotId);
-      vis.parcel.visible = showDelivered;
-      if (showDelivered) {
-        vis.parcel.scale.setScalar(this.recentlyDeliveredScale.get(spotId) ?? 1);
-      } else {
-        vis.parcel.scale.setScalar(1);
-      }
+      vis.parcel.visible = false;
+      vis.parcel.scale.setScalar(1);
     });
   }
 
@@ -3208,6 +3206,13 @@ export class VesperaEngine {
       this.emitHud();
       return false;
     }
+    const tutorialRestriction = this.getTutorialOrderRestriction();
+    if (tutorialRestriction.restricted && order.id !== tutorialRestriction.targetOrderId) {
+      this.audio.playHurt();
+      this.showToast(this.t(tutorialRestriction.reasonPt, tutorialRestriction.reasonEn));
+      this.emitHud();
+      return false;
+    }
     const parcelIdx = this.carriedParcels.findIndex((p) => p.orderId === order.id);
     if (order.delivered || parcelIdx < 0) return false;
 
@@ -3219,12 +3224,6 @@ export class VesperaEngine {
 
     order.delivered = true;
     this.completedDeliveriesCount += 1;
-    const spotId = this.getOrderSpotId(order);
-    this.recentlyDeliveredSpots.add(spotId);
-    this.recentlyDeliveredScale.set(
-      spotId,
-      getOrderBoxScaleFactor(getOrderRequiredCount(order))
-    );
     const rainingNow = this.weatherState.kind !== 'clear';
     this.recordAchievementUpdate((s) => {
       s.totalDeliveries += 1;
@@ -3258,6 +3257,14 @@ export class VesperaEngine {
       };
     }
     this.barkCoins += reward.coins;
+    if (
+      this.day === 2 &&
+      !this.tutorialProgress.completedDays.includes(2) &&
+      this.upgrades.lanternLevel < 1 &&
+      this.barkCoins < 120
+    ) {
+      this.barkCoins = 120;
+    }
     this.score += reward.score;
 
     // Recupera reputação da cidade ao concluir o pedido corretamente e move para o Histórico
@@ -3285,11 +3292,6 @@ export class VesperaEngine {
     );
     this.deliveries = replenished.deliveries;
     this.nextOrderSequence = replenished.nextOrderSequence;
-    const newSpotId = this.getOrderSpotId(replenished.newOrder);
-    if (newSpotId !== spotId) {
-      this.recentlyDeliveredSpots.delete(newSpotId);
-      this.recentlyDeliveredScale.delete(newSpotId);
-    }
 
     if (hadRemaining) {
       this.leftHandItem = 'parcel_box';
@@ -3408,7 +3410,37 @@ export class VesperaEngine {
     this.deliverOrderBox(order, dlg.kind === 'shop');
   }
 
+  private getDeliveredTodayCountForCurrentDay(): number {
+    return getDeliveredTodayCount({
+      day: this.day,
+      deliveries: this.deliveries,
+      orderHistory: this.orderHistory,
+    });
+  }
+
+  private getTutorialOrderRestriction() {
+    return getTutorialOrderRestriction({
+      day: this.day,
+      tutorialProgress: this.tutorialProgress,
+      deliveries: this.deliveries,
+      orderHistory: this.orderHistory,
+      lanternLevel: this.upgrades.lanternLevel,
+    });
+  }
+
   public selectActiveOrder(orderId: string): { ok: boolean; message: string } {
+    const tutorialRestriction = this.getTutorialOrderRestriction();
+    if (
+      tutorialRestriction.restricted &&
+      !this.activeContractOrderIds.includes(orderId) &&
+      orderId !== tutorialRestriction.targetOrderId
+    ) {
+      const msg = this.t(tutorialRestriction.reasonPt, tutorialRestriction.reasonEn);
+      this.audio.playHurt();
+      this.showToast(msg);
+      this.emitHud();
+      return { ok: false, message: msg };
+    }
     const res = selectOrderContracts(
       orderId,
       this.activeContractOrderIds,
@@ -3475,6 +3507,13 @@ export class VesperaEngine {
   public packOrderBox(orderId: string) {
     const order = this.deliveries.find((d) => d.id === orderId);
     if (!order) return;
+    const tutorialRestriction = this.getTutorialOrderRestriction();
+    if (tutorialRestriction.restricted && order.id !== tutorialRestriction.targetOrderId) {
+      this.audio.playHurt();
+      this.showToast(this.t(tutorialRestriction.reasonPt, tutorialRestriction.reasonEn));
+      this.emitHud();
+      return;
+    }
     const res = packOrderIntoCarriedParcels(
       order,
       this.craftedPotions,
@@ -4089,7 +4128,12 @@ export class VesperaEngine {
     const benchPid = this.packingBenchPotions[0];
     const benchPotionDisp = getPotionName(benchPid, lang);
     const activeOrders = this.getUnpackedActiveOrders();
-    const matchingOrder = activeOrders.find((o) => o.potionId === benchPid);
+    const tutorialRestriction = this.getTutorialOrderRestriction();
+    const matchingOrder = activeOrders.find(
+      (o) =>
+        o.potionId === benchPid &&
+        (!tutorialRestriction.restricted || o.id === tutorialRestriction.targetOrderId)
+    );
     const maxParcels = getMaxActiveParcels(this.upgrades);
     const reqCount = matchingOrder ? getOrderRequiredCount(matchingOrder) : 1;
 
@@ -4121,6 +4165,11 @@ export class VesperaEngine {
             'Accept an order on the Board before sealing!'
           )
         );
+      } else if (
+        tutorialRestriction.restricted &&
+        activeOrders.some((o) => o.potionId === benchPid)
+      ) {
+        this.showToast(this.t(tutorialRestriction.reasonPt, tutorialRestriction.reasonEn));
       } else if (!matchingOrder) {
         const expectedNames = activeOrders
           .map((o) => getPotionName(o.potionId, lang))
@@ -4400,6 +4449,8 @@ export class VesperaEngine {
     this.orderHistory = sanitizeOrderHistory(snap.bestiary?.orderHistory);
     this.activeOrderStampEvent = null;
     this.pendingPostWakeStampEvent = null;
+    this.orderStampQueue = [];
+    this.processedOrderStampIds.clear();
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
     this.crystalScreenBounds = [];
@@ -4504,6 +4555,7 @@ export class VesperaEngine {
     this.handleResize();
 
     this.resetForNewDay(false, true);
+    this.prewarmBookCaches();
 
     // Restore exact saved hour, raincoat wear, deliveries, and active contracts without overwriting them
     this.hourFloat = snap.hourFloat;
@@ -5164,6 +5216,32 @@ export class VesperaEngine {
     }
   }
 
+  private prewarmBookCaches() {
+    void ensureBestiaryPixelFontLoaded();
+    for (const id of this.bestiaryDiscoveredIds) {
+      if (!this.bestiaryPhotos[id] && !this.bestiaryFallbackPhotoUrls[id]) {
+        const entry = BESTIARY_ENTRY_BY_ID[id];
+        if (entry) {
+          const fallbackUrl = buildFallbackBestiaryPortraitDataUrl(entry);
+          if (fallbackUrl) {
+            this.bestiaryFallbackPhotoUrls[id] = fallbackUrl;
+          }
+        }
+      }
+    }
+    this.hydrateBestiaryPhotoImages();
+    this.viewmodel.preloadBookAssets({
+      activeBook: this.leftHandItem === 'recipe_book' ? 'recipe_book' : 'bestiary',
+      bestiarySpread: this.bestiaryLastSpread,
+      bestiaryDiscoveredIds: this.bestiaryDiscoveredIds,
+      bestiaryPhotoImages: this.bestiaryPhotoImages,
+      recipeSpread: this.recipeBookLastSpread,
+      discoveredIngredients: this.discoveredIngredients,
+      discoveredRecipes: this.discoveredRecipes,
+      lang: this.settings.language,
+    });
+  }
+
   private refreshBestiaryView() {
     if (this.leftHandItem === 'recipe_book') return;
     this.viewmodel.refreshBestiarySpread(
@@ -5411,19 +5489,24 @@ export class VesperaEngine {
       this.closePolaroidViewfinder(false);
     }
     this.bestiaryPendingCloseUnequip = false;
-    this.bestiaryBookPhase = 'opening';
+    this.bestiaryBookPhase = 'open';
+    this.bestiaryBookOpenProgress = 1;
     this.refreshBestiaryView();
-    void ensureBestiaryPixelFontLoaded().then(() => {
-      if (!this.disposed) {
-        this.refreshBestiaryView();
-      }
-    });
+    this.viewmodel.snapOpenBookPose('bestiary');
+    this.syncBookPageBounds(false);
+    if (!isBestiaryPixelFontReady()) {
+      void ensureBestiaryPixelFontLoaded().then(() => {
+        if (!this.disposed) {
+          this.refreshBestiaryView();
+        }
+      });
+    }
     this.isDraggingLook = false;
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock?.();
     }
     this.audio.playBestiaryBookToggle(true);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public closeBestiaryBook(unequipAfterClose = false) {
@@ -5540,19 +5623,24 @@ export class VesperaEngine {
       this.closePolaroidViewfinder(false);
     }
     this.recipeBookPendingCloseUnequip = false;
-    this.recipeBookPhase = 'opening';
+    this.recipeBookPhase = 'open';
+    this.recipeBookOpenProgress = 1;
     this.refreshRecipeBookView();
-    void ensureBestiaryPixelFontLoaded().then(() => {
-      if (!this.disposed) {
-        this.refreshRecipeBookView();
-      }
-    });
+    this.viewmodel.snapOpenBookPose('recipe_book');
+    this.syncBookPageBounds(false);
+    if (!isBestiaryPixelFontReady()) {
+      void ensureBestiaryPixelFontLoaded().then(() => {
+        if (!this.disposed) {
+          this.refreshRecipeBookView();
+        }
+      });
+    }
     this.isDraggingLook = false;
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock?.();
     }
     this.audio.playBestiaryBookToggle(true);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public closeRecipeBook(unequipAfterClose = false) {
@@ -5928,7 +6016,7 @@ export class VesperaEngine {
       this.polaroidMemos = sanitizePolaroidMemosMap(nextMemos);
       saveBestiaryPhotosCache(this.bestiaryPhotos);
       savePolaroidMemosCache(this.polaroidMemos);
-      this.refreshBestiaryView();
+      this.prewarmBookCaches();
       this.bestiaryAlertText =
         reg.alertMessage ?? this.t('Foto adicionada ao Bestiário', 'Photo added to Bestiary');
       this.bestiaryAlertTimer = 3.2;
@@ -5986,11 +6074,11 @@ export class VesperaEngine {
     this.hasPolaroidCamera = true;
     this.polaroidFilmRemaining = POLAROID_FILM_CAPACITY;
     this.viewmodel.setPolaroidFilmStatus(this.polaroidFilmRemaining, POLAROID_FILM_CAPACITY);
-    this.world.triggerDeskItemPickup('polaroid_camera');
     this.world.syncPolaroidCameraDeskProp(false);
-    this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION;
+    this.viewmodel.setStudyPickupMode('camera_only');
+    this.studyPickupAnimTimer = STUDY_PICKUP_ANIM_DURATION;
     this.syncBackpackContents();
-    this.audio.playDeskCameraPickup();
+    this.audio.playStudyPickupClothAndStrap();
     this.notifyProgressChanged(true);
     this.emitHud();
   }
@@ -6002,6 +6090,7 @@ export class VesperaEngine {
     this.world.syncStudyDeskKit(false);
     this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION;
     this.syncBackpackContents();
+    this.prewarmBookCaches();
     this.audio.playDeskBookPickup();
     this.notifyProgressChanged(true);
     this.emitHud();
@@ -6013,6 +6102,7 @@ export class VesperaEngine {
     this.world.triggerDeskItemPickup('recipe_book');
     this.world.syncRecipeBookDeskProp(false);
     this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION;
+    this.prewarmBookCaches();
     this.audio.playDeskBookPickup();
     this.notifyProgressChanged(true);
     this.emitHud();
@@ -7610,13 +7700,25 @@ export class VesperaEngine {
     if (this.pendingPostWakeStampEvent) {
       this.activeOrderStampEvent = this.pendingPostWakeStampEvent;
       this.pendingPostWakeStampEvent = null;
+    } else if (!this.activeOrderStampEvent && this.orderStampQueue.length > 0) {
+      this.activeOrderStampEvent = this.orderStampQueue.shift() ?? null;
     }
     this.emitHud();
   }
 
-  public dismissOrderStampCutscene() {
+  public dismissOrderStampCutscene(eventId?: number) {
     if (!this.activeOrderStampEvent) return;
-    this.activeOrderStampEvent = null;
+    if (eventId !== undefined && this.activeOrderStampEvent.id !== eventId) return;
+    this.processedOrderStampIds.add(this.activeOrderStampEvent.id);
+    let nextEvent: OrderStampEvent | null = null;
+    while (this.orderStampQueue.length > 0) {
+      const candidate = this.orderStampQueue.shift()!;
+      if (!this.processedOrderStampIds.has(candidate.id)) {
+        nextEvent = candidate;
+        break;
+      }
+    }
+    this.activeOrderStampEvent = nextEvent;
     this.emitHud(true);
   }
 
@@ -7639,11 +7741,19 @@ export class VesperaEngine {
       orders: orders.map((o) => ({ ...o })),
     };
     if (deferUntilWakeEnds) {
-      this.pendingPostWakeStampEvent = evt;
-    } else {
-      this.activeOrderStampEvent = evt;
-      this.emitHud(true);
+      if (!this.pendingPostWakeStampEvent) {
+        this.pendingPostWakeStampEvent = evt;
+      } else {
+        this.orderStampQueue.push(evt);
+      }
+      return;
     }
+    if (this.activeOrderStampEvent || this.wakeCutscene.active) {
+      this.orderStampQueue.push(evt);
+      return;
+    }
+    this.activeOrderStampEvent = evt;
+    this.emitHud(true);
   }
 
   private syncTownCrystalsVisual() {
@@ -7784,6 +7894,24 @@ export class VesperaEngine {
       );
       this.deliveries = replenished.deliveries;
       this.nextOrderSequence = replenished.nextOrderSequence;
+    }
+    if (
+      this.day === 2 &&
+      !this.tutorialProgress.completedDays.includes(2) &&
+      this.getDeliveredTodayCountForCurrentDay() === 0 &&
+      !this.deliveries.some((d) => !d.delivered && d.tag === 'entrega urgente')
+    ) {
+      const forcedUrgent = generateRandomDeliveryOrder(
+        this.nextOrderSequence,
+        Math.random,
+        'mushroom_skylight',
+        { day: 2, complexityMode: 'simple', forcedTag: 'entrega urgente' }
+      );
+      this.nextOrderSequence += 1;
+      this.deliveries =
+        this.deliveries.length > 0
+          ? [forcedUrgent, ...this.deliveries.slice(1)]
+          : [forcedUrgent];
     }
 
     this.syncTownCrystalsVisual();
@@ -8536,8 +8664,6 @@ export class VesperaEngine {
         this.activeOrderBoardTarget = null;
         this.highlightedOrderBoardSlot = null;
         this.world.droppedParcelGroup.visible = false;
-        this.recentlyDeliveredSpots.clear();
-        this.recentlyDeliveredScale.clear();
         if (undeliveredBeforeDawn.length > 0) {
           for (const failedOrd of undeliveredBeforeDawn) {
             this.townReputation = adjustTownReputation(
@@ -9243,6 +9369,12 @@ export class VesperaEngine {
             1 - this.deskPickupCamTimer / DESK_PICKUP_ANIM_DURATION
           )
         : null;
+    const studyPickupSway =
+      this.studyPickupAnimTimer > 0
+        ? evaluateStudyPickupCameraSway(
+            1 - this.studyPickupAnimTimer / STUDY_PICKUP_ANIM_DURATION
+          )
+        : null;
 
     if (roadGiantStep?.overrideCamera) {
       this.camera.position.set(
@@ -9264,9 +9396,16 @@ export class VesperaEngine {
         this.body.z
       );
       this.camera.rotation.set(
-        this.body.pitch + shakePitch + sneezeCamPitch + (deskPickupSway?.pitchOffset ?? 0),
-        this.body.yaw + shakeYaw + (deskPickupSway?.yawOffset ?? 0),
-        deskPickupSway?.rollOffset ?? 0,
+        this.body.pitch +
+          shakePitch +
+          sneezeCamPitch +
+          (deskPickupSway?.pitchOffset ?? 0) +
+          (studyPickupSway?.pitchOffset ?? 0),
+        this.body.yaw +
+          shakeYaw +
+          (deskPickupSway?.yawOffset ?? 0) +
+          (studyPickupSway?.yawOffset ?? 0),
+        (deskPickupSway?.rollOffset ?? 0) + (studyPickupSway?.rollOffset ?? 0),
         'YXZ'
       );
       this.camera.updateMatrixWorld();
@@ -13135,12 +13274,12 @@ export class VesperaEngine {
           this.health = Math.min(this.maxHealth, this.health + 25);
           this.audio.playDelivery();
         } else {
-          const deliveredCount = this.deliveries.filter((d) => d.delivered).length;
+          const deliveredCount = this.getDeliveredTodayCountForCurrentDay();
           const bonus = deliveredCount * 100 + Math.round(this.lanternOil * 0.5);
           this.score += bonus;
           const completedFirstDelivery =
             this.completedDeliveriesCount > 0 || deliveredCount > 0;
-          if (!this.tutorialCompleted && completedFirstDelivery) {
+          if (!this.tutorialCompleted && (completedFirstDelivery || this.day >= TUTORIAL_MAX_DAYS)) {
             this.tutorialCompleted = true;
           }
           const rewardRes = grantTutorialDayReward({
@@ -13316,6 +13455,11 @@ export class VesperaEngine {
           this.bestiaryDiscoveredIds.length + this.scenicPolaroidPhotos.length,
         playerX: roundedX,
         playerZ: roundedZ,
+        deliveredTodayCount: this.getDeliveredTodayCountForCurrentDay(),
+        orderHistory: this.orderHistory,
+        lanternLevel: this.upgrades.lanternLevel,
+        barkCoins: this.barkCoins,
+        isCrouching: this.crouchProgress > 0.3 || this.crouchToggled || this.ctrlHeldToCrouch,
       },
       this.settings.language
     );
@@ -13629,7 +13773,6 @@ export class VesperaEngine {
       dragonflyDryDays: this.dragonflyCare.dryDays,
       dragonflyHydratedToday: this.dragonflyCare.hydratedToday,
       dragonflyCanSprint: canDragonflySprint(this.dragonflyCare),
-      dragonflyGroundRunning: this.body.isMounted && this.dragonflyGroundRunBlend > 0.65,
       isPointerLocked: this.isPointerLocked,
       isBeingDragged: this.isBeingDragged,
       dragIntensity: this.dragIntensity,
@@ -13662,12 +13805,7 @@ export class VesperaEngine {
       deliveries: this.deliveries.map((d) => ({ ...d })),
       orderHistory: this.orderHistory.map((h) => ({ ...h })),
       townReputation: { ...this.townReputation },
-      activeOrderStampEvent: this.activeOrderStampEvent
-        ? {
-            ...this.activeOrderStampEvent,
-            orders: this.activeOrderStampEvent.orders.map((o) => ({ ...o })),
-          }
-        : null,
+      activeOrderStampEvent: this.activeOrderStampEvent,
       crystalFocusActive: this.crystalFocusPhase !== 'idle',
       crystalScreenBounds:
         this.crystalFocusPhase !== 'idle' ? this.crystalScreenBounds : [],
