@@ -14,8 +14,8 @@ export const MAX_HEARTH_FUEL = 6.0;
 export const HEARTH_FUEL_BURN_PER_GAME_HOUR = 0.085;
 export const HEARTH_OVERNIGHT_FUEL_COST = 1.0;
 export const HEARTH_REST_DUSK_FUEL_COST = 0.25;
-export const FOREST_STICK_COUNT = 48;
-export const FOREST_STICK_DAILY_REPLENISH_COUNT = 4;
+export const FOREST_STICK_COUNT = 112;
+export const FOREST_STICK_DAILY_REPLENISH_COUNT = 12;
 
 export interface CabinFireState {
   sticksCarried: number;
@@ -384,6 +384,33 @@ export function advanceCabinFireNight(
   };
 }
 
+const CABIN_GARDEN_BED_CENTERS: ReadonlyArray<{ x: number; z: number }> = [
+  { x: -4.2, z: 6.4 },
+  { x: 4.2, z: 6.4 },
+  { x: -4.6, z: 9.8 },
+  { x: 4.6, z: 9.8 },
+  { x: -7.1, z: 6.6 },
+  { x: 7.1, z: 6.6 },
+];
+
+function isBlockedByCabinYardProp(x: number, z: number): boolean {
+  // Inside cabin walls + porch margin
+  if (Math.abs(x) < 5.0 && Math.abs(z) < 4.8) return true;
+  // Front doorway walkway toward pier
+  if (Math.abs(x) < 2.2 && z > 3.2 && z < 11.0) return true;
+  // Pier & dragonfly area
+  if (Math.abs(x) < 3.2 && z >= 10.0 && z <= 18.2) return true;
+  // Water well (west side)
+  if (Math.hypot(x + 5.85, z - 0.25) < 2.3) return true;
+  // Wood shed (east side)
+  if (Math.hypot(x - WOOD_SHED_POS.x, z - WOOD_SHED_POS.z) < 2.3) return true;
+  // All 6 garden beds
+  for (const bed of CABIN_GARDEN_BED_CENTERS) {
+    if (Math.hypot(x - bed.x, z - bed.z) < 2.15) return true;
+  }
+  return false;
+}
+
 export function generateForestStickSpawns(seedInit = 5150): ForestStickSpawn[] {
   let seed = (seedInit >>> 0) || 5150;
   const rand = () => {
@@ -394,26 +421,31 @@ export function generateForestStickSpawns(seedInit = 5150): ForestStickSpawn[] {
   const townCenters = [TOWN_A, TOWN_B, TOWN_C];
   const spawns: ForestStickSpawn[] = [];
 
-  const rings: Array<{ count: number; minR: number; maxR: number }> = [
-    { count: 14, minR: 18.5, maxR: 72 },
-    { count: 18, minR: 72, maxR: 175 },
-    { count: FOREST_STICK_COUNT - 32, minR: 175, maxR: 315 },
+  const rings: Array<{ count: number; minR: number; maxR: number; minSpacing: number }> = [
+    // Cabin yard & immediate clearing: easy-to-spot firewood right around the house
+    { count: 16, minR: 6.2, maxR: 18.0, minSpacing: 3.4 },
+    // Near forest surrounding cabin & trails
+    { count: 32, minR: 18.0, maxR: 68, minSpacing: 5.2 },
+    // Mid forest exploration band
+    { count: 36, minR: 68, maxR: 165, minSpacing: 6.5 },
+    // Outer forest perimeter
+    { count: FOREST_STICK_COUNT - 84, minR: 165, maxR: 300, minSpacing: 7.5 },
   ];
 
   let idx = 0;
   for (const ring of rings) {
     let placed = 0;
-    for (let attempt = 0; attempt < 900 && placed < ring.count; attempt++) {
+    for (let attempt = 0; attempt < 1800 && placed < ring.count; attempt++) {
       const ang = rand() * Math.PI * 2;
       const dist = ring.minR + Math.sqrt(rand()) * (ring.maxR - ring.minR);
       const x = Number((Math.cos(ang) * dist).toFixed(2));
       const z = Number((Math.sin(ang) * dist).toFixed(2));
 
-      if (Math.hypot(x, z) < 18.0) continue;
-      if (distanceToAnyRoad(x, z) < 3.6) continue;
+      if (isBlockedByCabinYardProp(x, z)) continue;
+      if (distanceToAnyRoad(x, z) < 2.25) continue;
       if (sampleLakeStateAt(x, z).inLake) continue;
-      if (townCenters.some((t) => Math.hypot(x - t.x, z - t.z) < 48)) continue;
-      if (spawns.some((s) => Math.hypot(x - s.x, z - s.z) < 9.5)) continue;
+      if (townCenters.some((t) => Math.hypot(x - t.x, z - t.z) < 46)) continue;
+      if (spawns.some((s) => Math.hypot(x - s.x, z - s.z) < ring.minSpacing)) continue;
 
       idx += 1;
       placed += 1;

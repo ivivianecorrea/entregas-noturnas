@@ -10,6 +10,10 @@ import {
   type GameLanguage,
 } from './i18n';
 import { DRAGONFLY_MAX_FLY_HEIGHT } from './physics';
+import {
+  getTownReputationPayoutMultiplier,
+  TOWN_REPUTATION_INITIAL,
+} from './townReputation';
 import type {
   DeliveryOrder,
   IngredientId,
@@ -17,6 +21,7 @@ import type {
   ShopId,
   SpecialConsumables,
   TownId,
+  TownReputationMap,
 } from './types';
 
 export const MAX_OIL_FLASKS = 2;
@@ -862,7 +867,8 @@ export function getRecipientDialogue(
 export function computeDeliveryReward(
   order: DeliveryOrder,
   upgrades: PlayerUpgrades,
-  lang: GameLanguage = 'pt-BR'
+  lang: GameLanguage = 'pt-BR',
+  townReputation?: TownReputationMap
 ): {
   coins: number;
   score: number;
@@ -919,6 +925,19 @@ export function computeDeliveryReward(
         ? `+${extraCoins} coins (double box ${reqCount}x)`
         : `+${extraCoins} moedas (caixa dupla ${reqCount}x)`
     );
+  }
+
+  if (townReputation) {
+    const pts = townReputation[order.townId] ?? TOWN_REPUTATION_INITIAL;
+    const repMult = getTownReputationPayoutMultiplier(pts);
+    if (repMult < 0.999) {
+      coins = Math.max(8, Math.round(coins * repMult));
+      notes.push(
+        en
+          ? `reputation ${Math.round(repMult * 100)}%`
+          : `reputação ${Math.round(repMult * 100)}%`
+      );
+    }
   }
 
   // Teto máximo rígido de 100 moedas por pedido

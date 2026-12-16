@@ -1,4 +1,5 @@
 import type { AchievementAccountState, BadgeId } from './achievements';
+import type { DailyTutorialHudView } from './tutorialSystem';
 import type { WellBucketState } from './dragonflyCare';
 import type { GameLanguage } from './i18n';
 import type { WakeCutsceneHudState } from './wakeCutscene';
@@ -166,9 +167,40 @@ export interface DeliveryOrder {
   requiredCount?: number;
   recipeLabel: string;
   tag: OrderTag;
+  urgentDeadlineHours?: number;
+  acceptedAtHour?: number;
+  acceptedAtText?: string;
   x: number;
   z: number;
   delivered: boolean;
+}
+
+export type TownReputationMap = Record<TownId, number>;
+
+export interface OrderHistoryEntry {
+  id: string;
+  orderNumber: number;
+  townId: TownId;
+  townName: string;
+  houseNumber?: number;
+  recipient: string;
+  potionId: PotionId;
+  requiredCount: number;
+  tag: OrderTag;
+  urgentDeadlineHours?: number;
+  acceptedAtText?: string;
+  completedAtText: string;
+  completedDay: number;
+  coinsEarned: number;
+}
+
+export type OrderStampOutcome = 'completed' | 'failed';
+
+export interface OrderStampEvent {
+  id: number;
+  outcome: OrderStampOutcome;
+  reason?: 'delivered' | 'expired' | 'sleep';
+  orders: DeliveryOrder[];
 }
 
 export interface CarriedParcel {
@@ -261,7 +293,8 @@ export type InteractableKind =
   | 'water_well'
   | 'wood_shed'
   | 'forest_stick'
-  | 'cabin_hearth';
+  | 'cabin_hearth'
+  | 'town_crystals';
 
 export interface InteractableInfo {
   id: string;
@@ -334,6 +367,26 @@ export interface BestiaryPageScreenRect {
 export interface BestiarySpreadScreenBounds {
   left: BestiaryPageScreenRect;
   right: BestiaryPageScreenRect;
+}
+
+export interface TownCrystalScreenPoint {
+  xPct: number;
+  yPct: number;
+}
+
+export interface TownCrystalScreenBounds {
+  townId: TownId;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  clipPolygon: [
+    TownCrystalScreenPoint,
+    TownCrystalScreenPoint,
+    TownCrystalScreenPoint,
+    TownCrystalScreenPoint,
+  ];
+  opacity: number;
 }
 
 export interface PolaroidGalleryItem {
@@ -507,11 +560,18 @@ export interface HudSnapshot {
   tutorialCompleted: boolean;
   tutorialReturnedToCabin: boolean;
   tutorialRewardGranted: boolean;
+  tutorialDayView: DailyTutorialHudView | null;
+  lastTutorialDayRewardText: string | null;
   activeContractOrderId: string | null;
   activeContractOrderIds: string[];
   carriedParcels: CarriedParcel[];
   activeHandParcelOrderId: string | null;
   deliveries: DeliveryOrder[];
+  orderHistory: OrderHistoryEntry[];
+  townReputation: TownReputationMap;
+  activeOrderStampEvent: OrderStampEvent | null;
+  crystalFocusActive: boolean;
+  crystalScreenBounds: TownCrystalScreenBounds[];
   faunaMarkers: FaunaMapMarker[];
   activePrompt: { label: string; hint: string; available: boolean } | null;
   toastMessage: string | null;

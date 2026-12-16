@@ -1,12 +1,13 @@
 import {
   getIngredientName,
   getOrderObjectiveText,
+  getOrderTagLabel,
   getPotionName,
   getRecipeDisplay,
   getTownName,
   type GameLanguage,
 } from './i18n';
-import { isNightPeriod } from './timeCycle';
+import { formatClock, isNightPeriod } from './timeCycle';
 import {
   getDeliverySpotById,
   TOWN_A,
@@ -232,6 +233,58 @@ export function getOrderRequiredCount(
 
 export function getOrderBoxScaleFactor(potionCount = 1): number {
   return potionCount >= 2 ? 1.34 : 1.0;
+}
+
+export const DEFAULT_URGENT_DEADLINE_HOURS = 2;
+
+export function getOrderUrgentDeadlineHours(
+  order?: Pick<DeliveryOrder, 'tag' | 'urgentDeadlineHours' | 'requiredCount' | 'potionId'> | null
+): number | null {
+  if (!order || order.tag !== 'entrega urgente') return null;
+  if (
+    typeof order.urgentDeadlineHours === 'number' &&
+    Number.isFinite(order.urgentDeadlineHours)
+  ) {
+    return Math.max(1, Math.min(6, Math.floor(order.urgentDeadlineHours)));
+  }
+  const req = getOrderRequiredCount(order);
+  return req >= 2 || (order.potionId ? isComplexPotion(order.potionId) : false)
+    ? 3
+    : DEFAULT_URGENT_DEADLINE_HOURS;
+}
+
+export function formatOrderUrgentDeadlineText(
+  hours: number,
+  lang: GameLanguage = 'pt-BR'
+): string {
+  const safeHours = Math.max(1, Math.min(6, Math.floor(hours)));
+  if (lang === 'en') {
+    return `deliver within ${safeHours} ${safeHours === 1 ? 'hour' : 'hours'}`;
+  }
+  return `entregue em até ${safeHours} ${safeHours === 1 ? 'hora' : 'horas'}`;
+}
+
+export function formatOrderTagWithDeadline(
+  order: Pick<DeliveryOrder, 'tag' | 'urgentDeadlineHours' | 'requiredCount' | 'potionId'>,
+  lang: GameLanguage = 'pt-BR'
+): string {
+  const base = getOrderTagLabel(order.tag, lang);
+  const hours = getOrderUrgentDeadlineHours(order);
+  if (hours === null) return base;
+  return `${base} - ${formatOrderUrgentDeadlineText(hours, lang)}`;
+}
+
+export function formatOrderAcceptedTime(
+  order?: Pick<DeliveryOrder, 'acceptedAtText' | 'acceptedAtHour'> | null
+): string | null {
+  if (!order) return null;
+  if (typeof order.acceptedAtText === 'string' && /^\d{2}:\d{2}$/.test(order.acceptedAtText)) {
+    return order.acceptedAtText;
+  }
+  if (typeof order.acceptedAtHour === 'number' && Number.isFinite(order.acceptedAtHour)) {
+    return formatClock(order.acceptedAtHour);
+  }
+  return null;
 }
 
 export function getOrderHouseShortLabel(
@@ -1590,7 +1643,8 @@ export function selectOrderContracts(
   droppedBoxTownId: TownId | null = null,
   isNight = true,
   maxContracts = 1,
-  lang: GameLanguage = 'pt-BR'
+  lang: GameLanguage = 'pt-BR',
+  acceptedAtHour?: number
 ): {
   ok: boolean;
   activeContractOrderIds: string[];
@@ -1658,6 +1712,11 @@ export function selectOrderContracts(
           ? 'Finish or deliver your current order first.'
           : 'Conclua ou embale sua entrega atual primeiro.',
     };
+  }
+
+  if (typeof acceptedAtHour === 'number' && Number.isFinite(acceptedAtHour)) {
+    target.acceptedAtHour = acceptedAtHour;
+    target.acceptedAtText = formatClock(acceptedAtHour);
   }
 
   const nextActive = [...cleanActive, target.id];
@@ -1934,6 +1993,8 @@ export function abandonOrderContract(
     nextPotions[active.potionId] = (nextPotions[active.potionId] ?? 0) + refundedCount;
   }
   const nextDropped = droppedBoxTownId === active.townId ? null : droppedBoxTownId;
+  delete active.acceptedAtHour;
+  delete active.acceptedAtText;
 
   return {
     ok: true,
@@ -2756,6 +2817,17 @@ const RECIPIENTS_A = ['Boticária Elara', 'Esporólogo Milo', 'Guardião Ivo'];
 const RECIPIENTS_B = ['Faroleiro Orin', 'Barqueira Selene', 'Vidraceiro Bram'];
 const RECIPIENTS_C = ['Tecelã Nori', 'Escultor Tarek', 'Vigia Lira'];
 const TAG_POOL: OrderTag[] = ['frasco frágil', 'entrega urgente', 'receita pura', 'selo noturno'];
+// Pedidos urgentes não podem aparecer no Dia 1; apenas a partir do Dia 2 em diante
+const DAY1_TAG_POOL: OrderTag[] = ['frasco frágil', 'receita pura', 'selo noturno'];
+
+function resolveUrgentDeadlineHoursForOrder(
+  tag: OrderTag,
+  potionId: PotionId,
+  requiredCount: number
+): number | undefined {
+  if (tag !== 'entrega urgente') return undefined;
+  return requiredCount >= 2 || isComplexPotion(potionId) ? 3 : DEFAULT_URGENT_DEADLINE_HOURS;
+}
 
 function clampUnitRng(rng: () => number): number {
   const v = rng();
@@ -2796,7 +2868,8 @@ export function generateRandomDeliveryOrder(
     }
   }
 
-  const tag = TAG_POOL[Math.floor(clampUnitRng(rng) * TAG_POOL.length)];
+  const tagPool = day <= 1 ? DAY1_TAG_POOL : TAG_POOL;
+  const tag = tagPool[Math.floor(clampUnitRng(rng) * tagPool.length)];
   const reqRoll = clampUnitRng(rng);
   let requiredCount = 1;
   if (explicitDay === undefined) {
@@ -2806,6 +2879,7 @@ export function generateRandomDeliveryOrder(
     const doubleThreshold = Math.max(0.45, 0.72 - (day - 3) * 0.05);
     requiredCount = reqRoll > doubleThreshold ? 2 : 1;
   }
+  const urgentDeadlineHours = resolveUrgentDeadlineHoursForOrder(tag, potionId, requiredCount);
 
   return {
     id: `order-${safeNum}-${spot.spotId}`,
@@ -2821,6 +2895,7 @@ export function generateRandomDeliveryOrder(
     requiredCount,
     recipeLabel: formatPotionRecipeLabelPt(potionId),
     tag,
+    ...(urgentDeadlineHours !== undefined ? { urgentDeadlineHours } : {}),
     x: center.x + spot.standX,
     z: center.z + spot.standZ,
     delivered: false,
@@ -3112,6 +3187,14 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
     else reqC = 2;
   }
 
+  const activeTagPool = day <= 1 ? DAY1_TAG_POOL : TAG_POOL;
+  const tagA = activeTagPool[idx % activeTagPool.length];
+  const tagB = activeTagPool[(idx + 1) % activeTagPool.length];
+  const tagC = activeTagPool[(idx + 2) % activeTagPool.length];
+  const deadlineA = resolveUrgentDeadlineHoursForOrder(tagA, potionA, reqA);
+  const deadlineB = resolveUrgentDeadlineHoursForOrder(tagB, potionB, reqB);
+  const deadlineC = resolveUrgentDeadlineHoursForOrder(tagC, potionC, reqC);
+
   return [
     {
       id: 'order-moss',
@@ -3126,7 +3209,8 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       potionName: POTION_NAMES[potionA],
       requiredCount: reqA,
       recipeLabel: formatPotionRecipeLabelPt(potionA),
-      tag: TAG_POOL[idx % TAG_POOL.length],
+      tag: tagA,
+      ...(deadlineA !== undefined ? { urgentDeadlineHours: deadlineA } : {}),
       x: TOWN_A.x + spotA.standX,
       z: TOWN_A.z + spotA.standZ,
       delivered: false,
@@ -3144,7 +3228,8 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       potionName: POTION_NAMES[potionB],
       requiredCount: reqB,
       recipeLabel: formatPotionRecipeLabelPt(potionB),
-      tag: TAG_POOL[(idx + 1) % TAG_POOL.length],
+      tag: tagB,
+      ...(deadlineB !== undefined ? { urgentDeadlineHours: deadlineB } : {}),
       x: TOWN_B.x + spotB.standX,
       z: TOWN_B.z + spotB.standZ,
       delivered: false,
@@ -3162,7 +3247,8 @@ export function createOrdersForDay(day: number, startingOrderNumber?: number): D
       potionName: POTION_NAMES[potionC],
       requiredCount: reqC,
       recipeLabel: formatPotionRecipeLabelPt(potionC),
-      tag: TAG_POOL[(idx + 2) % TAG_POOL.length],
+      tag: tagC,
+      ...(deadlineC !== undefined ? { urgentDeadlineHours: deadlineC } : {}),
       x: TOWN_C.x + spotC.standX,
       z: TOWN_C.z + spotC.standZ,
       delivered: false,

@@ -304,11 +304,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
           </div>
 
-          {isVictory && hud.tutorialRewardGranted && (
+          {isVictory && (hud.lastTutorialDayRewardText || hud.tutorialRewardGranted) && (
             <div
-              className={`${boxClass} mt-4 px-4 py-2.5 text-center text-base font-bold text-white`}
+              className={`${boxClass} mt-4 px-4 py-2.5 text-center text-base font-bold text-[#a7f3d0]`}
             >
-              {en
+              {hud.lastTutorialDayRewardText
+                ? `${hud.lastTutorialDayRewardText} (${en ? 'Balance' : 'Saldo'}: ${hud.barkCoins})`
+                : en
                 ? `Tutorial Complete: +20 bark coins reward! (Balance: ${hud.barkCoins})`
                 : `Tutorial Concluído: +20 moedas de casca de recompensa! (Saldo: ${hud.barkCoins})`}
             </div>

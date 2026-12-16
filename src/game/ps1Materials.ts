@@ -87,6 +87,7 @@ export interface Ps1ShaderOptions {
   windSwaySpeed?: number;
   glowPulseAmp?: number;
   isLakeWater?: boolean;
+  cutoutHole?: { x: number; z: number; radius: number };
 }
 
 /**
@@ -106,9 +107,13 @@ export function applyPs1Shader(
   const windSpeed = options.windSwaySpeed ?? 1.8;
   const glowAmp = options.glowPulseAmp ?? 0;
   const isLakeWater = Boolean(options.isLakeWater);
+  const cutoutHole = options.cutoutHole;
+  const cutoutKey = cutoutHole
+    ? `-${cutoutHole.x.toFixed(2)}-${cutoutHole.z.toFixed(2)}-${cutoutHole.radius.toFixed(2)}`
+    : '';
   material.dithering = false;
   material.customProgramCacheKey = () =>
-    `ps1-x-v3-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}`;
+    `ps1-x-v3-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}${cutoutKey}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
@@ -163,6 +168,7 @@ export function applyPs1Shader(
       #endif
       ${isLakeWater ? 'attribute float aWaterDepth;\nvarying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
       ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
+      ${cutoutHole ? 'varying vec2 vPs1CutoutXZ;' : ''}
       ` + shader.vertexShader;
 
     if (windAmp > 0 || isLakeWater || glowAmp > 0) {
@@ -212,6 +218,7 @@ export function applyPs1Shader(
       '#include <project_vertex>',
       `
       #include <project_vertex>
+      ${cutoutHole ? 'vPs1CutoutXZ = (modelMatrix * vec4(transformed, 1.0)).xz;' : ''}
 
       // 1. Per-vertex Gouraud lighting in view space (supports regular & InstancedMesh)
       vec3 gNormal = normalize(transformedNormal);
@@ -287,11 +294,20 @@ export function applyPs1Shader(
       #endif
       ${isLakeWater ? 'varying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
       ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
+      ${cutoutHole ? 'varying vec2 vPs1CutoutXZ;' : ''}
       ` + shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `
+      ${
+        cutoutHole
+          ? `
+          vec2 ps1HoleDelta = vPs1CutoutXZ - vec2(${cutoutHole.x.toFixed(4)}, ${cutoutHole.z.toFixed(4)});
+          if (dot(ps1HoleDelta, ps1HoleDelta) < ${(cutoutHole.radius * cutoutHole.radius).toFixed(5)}) discard;
+          `
+          : ''
+      }
       #ifdef USE_MAP
         vec2 ps1MapUv = mix(vMapUv, vPs1AffineMapUv / max(vPs1ClipW, 0.0001), clamp(uPs1Affine * ${affineScale.toFixed(2)}, 0.0, 1.0));
         vec4 sampledDiffuseColor = texture2D( map, ps1MapUv );

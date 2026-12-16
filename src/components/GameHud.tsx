@@ -3,7 +3,6 @@ import {
   CAULDRON_RECIPE_BOOK,
   formatDayDeliveriesHudLine,
   getDeliveryHudStatus,
-  getFirstDeliveryTutorialStep,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   shouldShowContractHudBlock,
@@ -330,7 +329,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
     .filter((d): d is NonNullable<typeof d> => d !== null);
   const maxContracts = getMaxActiveParcels(hud.upgrades);
   const deliveryHud = getDeliveryHudStatus(hud, lang);
-  const tutorialStep = getFirstDeliveryTutorialStep(hud, lang);
+  const tutorialView = hud.tutorialDayView;
   const [tutorialCollapsed, setTutorialCollapsed] = useState(false);
   const carriedList = hud.carriedParcels ?? [];
   const handParcel =
@@ -1193,7 +1192,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
             </span>
           </div>
 
-          {tutorialStep &&
+          {tutorialView &&
             !modalOpen &&
             !hud.polaroidViewfinderActive &&
             !(hud.holdingBestiary && hud.bestiaryBookPhase !== 'closed') &&
@@ -1208,18 +1207,16 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 }}
                 className="font-pixel ps1-hud-text mt-1 cursor-pointer border-2 border-white bg-transparent px-2.5 py-1 text-sm font-bold text-white shadow-[2px_2px_0px_#000000] hover:underline hover:decoration-2 hover:underline-offset-4 focus-visible:outline-none"
               >
-                [+] Tutorial ({tutorialStep.stepNumber}/{tutorialStep.totalSteps})
+                [+] {tutorialView.dayLabel} ({tutorialView.stepNumber}/{tutorialView.totalSteps})
               </button>
             ) : (
               <aside
-                aria-label={
-                  en ? 'First delivery tutorial' : 'Tutorial da primeira entrega'
-                }
+                aria-label={tutorialView.dayLabel}
                 className="font-pixel ps1-hud-text mt-1 max-w-[280px] border-2 border-white bg-transparent p-2.5 text-left text-white shadow-[2px_2px_0px_#000000] sm:max-w-[320px] sm:p-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold leading-none text-white sm:text-sm">
-                    {en ? '1st Delivery Tutorial' : 'Tutorial 1ª Entrega'} ({tutorialStep.stepNumber}/{tutorialStep.totalSteps})
+                    {tutorialView.dayLabel} ({tutorialView.stepNumber}/{tutorialView.totalSteps})
                   </span>
                   <button
                     type="button"
@@ -1242,25 +1239,25 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   <div
                     className="h-full bg-[#4ade80] transition-[width] duration-300"
                     style={{
-                      width: `${Math.round((tutorialStep.stepNumber / tutorialStep.totalSteps) * 100)}%`,
+                      width: `${Math.round((tutorialView.stepNumber / tutorialView.totalSteps) * 100)}%`,
                     }}
                   />
                 </div>
                 <div className="mt-2 flex flex-col gap-1.5">
                   <div className="text-sm font-bold leading-snug text-[#ffe885] sm:text-base">
-                    {tutorialStep.heading}
+                    {tutorialView.heading}
                   </div>
                   <p className="whitespace-pre-line text-xs font-normal leading-snug text-white sm:text-sm">
                     {adaptControlPromptText(
-                      tutorialStep.instruction,
+                      tutorialView.body,
                       hud.activeControlMode,
                       lang
                     )}
                   </p>
-                  {tutorialStep.tip && (
-                    <p className="whitespace-pre-line text-xs font-normal leading-snug text-white/95 sm:text-sm">
-                      {adaptControlPromptText(tutorialStep.tip, hud.activeControlMode, lang)}
-                    </p>
+                  {tutorialView.rewardHint && (
+                    <div className="text-[11px] font-bold leading-snug text-[#a7f3d0] sm:text-xs">
+                      {tutorialView.rewardHint}
+                    </div>
                   )}
                 </div>
               </aside>
@@ -1391,14 +1388,14 @@ const GameHudInner: React.FC<GameHudProps> = ({
             }`}
           />
           {hud.activePrompt && (hud.activePrompt.hint || hud.activePrompt.label) && (
-            <div className="ps1-hud-text mt-4 text-center text-base">
-              <div className="font-bold leading-snug">
-                {adaptControlPromptText(
-                  hud.activePrompt.hint || hud.activePrompt.label,
-                  hud.activeControlMode,
-                  lang
-                )}
-              </div>
+            <div className="ps1-hud-text mt-4 flex flex-col items-center gap-0.5 text-center text-base">
+              {(hud.activePrompt.hint || hud.activePrompt.label)
+                .split('\n')
+                .map((line, idx) => (
+                  <div key={idx} className="font-bold leading-snug">
+                    {adaptControlPromptText(line, hud.activeControlMode, lang)}
+                  </div>
+                ))}
             </div>
           )}
         </div>

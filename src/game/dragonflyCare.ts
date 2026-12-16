@@ -336,6 +336,19 @@ export function computeDragonflyGroundRunBlend(
   return 1 - t * t * (3 - 2 * t);
 }
 
+export const DRAGONFLY_GROUND_REST_HEIGHT = 1.005;
+
+export function computeDragonflyParkedGroundY(surfaceHeights: readonly number[]): number {
+  let maxSurface = -Infinity;
+  for (const h of surfaceHeights) {
+    if (Number.isFinite(h) && h > maxSurface) {
+      maxSurface = h;
+    }
+  }
+  const safeBase = Number.isFinite(maxSurface) ? maxSurface : 0;
+  return safeBase + DRAGONFLY_GROUND_REST_HEIGHT;
+}
+
 export interface DragonflyWingPose {
   rotZ: number;
   rotY: number;
@@ -351,13 +364,14 @@ export function computeDragonflyWingPose(
   const sign = wingIndex % 2 === 0 ? 1 : -1;
   const isHind = wingIndex >= 2;
   const airSweep = isHind ? -0.18 : 0.15;
+  const restSweep = isHind ? 0.22 : 0.36;
 
   if (!isMounted) {
-    const amp = 0.08;
+    // Dismounted & resting on the ground: wings stay completely still in calm folded-back pose
     return {
-      rotZ: Math.sin(elapsed * 11 + wingIndex * 0.4) * amp * sign,
-      rotY: sign * (isHind ? -0.22 : 0.15),
-      amp,
+      rotZ: 0.06 * sign,
+      rotY: sign * restSweep,
+      amp: 0,
     };
   }
 
@@ -365,7 +379,6 @@ export function computeDragonflyWingPose(
   const airWeight = 1 - mix;
   const amp = 0.34 * airWeight;
   const bias = 0.16 * airWeight + 0.06 * mix;
-  const restSweep = isHind ? 0.22 : 0.36;
 
   return {
     rotZ: (bias + Math.sin(elapsed * 38 + wingIndex * 0.4) * amp) * sign,
@@ -389,10 +402,11 @@ export function computeDragonflyLegPose(
   side: -1 | 1
 ): DragonflyLegPose {
   if (!isMounted) {
+    // Dismounted & resting on the ground: all 6 legs extended symmetrically with flat feet resting flush on surface
     return {
-      hipRotX: 0.22,
-      hipRotZ: side * 0.16,
-      kneeRotX: -0.52,
+      hipRotX: 0,
+      hipRotZ: side * -0.04,
+      kneeRotX: -0.06,
     };
   }
 
@@ -426,4 +440,67 @@ export function computeDragonflyLegPose(
     kneeRotX: airKneeX + (groundKneeX - airKneeX) * mix,
   };
 }
+
+export interface DragonflyInteractionPrompt {
+  label: string;
+  hint: string;
+  available: boolean;
+}
+
+export function getDragonflyInteractionPrompt(
+  careState: Pick<DragonflyCareState, 'dryDays' | 'wellBucketState'>,
+  lang: GameLanguage = 'pt-BR',
+  touchMode = false
+): DragonflyInteractionPrompt {
+  const en = lang === 'en';
+  const thirsty = !canDragonflySprint(careState);
+  const label = thirsty
+    ? en
+      ? 'Giant Dragonfly (Thirsty)'
+      : 'Libélula Gigante (Com sede)'
+    : en
+    ? 'Giant Dragonfly'
+    : 'Libélula Gigante';
+
+  if (careState.wellBucketState === 'in_hand_full') {
+    return {
+      label,
+      hint: touchMode
+        ? en
+          ? 'GIVE WATER TO DRAGONFLY\nPET'
+          : 'DAR ÁGUA À LIBÉLULA\nAFAGAR'
+        : en
+        ? '[E] GIVE WATER TO DRAGONFLY\n[F] PET'
+        : '[E] DAR ÁGUA À LIBÉLULA\n[F] AFAGAR',
+      available: true,
+    };
+  }
+
+  if (careState.wellBucketState === 'in_hand_empty') {
+    return {
+      label,
+      hint: touchMode
+        ? en
+          ? 'Bucket empty — return to well\nPET'
+          : 'Balde vazio — devolva ao poço\nAFAGAR'
+        : en
+        ? 'Bucket empty — return to well\n[F] PET'
+        : 'Balde vazio — devolva ao poço\n[F] AFAGAR',
+      available: false,
+    };
+  }
+
+  return {
+    label,
+    hint: touchMode
+      ? en
+        ? 'MOUNT\nPET'
+        : 'MONTAR\nAFAGAR'
+      : en
+      ? '[E] MOUNT\n[F] PET'
+      : '[E] MONTAR\n[F] AFAGAR',
+    available: true,
+  };
+}
+
 

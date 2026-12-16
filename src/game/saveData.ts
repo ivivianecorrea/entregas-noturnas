@@ -5,6 +5,7 @@ import {
   createEmptySeeds,
   createEmptyShelfSlots,
   createOrdersForDay,
+  DEFAULT_URGENT_DEADLINE_HOURS,
   SHELF_SLOT_COUNT,
 } from './alchemy';
 import { isValidDifficultyId } from './difficulty';
@@ -29,12 +30,20 @@ import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
 import { INPUT_MODE_ORDER, loadStoredBottomHudHints } from './inputMode';
 import { isValidGraphicsQuality, loadStoredGraphicsQuality } from './ps1Config';
-import { START_HOUR } from './timeCycle';
+import { formatClock, START_HOUR } from './timeCycle';
 import {
   createInitialConsumables,
   createInitialUpgrades,
   MAX_CABIN_OIL_CHARGES,
 } from './townCatalog';
+import {
+  sanitizeOrderHistory,
+  sanitizeTownReputation,
+} from './townReputation';
+import {
+  sanitizeTutorialProgress,
+  type TutorialProgressState,
+} from './tutorialSystem';
 import { getDeliverySpotById } from './townLayout';
 import type {
   CarriedParcel,
@@ -44,6 +53,7 @@ import type {
   IngredientId,
   IngredientInventory,
   InputModePreference,
+  OrderHistoryEntry,
   PackedBoxInventory,
   PlantSeedInventory,
   PlayerUpgrades,
@@ -52,6 +62,7 @@ import type {
   RecipeId,
   ShelfSlotItem,
   SpecialConsumables,
+  TownReputationMap,
 } from './types';
 import {
   COLD_DURATION_NIGHTS,
@@ -86,6 +97,9 @@ export interface SerializableBestiaryProgress {
   filmHintShown?: boolean;
   dragonflyCare?: DragonflyCareState;
   cabinFireState?: CabinFireState;
+  townReputation?: TownReputationMap;
+  orderHistory?: OrderHistoryEntry[];
+  tutorialProgress?: TutorialProgressState;
 }
 
 export interface SerializableGameProgress {
@@ -286,6 +300,28 @@ export function sanitizeSerializableProgress(
             typeof item.requiredCount === 'number' && Number.isFinite(item.requiredCount)
               ? Math.max(1, Math.min(2, Math.floor(item.requiredCount)))
               : fallback.requiredCount ?? 1;
+          const rawTag = item.tag ?? fallback.tag;
+          const resolvedTag =
+            day <= 1 && !item.delivered && rawTag === 'entrega urgente'
+              ? 'receita pura'
+              : rawTag;
+          const urgentDeadlineHours =
+            resolvedTag === 'entrega urgente'
+              ? typeof item.urgentDeadlineHours === 'number' &&
+                Number.isFinite(item.urgentDeadlineHours)
+                ? Math.max(1, Math.min(6, Math.floor(item.urgentDeadlineHours)))
+                : fallback.urgentDeadlineHours ?? DEFAULT_URGENT_DEADLINE_HOURS
+              : undefined;
+          const acceptedAtHour =
+            typeof item.acceptedAtHour === 'number' && Number.isFinite(item.acceptedAtHour)
+              ? item.acceptedAtHour
+              : undefined;
+          const acceptedAtText =
+            typeof item.acceptedAtText === 'string' && /^\d{2}:\d{2}$/.test(item.acceptedAtText)
+              ? item.acceptedAtText
+              : acceptedAtHour !== undefined
+              ? formatClock(acceptedAtHour)
+              : undefined;
           return {
             id: typeof item.id === 'string' && item.id ? item.id : fallback.id,
             orderNumber: intNonNeg(item.orderNumber, fallback.orderNumber),
@@ -301,7 +337,10 @@ export function sanitizeSerializableProgress(
             requiredCount,
             recipeLabel:
               typeof item.recipeLabel === 'string' ? item.recipeLabel : fallback.recipeLabel,
-            tag: item.tag ?? fallback.tag,
+            tag: resolvedTag,
+            ...(urgentDeadlineHours !== undefined ? { urgentDeadlineHours } : {}),
+            ...(acceptedAtHour !== undefined ? { acceptedAtHour } : {}),
+            ...(acceptedAtText !== undefined ? { acceptedAtText } : {}),
             x: typeof item.x === 'number' && Number.isFinite(item.x) ? item.x : fallback.x,
             z: typeof item.z === 'number' && Number.isFinite(item.z) ? item.z : fallback.z,
             delivered: Boolean(item.delivered),
@@ -330,6 +369,19 @@ export function sanitizeSerializableProgress(
     )
   ).slice(0, maxContracts);
   const resolvedPrimaryContractId = activeContractOrderIds[0] ?? activeContractOrderId ?? null;
+
+  // Backfill frozen acceptance timestamp once for legacy saves with active contracts
+  const savedHourFallback =
+    typeof src.hourFloat === 'number' && Number.isFinite(src.hourFloat)
+      ? src.hourFloat
+      : START_HOUR;
+  for (const activeId of activeContractOrderIds) {
+    const activeOrd = deliveries.find((d) => d.id === activeId && !d.delivered);
+    if (activeOrd && !activeOrd.acceptedAtText) {
+      activeOrd.acceptedAtHour = activeOrd.acceptedAtHour ?? savedHourFallback;
+      activeOrd.acceptedAtText = formatClock(activeOrd.acceptedAtHour);
+    }
+  }
 
   const rawCarriedParcels = Array.isArray(src.carriedParcels) ? src.carriedParcels : [];
   const carriedParcels: CarriedParcel[] = [];
@@ -525,6 +577,12 @@ export function sanitizeSerializableProgress(
       filmHintShown: Boolean(src.bestiary?.filmHintShown),
       dragonflyCare: sanitizeDragonflyCareState(src.bestiary?.dragonflyCare),
       cabinFireState: sanitizeCabinFireState(src.bestiary?.cabinFireState),
+      townReputation: sanitizeTownReputation(src.bestiary?.townReputation),
+      orderHistory: sanitizeOrderHistory(src.bestiary?.orderHistory),
+      tutorialProgress: sanitizeTutorialProgress(src.bestiary?.tutorialProgress, {
+        day,
+        tutorialCompleted: Boolean(src.tutorialCompleted),
+      }),
     },
   };
 }

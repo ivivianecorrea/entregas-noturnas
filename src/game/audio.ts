@@ -6807,6 +6807,81 @@ export class GameAudio {
     }
   }
 
+  public playStampImpact(success: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getBus(ctx, 'sfx');
+
+    const thumpOsc = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thumpOsc.type = 'triangle';
+    thumpOsc.frequency.setValueAtTime(success ? 155 : 122, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(success ? 52 : 38, now + 0.14);
+    thumpGain.gain.setValueAtTime(0.0001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(out);
+    thumpOsc.start(now);
+    thumpOsc.stop(now + 0.2);
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.14);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(success ? 980 : 620, now);
+    bp.Q.value = 1.6;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    noiseSrc.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(out);
+    noiseSrc.start(now);
+    noiseSrc.stop(now + 0.13);
+
+    const freqs = success ? [523.25, 659.25] : [220, 174.61];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const t0 = now + 0.03 + idx * 0.055;
+      osc.type = success ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(success ? 0.08 : 0.055, t0 + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
+  }
+
+  public playCrystalLevitate(rising: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getBus(ctx, 'sfx');
+    const notes = rising ? [587.33, 739.99, 880, 1174.66] : [880, 739.99, 587.33];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const t0 = now + idx * 0.065;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * (rising ? 1.02 : 0.98), t0 + 0.34);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.075, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t0);
+      osc.stop(t0 + 0.45);
+    });
+  }
+
   public dispose() {
     this.disposed = true;
     for (const id of this.pendingTimeouts) {

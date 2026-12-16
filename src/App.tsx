@@ -9,12 +9,14 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
+import { OrderStampCutscene } from './components/OrderStampCutscene';
 import { PhotoGalleryModal } from './components/PhotoGalleryModal';
 import { RetroOverlayModal } from './components/RetroOverlayModal';
 import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TitleSettingsModal } from './components/TitleSettingsModal';
 import { TouchControls } from './components/TouchControls';
+import { TownCrystalsOverlay } from './components/TownCrystalsOverlay';
 import { TownDialogueModal } from './components/TownDialogueModal';
 import {
   ACCOUNT_ACHIEVEMENTS_CACHE_PREFIX,
@@ -72,6 +74,7 @@ import {
   MAX_CABIN_OIL_CHARGES,
   MAX_OIL_FLASKS,
 } from './game/townCatalog';
+import { createInitialTownReputation } from './game/townReputation';
 import type { HudSnapshot } from './game/types';
 import { createInactiveWakeCutsceneHud } from './game/wakeCutscene';
 
@@ -226,11 +229,18 @@ const INITIAL_HUD: HudSnapshot = {
   tutorialCompleted: false,
   tutorialReturnedToCabin: false,
   tutorialRewardGranted: false,
+  tutorialDayView: null,
+  lastTutorialDayRewardText: null,
   activeContractOrderId: null,
   activeContractOrderIds: [],
   carriedParcels: [],
   activeHandParcelOrderId: null,
   deliveries: createOrdersForDay(1, 1),
+  orderHistory: [],
+  townReputation: createInitialTownReputation(),
+  activeOrderStampEvent: null,
+  crystalFocusActive: false,
+  crystalScreenBounds: [],
   faunaMarkers: [],
   activePrompt: null,
   toastMessage: null,
@@ -775,6 +785,27 @@ export default function App() {
             hud={hud}
             onClose={handleCloseOverlay}
             onToggleCarryBox={() => engineRef.current?.equipLeftHand('parcel_box')}
+            onAbandonOrder={(orderId) => engineRef.current?.abandonActiveOrder(orderId)}
+          />
+        )}
+
+        {hud.mode === 'playing' && hud.activeOrderStampEvent && (
+          <OrderStampCutscene
+            event={hud.activeOrderStampEvent}
+            upgrades={hud.upgrades}
+            townReputation={hud.townReputation}
+            lang={hud.settings.language}
+            onStampHit={(success) => engineRef.current?.playStampSfx(success)}
+            onComplete={() => engineRef.current?.dismissOrderStampCutscene()}
+          />
+        )}
+
+        {hud.mode === 'playing' && hud.crystalFocusActive && (
+          <TownCrystalsOverlay
+            crystalBounds={hud.crystalScreenBounds}
+            townReputation={hud.townReputation}
+            lang={hud.settings.language}
+            controlMode={hud.activeControlMode}
           />
         )}
 

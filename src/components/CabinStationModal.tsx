@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  formatOrderTagWithDeadline,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPotionIngredients,
@@ -7,9 +8,7 @@ import {
   PLANT_IDS,
 } from '../game/alchemy';
 import {
-  getHouseLabel,
   getIngredientName,
-  getOrderTagLabel,
   getPotionName,
   getRecipientName,
   getTownName,
@@ -31,6 +30,7 @@ import type {
   PlantIngredientId,
 } from '../game/types';
 import { ParchmentScrollFrame } from './ParchmentScrollFrame';
+import { UrgentTriangleStamp } from './UrgentTriangleStamp';
 
 interface CabinStationModalProps {
   hud: HudSnapshot;
@@ -231,15 +231,13 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
     const cargoLevel = getDragonflyCargoLevel(hud.upgrades);
     const maxContracts = getMaxActiveParcels(hud.upgrades);
     const isSelected = activeIds.includes(displayOrder.id) && !displayOrder.delivered;
-    const reward = computeDeliveryReward(displayOrder, hud.upgrades);
+    const reward = computeDeliveryReward(displayOrder, hud.upgrades, lang, hud.townReputation);
     const reqCount = getOrderRequiredCount(displayOrder);
     const townDisplay = getTownName(displayOrder.townId, lang, displayOrder.townName);
-    const houseDisplay = displayOrder.houseLabel
-      ? getHouseLabel(displayOrder.townId, displayOrder.houseNumber, lang, displayOrder.houseLabel)
-      : getOrderHouseShortLabel(displayOrder, lang);
+    const houseDisplay = getOrderHouseShortLabel(displayOrder, lang);
     const recipientDisplay = getRecipientName(displayOrder.recipient, lang);
     const potionDisplay = getPotionName(displayOrder.potionId, lang);
-    const tagDisplay = getOrderTagLabel(displayOrder.tag, lang);
+    const tagDisplay = formatOrderTagWithDeadline(displayOrder, lang);
     const carriedForThisOrder =
       hud.carriedParcels?.find((p) => p.orderId === displayOrder.id) ?? null;
     const packedCount = hud.packedBoxes[displayOrder.townId];
@@ -289,11 +287,20 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
             openProgress={scrollAnim.progress}
             contentVisible={scrollAnim.contentVisible}
             className="flex w-full flex-col"
-            contentClassName="font-pixel flex flex-col justify-between px-[14%] pb-14 pt-16 text-center text-[#1f1208] [text-shadow:none]"
+            contentClassName="font-pixel relative flex flex-col justify-between px-[14%] pb-14 pt-16 text-center text-[#1f1208] [text-shadow:none]"
           >
+            {displayOrder.tag === 'entrega urgente' && (
+              <div className="pointer-events-none absolute right-[10%] top-[8.5%] z-10">
+                <UrgentTriangleStamp lang={lang} size="sm" />
+              </div>
+            )}
             <div>
-              <div className="border-b border-[#4a2b14]/45 pb-2.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#1f1208]">
+              <div
+                className={`border-b border-[#4a2b14]/45 pb-2.5 ${
+                  displayOrder.tag === 'entrega urgente' ? 'pt-3' : ''
+                }`}
+              >
+                <div className="px-6 text-xs font-bold uppercase tracking-wider text-[#1f1208]">
                   {en ? 'Order' : 'Pedido'} #{displayOrder.orderNumber}
                   {isSelected
                     ? en
@@ -318,8 +325,8 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                   {townDisplay}
                 </h2>
                 {houseDisplay && (
-                  <div className="mt-0.5 text-xs font-bold text-[#4a2b14]">
-                    {en ? 'Spot' : 'Ponto'}: {houseDisplay}
+                  <div className="mt-0.5 text-xs font-bold uppercase text-[#4a2b14]">
+                    {houseDisplay}
                   </div>
                 )}
                 <div className="mt-0.5 text-sm text-[#1f1208]">
@@ -368,7 +375,7 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                   <div className="text-base font-bold text-[#1f1208]">
                     {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
                   </div>
-                  <div className="text-xs text-[#1f1208]">({tagDisplay})</div>
+                  <div className="text-xs uppercase text-[#1f1208]">({tagDisplay})</div>
                 </div>
               </div>
 

@@ -1,16 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ALL_POTION_IDS,
+  formatOrderAcceptedTime,
+  formatOrderTagWithDeadline,
+  formatOrderUrgentDeadlineText,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
-  getPackedBoxLabel,
+  getOrderUrgentDeadlineHours,
   getPotionIngredients,
   INGREDIENT_NAMES,
 } from '../game/alchemy';
 import {
-  getHouseLabel,
   getIngredientName,
-  getOrderTagLabel,
   getPotionName,
   getRecipientName,
   getTownName,
@@ -22,15 +22,25 @@ import {
   type ParchmentAnimPhase,
 } from '../game/parchmentAnim';
 import { isNightPeriod } from '../game/timeCycle';
-import { computeDeliveryReward, getMaxActiveParcels } from '../game/townCatalog';
-import type { HudSnapshot, PotionId } from '../game/types';
+import {
+  computeDeliveryReward,
+  getDragonflyCargoLevel,
+  getMaxActiveParcels,
+} from '../game/townCatalog';
+import {
+  computeUrgentRemainingHours,
+  formatUrgentRemainingShort,
+} from '../game/townReputation';
+import type { DeliveryOrder, HudSnapshot } from '../game/types';
 import { ParchmentScrollFrame } from './ParchmentScrollFrame';
 import { TornPaperMap } from './TornPaperMap';
+import { UrgentTriangleStamp } from './UrgentTriangleStamp';
 
 interface RetroOverlayModalProps {
   hud: HudSnapshot;
   onClose: () => void;
   onToggleCarryBox: () => void;
+  onAbandonOrder?: (orderId?: string) => void;
 }
 
 interface ListScrollAnimState {
@@ -43,9 +53,12 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
   hud,
   onClose,
   onToggleCarryBox,
+  onAbandonOrder,
 }) => {
   const backdropPointerDownRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
   const animRef = useRef<ListScrollAnimState>({
     phase: 'closed',
     progress: 0,
@@ -77,6 +90,17 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
     animRef.current = next;
     setScrollAnim(next);
   };
+
+  useEffect(() => {
+    if (!isListOpen) {
+      setSelectedOrderId(null);
+      setConfirmAbandon(false);
+    }
+  }, [isListOpen]);
+
+  useEffect(() => {
+    setConfirmAbandon(false);
+  }, [selectedOrderId]);
 
   useEffect(() => {
     const stopRaf = () => {
@@ -134,7 +158,6 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
       return stopRaf;
     }
 
-    // Closing: immediately hide internal text and animate rolls converging to center
     const cur = animRef.current;
     if (cur.phase === 'closed' || (cur.phase === 'closing' && rafRef.current !== null)) {
       return stopRaf;
@@ -180,10 +203,6 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
 
   const isTouch = hud.activeControlMode === 'touch';
 
-  const totalLoosePotions = (Object.values(hud.craftedPotions) as number[]).reduce(
-    (a, b) => a + b,
-    0
-  );
   const totalPackedBoxes = (Object.values(hud.packedBoxes) as number[]).reduce(
     (a, b) => a + b,
     0
@@ -196,15 +215,253 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
       : [];
   const activeOrders = activeIds
     .map((id) => hud.deliveries.find((d) => d.id === id && !d.delivered) ?? null)
-    .filter((d): d is NonNullable<typeof d> => d !== null);
+    .filter((d): d is DeliveryOrder => d !== null);
   const maxContracts = getMaxActiveParcels(hud.upgrades);
+  const cargoLevel = getDragonflyCargoLevel(hud.upgrades);
   const openOrders = hud.deliveries.filter((d) => !d.delivered);
-  const completedOrders = hud.deliveries.filter((d) => d.delivered);
+  const historyOrders = hud.orderHistory ?? [];
 
   const isNight = isNightPeriod(hud.hourFloat);
   const isClosing = scrollAnim.phase === 'closing';
 
-  // 1. LISTA DE ENTREGAS — Pergaminho vertical em pixel art com animação de desenrolar/enrolar
+  const inspectedOrder = selectedOrderId
+    ? activeOrders.find((o) => o.id === selectedOrderId) ?? null
+    : null;
+
+  // VISUALIZAÇÃO COMPLETA DO PERGAMINHO AO CLICAR EM UMA PRÉVIA (mesma estrutura do Mural de Pedidos)
+  if (inspectedOrder) {
+    const reward = computeDeliveryReward(inspectedOrder, hud.upgrades, lang, hud.townReputation);
+    const reqCount = getOrderRequiredCount(inspectedOrder);
+    const townDisplay = getTownName(inspectedOrder.townId, lang, inspectedOrder.townName);
+    const houseDisplay = getOrderHouseShortLabel(inspectedOrder, lang);
+    const recipientDisplay = getRecipientName(inspectedOrder.recipient, lang);
+    const potionDisplay = getPotionName(inspectedOrder.potionId, lang);
+    const tagDisplay = formatOrderTagWithDeadline(inspectedOrder, lang);
+    const acceptedTime = formatOrderAcceptedTime(inspectedOrder);
+    const remainingHours = computeUrgentRemainingHours(inspectedOrder, hud.hourFloat);
+    const urgentHours = getOrderUrgentDeadlineHours(inspectedOrder);
+    const carriedForThisOrder =
+      hud.carriedParcels?.find((p) => p.orderId === inspectedOrder.id) ?? null;
+    const packedCount = hud.packedBoxes[inspectedOrder.townId];
+    const looseCount = hud.craftedPotions[inspectedOrder.potionId];
+    const orderIngredientNames = getPotionIngredients(inspectedOrder.potionId).map((ingId) =>
+      getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
+    );
+
+    return (
+      <div
+        className={`fixed inset-0 z-30 flex items-center justify-center p-4 transition-colors duration-200 ${
+          isClosing ? 'pointer-events-none bg-black/15' : 'cursor-pointer bg-black/45'
+        }`}
+        onPointerDown={(e) => {
+          if (isClosing) return;
+          backdropPointerDownRef.current = e.target === e.currentTarget;
+        }}
+        onClick={(e) => {
+          if (isClosing) return;
+          if (e.target === e.currentTarget && backdropPointerDownRef.current) {
+            setSelectedOrderId(null);
+          }
+          backdropPointerDownRef.current = false;
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="retro-full-order-title"
+          className="w-full max-w-[410px] cursor-default"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <ParchmentScrollFrame
+            pxWidth={180}
+            pinVariant="wax_seal"
+            highlight="selected"
+            openProgress={scrollAnim.progress}
+            contentVisible={scrollAnim.contentVisible}
+            className="flex w-full flex-col"
+            contentClassName="font-pixel relative flex flex-col justify-between px-[14%] pb-14 pt-16 text-center text-[#1f1208] [text-shadow:none]"
+          >
+            {/* Carimbo vermelho triangular em área livre do pergaminho urgente */}
+            {inspectedOrder.tag === 'entrega urgente' && (
+              <div className="pointer-events-none absolute right-[10%] top-[8.5%] z-10">
+                <UrgentTriangleStamp lang={lang} size="sm" />
+              </div>
+            )}
+
+            <div>
+              <div
+                className={`border-b border-[#4a2b14]/45 pb-2.5 ${
+                  inspectedOrder.tag === 'entrega urgente' ? 'pt-3' : ''
+                }`}
+              >
+                <div className="px-6 text-xs font-bold uppercase tracking-wider text-[#1f1208]">
+                  {en ? 'Order' : 'Pedido'} #{inspectedOrder.orderNumber}
+                  {en ? ' · Active Contract' : ' · Contrato Ativo'}
+                </div>
+                {(acceptedTime || remainingHours !== null) && (
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 text-[11px] font-bold text-[#4a2b14]">
+                    {acceptedTime && (
+                      <span>
+                        {en ? `Order accepted at ${acceptedTime}` : `Pedido aceito às ${acceptedTime}`}
+                      </span>
+                    )}
+                    {acceptedTime && remainingHours !== null && <span aria-hidden="true">·</span>}
+                    {remainingHours !== null && (
+                      <span className="text-[#8f1815]">
+                        {formatUrgentRemainingShort(remainingHours, lang)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="mt-0.5 text-[11px] font-bold text-[#4a2b14]">
+                  {en ? 'Cargo' : 'Carga'}: {activeIds.length}/{maxContracts}{' '}
+                  {cargoLevel >= 1
+                    ? en
+                      ? `(Dragonfly Rack Lv.${cargoLevel})`
+                      : `(Bagageiro Nv.${cargoLevel})`
+                    : ''}
+                </div>
+                <h2
+                  id="retro-full-order-title"
+                  className="mt-1 text-xl font-bold leading-snug text-[#1f1208]"
+                >
+                  {townDisplay}
+                </h2>
+                {houseDisplay && (
+                  <div className="mt-0.5 text-xs font-bold uppercase text-[#4a2b14]">
+                    {houseDisplay}
+                  </div>
+                )}
+                <div className="mt-0.5 text-sm text-[#1f1208]">
+                  {en ? 'Recipient' : 'Cliente'}: {recipientDisplay}
+                </div>
+              </div>
+
+              <div className="mt-3.5 space-y-2.5 text-[#1f1208]">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
+                    {en ? 'Requested Potion' : 'Poção Solicitada'}
+                  </div>
+                  <div className="text-lg font-bold">
+                    {reqCount >= 2 ? `${reqCount}x ` : ''}
+                    {potionDisplay}
+                  </div>
+                  {reqCount >= 2 && (
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-[#4a2b14]">
+                      {en ? 'Double Order · Large Parcel' : 'Encomenda Dupla · Caixa Maior'}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
+                    {en ? 'Ingredients' : 'Ingredientes'}
+                  </div>
+                  <div className="mt-0.5 text-sm leading-snug text-[#1f1208]">
+                    {orderIngredientNames.map((ingDisp, ingIdx) => (
+                      <React.Fragment key={`${ingDisp}-${ingIdx}`}>
+                        {ingIdx > 0 && <br />}
+                        {reqCount}x {ingDisp}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wide text-[#1f1208]/80">
+                    {en ? 'Reward' : 'Recompensa'}
+                  </div>
+                  <div className="text-base font-bold text-[#1f1208]">
+                    {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
+                  </div>
+                  <div
+                    className={`text-xs uppercase ${
+                      urgentHours !== null ? 'font-bold text-[#7a1612]' : 'text-[#1f1208]'
+                    }`}
+                  >
+                    ({tagDisplay})
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-[#4a2b14]/45 pt-3 text-sm font-bold text-[#1f1208]">
+              {(carriedForThisOrder ||
+                (!hud.carriedParcels?.length && packedCount > 0) ||
+                looseCount > 0) && (
+                <div className="mb-2 text-xs font-bold text-[#1f1208]">
+                  {carriedForThisOrder
+                    ? en
+                      ? `Sealed box (${carriedForThisOrder.slot === 'rack' ? 'Rear Rack' : 'In Hands'})`
+                      : `Caixa lacrada (${carriedForThisOrder.slot === 'rack' ? 'Traseira' : 'Em Mãos'})`
+                    : !hud.carriedParcels?.length && packedCount > 0
+                    ? en
+                      ? `Sealed box (${packedCount}x)`
+                      : `Caixa lacrada (${packedCount}x)`
+                    : en
+                    ? `Potion ready (${looseCount}x)`
+                    : `Poção pronta (${looseCount}x)`}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderId(null)}
+                  className="cursor-pointer border border-[#1f1208]/75 bg-[#d8b878]/85 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#e3b95c]"
+                >
+                  {en ? '← Back to List' : '← Voltar à Lista'}
+                </button>
+
+                {onAbandonOrder &&
+                  (!confirmAbandon ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAbandon(true)}
+                      className="cursor-pointer border border-[#5e1c14] bg-[#d68c74] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#e09d87]"
+                    >
+                      {en ? 'Drop' : 'Desistir'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAbandonOrder(inspectedOrder.id);
+                          setSelectedOrderId(null);
+                          setConfirmAbandon(false);
+                        }}
+                        className="cursor-pointer border border-[#5e1c14] bg-[#d68c74] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#e09d87]"
+                      >
+                        {en ? 'Confirm Drop' : 'Confirmar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAbandon(false)}
+                        className="cursor-pointer border border-[#1f1208]/60 bg-[#e6d1a4]/85 px-2.5 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208]"
+                      >
+                        {en ? 'Keep' : 'Manter'}
+                      </button>
+                    </>
+                  ))}
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={isClosing}
+                  className="cursor-pointer border border-[#1f1208]/60 bg-[#e6d1a4]/85 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208] hover:bg-[#f0dfb9]"
+                >
+                  {en ? 'Close' : 'Fechar'}
+                </button>
+              </div>
+            </div>
+          </ParchmentScrollFrame>
+        </div>
+      </div>
+    );
+  }
+
+  // 1. LISTA DE ENTREGAS — Cartões de prévia para todos os pedidos aceitos (1 ou mais) + Seção "Histórico"
   return (
     <div
       className={`fixed inset-0 z-30 flex items-start justify-center overflow-y-auto touch-pan-y p-4 sm:items-center transition-colors duration-200 ${
@@ -234,200 +491,181 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
           openProgress={scrollAnim.progress}
           contentVisible={scrollAnim.contentVisible}
           className="mx-auto w-full"
-          contentClassName="px-[13%] pb-12 pt-12 text-center text-[#1f1208] sm:px-[14%] sm:pb-16 sm:pt-16"
+          contentClassName="px-[13%] pb-14 pt-14 text-center text-[#1f1208] sm:px-[14%] sm:pb-16 sm:pt-16"
         >
-          <div className="border-b-2 border-[#4a2b14]/45 pb-3">
-            <h2
-              id="retro-list-title"
-              className="font-map-title text-2xl font-bold text-[#1f1208] sm:text-3xl"
-            >
-              {en ? 'Delivery Ledger' : 'Carta de Entregas'}
-            </h2>
-            <p className="font-map-hand mt-1 text-base text-[#1f1208]">
-              {en ? 'Day' : 'Dia'} {hud.day} · {en ? 'Contracts' : 'Contratos'}:{' '}
-              {activeOrders.length}/{maxContracts} ·{' '}
-              {en ? 'Potions in pouch' : 'Poções na bolsa'}: {totalLoosePotions}
-            </p>
+          <h2
+            id="retro-list-title"
+            className="font-map-title border-b-2 border-[#4a2b14]/45 pb-2 text-xl font-bold uppercase tracking-wider text-[#1f1208] sm:text-2xl"
+          >
+            {en ? 'Accepted Orders' : 'Pedidos Aceitos'} ({activeOrders.length}/{maxContracts})
+          </h2>
+
+          {/* Prévias resumidas para 1 ou mais pedidos aceitos (clique para abrir o pergaminho completo) */}
+          <div className="mt-4">
+            {activeOrders.length > 0 ? (
+              <div className="space-y-2.5">
+                {activeOrders.map((ord) => {
+                  const ordTownDisplay = getTownName(ord.townId, lang, ord.townName);
+                  const ordHouseDisplay = getOrderHouseShortLabel(ord, lang);
+                  const ordAcceptedTime = formatOrderAcceptedTime(ord);
+                  const ordUrgentHours = getOrderUrgentDeadlineHours(ord);
+                  const ordRemainingHours = computeUrgentRemainingHours(ord, hud.hourFloat);
+                  const isUrgent = ordUrgentHours !== null;
+                  const ordUrgentDeadlineLabel =
+                    ordUrgentHours !== null
+                      ? formatOrderUrgentDeadlineText(ordUrgentHours, lang)
+                      : null;
+
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setSelectedOrderId(ord.id)}
+                      className="font-map-hand group relative flex w-full cursor-pointer flex-col gap-1 border-2 border-[#5c3a1d]/70 bg-[#f6ead0]/65 px-4 py-3 text-left text-[#1f1208] transition-colors hover:border-[#2e1909] hover:bg-[#fbf1db]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-map-title text-base font-bold uppercase text-[#1f1208] sm:text-lg">
+                            {ordTownDisplay}
+                          </div>
+                          {ordHouseDisplay && (
+                            <div className="text-sm font-bold text-[#4a2b14]">
+                              {ordHouseDisplay}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {isUrgent && (
+                            <span
+                              title={ordUrgentDeadlineLabel ?? undefined}
+                              className="inline-flex items-center border border-[#9e1b18] bg-[#9e1b18]/10 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#8f1815]"
+                            >
+                              ▲ {en ? 'Urgent' : 'Urgente'}
+                            </span>
+                          )}
+                          <span className="font-map-title text-xs font-bold uppercase text-[#5c3a1d] group-hover:text-[#1f1208]">
+                            {en ? 'Open ›' : 'Abrir ›'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Horário fixo de aceitação + prazo restante logo ao lado (somente se urgente) */}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-[#5c3a1d]/30 pt-1.5 text-xs text-[#3b2210] sm:text-sm">
+                        {ordAcceptedTime && (
+                          <span className="font-bold">
+                            {en
+                              ? `Accepted at ${ordAcceptedTime}`
+                              : `Aceito às ${ordAcceptedTime}`}
+                          </span>
+                        )}
+                        {isUrgent && ordRemainingHours !== null && (
+                          <>
+                            {ordAcceptedTime && <span aria-hidden="true">·</span>}
+                            <span className="font-bold text-[#8f1815]">
+                              {formatUrgentRemainingShort(ordRemainingHours, lang)}
+                              {ordUrgentDeadlineLabel ? ` (${ordUrgentDeadlineLabel})` : ''}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {activeOrders.length < maxContracts &&
+                  isNight &&
+                  openOrders.length > activeOrders.length && (() => {
+                    const freeSlots = maxContracts - activeOrders.length;
+                    return (
+                      <div className="font-map-hand border border-dashed border-[#5c3a1d]/55 bg-[#f6ead0]/30 px-3 py-2 text-center text-sm font-bold text-[#4a2b14]">
+                        {en
+                          ? `Free slot on Dragonfly Rear Rack (${activeOrders.length}/${maxContracts}): accept up to ${freeSlots} more ${
+                              freeSlots === 1 ? 'order' : 'orders'
+                            } at the cabin Order Board!`
+                          : `Espaço livre na Traseira da Libélula (${activeOrders.length}/${maxContracts}): aceite mais ${freeSlots} ${
+                              freeSlots === 1 ? 'pedido' : 'pedidos'
+                            } no Mural da cabana!`}
+                      </div>
+                    );
+                  })()}
+              </div>
+            ) : (
+              <div className="font-map-hand border border-[#5c3a1d]/50 bg-[#f6ead0]/35 p-5 text-center text-[#1f1208]">
+                <p className="font-map-title text-lg font-bold text-[#1f1208]">
+                  {en
+                    ? 'No contract selected at the moment.'
+                    : 'Nenhum pedido selecionado no momento.'}
+                </p>
+                <p className="mt-1.5 text-sm text-[#3b2210] sm:text-base">
+                  {!isNight
+                    ? en
+                      ? 'No orders available during daylight. Wait until dusk.'
+                      : 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.'
+                    : openOrders.length > 0
+                    ? en
+                      ? 'Check the Order Board in the cabin to accept a contract.'
+                      : 'Consulte o Mural de Pedidos na cabana para aceitar um contrato.'
+                    : en
+                    ? 'New orders will be pinned to the board as you complete deliveries.'
+                    : 'Novos pedidos serão afixados no mural ao concluir suas entregas.'}
+                </p>
+              </div>
+            )}
           </div>
 
-          {/* Parte superior útil do pergaminho: pedidos ativos (até 4 com Bagageiro da Libélula) */}
-          {activeOrders.length > 0 ? (
-            <div className="mt-3.5 space-y-3">
-              {activeOrders.map((ord) => {
-                const ordReward = computeDeliveryReward(ord, hud.upgrades);
-                const ordReqCount = getOrderRequiredCount(ord);
-                const ordTownDisplay = getTownName(ord.townId, lang, ord.townName);
-                const ordHouseDisplay = ord.houseLabel
-                  ? getHouseLabel(ord.townId, ord.houseNumber, lang, ord.houseLabel)
-                  : getOrderHouseShortLabel(ord, lang);
-                const ordPotionDisplay = getPotionName(ord.potionId, lang);
-                const ordRecipientDisplay = getRecipientName(ord.recipient, lang);
-                const ordRecipeDisplay = getPotionIngredients(ord.potionId)
-                  .map((ingId) => getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId]))
-                  .join(' + ');
-                const ordLoose = hud.craftedPotions[ord.potionId];
-                const ordParcel =
-                  hud.carriedParcels?.find((p) => p.orderId === ord.id) ?? null;
-                const legacyPacked =
-                  !(hud.carriedParcels && hud.carriedParcels.length > 0)
-                    ? hud.packedBoxes[ord.townId]
-                    : 0;
-                return (
-                  <div
-                    key={ord.id}
-                    className="font-map-hand border border-[#5c3a1d]/60 bg-[#f6ead0]/45 p-4 text-center text-[#1f1208]"
-                  >
-                    <div className="font-map-title text-sm font-bold uppercase tracking-wider text-[#1f1208]">
-                      {en ? 'Active Contract · #' : 'Contrato Ativo · Nº '}
-                      {ord.orderNumber} · {ordReward.coins}{' '}
-                      {en ? 'coins' : 'moedas'}
-                    </div>
-
-                    <h3 className="font-map-title mt-1.5 text-xl font-bold text-[#1f1208] sm:text-2xl">
-                      {en ? 'Destination' : 'Destino'}: {ordTownDisplay}
-                    </h3>
-                    {ordHouseDisplay && (
-                      <div className="mt-0.5 text-base font-bold text-[#4a2b14]">
-                        {en ? 'Drop Spot' : 'Local'}: {ordHouseDisplay}
-                      </div>
-                    )}
-
-                    <div className="mt-2 space-y-1 text-base leading-relaxed text-[#1f1208] sm:text-lg">
-                      <div>
-                        <span className="font-bold">
-                          {en ? 'Recipient:' : 'Destinatário:'}
-                        </span>{' '}
-                        {ordRecipientDisplay}
-                      </div>
-                      <div>
-                        <span className="font-bold">
-                          {en ? 'Requested Potion:' : 'Poção Pedida:'}
-                        </span>{' '}
-                        {ordReqCount >= 2 ? `${ordReqCount}x ` : ''}
-                        {ordPotionDisplay}{' '}
-                        <span className="italic">({ordRecipeDisplay})</span>
-                      </div>
-                      <div className="text-sm italic">
-                        ({getOrderTagLabel(ord.tag, lang)})
-                      </div>
-                    </div>
-
-                    <div className="mt-3 border-t border-[#5c3a1d]/40 pt-2.5 text-sm font-bold text-[#1f1208] sm:text-base">
-                      {!isNight
-                        ? en
-                          ? 'Waiting for dusk to complete deliveries in the towns.'
-                          : 'Aguardando o anoitecer para concluir a entrega nas cidades.'
-                        : ordParcel
-                        ? en
-                          ? `Parcel sealed (${
-                              ordParcel.slot === 'rack'
-                                ? 'on Dragonfly Rear Rack · [4] Swap'
-                                : 'In Hands'
-                            })`
-                          : `Encomenda lacrada (${
-                              ordParcel.slot === 'rack'
-                                ? 'na Traseira da Libélula · [4] Trocar'
-                                : 'Em Mãos'
-                            })`
-                        : legacyPacked > 0
-                        ? en
-                          ? `Parcel sealed: ${getPackedBoxLabel(ordTownDisplay, lang)} (${legacyPacked}x)`
-                          : `Encomenda lacrada: ${getPackedBoxLabel(ordTownDisplay, lang)} (${legacyPacked}x)`
-                        : ordLoose >= ordReqCount
-                        ? en
-                          ? `Potions ready (${ordLoose}/${ordReqCount}) — pack on the cabin Bench`
-                          : `Poções prontas (${ordLoose}/${ordReqCount}) — embale na Bancada da cabana`
-                        : en
-                        ? `Brew ${ordReqCount}x in the cabin Cauldron (${ordLoose}/${ordReqCount})`
-                        : `Prepare ${ordReqCount}x no Caldeirão da cabana (${ordLoose}/${ordReqCount})`}
-                    </div>
-                  </div>
-                );
-              })}
-              {activeOrders.length < maxContracts &&
-                isNight &&
-                openOrders.length > activeOrders.length && (() => {
-                  const freeSlots = maxContracts - activeOrders.length;
+          {/* Seção inferior: Histórico de pedidos concluídos */}
+          <div className="mt-5 border-t-2 border-[#4a2b14]/45 pt-4 text-center">
+            <h3 className="font-map-title text-base font-bold uppercase tracking-wider text-[#1f1208]">
+              {en ? 'History' : 'Histórico'} ({historyOrders.length})
+            </h3>
+            {historyOrders.length > 0 ? (
+              <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+                {historyOrders.map((done) => {
+                  const doneHouse =
+                    done.houseNumber !== undefined
+                      ? en
+                        ? `House #${done.houseNumber}`
+                        : `Casa Nº ${done.houseNumber}`
+                      : '';
                   return (
-                    <div className="font-map-hand border border-dashed border-[#5c3a1d]/55 bg-[#f6ead0]/30 px-3 py-2 text-sm font-bold text-[#4a2b14]">
-                      {en
-                        ? `Free slot on Dragonfly Rear Rack (${activeOrders.length}/${maxContracts}): accept up to ${freeSlots} more ${
-                            freeSlots === 1 ? 'order' : 'orders'
-                          } at the cabin Order Board!`
-                        : `Espaço livre na Traseira da Libélula (${activeOrders.length}/${maxContracts}): aceite mais ${freeSlots} ${
-                            freeSlots === 1 ? 'pedido' : 'pedidos'
-                          } no Mural da cabana!`}
+                    <div
+                      key={done.id}
+                      className="completed-delivery-slide font-map-hand flex items-center justify-between gap-2 border border-[#5c3a1d]/50 bg-[#e6cf9d]/45 px-3 py-2 text-left text-[#1f1208]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#1f1208]">
+                          {getTownName(done.townId, lang, done.townName)}
+                          {doneHouse ? ` · ${doneHouse}` : ''}
+                        </div>
+                        <div className="text-xs text-[#3b2210]">
+                          {done.requiredCount >= 2 ? `${done.requiredCount}x ` : ''}
+                          {getPotionName(done.potionId, lang)} —{' '}
+                          {getRecipientName(done.recipient, lang)}
+                        </div>
+                        <div className="text-[11px] text-[#5c3a1d]">
+                          {en
+                            ? `Day ${done.completedDay} · ${done.completedAtText} · +${done.coinsEarned} coins`
+                            : `Dia ${done.completedDay} · ${done.completedAtText} · +${done.coinsEarned} moedas`}
+                        </div>
+                      </div>
+                      <span className="font-map-title shrink-0 -rotate-3 border-2 border-[#146c3a] bg-[#146c3a]/10 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-[#146c3a]">
+                        ✓ {en ? 'Done' : 'Entregue'}
+                      </span>
                     </div>
                   );
-                })()}
-            </div>
-          ) : (
-            <div className="font-map-hand mt-3.5 border border-[#5c3a1d]/50 bg-[#f6ead0]/35 p-6 text-center text-[#1f1208]">
-              <p className="font-map-title text-lg font-bold text-[#1f1208]">
-                {en
-                  ? 'No contract selected at the moment.'
-                  : 'Nenhum pedido selecionado no momento.'}
-              </p>
-              <p className="mt-2 text-base text-[#1f1208]">
-                {!isNight
-                  ? en
-                    ? 'No orders available during daylight. Wait until dusk.'
-                    : 'Nenhum pedido disponível durante o dia. Volte ao anoitecer.'
-                  : openOrders.length > 0
-                  ? en
-                    ? 'Check the Order Board in the cabin to accept a contract.'
-                    : 'Consulte o Mural de Pedidos na cabana para aceitar um contrato.'
-                  : en
-                  ? 'New orders will be pinned to the board as you complete deliveries.'
-                  : 'Novos pedidos serão afixados no mural ao concluir suas entregas.'}
-              </p>
-            </div>
-          )}
-
-          {/* Seção inferior: Pedidos Concluídos riscados em tinta e com carimbo */}
-          {completedOrders.length > 0 && (
-            <div className="mt-5 border-t-2 border-[#4a2b14]/45 pt-4 text-center">
-              <h3 className="font-map-title text-base font-bold uppercase tracking-wider text-[#1f1208]">
-                {en ? 'Completed Orders' : 'Pedidos Concluídos'} ({completedOrders.length})
-              </h3>
-              <div className="mt-3 space-y-2.5">
-                {completedOrders.map((done) => (
-                  <div
-                    key={done.id}
-                    className="completed-delivery-slide font-map-hand flex flex-col items-center justify-center gap-1.5 border border-[#5c3a1d]/55 bg-[#e6cf9d]/40 px-4 py-3 text-center text-[#1f1208]"
-                  >
-                    <div className="text-lg font-bold line-through decoration-[#1f1208] decoration-2">
-                      {en ? 'Contract #' : 'Contrato Nº '}
-                      {done.orderNumber} · {getTownName(done.townId, lang, done.townName)} ·{' '}
-                      {getOrderHouseShortLabel(done, lang)}
-                    </div>
-                    <div className="text-base line-through decoration-[#1f1208] decoration-2">
-                      {getOrderRequiredCount(done) >= 2
-                        ? `${getOrderRequiredCount(done)}x `
-                        : ''}
-                      {getPotionName(done.potionId, lang)} —{' '}
-                      {getRecipientName(done.recipient, lang)}
-                    </div>
-                    <span className="font-map-title mt-0.5 inline-block -rotate-2 border-2 border-[#1f1208] bg-[#1f1208]/10 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-[#1f1208]">
-                      {en ? 'Delivered' : 'Entregue'}
-                    </span>
-                  </div>
-                ))}
+                })}
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="font-map-hand mt-2 text-sm italic text-[#5c3a1d]">
+                {en
+                  ? 'Completed orders will be recorded here.'
+                  : 'Seus pedidos concluídos aparecerão aqui.'}
+              </p>
+            )}
+          </div>
 
-          <div className="font-map-hand mt-5 flex flex-col items-center justify-center gap-3 border-t-2 border-[#4a2b14]/45 pt-3 text-base font-bold text-[#1f1208]">
-            <div className="flex flex-wrap justify-center gap-x-4 gap-y-1">
-              {ALL_POTION_IDS.filter(
-                (pid, i) => i < 3 || (hud.craftedPotions[pid] ?? 0) > 0
-              ).map((pid) => (
-                <span key={pid}>
-                  {getPotionName(pid, lang)}: {hud.craftedPotions[pid]}
-                </span>
-              ))}
-            </div>
-            {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
+          {(totalPackedBoxes > 0 || (hud.carriedParcels?.length ?? 0) > 0) && (
+            <div className="font-map-hand mt-5 flex flex-col items-center justify-center border-t-2 border-[#4a2b14]/45 pt-3 text-base font-bold text-[#1f1208]">
               <button
                 type="button"
                 onClick={() => {
@@ -460,8 +698,8 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                   ? '[4] Hold Box'
                   : '[4] Segurar Caixa'}
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </ParchmentScrollFrame>
       </div>
     </div>

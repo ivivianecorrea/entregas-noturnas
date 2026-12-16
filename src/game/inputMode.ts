@@ -109,6 +109,8 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/aperte \[5\]/gi, 'toque em Regador'],
   [/Press \[5\]/g, 'Tap Watering Can'],
   [/press \[5\]/gi, 'tap Watering Can'],
+  [/mire com o Botão Direito/gi, 'abra o visor'],
+  [/aim with Right-click/gi, 'open the viewfinder'],
   [/Lampião \(Botão Direito\)/gi, 'Botão Lampião'],
   [/Botão Direito do mouse/gi, 'botão Lampião'],
   [/Botão Direito/gi, 'botão Lampião'],
@@ -125,12 +127,21 @@ const TOUCH_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\[WASD\]/gi, 'Analógico'],
   [/\[Espaço\]/gi, 'Subir'],
   [/\[Space\]/gi, 'Ascend'],
+  [/Agache com \[Ctrl\]/g, 'Use Agachar'],
+  [/agache com \[Ctrl\]/gi, 'use Agachar'],
+  [/Agache \[Ctrl\]/g, 'Use Agachar'],
+  [/agache \[Ctrl\]/gi, 'use Agachar'],
   [/usando \[Ctrl\]/gi, 'pelo botão Agachar'],
   [/agachado com \[Ctrl\]/gi, 'usando o botão Agachar'],
   [/Aproxime-se agachado \[Ctrl\]/gi, 'Aproxime-se usando Agachar'],
   [/aproxime-se agachado \[Ctrl\]/gi, 'aproxime-se usando Agachar'],
   [/\[C \/ Ctrl\]/gi, 'Descer'],
   [/\[Ctrl\]/gi, 'Descer'],
+  [/\[Shift\]/gi, 'Correr'],
+  [/Recarregue filmes com \[R\]/gi, 'Use o botão Recarregar'],
+  [/recarregue filmes com \[R\]/gi, 'use o botão Recarregar'],
+  [/recarregue com \[R\]/gi, 'use o botão Recarregar'],
+  [/Recarregue com \[R\]/g, 'Use o botão Recarregar'],
   [/\[F \/ Clique\]/gi, 'Carinho:'],
   [/\[F \/ Click\]/gi, 'Pet:'],
   [/\[Clique\]/gi, 'Toque'],
@@ -191,6 +202,11 @@ export function adaptControlPromptText(
       .replace(/^\s*\[E\]\s*/i, 'Interact: ')
       .replace(/^\s*\[F\]\s*/i, 'Empty: ')
       .replace(/\[1 \/ Esc\]/gi, 'Backpack')
+      .replace(/Reload 10-shot film with \[R\]/gi, 'Tap Reload for 10-shot film')
+      .replace(/reload with \[R\]/gi, 'tap Reload')
+      .replace(/Reload with \[R\]/g, 'Tap Reload')
+      .replace(/aim with Right-click/gi, 'open the viewfinder')
+      .replace(/\[Shift\]/gi, 'Sprint')
       .replace(/\[R\]/gi, 'Oil')
       .replace(/\[H\]/gi, 'Tea')
       .replace(/Câmera Polaroid \[X\]/gi, 'Polaroid Camera')
@@ -208,7 +224,9 @@ export function adaptControlPromptText(
       .replace(/using \[Ctrl\]/gi, 'with the Crouch button')
       .replace(/crouch softly with \[Ctrl\]/gi, 'tap Crouch softly')
       .replace(/crouch with \[Ctrl\]/gi, 'tap Crouch')
-      .replace(/Crouch with \[Ctrl\]/g, 'Tap Crouch')
+      .replace(/Crouch with \[Ctrl\]/gi, 'Tap Crouch')
+      .replace(/Crouch \[Ctrl\]/g, 'Tap Crouch')
+      .replace(/crouch \[Ctrl\]/gi, 'tap Crouch')
       .replace(/\[F \/ Click\]/gi, 'Pet:')
       .replace(/\[C \/ Ctrl\]/gi, 'Descend')
       .replace(/\[Ctrl\]/gi, 'Descend');
@@ -265,6 +283,7 @@ export function canDirectTapCabinProp(propId: string): boolean {
   if (
     propId === 'cabin_lamp_cord' ||
     propId === 'cabin_recipe_book' ||
+    propId === 'town_crystals' ||
     propId.startsWith('window_curtain_')
   ) {
     return false;

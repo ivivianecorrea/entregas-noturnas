@@ -25,6 +25,12 @@ import {
 } from './cabinDecorBuilder';
 export type { CabinDecorRefs } from './cabinDecorBuilder';
 import {
+  buildTownCrystalsDisplay,
+  CABIN_CRYSTAL_SHRINE_LOCAL,
+  type TownCrystalsDisplayRefs,
+} from './townCrystals';
+export type { TownCrystalsDisplayRefs } from './townCrystals';
+import {
   CABIN_CENTER,
   groundHeightAt,
   LAKE_AQUATIC_FLORA,
@@ -41,7 +47,10 @@ import {
   MAX_WOOD_SHED_STICKS,
   WOOD_SHED_POS,
 } from './cabinFireCold';
-import type { WellBucketState } from './dragonflyCare';
+import {
+  DRAGONFLY_GROUND_REST_HEIGHT,
+  type WellBucketState,
+} from './dragonflyCare';
 import {
   FOREST_LAKES,
   lakeDepthAtNormalizedRadius,
@@ -434,6 +443,7 @@ export interface WorldRefs {
   cabinLight: THREE.PointLight;
   cabinLights: THREE.PointLight[];
   cabinDecor: CabinDecorRefs;
+  townCrystals: TownCrystalsDisplayRefs;
   firefliesPoints: THREE.Points;
   firefliesUniforms: {
     uTime: { value: number };
@@ -507,6 +517,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const trackMat = <T extends THREE.Material>(m: T): T => {
     extraMaterials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    textures.push(t);
+    return t;
   };
   const hitProxyMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -587,7 +601,14 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     return Math.max(surfaceY, bridgeDeckHeightAt(x, z));
   };
 
-  const terrainMesh = new THREE.Mesh(terrainGeo, mats.terrainMat);
+  const terrainWellCutoutMat = mats.makeMat(
+    { color: 0xffffff, map: mats.terrainMat.map },
+    {
+      affineScale: 0.75,
+      cutoutHole: { x: WELL_POS.x, z: WELL_POS.z, radius: 0.63 },
+    }
+  );
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainWellCutoutMat);
   terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
   groundSurfaceTargets.push(terrainMesh);
@@ -2062,6 +2083,27 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     radius: 2.45,
   });
 
+  const townCrystals = buildTownCrystalsDisplay(
+    mats,
+    trackGeo,
+    trackMat,
+    trackTex,
+    hitProxyMat
+  );
+  tagInteractable(townCrystals.group, 'town_crystals');
+  cabinGroup.add(townCrystals.group);
+  interactableTargets.push(townCrystals.group);
+  interactables.push({
+    id: 'town_crystals',
+    kind: 'town_crystals',
+    label: 'Cristais das Cidades',
+    hint: '[E] ou Clique para erguer os Cristais de Reputação',
+    x: CABIN_CENTER.x + CABIN_CRYSTAL_SHRINE_LOCAL.x,
+    y: baseY + CABIN_CRYSTAL_SHRINE_LOCAL.y + 0.72,
+    z: CABIN_CENTER.z + CABIN_CRYSTAL_SHRINE_LOCAL.z,
+    radius: 2.65,
+  });
+
   root.add(cabinGroup);
   const cabinSkipSet = new Set<THREE.Object3D>([
     centerLampGroup,
@@ -2076,6 +2118,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinDecor.interiorDetailGroup,
     wateringCanStand,
     wateringCanProp,
+    townCrystals.group,
   ]);
   mergeStaticGroupMeshes(cabinGroup, {
     trackGeo,
@@ -2100,51 +2143,120 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   }
 
   // 3B. Exterior PS1 Stone & Timber Water Well beside the cabin (West side)
+  // Real hollow stone curb & apron (open center hole r=0.60) opening into a deep below-ground stone shaft with water
   const wellBaseY = groundHeightAt(WELL_POS.x, WELL_POS.z);
   const waterWellGroup = new THREE.Group();
   waterWellGroup.position.set(WELL_POS.x, wellBaseY, WELL_POS.z);
 
-  const wellStoneApron = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1.1, 1.18, 0.08, 8)),
+  const WELL_SEGMENTS = 10;
+  // Hollow stone apron + outer curb + beveled stone lip (traced bottom-outside -> top-lip -> upper inner wall)
+  const wellCurbProfile = [
+    new THREE.Vector2(1.18, -0.08),
+    new THREE.Vector2(1.14, 0.08),
+    new THREE.Vector2(0.82, 0.08),
+    new THREE.Vector2(0.76, 0.73),
+    new THREE.Vector2(0.73, 0.78),
+    new THREE.Vector2(0.62, 0.78),
+    new THREE.Vector2(0.595, 0.72),
+    new THREE.Vector2(0.595, 0.56),
+  ];
+  const wellCurbAndApron = new THREE.Mesh(
+    trackGeo(new THREE.LatheGeometry(wellCurbProfile, WELL_SEGMENTS)),
     mats.stoneMat
   );
-  wellStoneApron.position.y = 0.04;
-  wellStoneApron.receiveShadow = true;
-
-  const wellCurb = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.74, 0.8, 0.72, 8)),
-    mats.stoneMat
-  );
-  wellCurb.position.y = 0.4;
-  wellCurb.castShadow = true;
-  wellCurb.receiveShadow = true;
+  wellCurbAndApron.castShadow = true;
+  wellCurbAndApron.receiveShadow = true;
 
   const wellRimCap = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.68, 0.1, 5, 8)),
+    trackGeo(new THREE.TorusGeometry(0.68, 0.082, 5, WELL_SEGMENTS)),
     mats.stoneMat
   );
   wellRimCap.rotation.x = Math.PI / 2;
-  wellRimCap.position.y = 0.76;
+  wellRimCap.position.y = 0.75;
 
-  const wellPitDarkMat = mats.makeMat({ color: 0x0b1016 });
-  const wellShaftCore = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.58, 0.58, 0.12, 8)),
+  // Deep tiered interior stone shaft lining (traced top-to-bottom so normals & front faces point inward into the open shaft)
+  const wellInnerUpperMat = mats.makeMat({ color: 0x6c7580, map: mats.stoneMat.map });
+  const wellInnerMidMat = mats.makeMat({ color: 0x34404d, map: mats.stoneMat.map });
+  const wellInnerDeepMat = mats.makeMat({ color: 0x101822 });
+
+  const wellShaftUpper = new THREE.Mesh(
+    trackGeo(
+      new THREE.LatheGeometry(
+        [new THREE.Vector2(0.596, 0.71), new THREE.Vector2(0.592, -0.15)],
+        WELL_SEGMENTS
+      )
+    ),
+    wellInnerUpperMat
+  );
+  const wellShaftMid = new THREE.Mesh(
+    trackGeo(
+      new THREE.LatheGeometry(
+        [new THREE.Vector2(0.592, -0.14), new THREE.Vector2(0.586, -0.98)],
+        WELL_SEGMENTS
+      )
+    ),
+    wellInnerMidMat
+  );
+  const wellShaftDeep = new THREE.Mesh(
+    trackGeo(
+      new THREE.LatheGeometry(
+        [new THREE.Vector2(0.586, -0.97), new THREE.Vector2(0.578, -1.75)],
+        WELL_SEGMENTS
+      )
+    ),
+    wellInnerDeepMat
+  );
+
+  // Abyssal underwater shaft bottom at y = -1.72
+  const wellPitDarkMat = mats.makeMat({ color: 0x05090e });
+  const wellShaftBottom = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(0.59, WELL_SEGMENTS)),
     wellPitDarkMat
   );
-  wellShaftCore.position.y = 0.18;
+  wellShaftBottom.rotation.x = -Math.PI / 2;
+  wellShaftBottom.position.y = -1.72;
 
+  // Deep glistening well water surface at y = -0.95 (1.70m below the stone rim, visible when peering inside)
   const wellWaterDiscMat = mats.makeMat({
-    color: 0x2f7fb8,
-    emissive: 0x13436b,
-    emissiveIntensity: 0.72,
+    color: 0x2674b0,
+    emissive: 0x0f3b61,
+    emissiveIntensity: 0.76,
+    transparent: true,
+    opacity: 0.86,
   });
   const wellShaftWater = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.56, 0.56, 0.04, 8)),
+    trackGeo(new THREE.CircleGeometry(0.588, WELL_SEGMENTS)),
     wellWaterDiscMat
   );
-  wellShaftWater.position.y = 0.25;
+  wellShaftWater.rotation.x = -Math.PI / 2;
+  wellShaftWater.position.y = -0.95;
 
-  waterWellGroup.add(wellStoneApron, wellCurb, wellRimCap, wellShaftCore, wellShaftWater);
+  // Subtle pale water ripple ring visible around the bucket when submerged in the well water
+  const wellRippleMat = mats.makeMat({
+    color: 0x8fd4ff,
+    emissive: 0x4ca6e0,
+    emissiveIntensity: 0.65,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const wellWaterRipple = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(0.22, 0.31, WELL_SEGMENTS)),
+    wellRippleMat
+  );
+  wellWaterRipple.rotation.x = -Math.PI / 2;
+  wellWaterRipple.position.y = -0.935;
+  wellWaterRipple.visible = false;
+
+  waterWellGroup.add(
+    wellCurbAndApron,
+    wellRimCap,
+    wellShaftUpper,
+    wellShaftMid,
+    wellShaftDeep,
+    wellShaftBottom,
+    wellShaftWater,
+    wellWaterRipple
+  );
 
   // Timber roof posts & shingled canopy
   for (const sx of [-0.74, 0.74]) {
@@ -2231,9 +2343,14 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wellBucketIronMat
   );
   wbBail.position.y = 0.15;
+  const wellBucketWaterMat = mats.makeMat({
+    color: 0x2f7fb8,
+    emissive: 0x13436b,
+    emissiveIntensity: 0.72,
+  });
   const wellBucketWaterMesh = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.188, 0.188, 0.024, 8)),
-    wellWaterDiscMat
+    wellBucketWaterMat
   );
   wellBucketWaterMesh.position.y = 0.125;
   wellBucketWaterMesh.visible = false;
@@ -2268,28 +2385,34 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   ) => {
     const inHand = bucketState === 'in_hand_full' || bucketState === 'in_hand_empty';
     const topBucketY = 0.96;
-    const bottomBucketY = 0.25;
+    const bottomBucketY = -0.82;
     let bucketY = topBucketY;
     let crankRotX = 0;
 
     if (crankAnimKind === 'lowering') {
       const s = crankAnimProgress * crankAnimProgress * (3 - 2 * crankAnimProgress);
       bucketY = THREE.MathUtils.lerp(topBucketY, bottomBucketY, s);
-      crankRotX = s * Math.PI * 5;
+      crankRotX = s * Math.PI * 7;
     } else if (crankAnimKind === 'raising') {
       const s = crankAnimProgress * crankAnimProgress * (3 - 2 * crankAnimProgress);
       bucketY = THREE.MathUtils.lerp(bottomBucketY, topBucketY, s);
-      crankRotX = (1 - s) * Math.PI * 5;
+      crankRotX = (1 - s) * Math.PI * 7;
     } else if (bucketState === 'bottom_water') {
       bucketY = bottomBucketY;
-      crankRotX = Math.PI * 5;
+      crankRotX = Math.PI * 7;
     }
 
     wellCrankPivot.rotation.x = crankRotX;
     wellBucketGroup.visible = !inHand;
     wellBucketGroup.position.y = bucketY;
     wellBucketWaterMesh.visible =
-      bucketState === 'top_full' || crankAnimKind === 'raising';
+      bucketState === 'top_full' ||
+      bucketState === 'bottom_water' ||
+      crankAnimKind === 'raising';
+    wellWaterRipple.visible =
+      bucketState === 'bottom_water' ||
+      (crankAnimKind === 'lowering' && crankAnimProgress > 0.72) ||
+      (crankAnimKind === 'raising' && crankAnimProgress < 0.28);
 
     const ropeTopY = 1.72;
     const ropeEndY = inHand ? 1.22 : bucketY + 0.31;
@@ -2955,18 +3078,29 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   });
 
-  // 4D. GRAVETOS COLETÁVEIS NA FLORESTA (Estoque finito para o Armazém de Madeira e Fogueira)
+  // 4D. GRAVETOS COLETÁVEIS NA FLORESTA E AO REDOR DA CABANA (Visíveis e abundantes para a Lareira e Barracão)
   const forestStickSpawns = generateForestStickSpawns(5150);
-  const forestStickBarkMat = mats.makeMat({ color: 0x734b2b, map: mats.cabinWallMat.map });
-  const forestStickHighlightMat = mats.makeMat({
-    color: 0xb68a58,
-    emissive: 0x3b240f,
-    emissiveIntensity: 0.35,
+  const forestStickBarkMat = mats.makeMat({
+    color: 0xa46f40,
+    emissive: 0x3b220c,
+    emissiveIntensity: 0.44,
     map: mats.cabinWallMat.map,
   });
-  const forestStickMainGeo = trackGeo(new THREE.CylinderGeometry(0.042, 0.056, 0.78, 5));
-  const forestStickForkGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.038, 0.42, 5));
-  const forestStickHitGeo = trackGeo(new THREE.BoxGeometry(1.15, 0.85, 1.15));
+  const forestStickHighlightMat = mats.makeMat({
+    color: 0xe2b87d,
+    emissive: 0x623f18,
+    emissiveIntensity: 0.58,
+    map: mats.cabinWallMat.map,
+  });
+  const forestStickCutEndMat = mats.makeMat({
+    color: 0xf4dfb4,
+    emissive: 0x735224,
+    emissiveIntensity: 0.65,
+  });
+  const forestStickMainGeo = trackGeo(new THREE.CylinderGeometry(0.058, 0.074, 1.02, 5));
+  const forestStickForkGeo = trackGeo(new THREE.CylinderGeometry(0.042, 0.054, 0.68, 5));
+  const forestStickEndCapGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.052, 0.035, 5));
+  const forestStickHitGeo = trackGeo(new THREE.BoxGeometry(1.38, 0.96, 1.38));
   const forestStickEntries = new Map<
     string,
     { id: string; group: THREE.Group; interactable: InteractableInfo }
@@ -2975,28 +3109,36 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   for (const sp of forestStickSpawns) {
     const gy = groundHeightAt(sp.x, sp.z);
     const sg = new THREE.Group();
-    sg.position.set(sp.x, gy + 0.04, sp.z);
+    sg.position.set(sp.x, gy + 0.08, sp.z);
     sg.rotation.y = sp.rotY;
 
     const mainTwig = new THREE.Mesh(forestStickMainGeo, forestStickBarkMat);
-    mainTwig.rotation.z = Math.PI / 2 - 0.08;
-    mainTwig.position.set(0, 0.03, 0);
-    const forkTwig = new THREE.Mesh(forestStickForkGeo, forestStickHighlightMat);
-    forkTwig.rotation.z = Math.PI / 2 + 0.24;
-    forkTwig.rotation.y = 0.68;
-    forkTwig.position.set(0.08, 0.06, 0.08);
-    sg.add(mainTwig, forkTwig);
+    mainTwig.rotation.z = Math.PI / 2 - 0.12;
+    mainTwig.position.set(0, 0.06, 0);
 
-    if (sp.variant !== 0) {
-      const extraTwig = new THREE.Mesh(forestStickForkGeo, forestStickBarkMat);
-      extraTwig.rotation.z = Math.PI / 2 - 0.16;
-      extraTwig.rotation.y = -0.82;
-      extraTwig.position.set(-0.1, 0.05, -0.09);
-      sg.add(extraTwig);
-    }
+    // Pale freshly-snapped wood tip for instant silhouette clarity on mossy terrain
+    const cutTip = new THREE.Mesh(forestStickEndCapGeo, forestStickCutEndMat);
+    cutTip.rotation.z = Math.PI / 2 - 0.12;
+    cutTip.position.set(0.51, 0.12, 0);
+
+    // Propped-up crossed golden-tan branch so the cluster rises cleanly above grass
+    const forkTwig = new THREE.Mesh(forestStickForkGeo, forestStickHighlightMat);
+    forkTwig.rotation.z = Math.PI / 2 - 0.42;
+    forkTwig.rotation.y = 0.66;
+    forkTwig.position.set(0.06, 0.15, 0.1);
+    sg.add(mainTwig, cutTip, forkTwig);
+
+    const extraTwig = new THREE.Mesh(
+      forestStickForkGeo,
+      sp.variant === 2 ? forestStickHighlightMat : forestStickBarkMat
+    );
+    extraTwig.rotation.z = Math.PI / 2 + 0.28;
+    extraTwig.rotation.y = -0.82;
+    extraTwig.position.set(-0.12, 0.11, -0.11);
+    sg.add(extraTwig);
 
     const sProxy = new THREE.Mesh(forestStickHitGeo, hitProxyMat);
-    sProxy.position.y = 0.32;
+    sProxy.position.y = 0.36;
     sg.add(sProxy);
 
     tagInteractable(sg, sp.id);
@@ -3009,9 +3151,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       label: 'Graveto da Floresta',
       hint: '[E] Coletar Graveto',
       x: sp.x,
-      y: gy + 0.3,
+      y: gy + 0.34,
       z: sp.z,
-      radius: 2.75,
+      radius: 3.0,
     };
     interactables.push(stickInfo);
     forestStickEntries.set(sp.id, { id: sp.id, group: sg, interactable: stickInfo });
@@ -3275,9 +3417,13 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   root.add(pierGroup);
 
-  // Giant Dragonfly Mount waiting at the pier near the cabin
+  // Giant Dragonfly Mount waiting at the pier near the cabin (feet resting flush on pier deck top at pierY + 0.53)
   const dragonflyGroup = new THREE.Group();
-  const dragonflyRestPos = new THREE.Vector3(PIER_CENTER.x, pierY + 1.5, PIER_CENTER.z + 0.4);
+  const dragonflyRestPos = new THREE.Vector3(
+    PIER_CENTER.x,
+    pierY + 0.53 + DRAGONFLY_GROUND_REST_HEIGHT,
+    PIER_CENTER.z + 0.4
+  );
   dragonflyGroup.position.copy(dragonflyRestPos);
 
   const thorax = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.65, 0)), mats.dragonflyBodyMat);
@@ -3941,7 +4087,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'dragonfly',
     kind: 'dragonfly',
     label: 'Libélula Gigante',
-    hint: '[E] Montar na Libélula Gigante',
+    hint: '[E] MONTAR\n[F] AFAGAR',
     x: dragonflyRestPos.x,
     y: dragonflyRestPos.y,
     z: dragonflyRestPos.z,
@@ -6187,6 +6333,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinLight,
     cabinLights: cabinDecor.cabinLights,
     cabinDecor,
+    townCrystals,
     syncPolaroidCameraDeskProp: cabinDecor.syncPolaroidCameraDeskProp,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,

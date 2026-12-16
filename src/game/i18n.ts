@@ -1543,7 +1543,7 @@ export function getLocalizedInteractablePrompt(
     case 'dragonfly':
       return {
         label: 'Giant Dragonfly',
-        hint: '[E] Mount Giant Dragonfly · [F / Click] Pet',
+        hint: '[E] MOUNT\n[F] PET',
       };
     case 'water_well':
       return {

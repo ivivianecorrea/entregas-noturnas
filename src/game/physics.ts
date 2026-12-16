@@ -259,10 +259,10 @@ export function createStaticColliders(): AabbCollider[] {
     { minX: 1.54, maxX: 2.04, minZ: 2.76, maxZ: 3.5, maxY: 1.85 },
     // Exterior stone water well on the west side of the cabin
     {
-      minX: WELL_POS.x - 0.8,
-      maxX: WELL_POS.x + 0.8,
-      minZ: WELL_POS.z - 0.8,
-      maxZ: WELL_POS.z + 0.8,
+      minX: WELL_POS.x - 0.76,
+      maxX: WELL_POS.x + 0.76,
+      minZ: WELL_POS.z - 0.76,
+      maxZ: WELL_POS.z + 0.76,
       maxY: 2.8,
     },
     // Exterior small wooden firewood shed on the east side of the cabin
