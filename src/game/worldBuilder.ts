@@ -28,6 +28,12 @@ import {
 } from './townCrystals';
 export type { TownCrystalsDisplayRefs } from './townCrystals';
 import {
+  buildCabinMirror,
+  CABIN_MIRROR_LOCAL,
+  type CabinMirrorBuildResult,
+} from './cabinMirror';
+export type { CabinMirrorBuildResult } from './cabinMirror';
+import {
   CABIN_CENTER,
   groundHeightAt,
   LAKE_AQUATIC_FLORA,
@@ -301,6 +307,9 @@ export interface WorldRefs {
   wildPlants: Map<string, WildPlantNode>;
   wateringCanProp: THREE.Group;
   syncRaincoatRack: (hasRaincoatOnRack: boolean) => void;
+  syncMushroomCoatRack: (hasMushroomCoatOnRack: boolean) => void;
+  triggerCoatRackFeedback: (target: 'raincoat' | 'mushroom_coat', action: 'equip' | 'hang') => void;
+  updateCoatRackVisuals: (dt: number) => void;
   syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
@@ -1823,7 +1832,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   cabinGroup.add(shelfGroup);
   interactableTargets.push(shelfGroup);
 
-  // Interior Prop G: Cabideiro de Chapéus e Paletós ao lado da porta (com Capa de Chuva Amarela)
+  // Interior Prop G: Cabideiro de Chapéus e Paletós ao lado da porta (Capa de Chuva + Casaco de Cogumelos)
   const coatRackGroup = new THREE.Group();
   coatRackGroup.position.set(1.78, 0.2, 2.98);
 
@@ -1840,17 +1849,17 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   coatRackGroup.add(rackFootA, rackFootB, rackPost);
 
   // Wall-mounted wooden rail brace & brass pegs right behind the rack
-  const wallBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.72, 0.16, 0.05)), rackWoodMat);
-  wallBoard.position.set(0.02, 1.54, 0.26);
+  const wallBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.16, 0.05)), rackWoodMat);
+  wallBoard.position.set(0.01, 1.54, 0.26);
   coatRackGroup.add(wallBoard);
 
   const pegGeo = trackGeo(new THREE.CylinderGeometry(0.02, 0.026, 0.14, 5));
   const pegOffsets: Array<[number, number, number, number, number]> = [
-    [-0.14, 1.56, -0.02, -0.6, 0.2],
-    [0.14, 1.56, -0.02, -0.6, -0.2],
-    [0.0, 1.66, -0.06, -0.75, 0],
-    [-0.22, 1.54, 0.21, 1.15, 0],
-    [0.24, 1.54, 0.21, 1.15, 0],
+    [-0.19, 1.55, -0.02, -0.6, 0.18],
+    [0.21, 1.55, 0.01, -0.6, -0.18],
+    [0.0, 1.69, -0.04, -0.72, 0],
+    [-0.27, 1.54, 0.21, 1.15, 0],
+    [0.29, 1.54, 0.21, 1.15, 0],
   ];
   for (const [px, py, pz, rx, rz] of pegOffsets) {
     const peg = new THREE.Mesh(pegGeo, mats.brassMat);
@@ -1859,21 +1868,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     coatRackGroup.add(peg);
   }
 
-  // Rustic traveler hat permanently resting on top-right peg so rack stays recognizable even after pickup
+  // Rustic traveler hat permanently resting on top-center peg so rack stays recognizable even after pickup
   const hatMat = mats.makeMat({ color: 0x3b2f26 });
   const hatBandMat = mats.makeMat({ color: 0x8c5630 });
   const hatGroup = new THREE.Group();
-  hatGroup.position.set(0.24, 1.6, 0.16);
-  hatGroup.rotation.set(-0.65, 0, -0.25);
-  const hatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.19, 0.025, 8)), hatMat);
-  const hatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.095, 0.115, 0.13, 7)), hatMat);
-  hatCrown.position.y = 0.07;
-  const hatBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.112, 0.116, 0.028, 7)), hatBandMat);
-  hatBand.position.y = 0.025;
+  hatGroup.position.set(0.0, 1.73, -0.02);
+  hatGroup.rotation.set(-0.55, 0.12, -0.14);
+  const hatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.17, 0.18, 0.024, 8)), hatMat);
+  const hatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.11, 0.125, 7)), hatMat);
+  hatCrown.position.y = 0.068;
+  const hatBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.108, 0.112, 0.026, 7)), hatBandMat);
+  hatBand.position.y = 0.024;
   hatGroup.add(hatBrim, hatCrown, hatBand);
   coatRackGroup.add(hatGroup);
 
-  // Pixel-art yellow oilskin raincoat hanging visibly on the left/center hooks
+  // Pixel-art yellow oilskin raincoat hanging visibly on the left hook
   const raincoatCanvas = document.createElement('canvas');
   raincoatCanvas.width = 16;
   raincoatCanvas.height = 16;
@@ -1906,40 +1915,247 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const raincoatTrimMat = mats.makeMat({ color: 0xb87614 });
 
   const hangingRaincoatGroup = new THREE.Group();
-  hangingRaincoatGroup.position.set(-0.08, 1.5, -0.05);
+  hangingRaincoatGroup.position.set(-0.19, 1.5, -0.02);
 
-  const rcShoulders = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.14, 0.16)), raincoatMat);
+  const rcShoulders = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 0.13, 0.15)), raincoatMat);
   rcShoulders.position.set(0, -0.06, 0);
-  const rcBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 0.72, 7)), raincoatMat);
-  rcBody.position.set(0, -0.44, 0.01);
-  const rcHood = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.18, 0.16)), raincoatMat);
+  const rcBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.135, 0.21, 0.7, 7)), raincoatMat);
+  rcBody.position.set(0, -0.43, 0.01);
+  const rcHood = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.19, 0.17, 0.15)), raincoatMat);
   rcHood.position.set(0, 0.07, 0.03);
-  const rcSleeveL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.44, 5)), raincoatMat);
-  rcSleeveL.position.set(-0.18, -0.28, 0);
-  rcSleeveL.rotation.z = 0.16;
-  const rcSleeveR = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 0.44, 5)), raincoatMat);
-  rcSleeveR.position.set(0.18, -0.28, 0);
-  rcSleeveR.rotation.z = -0.16;
-  const rcCollar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.05, 0.14)), raincoatTrimMat);
+  const rcSleeveL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.062, 0.43, 5)), raincoatMat);
+  rcSleeveL.position.set(-0.17, -0.27, 0);
+  rcSleeveL.rotation.z = 0.15;
+  const rcSleeveR = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.062, 0.43, 5)), raincoatMat);
+  rcSleeveR.position.set(0.17, -0.27, 0);
+  rcSleeveR.rotation.z = -0.15;
+  const rcCollar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.21, 0.048, 0.13)), raincoatTrimMat);
   rcCollar.position.set(0, -0.01, -0.02);
 
   hangingRaincoatGroup.add(rcShoulders, rcBody, rcHood, rcSleeveL, rcSleeveR, rcCollar);
   for (let b = 0; b < 3; b++) {
-    const btn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.035, 0.03)), raincoatTrimMat);
-    btn.position.set(0, -0.2 - b * 0.18, -0.155);
+    const btn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.034, 0.03)), raincoatTrimMat);
+    btn.position.set(0, -0.2 - b * 0.18, -0.15);
     hangingRaincoatGroup.add(btn);
   }
+  tagInteractable(hangingRaincoatGroup, 'coat_rack');
   coatRackGroup.add(hangingRaincoatGroup);
 
-  const coatRackProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 1.76, 0.58)), hitProxyMat);
-  coatRackProxy.position.set(0, 0.92, 0.04);
-  coatRackGroup.add(coatRackProxy);
+  // Pixel-art Mushroom Coat hanging right beside the yellow raincoat on the right hook
+  const mushCoatCanvas = document.createElement('canvas');
+  mushCoatCanvas.width = 16;
+  mushCoatCanvas.height = 16;
+  const mcCtx = mushCoatCanvas.getContext('2d')!;
+  mcCtx.imageSmoothingEnabled = false;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const centerPlacket = x === 7 || x === 8;
+      const hemTrim = y >= 14;
+      const subtleSpot =
+        (x === 3 && y === 5) ||
+        (x === 12 && y === 4) ||
+        (x === 4 && y === 11) ||
+        (x === 11 && y === 10);
+      const velvetGrain = (x * 3 + y * 5) % 7 === 0;
+      mcCtx.fillStyle = hemTrim
+        ? '#6f5c3e'
+        : centerPlacket
+        ? '#43281d'
+        : subtleSpot
+        ? '#cfb794'
+        : velvetGrain
+        ? '#683f2c'
+        : '#543223';
+      mcCtx.fillRect(x, y, 1, 1);
+    }
+  }
+  const mushCoatTex = new THREE.CanvasTexture(mushCoatCanvas);
+  mushCoatTex.minFilter = THREE.NearestFilter;
+  mushCoatTex.magFilter = THREE.NearestFilter;
+  mushCoatTex.generateMipmaps = false;
+  mushCoatTex.colorSpace = THREE.SRGBColorSpace;
+  textures.push(mushCoatTex);
+
+  const mushCapCanvas = document.createElement('canvas');
+  mushCapCanvas.width = 16;
+  mushCapCanvas.height = 16;
+  const mcapCtx = mushCapCanvas.getContext('2d')!;
+  mcapCtx.imageSmoothingEnabled = false;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const spot =
+        (Math.abs(x - 3) <= 1 && Math.abs(y - 4) <= 1 && !(x === 2 && y === 3)) ||
+        (Math.abs(x - 10) <= 1 && Math.abs(y - 6) <= 1 && !(x === 11 && y === 7)) ||
+        (x === 6 && y === 10) ||
+        (x === 13 && y === 11) ||
+        (x === 2 && y === 12);
+      const rim = y >= 14;
+      const shade = (x + y * 2) % 6 === 0;
+      mcapCtx.fillStyle = rim
+        ? '#bfa480'
+        : spot
+        ? '#ebd8b7'
+        : shade
+        ? '#6a2d24'
+        : '#853c2e';
+      mcapCtx.fillRect(x, y, 1, 1);
+    }
+  }
+  const mushCapTex = new THREE.CanvasTexture(mushCapCanvas);
+  mushCapTex.minFilter = THREE.NearestFilter;
+  mushCapTex.magFilter = THREE.NearestFilter;
+  mushCapTex.generateMipmaps = false;
+  mushCapTex.colorSpace = THREE.SRGBColorSpace;
+  textures.push(mushCapTex);
+
+  const mushCoatMat = mats.makeMat(
+    {
+      color: 0xffffff,
+      map: mushCoatTex,
+      emissive: 0x2c180f,
+      emissiveIntensity: 0.42,
+    },
+    { affineScale: 0.45 }
+  );
+  const mushCapMat = mats.makeMat(
+    {
+      color: 0xffffff,
+      map: mushCapTex,
+      emissive: 0x3b1a12,
+      emissiveIntensity: 0.45,
+    },
+    { affineScale: 0.45 }
+  );
+  const mushGillMat = mats.makeMat({
+    color: 0xcab28e,
+    emissive: 0x332818,
+    emissiveIntensity: 0.3,
+  });
+  const mushCuffMat = mats.makeMat({ color: 0x6f5c3e });
+
+  const hangingMushroomCoatGroup = new THREE.Group();
+  hangingMushroomCoatGroup.position.set(0.21, 1.5, 0.01);
+
+  const mcShoulders = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.11, 0.15)), mushCoatMat);
+  mcShoulders.position.set(0, -0.07, 0);
+  const mcBody = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.125, 0.22, 0.69, 7)),
+    mushCoatMat
+  );
+  mcBody.position.set(0, -0.43, 0.01);
+
+  // Mushroom-cap hood + scalloped gill collar resting neatly at the top
+  const mcCapHood = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.075, 0.235, 0.14, 8)),
+    mushCapMat
+  );
+  mcCapHood.position.set(0, 0.045, 0.01);
+  const mcCapDome = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.025, 0.09, 0.05, 7)),
+    mushCapMat
+  );
+  mcCapDome.position.set(0, 0.135, 0.015);
+  const mcGillRing = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.18, 0.215, 0.036, 8)),
+    mushGillMat
+  );
+  mcGillRing.position.set(0, -0.03, 0.005);
+
+  const mcSleeveL = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.052, 0.068, 0.42, 5)),
+    mushCoatMat
+  );
+  mcSleeveL.position.set(-0.165, -0.27, 0);
+  mcSleeveL.rotation.z = 0.16;
+  const mcSleeveR = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.052, 0.068, 0.42, 5)),
+    mushCoatMat
+  );
+  mcSleeveR.position.set(0.165, -0.27, 0);
+  mcSleeveR.rotation.z = -0.16;
+
+  const mcCuffL = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.07, 0.072, 0.052, 5)),
+    mushCuffMat
+  );
+  mcCuffL.position.set(-0.195, -0.46, 0);
+  mcCuffL.rotation.z = 0.16;
+  const mcCuffR = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.07, 0.072, 0.052, 5)),
+    mushCuffMat
+  );
+  mcCuffR.position.set(0.195, -0.46, 0);
+  mcCuffR.rotation.z = -0.16;
+
+  hangingMushroomCoatGroup.add(
+    mcShoulders,
+    mcBody,
+    mcCapHood,
+    mcCapDome,
+    mcGillRing,
+    mcSleeveL,
+    mcSleeveR,
+    mcCuffL,
+    mcCuffR
+  );
+  for (let b = 0; b < 3; b++) {
+    const toggle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.038, 0.032, 0.028)), mushGillMat);
+    toggle.position.set(0, -0.19 - b * 0.175, -0.145);
+    hangingMushroomCoatGroup.add(toggle);
+  }
+  tagInteractable(hangingMushroomCoatGroup, 'mushroom_coat_rack');
+  coatRackGroup.add(hangingMushroomCoatGroup);
+
+  const raincoatProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 1.24, 0.44)),
+    hitProxyMat
+  );
+  raincoatProxy.position.set(-0.19, 1.14, -0.01);
+  tagInteractable(raincoatProxy, 'coat_rack');
+  coatRackGroup.add(raincoatProxy);
+
+  const mushroomCoatProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 1.24, 0.44)),
+    hitProxyMat
+  );
+  mushroomCoatProxy.position.set(0.21, 1.14, 0.01);
+  tagInteractable(mushroomCoatProxy, 'mushroom_coat_rack');
+  coatRackGroup.add(mushroomCoatProxy);
+
+  const raincoatRackAnim = { swingVel: 0, swingAngle: 0, scalePop: 1 };
+  const mushroomCoatRackAnim = { swingVel: 0, swingAngle: 0, scalePop: 1 };
 
   const syncRaincoatRack = (hasRaincoatOnRack: boolean) => {
     hangingRaincoatGroup.visible = hasRaincoatOnRack;
   };
+  const syncMushroomCoatRack = (hasMushroomCoatOnRack: boolean) => {
+    hangingMushroomCoatGroup.visible = hasMushroomCoatOnRack;
+  };
+  const triggerCoatRackFeedback = (
+    target: 'raincoat' | 'mushroom_coat',
+    action: 'equip' | 'hang'
+  ) => {
+    const anim = target === 'mushroom_coat' ? mushroomCoatRackAnim : raincoatRackAnim;
+    anim.swingVel = action === 'hang' ? 1.55 : -1.1;
+    anim.scalePop = action === 'hang' ? 0.86 : 1.06;
+  };
+  const updateCoatRackVisuals = (dt: number) => {
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+    for (const [grp, anim] of [
+      [hangingRaincoatGroup, raincoatRackAnim],
+      [hangingMushroomCoatGroup, mushroomCoatRackAnim],
+    ] as const) {
+      const k = 28;
+      const d = 5.4;
+      anim.swingVel += (-anim.swingAngle * k - anim.swingVel * d) * safeDt;
+      anim.swingAngle += anim.swingVel * safeDt;
+      anim.scalePop += (1 - anim.scalePop) * (1 - Math.exp(-14 * safeDt));
+      grp.rotation.z = anim.swingAngle * 0.45;
+      grp.rotation.x = anim.swingAngle * 0.22;
+      grp.scale.setScalar(anim.scalePop);
+    }
+  };
 
-  tagInteractable(coatRackGroup, 'coat_rack');
   cabinGroup.add(coatRackGroup);
   interactableTargets.push(coatRackGroup);
   interactables.push({
@@ -1947,10 +2163,20 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     kind: 'coat_rack',
     label: 'Cabideiro da Cabana',
     hint: '[E] CAPA DE CHUVA AMARELA',
-    x: 1.78,
+    x: 1.59,
     y: baseY + 1.25,
-    z: 2.98,
-    radius: 2.35,
+    z: 2.97,
+    radius: 2.45,
+  });
+  interactables.push({
+    id: 'mushroom_coat_rack',
+    kind: 'mushroom_coat_rack',
+    label: 'Casaco de Cogumelos',
+    hint: '[E] CASACO DE COGUMELOS',
+    x: 1.99,
+    y: baseY + 1.25,
+    z: 2.99,
+    radius: 2.45,
   });
 
   // Cozy Cabin Interior Upgrades: rugs, bedding, bookcase, herbs, kettles, 3 dynamic windows+curtains, secondary lights, lamp pull cord
@@ -2038,6 +2264,20 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     radius: 2.65,
   });
 
+  const cabinMirror = buildCabinMirror(mats, hitProxyMat, tagInteractable);
+  cabinGroup.add(cabinMirror.group);
+  interactableTargets.push(cabinMirror.group);
+  interactables.push({
+    id: 'cabin_mirror',
+    kind: 'cabin_mirror',
+    label: 'Espelho da Cabana',
+    hint: '[E] Olhar no Espelho',
+    x: CABIN_CENTER.x + CABIN_MIRROR_LOCAL.x,
+    y: baseY + CABIN_MIRROR_LOCAL.y + 1.03,
+    z: CABIN_CENTER.z + CABIN_MIRROR_LOCAL.z,
+    radius: 2.85,
+  });
+
   root.add(cabinGroup);
   const cabinSkipSet = new Set<THREE.Object3D>([
     centerLampGroup,
@@ -2053,6 +2293,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wateringCanStand,
     wateringCanProp,
     townCrystals.group,
+    cabinMirror.group,
   ]);
   mergeStaticGroupMeshes(cabinGroup, {
     trackGeo,
@@ -5965,6 +6206,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wildPlants,
     wateringCanProp,
     syncRaincoatRack,
+    syncMushroomCoatRack,
+    triggerCoatRackFeedback,
+    updateCoatRackVisuals,
     critters,
     bats,
     resetWorldBats,
@@ -6025,6 +6269,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     cabinLights: cabinDecor.cabinLights,
     cabinDecor,
     townCrystals,
+    cabinMirror,
     syncPolaroidCameraDeskProp: cabinDecor.syncPolaroidCameraDeskProp,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,
@@ -6055,6 +6300,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     updateFloraEffects,
     syncTownSignsLanguage,
     dispose: () => {
+      cabinMirror.dispose();
       potionKit.dispose();
       geometries.forEach((g) => g.dispose());
       extraMaterials.forEach((m) => m.dispose());

@@ -277,6 +277,7 @@ export type InteractableKind =
   | 'signpost'
   | 'dropped_parcel'
   | 'coat_rack'
+  | 'mushroom_coat_rack'
   | 'lamp_cord'
   | 'window_curtain'
   | 'cabin_door'
@@ -294,7 +295,8 @@ export type InteractableKind =
   | 'wood_shed'
   | 'forest_stick'
   | 'cabin_hearth'
-  | 'town_crystals';
+  | 'town_crystals'
+  | 'cabin_mirror';
 
 export interface InteractableInfo {
   id: string;
@@ -452,6 +454,8 @@ export interface HudSnapshot {
   hasRecipeBook: boolean;
   hasRaincoat: boolean;
   wearingRaincoat: boolean;
+  hasMushroomCoat: boolean;
+  wearingMushroomCoat: boolean;
   hasCold: boolean;
   coldNightsRemaining: number;
   pendingCold: boolean;
@@ -572,6 +576,7 @@ export interface HudSnapshot {
   activeOrderStampEvent: OrderStampEvent | null;
   crystalFocusActive: boolean;
   crystalScreenBounds: TownCrystalScreenBounds[];
+  mirrorFocusActive?: boolean;
   faunaMarkers: FaunaMapMarker[];
   activePrompt: { label: string; hint: string; available: boolean } | null;
   toastMessage: string | null;

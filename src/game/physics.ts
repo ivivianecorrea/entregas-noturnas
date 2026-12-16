@@ -13,6 +13,7 @@ import {
   bridgeRavineOffsetAt,
 } from './routes';
 import { addTownStaticColliders } from './townLayout';
+import { CABIN_MIRROR_COLLIDER } from './cabinMirror';
 import { WOOD_SHED_POS } from './cabinFireCold';
 import { computeDragonflyGroundRunBlend } from './dragonflyCare';
 import type { AabbCollider, DeliveryOrder } from './types';
@@ -257,6 +258,8 @@ export function createStaticColliders(): AabbCollider[] {
     { minX: -3.55, maxX: -2.74, minZ: 0.08, maxZ: 1.12, maxY: 1.2 },
     // Interior coat & hat rack beside the front doorway (right side)
     { minX: 1.54, maxX: 2.04, minZ: 2.76, maxZ: 3.5, maxY: 1.85 },
+    // Interior standing full-body mirror in the southeast cabin corner
+    { ...CABIN_MIRROR_COLLIDER },
     // Exterior stone water well on the west side of the cabin
     {
       minX: WELL_POS.x - 0.76,

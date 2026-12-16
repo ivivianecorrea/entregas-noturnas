@@ -17,10 +17,13 @@ import {
   computeUrgentRemainingHours,
   formatUrgentCountdownClock,
 } from '../game/townReputation';
+import { CABIN_CENTER } from '../game/physics';
 import type { HudSnapshot } from '../game/types';
+import { computeHudWeatherTemperature, type HudWeatherTempInfo } from '../game/weather';
 import { BestiaryBookOverlay } from './BestiaryBookOverlay';
 import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelCelestialIcon } from './PixelCelestialIcon';
+import { PixelMushroomCoatIcon } from './PixelMushroomCoatIcon';
 import { PixelRaincoatIcon } from './PixelRaincoatIcon';
 import { PixelShopItemIcon } from './PixelShopItemIcon';
 import { RecipeBookOverlay } from './RecipeBookOverlay';
@@ -42,6 +45,7 @@ interface GameHudProps {
   onUseHotTea: () => void;
   onUseWarmElixir: () => void;
   onUnequipRaincoat: () => void;
+  onUnequipMushroomCoat: () => void;
   onTogglePolaroid: () => void;
   onShootPolaroid: () => void;
   onReloadPolaroid: () => void;
@@ -273,6 +277,82 @@ const PixelPauseIcon: React.FC = React.memo(() => (
   </svg>
 ));
 
+const PixelWeatherIcon: React.FC<{ tone: HudWeatherTempInfo['tone'] }> = React.memo(({ tone }) => {
+  if (tone === 'storm') {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="3" y="2" width="6" height="3" fill="#9fb2c9" />
+        <rect x="2" y="3" width="8" height="3" fill="#7f95b2" />
+        <rect x="6" y="6" width="2" height="2" fill="#ffe066" />
+        <rect x="5" y="8" width="2" height="2" fill="#ffe066" />
+        <rect x="4" y="10" width="2" height="1" fill="#ffd23f" />
+        <rect x="2" y="8" width="1" height="2" fill="#7fc8ff" />
+        <rect x="9" y="8" width="1" height="2" fill="#7fc8ff" />
+      </svg>
+    );
+  }
+  if (tone === 'rain') {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="3" y="2" width="6" height="3" fill="#d9e7f5" />
+        <rect x="2" y="3" width="8" height="3" fill="#b4cce3" />
+        <rect x="3" y="7" width="1" height="2" fill="#7fc8ff" />
+        <rect x="6" y="8" width="1" height="2" fill="#7fc8ff" />
+        <rect x="8" y="7" width="1" height="2" fill="#7fc8ff" />
+      </svg>
+    );
+  }
+  if (tone === 'cold') {
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="5" y="1" width="2" height="10" fill="#bfe6ff" />
+        <rect x="1" y="5" width="10" height="2" fill="#bfe6ff" />
+        <rect x="3" y="3" width="6" height="1" fill="#e6f6ff" />
+        <rect x="3" y="8" width="6" height="1" fill="#e6f6ff" />
+        <rect x="5" y="5" width="2" height="2" fill="#ffffff" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 12 12"
+      shapeRendering="crispEdges"
+      className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+      aria-hidden="true"
+    >
+      <rect x="4" y="3" width="4" height="6" fill="#ffd966" />
+      <rect x="3" y="4" width="6" height="4" fill="#ffe885" />
+      <rect x="5" y="1" width="2" height="1" fill="#ffd966" />
+      <rect x="5" y="10" width="2" height="1" fill="#ffd966" />
+      <rect x="1" y="5" width="1" height="2" fill="#ffd966" />
+      <rect x="10" y="5" width="1" height="2" fill="#ffd966" />
+    </svg>
+  );
+});
+
 const GameHudInner: React.FC<GameHudProps> = ({
   hud,
   onOpenAchievements,
@@ -288,6 +368,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
   onUseHotTea,
   onUseWarmElixir,
   onUnequipRaincoat,
+  onUnequipMushroomCoat,
   onTogglePolaroid,
   onShootPolaroid,
   onReloadPolaroid,
@@ -327,6 +408,23 @@ const GameHudInner: React.FC<GameHudProps> = ({
     .filter((d): d is NonNullable<typeof d> => d !== null);
   const maxContracts = getMaxActiveParcels(hud.upgrades);
   const urgentContracts = activeContracts.filter((c) => c.tag === 'entrega urgente');
+  const inCabinForWeather =
+    Math.hypot(hud.playerX - CABIN_CENTER.x, hud.playerZ - CABIN_CENTER.z) < 4.5;
+  const weatherTemp = computeHudWeatherTemperature(
+    {
+      hourFloat: hud.hourFloat,
+      weatherState: hud.weatherState,
+      rainIntensity: hud.rainIntensity,
+      inCrossroadsFog: hud.inCrossroadsFog,
+      inCabin: inCabinForWeather,
+      cabinHearthLit: hud.cabinHearthLit,
+      nearCampfire: hud.nearCampfire,
+      coldImmunityTimer: hud.coldImmunityTimer,
+      wearingMushroomCoat: hud.wearingMushroomCoat,
+      wearingRaincoat: hud.wearingRaincoat,
+    },
+    lang
+  );
   const tutorialView = hud.tutorialDayView;
   const [tutorialCollapsed, setTutorialCollapsed] = useState(false);
   const carriedList = hud.carriedParcels ?? [];
@@ -935,6 +1033,12 @@ const GameHudInner: React.FC<GameHudProps> = ({
           aria-hidden="true"
         />
       )}
+      {hud.wearingMushroomCoat && !hud.wearingRaincoat && (
+        <div
+          className="mushroom-coat-hood-rim pointer-events-none fixed inset-0 z-[11]"
+          aria-hidden="true"
+        />
+      )}
       {hud.submergedEye && (
         <div
           className="pointer-events-none fixed inset-0 z-[4] bg-[#0c3a4f]/45 shadow-[inset_0_0_72px_rgba(6,24,42,0.75)]"
@@ -972,8 +1076,9 @@ const GameHudInner: React.FC<GameHudProps> = ({
 
       {/* TOP BAR (Totally Transparent, White Text + Hard Black Shadow) */}
       <div className="flex items-start justify-between gap-6">
-        {/* Top-Left: Time Cycle & Urgent Order Countdown */}
-        <div className="ps1-hud-text flex max-w-sm flex-col gap-2 lg:max-w-md">
+        {/* Top-Left: 1. Day/Time -> 2. Weather/Temp -> 3. Urgent Orders (only when active) */}
+        <div className="ps1-hud-text flex max-w-sm flex-col items-start gap-1.5 text-left lg:max-w-md">
+          {/* 1. Horário e Dia */}
           <div className="flex items-center gap-2 text-xl font-bold leading-normal">
             <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
             <span>
@@ -981,8 +1086,28 @@ const GameHudInner: React.FC<GameHudProps> = ({
               {getTimePhaseLabel(hud.phase, lang)}
             </span>
           </div>
+
+          {/* 2. Clima e Temperatura */}
+          <div
+            className={`flex items-center gap-2 text-base font-bold leading-snug ${
+              weatherTemp.tone === 'storm'
+                ? 'text-[#b8d8ff]'
+                : weatherTemp.tone === 'rain'
+                ? 'text-[#9fd6ff]'
+                : weatherTemp.tone === 'cold'
+                ? 'text-[#bfe6ff]'
+                : 'text-white'
+            }`}
+          >
+            <PixelWeatherIcon tone={weatherTemp.tone} />
+            <span>
+              {weatherTemp.weatherLabel} · {weatherTemp.temperatureC}°C
+            </span>
+          </div>
+
+          {/* 3. Cronômetro de Pedidos Urgentes (somente quando houver pedido urgente ativo) */}
           {urgentContracts.length > 0 && (
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col items-start gap-1">
               {urgentContracts.map((contract) => {
                 const remHours = computeUrgentRemainingHours(contract, hud.hourFloat) ?? 0;
                 const countdown = formatUrgentCountdownClock(remHours, lang);
@@ -1007,6 +1132,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
               })}
             </div>
           )}
+
           {shouldShowNightRiskHudBlock(hud) && (
             <div className="text-base leading-relaxed">
               {hud.onSafeShortcut
@@ -1033,15 +1159,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
                     Math.min(100, hud.nightEscalation * 100)
                   )}%`
                 : ''}
-              {hud.weatherState === 'heavy_rain'
-                ? en
-                  ? ' · Heavy Rain'
-                  : ' · Chuva Forte'
-                : hud.weatherState === 'light_rain'
-                ? en
-                  ? ' · Light Rain'
-                  : ' · Chuva Leve'
-                : ''}
             </div>
           )}
           {(hud.nearCampfire || hud.coldImmunityTimer > 0) && (
@@ -1058,6 +1175,14 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 : en
                 ? 'Cozy warmth'
                 : 'Calor reconfortante'}
+            </div>
+          )}
+          {hud.wearingMushroomCoat && !hud.wearingRaincoat && (
+            <div className="coat-equip-settle flex items-center gap-1.5 text-sm font-bold leading-snug text-[#f6d0a4]">
+              <PixelMushroomCoatIcon size={15} worn />
+              <span>
+                {en ? 'Mushroom Coat · Thermal Warmth' : 'Casaco de Cogumelos · Isolamento Térmico'}
+              </span>
             </div>
           )}
           {hud.hasCold ? (
@@ -1081,7 +1206,9 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 : 'Friagem acumulada · Risco de resfriado amanhã'}
             </div>
           ) : hud.coldImmunityTimer <= 0 &&
-            (hud.rainExposure >= 35 && hud.rainIntensity >= 0.15 || (!hud.cabinHearthLit && hud.rainExposure >= 15)) ? (
+            !hud.wearingMushroomCoat &&
+            ((hud.rainExposure >= 35 && hud.rainIntensity >= 0.15) ||
+              (!hud.cabinHearthLit && hud.rainExposure >= 15)) ? (
             <div className="text-sm font-bold leading-snug text-[#d4ecff]">
               {!hud.cabinHearthLit
                 ? en
@@ -1170,14 +1297,14 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   e.currentTarget.blur();
                   setTutorialCollapsed(false);
                 }}
-                className="font-pixel ps1-hud-text mt-1 cursor-pointer border-2 border-white bg-transparent px-2.5 py-1 text-sm font-bold text-white shadow-[2px_2px_0px_#000000] hover:underline hover:decoration-2 hover:underline-offset-4 focus-visible:outline-none"
+                className="font-pixel ps1-tutorial-frosted mt-1 cursor-pointer border-2 border-white px-2.5 py-1 text-sm font-bold text-white shadow-[2px_2px_0px_#000000] hover:underline hover:decoration-2 hover:underline-offset-4 focus-visible:outline-none"
               >
                 [+] {tutorialView.dayLabel} ({tutorialView.stepNumber}/{tutorialView.totalSteps})
               </button>
             ) : (
               <aside
                 aria-label={tutorialView.dayLabel}
-                className="font-pixel ps1-hud-text mt-1 max-w-[280px] border-2 border-white bg-transparent p-2.5 text-left text-white shadow-[2px_2px_0px_#000000] sm:max-w-[320px] sm:p-3"
+                className="font-pixel ps1-tutorial-frosted mt-1 max-w-[280px] border-2 border-white p-2.5 text-left text-white shadow-[2px_2px_0px_#000000] sm:max-w-[320px] sm:p-3"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold leading-none text-white sm:text-sm">
@@ -1198,7 +1325,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   </button>
                 </div>
                 <div
-                  className="mt-1.5 h-1.5 w-full overflow-hidden border border-white/75"
+                  className="mt-1.5 h-1.5 w-full overflow-hidden border border-white/80 bg-black/45"
                   aria-hidden="true"
                 >
                   <div
@@ -1264,11 +1391,11 @@ const GameHudInner: React.FC<GameHudProps> = ({
         {hud.recentBadgeUnlock && (
           <div
             key={hud.recentBadgeUnlock.unlockSeq}
-            className="ps1-wood-box flex max-w-md items-center gap-3 border-[#ffd966] px-3.5 py-2 text-left"
+            className="ps1-tutorial-frosted flex max-w-md items-center gap-3 border-2 border-white px-3.5 py-2 text-left shadow-[2px_2px_0px_#000000]"
             role="status"
             aria-live="polite"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#ffd966] bg-[#2a170b]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#ffd966] bg-black/55">
               <PixelBadgeIcon id={hud.recentBadgeUnlock.id} unlocked size={26} />
             </div>
             <div className="min-w-0">
@@ -1283,7 +1410,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
         )}
         {hud.bestiaryAlertText && (
           <div
-            className="ps1-hud-text border-2 border-[#ffe885] bg-[#1a110a]/85 px-4 py-1.5 text-sm font-bold tracking-wide text-[#ffe885] shadow-[2px_2px_0px_#000000] sm:text-base"
+            className="ps1-tutorial-frosted ps1-hud-text border-2 border-white px-4 py-1.5 text-sm font-bold tracking-wide text-[#ffe885] shadow-[2px_2px_0px_#000000] sm:text-base"
             role="status"
             aria-live="polite"
           >
@@ -1292,7 +1419,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
         )}
         {hud.animalStealthHintText && (
           <div
-            className="ps1-hud-text max-w-xl border border-[#ffe885]/70 bg-[#1a110a]/80 px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
+            className="ps1-tutorial-frosted ps1-hud-text max-w-xl border-2 border-white px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
             role="status"
             aria-live="polite"
           >
@@ -1301,7 +1428,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
         )}
         {hud.polaroidFilmHintText && (
           <div
-            className="ps1-hud-text max-w-xl border border-[#ffe885]/70 bg-[#1a110a]/80 px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
+            className="ps1-tutorial-frosted ps1-hud-text max-w-xl border-2 border-white px-3.5 py-1.5 text-sm font-bold leading-snug text-[#fff0a8] shadow-[2px_2px_0px_#000000]"
             role="status"
             aria-live="polite"
           >
@@ -1678,6 +1805,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 hud.polaroidEquipPhase === 'raising' ||
                 hud.polaroidEquipPhase === 'ready' ||
                 (hud.hasRaincoat && hud.wearingRaincoat) ||
+                (hud.hasMushroomCoat && hud.wearingMushroomCoat) ||
                 totalPackedBoxes > 0 ||
                 (hud.carriedParcels?.length ?? 0) > 0))) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
@@ -1917,7 +2045,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                     e.currentTarget.blur();
                     onUnequipRaincoat();
                   }}
-                  className={`ps1-hud-btn inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-base font-bold text-[#ffe885] underline decoration-2 underline-offset-4 ${
+                  className={`ps1-hud-btn coat-equip-settle inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-base font-bold text-[#ffe885] underline decoration-2 underline-offset-4 ${
                     isTouch ? 'py-1' : ''
                   }`}
                 >
@@ -1925,6 +2053,25 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   <span>
                     {keyTag('[V]')}
                     {en ? 'Remove Coat' : 'Tirar Capa'}
+                  </span>
+                </button>
+              )}
+              {showBottomHints && hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onUnequipMushroomCoat();
+                  }}
+                  className={`ps1-hud-btn coat-equip-settle inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-base font-bold text-[#f6d0a4] underline decoration-2 underline-offset-4 ${
+                    isTouch ? 'py-1' : ''
+                  }`}
+                >
+                  <PixelMushroomCoatIcon size={18} worn />
+                  <span>
+                    {keyTag('[V]')}
+                    {en ? 'Remove Coat' : 'Tirar Casaco'}
                   </span>
                 </button>
               )}

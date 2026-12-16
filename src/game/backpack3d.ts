@@ -14,6 +14,7 @@ export type BackpackItemKind =
   | 'watering_can'
   | 'bestiary'
   | 'raincoat'
+  | 'mushroom_coat'
   | 'polaroid_film';
 
 export interface BackpackItemEntry {
@@ -34,6 +35,8 @@ export interface BackpackInventoryState {
   hasBestiaryKit: boolean;
   hasRaincoat?: boolean;
   wearingRaincoat?: boolean;
+  hasMushroomCoat?: boolean;
+  wearingMushroomCoat?: boolean;
   polaroidFilmCartridges?: number;
 }
 
@@ -229,6 +232,15 @@ export function buildBackpackInventoryEntries(
       key: 'raincoat',
       kind: 'raincoat',
       name: en ? 'Raincoat (Wear)' : 'Capa de Chuva (Vestir)',
+      count: 1,
+    });
+  }
+
+  if (inv.hasMushroomCoat && !inv.wearingMushroomCoat) {
+    entries.push({
+      key: 'mushroom_coat',
+      kind: 'mushroom_coat',
+      name: en ? 'Mushroom Coat (Wear)' : 'Casaco de Cogumelos (Vestir)',
       count: 1,
     });
   }
@@ -852,6 +864,92 @@ export function createBackpack3DRig(uniforms: Ps1Uniforms): Backpack3DRig {
     coatFoldTop.material = rMat;
     coatHoodRoll.material = rMat;
     coatClasp.material = hovered ? canBrassHoverMat : brassMat;
+  });
+
+  // Pre-build 3D Low-Poly Folded Mushroom Coat slot
+  const mushCoatTex = makePixelTex(
+    16,
+    (ctx, s) => {
+      for (let y = 0; y < s; y++) {
+        for (let x = 0; x < s; x++) {
+          const seam = x === 0 || x === s - 1 || y === 7 || y === 8;
+          const spot = (x === 4 && y === 4) || (x === 11 && y === 11);
+          ctx.fillStyle = seam ? '#43281d' : spot ? '#dfcba8' : (x + y) % 3 === 0 ? '#683f2c' : '#543223';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures
+  );
+  const mushCapTex = makePixelTex(
+    16,
+    (ctx, s) => {
+      for (let y = 0; y < s; y++) {
+        for (let x = 0; x < s; x++) {
+          const spot = (x === 4 && y === 5) || (x === 10 && y === 6) || (x === 7 && y === 11);
+          ctx.fillStyle = spot ? '#ebd8b7' : (x + y) % 4 === 0 ? '#6a2d24' : '#853c2e';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures
+  );
+  const mushCoatMat = trackMat({
+    color: 0xffffff,
+    map: mushCoatTex,
+    emissive: 0x2c180f,
+    emissiveIntensity: 0.45,
+  });
+  const mushCoatHoverMat = trackMat({
+    color: 0xffead6,
+    map: mushCoatTex,
+    emissive: 0x9b5a34,
+    emissiveIntensity: 1.1,
+  });
+  const mushCapMat = trackMat({
+    color: 0xffffff,
+    map: mushCapTex,
+    emissive: 0x3b1a12,
+    emissiveIntensity: 0.48,
+  });
+  const mushCapHoverMat = trackMat({
+    color: 0xffdfc8,
+    map: mushCapTex,
+    emissive: 0xb64b33,
+    emissiveIntensity: 1.15,
+  });
+
+  const mushCoatSlotGroup = new THREE.Group();
+  const mcFoldBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.112, 0.036, 0.118)),
+    mushCoatMat
+  );
+  mcFoldBase.position.y = 0.018;
+  const mcFoldTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.098, 0.022, 0.098)),
+    mushCoatMat
+  );
+  mcFoldTop.position.set(0, 0.044, -0.004);
+  const mcCapHoodRoll = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.016, 0.036, 0.088, 7)),
+    mushCapMat
+  );
+  mcCapHoodRoll.rotation.z = Math.PI * 0.5;
+  mcCapHoodRoll.position.set(0, 0.066, -0.022);
+  const mcToggleClasp = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.034, 0.012, 0.032)),
+    bookPagesMat
+  );
+  mcToggleClasp.position.set(0, 0.056, 0.022);
+  mushCoatSlotGroup.add(mcFoldBase, mcFoldTop, mcCapHoodRoll, mcToggleClasp);
+  mushCoatSlotGroup.rotation.y = 0.25;
+  mushCoatSlotGroup.scale.setScalar(1.15);
+
+  registerSlot('mushroom_coat', mushCoatSlotGroup, 0.165, (hovered) => {
+    const cMat = hovered ? mushCoatHoverMat : mushCoatMat;
+    mcFoldBase.material = cMat;
+    mcFoldTop.material = cMat;
+    mcCapHoodRoll.material = hovered ? mushCapHoverMat : mushCapMat;
   });
 
   // Pre-build 3D Low-Poly Polaroid Film Cartridge pack slot

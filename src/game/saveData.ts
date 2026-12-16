@@ -101,6 +101,8 @@ export interface SerializableBestiaryProgress {
   townReputation?: TownReputationMap;
   orderHistory?: OrderHistoryEntry[];
   tutorialProgress?: TutorialProgressState;
+  hasMushroomCoat?: boolean;
+  wearingMushroomCoat?: boolean;
 }
 
 export interface SerializableGameProgress {
@@ -263,6 +265,9 @@ export function sanitizeSerializableProgress(
 
   const hasRaincoat = Boolean(src.hasRaincoat);
   const wearingRaincoat = hasRaincoat && Boolean(src.wearingRaincoat);
+  const hasMushroomCoat = Boolean(src.bestiary?.hasMushroomCoat);
+  const wearingMushroomCoat =
+    hasMushroomCoat && !wearingRaincoat && Boolean(src.bestiary?.wearingMushroomCoat);
 
   const defaultCold = createInitialColdExposureState();
   const rawCold = (src.coldState ?? {}) as Partial<ColdExposureState>;
@@ -584,6 +589,8 @@ export function sanitizeSerializableProgress(
         day,
         tutorialCompleted: Boolean(src.tutorialCompleted),
       }),
+      hasMushroomCoat,
+      wearingMushroomCoat,
     },
   };
 }

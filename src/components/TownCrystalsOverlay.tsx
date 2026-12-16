@@ -344,7 +344,7 @@ export const TownCrystalsOverlay: React.FC<TownCrystalsOverlayProps> = ({
 
       {/* Bottom dismiss hint positioned cleanly below the levitating crystals */}
       <div className="pointer-events-none fixed inset-x-0 bottom-7 flex justify-center px-4">
-        <div className="font-pixel border border-amber-200/45 bg-stone-950/80 px-4 py-1.5 text-xs tracking-wide text-amber-100 shadow-lg">
+        <div className="ps1-tutorial-frosted font-pixel border-2 border-white px-4 py-1.5 text-xs font-bold tracking-wide text-white shadow-[2px_2px_0px_#000000]">
           {en
             ? controlMode === 'touch'
               ? 'Tap anywhere to lower the Town Crystals'

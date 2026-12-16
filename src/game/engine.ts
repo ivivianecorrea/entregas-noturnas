@@ -208,6 +208,12 @@ import {
   WALK_SPEED,
   type PlayerBodyState,
 } from './physics';
+import { buildProtagonistModel } from './protagonistBuilder';
+import {
+  CABIN_MIRROR_LOCAL,
+  createMirrorReflectionWorkspace,
+  updateMirrorReflectionCamera,
+} from './cabinMirror';
 import {
   getPlayerRouteProgress,
   isPointInMirrorPuddle,
@@ -282,6 +288,8 @@ import {
 } from './cabinDecorBuilder';
 import {
   getDeliverySpotById,
+  isPointInsideDeliveryHouseInterior,
+  isPointInsideShopInterior,
   TOWN_CENTER_BY_ID,
   TOWN_HALF_EXTENT,
 } from './townLayout';
@@ -372,14 +380,16 @@ import {
   computeRainExposureModifiers,
   createInitialColdExposureState,
   createInitialWeatherState,
-  interactRaincoatRack,
+  interactCoatRackGarment,
   loadPersistedColdState,
+  loadPersistedMushroomCoatState,
   loadPersistedRaincoatState,
   prepareWeatherForBedToNight,
   resetWeatherForNewDay,
   resolveDayTransitionCold,
   rollNextSneezeDelay,
   savePersistedColdState,
+  savePersistedMushroomCoatState,
   savePersistedRaincoatState,
   stepRainColdExposure,
   stepWeatherDirector,
@@ -445,6 +455,7 @@ const DIFFICULTY_KEY = 'vespera_difficulty_v1';
 const INPUT_MODE_KEY = 'vespera_input_mode_v1';
 const AUDIO_SETTINGS_KEY = 'vespera_audio_settings_v1';
 const WATERING_ANIM_DURATION = 0.95;
+const COAT_EQUIP_ANIM_DURATION = 0.34;
 const SNEEZE_ANIM_DURATION = 0.58;
 const BACKPACK_OPEN_DURATION = 0.40;
 const BACKPACK_CLOSE_DURATION = 0.36;
@@ -511,6 +522,7 @@ export class VesperaEngine {
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private renderer: THREE.WebGLRenderer;
   private ps1RenderTarget: THREE.WebGLRenderTarget;
+  private mirrorRT: THREE.WebGLRenderTarget;
   private ps1PostPass = createPs1PostPass();
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -520,6 +532,8 @@ export class VesperaEngine {
   private ps1Uniforms = createPs1Uniforms();
   private materials = createPs1MaterialSet(this.ps1Uniforms);
   private world = buildWorld(this.materials);
+  private protagonist = buildProtagonistModel(this.materials);
+  private mirrorWorkspace = createMirrorReflectionWorkspace();
   private backpackRig = createBackpack3DRig(this.ps1Uniforms);
   private viewmodel = createViewmodelRig();
 
@@ -655,6 +669,19 @@ export class VesperaEngine {
   private readonly crystalTargetCamQuat = new THREE.Quaternion();
   private readonly _crystalLookTarget = new THREE.Vector3();
   private readonly _crystalLookMat = new THREE.Matrix4();
+  private mirrorFocusPhase: 'idle' | 'zooming_in' | 'inspecting' | 'zooming_out' = 'idle';
+  private mirrorFocusProgress = 0;
+  private mirrorSpinOffset = 0;
+  private mirrorCrouchPreview = false;
+  private mirrorWalkDistance = 0;
+  private prevProtagonistYaw = 0;
+  private readonly mirrorBaseCamPos = new THREE.Vector3();
+  private readonly mirrorBaseCamQuat = new THREE.Quaternion();
+  private readonly mirrorTargetCamPos = new THREE.Vector3();
+  private readonly mirrorTargetCamQuat = new THREE.Quaternion();
+  private readonly _mirrorAvatarPos = new THREE.Vector3();
+  private readonly _mirrorLookTarget = new THREE.Vector3();
+  private readonly _mirrorLookMat = new THREE.Matrix4();
   private lastSyncedBoardNight: boolean | null = null;
   private activeDialogue: ActiveDialogue | null = null;
   private activeOverlay: ActiveOverlayScreen = 'none';
@@ -772,6 +799,9 @@ export class VesperaEngine {
   private photoCapturePixels = new Uint8Array(112 * 96 * 4);
   private hasRaincoat = false;
   private wearingRaincoat = false;
+  private hasMushroomCoat = false;
+  private wearingMushroomCoat = false;
+  private coatEquipAnimTimer = 0;
   private soakedIntensity = 0;
   private coldState: ColdExposureState = createInitialColdExposureState();
   private cabinFireState: CabinFireState = createInitialCabinFireState();
@@ -837,6 +867,8 @@ export class VesperaEngine {
     polaroidFilmRemaining?: number;
     hasRaincoat?: boolean;
     wearingRaincoat?: boolean;
+    hasMushroomCoat?: boolean;
+    wearingMushroomCoat?: boolean;
     coldState?: ColdExposureState;
     sneezeCooldown?: number;
     emptyFlasks: number;
@@ -1026,6 +1058,14 @@ export class VesperaEngine {
         this.hasRaincoat = savedRaincoat.hasRaincoat;
         this.wearingRaincoat = savedRaincoat.hasRaincoat && savedRaincoat.wearingRaincoat;
       }
+      const savedMushroomCoat = loadPersistedMushroomCoatState();
+      if (savedMushroomCoat) {
+        this.hasMushroomCoat = savedMushroomCoat.hasMushroomCoat;
+        this.wearingMushroomCoat =
+          savedMushroomCoat.hasMushroomCoat &&
+          savedMushroomCoat.wearingMushroomCoat &&
+          !this.wearingRaincoat;
+      }
       const savedAudio = localStorage.getItem(AUDIO_SETTINGS_KEY);
       if (savedAudio) {
         const parsed = JSON.parse(savedAudio) as Partial<AudioVolumeSettings & { muted: boolean }>;
@@ -1087,6 +1127,15 @@ export class VesperaEngine {
     });
     this.ps1PostPass.setInputTexture(this.ps1RenderTarget.texture);
 
+    this.mirrorRT = new THREE.WebGLRenderTarget(192, 256, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+      depthBuffer: true,
+      type: this.renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    });
+    this.world.cabinMirror.reflectionUniforms.tReflection.value = this.mirrorRT.texture;
+
     this.photoCaptureRT = new THREE.WebGLRenderTarget(112, 96, {
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
@@ -1130,6 +1179,8 @@ export class VesperaEngine {
     this.scene.add(this.playerLanternLight);
 
     this.scene.add(this.world.root);
+    this.protagonist.group.visible = false;
+    this.scene.add(this.protagonist.group);
     this.scene.add(this.backpackRig.root);
 
     this.particleGeo = new THREE.BufferGeometry();
@@ -1224,6 +1275,7 @@ export class VesperaEngine {
     }
     this.world.wateringCanProp.visible = !this.hasWateringCan;
     this.world.syncRaincoatRack(!this.hasRaincoat);
+    this.world.syncMushroomCoatRack(!this.hasMushroomCoat);
     this.world.syncPolaroidCameraDeskProp(!this.hasPolaroidCamera);
     this.world.syncStudyDeskKit(!this.hasBestiaryKit);
     this.world.syncRecipeBookDeskProp(!this.hasRecipeBook);
@@ -1360,6 +1412,9 @@ export class VesperaEngine {
     this.camera.updateProjectionMatrix();
     this.hasRaincoat = false;
     this.wearingRaincoat = false;
+    this.hasMushroomCoat = false;
+    this.wearingMushroomCoat = false;
+    this.coatEquipAnimTimer = 0;
     this.soakedIntensity = 0;
     this.coldState = createInitialColdExposureState();
     this.cabinFireState = createInitialCabinFireState();
@@ -1369,6 +1424,7 @@ export class VesperaEngine {
     this.coldPersistTimer = 0;
     this.persistColdState();
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     this.emptyFlasks = 0;
     this.completedDeliveriesCount = 0;
     this.dayDeliveriesCount = 0;
@@ -1382,6 +1438,11 @@ export class VesperaEngine {
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
     this.crystalScreenBounds = [];
+    this.mirrorFocusPhase = 'idle';
+    this.mirrorFocusProgress = 0;
+    this.mirrorSpinOffset = 0;
+    this.mirrorCrouchPreview = false;
+    this.mirrorWalkDistance = 0;
     this.syncTownCrystalsVisual();
     this.tutorialCompleted = false;
     this.tutorialReturnedToCabin = false;
@@ -1414,7 +1475,12 @@ export class VesperaEngine {
     syncTownRecipientsForDay(this.world.townResidents, this.day);
     const fireNight = advanceCabinFireNight(this.cabinFireState);
     this.cabinFireState = fireNight.nextState;
-    if (fireNight.extinguished && this.coldImmunityTimer <= 0 && !this.coldState.hasCold) {
+    if (
+      fireNight.extinguished &&
+      this.coldImmunityTimer <= 0 &&
+      !this.wearingMushroomCoat &&
+      !this.coldState.hasCold
+    ) {
       this.coldState.pendingCold = true;
     }
     const coldTransition = resolveDayTransitionCold(this.coldState);
@@ -1423,6 +1489,7 @@ export class VesperaEngine {
     this.wearingRaincoat = false;
     this.persistColdState();
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     const hydrationTransition = advanceDragonflyHydrationNight(this.dragonflyCare);
     this.dragonflyCare = hydrationTransition.nextState;
     this.resetForNewDay(true, false);
@@ -1549,6 +1616,9 @@ export class VesperaEngine {
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = Boolean(snap.hasRaincoat);
     this.wearingRaincoat = false;
+    this.hasMushroomCoat = Boolean(snap.hasMushroomCoat);
+    this.wearingMushroomCoat = Boolean(snap.hasMushroomCoat && snap.wearingMushroomCoat);
+    this.coatEquipAnimTimer = 0;
     this.soakedIntensity = 0;
     this.coldState = snap.coldState
       ? { ...snap.coldState }
@@ -1558,6 +1628,7 @@ export class VesperaEngine {
     this.sneezeAnimTimer = 0;
     this.persistColdState();
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     this.emptyFlasks = snap.emptyFlasks;
     this.completedDeliveriesCount = snap.completedDeliveriesCount;
     this.dayDeliveriesCount = snap.dayDeliveriesCount ?? 0;
@@ -1679,6 +1750,8 @@ export class VesperaEngine {
       polaroidFilmRemaining: this.polaroidFilmRemaining,
       hasRaincoat: this.hasRaincoat,
       wearingRaincoat: this.wearingRaincoat,
+      hasMushroomCoat: this.hasMushroomCoat,
+      wearingMushroomCoat: this.wearingMushroomCoat,
       coldState: { ...this.coldState },
       sneezeCooldown: this.sneezeCooldown,
       emptyFlasks: this.emptyFlasks,
@@ -1767,7 +1840,9 @@ export class VesperaEngine {
     this.world.cabinDecor.resetMorningDefaults();
     syncCabinDoorCollider(this.cabinDoorCollider, 0);
     this.wearingRaincoat = false;
+    this.wearingMushroomCoat = this.hasMushroomCoat && this.wearingMushroomCoat;
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     this.syncBackpackContents();
     this.hourFloat = START_HOUR;
     this._fogInitialized = false;
@@ -2317,6 +2392,8 @@ export class VesperaEngine {
         hasBestiaryKit: this.hasBestiaryKit,
         hasRaincoat: this.hasRaincoat,
         wearingRaincoat: this.wearingRaincoat,
+        hasMushroomCoat: this.hasMushroomCoat,
+        wearingMushroomCoat: this.wearingMushroomCoat,
       },
       this.settings.language
     );
@@ -2501,6 +2578,8 @@ export class VesperaEngine {
       this.equipEmptyFlaskInHand();
     } else if (entry.kind === 'raincoat') {
       this.equipRaincoatFromInventory();
+    } else if (entry.kind === 'mushroom_coat') {
+      this.equipMushroomCoatFromInventory();
     } else if (entry.kind === 'watering_can') {
       if (this.hasWateringCan) {
         this.leftHandItem = 'watering_can';
@@ -3735,6 +3814,10 @@ export class VesperaEngine {
     savePersistedRaincoatState(this.hasRaincoat, this.wearingRaincoat);
   }
 
+  private persistMushroomCoatState() {
+    savePersistedMushroomCoatState(this.hasMushroomCoat, this.wearingMushroomCoat);
+  }
+
   private triggerSneeze() {
     this.sneezeCooldown = rollNextSneezeDelay();
     this.sneezeAnimTimer = SNEEZE_ANIM_DURATION;
@@ -3849,7 +3932,12 @@ export class VesperaEngine {
 
   public equipRaincoatFromInventory() {
     if (this.mode !== 'playing' || !this.hasRaincoat || this.wearingRaincoat) return;
+    if (this.wearingMushroomCoat) {
+      this.wearingMushroomCoat = false;
+      this.persistMushroomCoatState();
+    }
     this.wearingRaincoat = true;
+    this.coatEquipAnimTimer = COAT_EQUIP_ANIM_DURATION;
     this.persistRaincoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(true);
@@ -3860,7 +3948,34 @@ export class VesperaEngine {
   public unequipRaincoat() {
     if (this.mode !== 'playing' || !this.hasRaincoat || !this.wearingRaincoat) return;
     this.wearingRaincoat = false;
+    this.coatEquipAnimTimer = 0;
     this.persistRaincoatState();
+    this.syncBackpackContents();
+    this.audio.playRaincoatToggle(false);
+    this.notifyProgressChanged(false);
+    this.emitHud();
+  }
+
+  public equipMushroomCoatFromInventory() {
+    if (this.mode !== 'playing' || !this.hasMushroomCoat || this.wearingMushroomCoat) return;
+    if (this.wearingRaincoat) {
+      this.wearingRaincoat = false;
+      this.persistRaincoatState();
+    }
+    this.wearingMushroomCoat = true;
+    this.coatEquipAnimTimer = COAT_EQUIP_ANIM_DURATION;
+    this.persistMushroomCoatState();
+    this.syncBackpackContents();
+    this.audio.playRaincoatToggle(true);
+    this.notifyProgressChanged(false);
+    this.emitHud();
+  }
+
+  public unequipMushroomCoat() {
+    if (this.mode !== 'playing' || !this.hasMushroomCoat || !this.wearingMushroomCoat) return;
+    this.wearingMushroomCoat = false;
+    this.coatEquipAnimTimer = 0;
+    this.persistMushroomCoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(false);
     this.notifyProgressChanged(false);
@@ -4421,6 +4536,9 @@ export class VesperaEngine {
         filmRemaining: this.polaroidFilmRemaining,
         filmHintShown: this.polaroidFilmHintShown,
         photoMemos: sanitizePolaroidMemosMap(this.polaroidMemos),
+        hasMushroomCoat: this.hasMushroomCoat,
+        wearingMushroomCoat:
+          this.hasMushroomCoat && !this.wearingRaincoat && this.wearingMushroomCoat,
         dragonflyCare: { ...this.dragonflyCare },
         cabinFireState: {
           ...this.cabinFireState,
@@ -4497,12 +4615,23 @@ export class VesperaEngine {
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
     this.crystalScreenBounds = [];
+    this.mirrorFocusPhase = 'idle';
+    this.mirrorFocusProgress = 0;
+    this.mirrorSpinOffset = 0;
+    this.mirrorCrouchPreview = false;
+    this.mirrorWalkDistance = 0;
     this.syncTownCrystalsVisual();
     this.cabinColdToastCooldown = 0;
     this.activeGalleryPinId = null;
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = snap.hasRaincoat;
     this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
+    this.hasMushroomCoat = Boolean(snap.bestiary?.hasMushroomCoat);
+    this.wearingMushroomCoat =
+      this.hasMushroomCoat &&
+      !this.wearingRaincoat &&
+      Boolean(snap.bestiary?.wearingMushroomCoat);
+    this.coatEquipAnimTimer = 0;
     this.soakedIntensity = 0;
     this.coldState = { ...snap.coldState };
     this.syncEffectiveColdCaps(true);
@@ -4514,6 +4643,7 @@ export class VesperaEngine {
     this.sneezeAnimTimer = 0;
     this.persistColdState();
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     this.emptyFlasks = snap.emptyFlasks;
     this.completedDeliveriesCount = snap.completedDeliveriesCount;
     this.tutorialCompleted = snap.tutorialCompleted;
@@ -4600,11 +4730,16 @@ export class VesperaEngine {
     this.resetForNewDay(false, true);
     this.prewarmBookCaches();
 
-    // Restore exact saved hour, raincoat wear, deliveries, and active contracts without overwriting them
+    // Restore exact saved hour, coat wear, deliveries, and active contracts without overwriting them
     this.hourFloat = snap.hourFloat;
     this._fogInitialized = false;
     this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
+    this.wearingMushroomCoat =
+      this.hasMushroomCoat &&
+      !this.wearingRaincoat &&
+      Boolean(snap.bestiary?.wearingMushroomCoat);
     this.persistRaincoatState();
+    this.persistMushroomCoatState();
     this.syncBackpackContents();
     this.activeContractOrderIds = snap.activeContractOrderIds
       ? [...snap.activeContractOrderIds]
@@ -6590,7 +6725,13 @@ export class VesperaEngine {
       if (code === 'Minus' || code === 'NumpadSubtract') this.adjustPolaroidZoom(-1);
       if (code === 'KeyH') this.useHotTeaJustPressed = true;
       if (code === 'KeyJ') this.useWarmElixirJustPressed = true;
-      if (code === 'KeyV' && this.hasRaincoat && this.wearingRaincoat) this.unequipRaincoat();
+      if (code === 'KeyV') {
+        if (this.hasRaincoat && this.wearingRaincoat) {
+          this.unequipRaincoat();
+        } else if (this.hasMushroomCoat && this.wearingMushroomCoat) {
+          this.unequipMushroomCoat();
+        }
+      }
       if (code === 'Digit2') this.toggleOverlay('list');
       if (code === 'Digit3') this.toggleOverlay('map');
       if (code === 'KeyQ') this.toggleRecipeBookInHand();
@@ -7142,6 +7283,7 @@ export class VesperaEngine {
         this.polaroidEquipPhase === 'lowering' ||
         this.polaroidDevelopTimer > 0 ||
         this.wearingRaincoat ||
+        this.wearingMushroomCoat ||
         (!this.body.isMounted &&
           (this.isCarryingBox() ||
             this.isHoldingPotion() ||
@@ -8265,7 +8407,22 @@ export class VesperaEngine {
         this.settings.ps1JitterEnabled,
         this.wearingRaincoat,
         0,
-        0
+        0,
+        'none',
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        false,
+        0,
+        false,
+        false,
+        4,
+        0,
+        this.wearingMushroomCoat,
+        this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0
       );
       if (this.toastTimer > 0) {
         this.toastTimer -= dt;
@@ -8424,7 +8581,22 @@ export class VesperaEngine {
         this.settings.ps1JitterEnabled,
         this.wearingRaincoat,
         0,
-        bagSneezeProgress
+        bagSneezeProgress,
+        'none',
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        false,
+        0,
+        false,
+        false,
+        4,
+        0,
+        this.wearingMushroomCoat,
+        this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0
       );
 
       this.hudEmitTimer += dt;
@@ -8655,7 +8827,12 @@ export class VesperaEngine {
         }, true);
         const fireNight = advanceCabinFireNight(this.cabinFireState);
         this.cabinFireState = fireNight.nextState;
-        if (fireNight.extinguished && this.coldImmunityTimer <= 0 && !this.coldState.hasCold) {
+        if (
+          fireNight.extinguished &&
+          this.coldImmunityTimer <= 0 &&
+          !this.wearingMushroomCoat &&
+          !this.coldState.hasCold
+        ) {
           this.coldState.pendingCold = true;
         }
         const coldTransition = resolveDayTransitionCold(this.coldState);
@@ -8771,6 +8948,7 @@ export class VesperaEngine {
         }
         this.showToast(dawnToast);
         this.persistRaincoatState();
+        this.persistMushroomCoatState();
         this.notifyProgressChanged(true);
       }
     }
@@ -8875,6 +9053,8 @@ export class VesperaEngine {
     this.ceilingToastCooldown = Math.max(0, this.ceilingToastCooldown - dt);
     this.dehydratedSprintToastCooldown = Math.max(0, this.dehydratedSprintToastCooldown - dt);
     this.bucketPourAnimTimer = Math.max(0, this.bucketPourAnimTimer - dt);
+    this.coatEquipAnimTimer = Math.max(0, this.coatEquipAnimTimer - dt);
+    this.world.updateCoatRackVisuals(dt);
     const flightMods = getDragonflyFlightModifiers(this.upgrades);
     const dragonflySprintReady = canDragonflySprint(this.dragonflyCare);
 
@@ -8920,11 +9100,11 @@ export class VesperaEngine {
         dragonflyCanSprint: dragonflySprintReady,
         walkSpeedMult:
           rainExposurePre.walkSpeedMult *
-          (this.coldState.hasCold ? COLD_WALK_SPEED_MULT : 1) *
+          (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_WALK_SPEED_MULT : 1) *
           (this.berrySpeedTimer > 0 ? 1.22 : 1),
         jumpVelocityMult: this.berryJumpTimer > 0 ? 1.22 : 1,
         staminaRegenMult:
-          (this.coldState.hasCold ? COLD_STAMINA_REGEN_MULT : 1) *
+          (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_STAMINA_REGEN_MULT : 1) *
           (this.nearCampfireWarmth ? 1.35 : 1),
         maxStamina: this.maxStamina,
       },
@@ -9113,6 +9293,7 @@ export class VesperaEngine {
         rainIntensity: this.weatherState.rainIntensity,
         isInsideCabin: inCabin,
         wearingRaincoat: this.wearingRaincoat,
+        wearingMushroomCoat: this.wearingMushroomCoat,
         coldImmune: this.coldImmunityTimer > 0,
         cabinHearthLit: hearthLitNow,
         isNight: isNightNow,
@@ -9142,6 +9323,7 @@ export class VesperaEngine {
         inCabin &&
         !hearthLitNow &&
         this.coldImmunityTimer <= 0 &&
+        !this.wearingMushroomCoat &&
         !this.coldState.hasCold &&
         !this.coldState.pendingCold &&
         this.cabinColdToastCooldown <= 0
@@ -9528,6 +9710,9 @@ export class VesperaEngine {
       this.world.monsters.some(
         (m) => m.group.visible || (m.sim.state !== 'idle' && m.sim.state !== 'passing')
       );
+    const inBuildingInterior =
+      isPointInsideShopInterior(this.body.x, this.body.z) !== null ||
+      isPointInsideDeliveryHouseInterior(this.body.x, this.body.z) !== null;
     this.audio.updateNightSuspenseAudio(dt, {
       nightFactor: isNightNow ? nightFactor : 0,
       escalation: isNightNow ? computeNightEscalation(this.hourFloat, this.day) : 0,
@@ -9535,6 +9720,8 @@ export class VesperaEngine {
       completedDeliveriesCount: this.completedDeliveriesCount,
       inCabinSafeZone,
       inCabin,
+      inShopInterior: inBuildingInterior,
+      inTownSanctuary,
       hasVisibleOrChasingMonster,
     });
 
@@ -9647,7 +9834,9 @@ export class VesperaEngine {
       this.dragonflyCare.wateringCanWater,
       this.bucketPourAnimTimer > 0
         ? Math.min(1, Math.max(0, 1 - this.bucketPourAnimTimer / 0.7))
-        : 0
+        : 0,
+      this.wearingMushroomCoat,
+      this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0
     );
     this.syncBookPageBounds(true);
 
@@ -9838,7 +10027,7 @@ export class VesperaEngine {
     const raincoatCheck = computeRaincoatReminderMessage({
       rainIntensity: this.weatherState.rainIntensity,
       inCabin: !outdoors,
-      wearingRaincoat: this.wearingRaincoat || this.coldImmunityTimer > 0,
+      wearingRaincoat: this.wearingRaincoat || this.wearingMushroomCoat || this.coldImmunityTimer > 0,
       hasRaincoat: this.hasRaincoat,
       isTouchControl: this.getActiveControlMode() === 'touch',
       cooldownRemaining: this.raincoatReminderCooldown,
@@ -11010,7 +11199,11 @@ export class VesperaEngine {
     const distToPlayer = Math.hypot(m.sim.x - this.body.x, m.sim.z - this.body.z);
     const finishedPassive =
       (m.sim.state === 'passing' || m.sim.state === 'scared') && m.sim.timer <= 0.15;
-    const despawnLimit = m.sim.state === 'fleeing' ? 88 : 54;
+    const despawnLimit = !isHostileArchetype(m.sim.archetype)
+      ? 36
+      : m.sim.state === 'fleeing'
+      ? 88
+      : 54;
     if (
       finishedPassive ||
       ev.dissolvedTimeout ||
@@ -11797,6 +11990,22 @@ export class VesperaEngine {
           : {
               label: locPrompt.label,
               hint: locPrompt.hint,
+              available: true,
+            };
+        return;
+      }
+      if (best.kind === 'mushroom_coat_rack') {
+        this.activePrompt = this.hasMushroomCoat
+          ? {
+              label: locPrompt.label,
+              hint: this.wearingMushroomCoat
+                ? this.t('[E] Guardar Casaco de Cogumelos', '[E] Store Mushroom Coat')
+                : this.t('[E] Pendurar Casaco de Cogumelos', '[E] Hang Mushroom Coat'),
+              available: true,
+            }
+          : {
+              label: locPrompt.label,
+              hint: this.t('[E] CASACO DE COGUMELOS', '[E] MUSHROOM COAT'),
               available: true,
             };
         return;
@@ -12690,17 +12899,43 @@ export class VesperaEngine {
         this.inspectPhotoGalleryBoard(this.aimedGalleryPinId);
         break;
       }
-      case 'coat_rack': {
-        const res = interactRaincoatRack(this.hasRaincoat, this.wearingRaincoat, lang);
+      case 'coat_rack':
+      case 'mushroom_coat_rack': {
+        const target = item.kind === 'mushroom_coat_rack' ? 'mushroom_coat' : 'raincoat';
+        const res = interactCoatRackGarment(
+          {
+            hasRaincoat: this.hasRaincoat,
+            wearingRaincoat: this.wearingRaincoat,
+            hasMushroomCoat: this.hasMushroomCoat,
+            wearingMushroomCoat: this.wearingMushroomCoat,
+          },
+          target,
+          lang
+        );
         this.hasRaincoat = res.hasRaincoat;
         this.wearingRaincoat = res.wearingRaincoat;
+        this.hasMushroomCoat = res.hasMushroomCoat;
+        this.wearingMushroomCoat = res.wearingMushroomCoat;
         this.world.syncRaincoatRack(res.rackHasRaincoat);
+        this.world.syncMushroomCoatRack(res.rackHasMushroomCoat);
+        this.world.triggerCoatRackFeedback(target, res.action === 'hung_up' ? 'hang' : 'equip');
+        if (res.swappedOut) {
+          this.world.triggerCoatRackFeedback(res.swappedOut, 'hang');
+        }
+        this.coatEquipAnimTimer =
+          res.wearingRaincoat || res.wearingMushroomCoat ? COAT_EQUIP_ANIM_DURATION : 0;
         this.persistRaincoatState();
+        this.persistMushroomCoatState();
         this.syncBackpackContents();
-        if (res.action === 'picked_up') {
+        if (res.action === 'equipped' || res.action === 'swapped') {
+          this.audio.playRaincoatToggle(true);
+        } else if (res.action === 'picked_up') {
           this.audio.playItemCollect('tool');
         } else {
           this.audio.playRaincoatToggle(false);
+        }
+        if (target === 'mushroom_coat' || res.action === 'swapped') {
+          this.showToast(res.message);
         }
         break;
       }
@@ -13443,7 +13678,7 @@ export class VesperaEngine {
         backpackHoveredItem = {
           name: this.backpackHoveredEntry.name,
           count: this.backpackHoveredEntry.count,
-          showCount: k !== 'raincoat' && k !== 'watering_can' && k !== 'bestiary',
+          showCount: k !== 'raincoat' && k !== 'mushroom_coat' && k !== 'watering_can' && k !== 'bestiary',
           screenX: Math.round(rect.left + pos.x),
           screenY: Math.round(rect.top + pos.y),
         };
@@ -13616,6 +13851,8 @@ export class VesperaEngine {
       this.tutorialReturnedToCabin ? 1 : 0,
       this.hasRaincoat ? 1 : 0,
       this.wearingRaincoat ? 1 : 0,
+      this.hasMushroomCoat ? 1 : 0,
+      this.wearingMushroomCoat ? 1 : 0,
       this.hasWateringCan ? 1 : 0,
       this.hasPolaroidCamera ? 1 : 0,
       this.hasBestiaryKit ? 1 : 0,
@@ -13732,6 +13969,8 @@ export class VesperaEngine {
       hasRecipeBook: this.hasRecipeBook,
       hasRaincoat: this.hasRaincoat,
       wearingRaincoat: this.wearingRaincoat,
+      hasMushroomCoat: this.hasMushroomCoat,
+      wearingMushroomCoat: this.wearingMushroomCoat,
       hasCold: this.coldState.hasCold,
       coldNightsRemaining: this.coldState.hasCold
         ? Math.max(1, this.coldState.coldNightsRemaining ?? COLD_DURATION_NIGHTS)

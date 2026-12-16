@@ -206,10 +206,12 @@ import {
   computeNightEscalation,
   computeSignLanternRevealTarget,
   createMonsterSimState,
+  generateOffRoadEncounterPlan,
   generateRouteEncounterPlan,
   getActiveMonsterCount,
   getDeliveryStage,
   getLanternLightProfile,
+  getMaxPeacefulSightingsForDay,
   getMonsterSpeedMultiplier,
   getReactionTimeMultiplier,
   isHostileArchetype,
@@ -217,6 +219,8 @@ import {
   isPointInCabinSafeZone,
   MONSTER_MAX_ACTIVE_SECONDS,
   nextLanternMode,
+  PEACEFUL_MONSTER_ARCHETYPES,
+  rollOffRoadEncounterCount,
   rollSingleTripEncounterCount,
   ROUTE_EXCLUSIVE_MONSTER,
   scrambleSignText,
@@ -365,13 +369,16 @@ import {
   computeFaunaVocalizationIntervalSec,
   computeNightAmbienceProfile,
   computeNightSuspenseProfile,
+  computeNightSuspenseSpatialParams,
   computePlushSqueezeAudioParams,
   computeRainAudioProfile,
   computeScatteredNaturePosition,
   computeThunder3DAudioParams,
   computeWorldAnimalMaxDistance,
+  createNightSuspenseDirectorState,
   DAY_NATURE_SOUND_VARIANTS,
   detectFootstepSurface,
+  EARLY_NIGHT_SUSPENSE_VARIANTS,
   GameAudio,
   getRetroDragonflyBurstSequence,
   getRetroItemCollectSequence,
@@ -384,6 +391,7 @@ import {
   selectNextAmbientVariant,
   SFX_BUS_BOOST,
   shapeVolumeSliderCurve,
+  stepNightSuspenseDirector,
   VOICES_BUS_BOOST,
 } from './audio';
 import { computeRaincoatReminderMessage } from './engine';
@@ -431,14 +439,17 @@ import {
   COLD_STAMINA_REGEN_MULT,
   COLD_WALK_SPEED_MULT,
   COLD_WAKEUP_TOAST,
+  computeHudWeatherTemperature,
   computeLightningFlashEnvelope,
   computeRainExposureModifiers,
   createInitialColdExposureState,
   createInitialWeatherState,
   getEffectiveColdMaxHealth,
   getEffectiveColdMaxStamina,
+  interactCoatRackGarment,
   interactRaincoatRack,
   loadPersistedColdState,
+  loadPersistedMushroomCoatState,
   loadPersistedRaincoatState,
   DAY_RAIN_PROBABILITY,
   NIGHT_RAIN_PROBABILITY,
@@ -449,6 +460,7 @@ import {
   rollNextSneezeDelay,
   rollRainWeatherKind,
   savePersistedColdState,
+  savePersistedMushroomCoatState,
   savePersistedRaincoatState,
   SNEEZE_MAX_INTERVAL_SEC,
   SNEEZE_MIN_INTERVAL_SEC,
@@ -13426,3 +13438,719 @@ test('Order scrolls omit selo noturno cleanly and Day 3 step 8 tutorial copy sto
   assert.ok(viewEn.body.endsWith('deliver box [4].'));
 });
 
+test('mushroom coat supports equip/hang, automatic rack swap with raincoat, thermal cold protection, backpack entry, prompt, and <= 40-key save', () => {
+  // 1. Day-1 Raincoat pickup stays unchanged when Mushroom Coat is not owned
+  const rainOnlyPickup = interactCoatRackGarment(
+    {
+      hasRaincoat: false,
+      wearingRaincoat: false,
+      hasMushroomCoat: false,
+      wearingMushroomCoat: false,
+    },
+    'raincoat',
+    'pt-BR'
+  );
+  assert.equal(rainOnlyPickup.action, 'picked_up');
+  assert.equal(rainOnlyPickup.hasRaincoat, true);
+  assert.equal(rainOnlyPickup.wearingRaincoat, false);
+  assert.equal(rainOnlyPickup.rackHasRaincoat, false);
+  assert.equal(rainOnlyPickup.rackHasMushroomCoat, true);
+
+  // 2. Equipping Mushroom Coat while carrying/wearing Raincoat automatically returns Raincoat to its hook
+  const swapToMushroom = interactCoatRackGarment(
+    {
+      hasRaincoat: true,
+      wearingRaincoat: true,
+      hasMushroomCoat: false,
+      wearingMushroomCoat: false,
+    },
+    'mushroom_coat',
+    'pt-BR'
+  );
+  assert.equal(swapToMushroom.action, 'swapped');
+  assert.equal(swapToMushroom.swappedOut, 'raincoat');
+  assert.equal(swapToMushroom.hasRaincoat, false);
+  assert.equal(swapToMushroom.wearingRaincoat, false);
+  assert.equal(swapToMushroom.rackHasRaincoat, true);
+  assert.equal(swapToMushroom.hasMushroomCoat, true);
+  assert.equal(swapToMushroom.wearingMushroomCoat, true);
+  assert.equal(swapToMushroom.rackHasMushroomCoat, false);
+
+  // 3. Equipping Raincoat from rack while holding Mushroom Coat automatically returns Mushroom Coat to its hook
+  const swapToRaincoat = interactCoatRackGarment(
+    {
+      hasRaincoat: false,
+      wearingRaincoat: false,
+      hasMushroomCoat: true,
+      wearingMushroomCoat: true,
+    },
+    'raincoat',
+    'en'
+  );
+  assert.equal(swapToRaincoat.action, 'swapped');
+  assert.equal(swapToRaincoat.swappedOut, 'mushroom_coat');
+  assert.equal(swapToRaincoat.hasRaincoat, true);
+  assert.equal(swapToRaincoat.wearingRaincoat, true);
+  assert.equal(swapToRaincoat.rackHasRaincoat, false);
+  assert.equal(swapToRaincoat.hasMushroomCoat, false);
+  assert.equal(swapToRaincoat.wearingMushroomCoat, false);
+  assert.equal(swapToRaincoat.rackHasMushroomCoat, true);
+
+  // 4. Hanging Mushroom Coat back on its own hook clears inventory and shows it on rack again
+  const hangBackMush = interactCoatRackGarment(
+    {
+      hasRaincoat: false,
+      wearingRaincoat: false,
+      hasMushroomCoat: true,
+      wearingMushroomCoat: true,
+    },
+    'mushroom_coat',
+    'pt-BR'
+  );
+  assert.equal(hangBackMush.action, 'hung_up');
+  assert.equal(hangBackMush.hasMushroomCoat, false);
+  assert.equal(hangBackMush.wearingMushroomCoat, false);
+  assert.equal(hangBackMush.rackHasMushroomCoat, true);
+
+  // 5. Thermal cold protection blocks chill both outdoors in heavy rain AND in unheated cabin, while decaying existing chill
+  const mushroomWarmthState = createInitialColdExposureState();
+  mushroomWarmthState.exposure = 40;
+  for (let i = 0; i < 120; i++) {
+    stepRainColdExposure(
+      mushroomWarmthState,
+      {
+        rainIntensity: 1.0,
+        isInsideCabin: false,
+        wearingRaincoat: false,
+        wearingMushroomCoat: true,
+        cabinHearthLit: false,
+        isNight: true,
+      },
+      0.5
+    );
+  }
+  assert.equal(mushroomWarmthState.pendingCold, false);
+  assert.equal(mushroomWarmthState.exposure, 0);
+
+  const cabinNoHearth = createInitialColdExposureState();
+  cabinNoHearth.exposure = 22;
+  for (let i = 0; i < 60; i++) {
+    stepRainColdExposure(
+      cabinNoHearth,
+      {
+        rainIntensity: 0,
+        isInsideCabin: true,
+        wearingRaincoat: false,
+        wearingMushroomCoat: true,
+        cabinHearthLit: false,
+        isNight: true,
+      },
+      0.5
+    );
+  }
+  assert.equal(cabinNoHearth.pendingCold, false);
+  assert.equal(cabinNoHearth.exposure, 0);
+
+  // 6. Localized prompt uses minimalist object name and clean backpack entry
+  const mushInteractable = {
+    id: 'mushroom_coat_rack',
+    kind: 'mushroom_coat_rack' as const,
+    label: 'Casaco de Cogumelos',
+    hint: '[E] CASACO DE COGUMELOS',
+    x: 0,
+    y: 1.5,
+    z: 0,
+    radius: 1.4,
+  };
+  const promptPt = getLocalizedInteractablePrompt(mushInteractable, 'pt-BR');
+  assert.equal(promptPt.hint, '[E] CASACO DE COGUMELOS');
+  const promptEn = getLocalizedInteractablePrompt(mushInteractable, 'en');
+  assert.equal(promptEn.hint, '[E] MUSHROOM COAT');
+
+  const storedBag = buildBackpackInventoryEntries(
+    {
+      craftedPotions: createEmptyPotions(),
+      healingPotions: 0,
+      emptyFlasks: 0,
+      ingredients: createEmptyIngredients(),
+      hasWateringCan: false,
+      hasBestiaryKit: false,
+      hasMushroomCoat: true,
+      wearingMushroomCoat: false,
+    },
+    'pt-BR'
+  );
+  assert.ok(storedBag.some((e) => e.kind === 'mushroom_coat' && e.name === 'Casaco de Cogumelos (Vestir)'));
+
+  const wornBag = buildBackpackInventoryEntries(
+    {
+      craftedPotions: createEmptyPotions(),
+      healingPotions: 0,
+      emptyFlasks: 0,
+      ingredients: createEmptyIngredients(),
+      hasWateringCan: false,
+      hasBestiaryKit: false,
+      hasMushroomCoat: true,
+      wearingMushroomCoat: true,
+    },
+    'pt-BR'
+  );
+  assert.equal(wornBag.some((e) => e.kind === 'mushroom_coat'), false);
+
+  // 7. Persistence helper + saveData sanitization preserve <= 40 top-level keys & mutual coat exclusion
+  const store = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+  };
+  savePersistedMushroomCoatState(true, true, mockStorage);
+  assert.deepEqual(loadPersistedMushroomCoatState(mockStorage), {
+    hasMushroomCoat: true,
+    wearingMushroomCoat: true,
+  });
+  savePersistedMushroomCoatState(false, true, mockStorage);
+  assert.deepEqual(loadPersistedMushroomCoatState(mockStorage), {
+    hasMushroomCoat: false,
+    wearingMushroomCoat: false,
+  });
+
+  const savedConflict = sanitizeSerializableProgress({
+    day: 2,
+    hourFloat: START_HOUR,
+    score: 100,
+    bestScore: 100,
+    barkCoins: 40,
+    upgrades: createInitialUpgrades(),
+    consumables: createInitialConsumables(),
+    oilFlasks: 2,
+    potionsCarried: 1,
+    hasWateringCan: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    coldState: createInitialColdExposureState(),
+    sneezeCooldown: 0,
+    emptyFlasks: 0,
+    completedDeliveriesCount: 1,
+    tutorialCompleted: false,
+    tutorialReturnedToCabin: false,
+    activeContractOrderId: null,
+    deliveries: createOrdersForDay(2, 2),
+    ingredients: createEmptyIngredients(),
+    seeds: createEmptySeeds(),
+    craftedPotions: createEmptyPotions(),
+    shelfSlots: createEmptyShelfSlots(),
+    packedBoxes: createEmptyPackedBoxes(),
+    gardenBeds: createInitialGardenBeds(),
+    cauldronIngredients: [],
+    discoveredIngredients: [],
+    discoveredRecipes: [],
+    packingBenchPotionId: null,
+    cabinOilCharges: MAX_CABIN_OIL_CHARGES,
+    carryingPurchasedOilBarrel: false,
+    settings: {
+      headBobEnabled: true,
+      ps1JitterEnabled: true,
+      bottomHudHintsEnabled: true,
+      muted: false,
+      ...DEFAULT_AUDIO_VOLUME_SETTINGS,
+      difficulty: 'normal',
+      inputModePreference: 'auto',
+      language: 'pt-BR',
+    },
+    bestiary: {
+      unlocked: true,
+      discoveredIds: [],
+      lastPage: 0,
+      hasMushroomCoat: true,
+      wearingMushroomCoat: true,
+    },
+  });
+  assert.ok(savedConflict !== null);
+  assert.ok(Object.keys(savedConflict).length <= 40);
+  assert.equal(savedConflict.bestiary?.hasMushroomCoat, true);
+  assert.equal(savedConflict.bestiary?.wearingMushroomCoat, false);
+});
+
+test('top-left HUD follows Day/Time -> Weather/Temp -> Urgent Timer hierarchy and tutorial uses dark frosted glass', () => {
+  // 1. Warm afternoon outdoors -> Limpo / Clear around 21°C
+  const warmDayPt = computeHudWeatherTemperature(
+    {
+      hourFloat: 13.5,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(warmDayPt.weatherLabel, 'Limpo');
+  assert.equal(warmDayPt.tone, 'clear');
+  assert.ok(warmDayPt.temperatureC >= 19 && warmDayPt.temperatureC <= 23);
+
+  const warmDayEn = computeHudWeatherTemperature(
+    {
+      hourFloat: 13.5,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'en'
+  );
+  assert.equal(warmDayEn.weatherLabel, 'Clear');
+
+  // 2. Deep cold night outdoors -> Frio / Cold (<= 11°C)
+  const coldNight = computeHudWeatherTemperature(
+    {
+      hourFloat: 2.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: false,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(coldNight.weatherLabel, 'Frio');
+  assert.equal(coldNight.tone, 'cold');
+  assert.ok(coldNight.temperatureC <= 11);
+
+  // 3. Light rain and heavy storm reflect weather label, tone, and cooler ambient temps
+  const lightRain = computeHudWeatherTemperature(
+    {
+      hourFloat: 20.0,
+      weatherState: 'light_rain',
+      rainIntensity: 0.45,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(lightRain.weatherLabel, 'Chuvoso');
+  assert.equal(lightRain.tone, 'rain');
+
+  const stormEn = computeHudWeatherTemperature(
+    {
+      hourFloat: 22.0,
+      weatherState: 'heavy_rain',
+      rainIntensity: 0.9,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: false,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'en'
+  );
+  assert.equal(stormEn.weatherLabel, 'Storm');
+  assert.equal(stormEn.tone, 'storm');
+  assert.ok(stormEn.temperatureC < lightRain.temperatureC);
+
+  // 4. Crossroads fog switches label to Neblina / Foggy with cold tone
+  const foggy = computeHudWeatherTemperature(
+    {
+      hourFloat: 21.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: true,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(foggy.weatherLabel, 'Neblina');
+  assert.equal(foggy.tone, 'cold');
+
+  // 5. Mushroom Coat, lit cabin hearth, and campfire boost perceived temperature
+  const mushroomWarm = computeHudWeatherTemperature(
+    {
+      hourFloat: 2.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: false,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: true,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.ok(mushroomWarm.temperatureC >= 18);
+  assert.equal(mushroomWarm.weatherLabel, 'Limpo');
+
+  const hearthWarm = computeHudWeatherTemperature(
+    {
+      hourFloat: 2.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: true,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.ok(hearthWarm.temperatureC >= 20);
+
+  const campfireWarm = computeHudWeatherTemperature(
+    {
+      hourFloat: 2.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: false,
+      nearCampfire: true,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.ok(campfireWarm.temperatureC >= 23);
+
+  // 6. Structural verification: exact top-left hierarchy order & frosted tutorial styling
+  const hudPath = fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url));
+  const cssPath = fileURLToPath(new URL('../index.css', import.meta.url));
+  const hudSrc = fs.readFileSync(hudPath, 'utf8');
+  const cssSrc = fs.readFileSync(cssPath, 'utf8');
+
+  const dayIdx = hudSrc.indexOf('{/* 1. Horário e Dia */}');
+  const weatherIdx = hudSrc.indexOf('{/* 2. Clima e Temperatura */}');
+  const urgentIdx = hudSrc.indexOf('{/* 3. Cronômetro de Pedidos Urgentes');
+  const urgentGateIdx = hudSrc.indexOf('{urgentContracts.length > 0 && (', weatherIdx);
+  assert.ok(dayIdx > 0 && weatherIdx > dayIdx && urgentIdx > weatherIdx && urgentGateIdx > urgentIdx);
+
+  assert.match(cssSrc, /\.ps1-tutorial-frosted\s*\{[\s\S]*backdrop-filter:\s*blur\(12px\)/);
+  const asideMatch = hudSrc.match(/<aside[\s\S]*?aria-label=\{tutorialView\.dayLabel\}[\s\S]*?>/);
+  assert.ok(asideMatch);
+  assert.ok(asideMatch[0].includes('ps1-tutorial-frosted'));
+  assert.ok(!asideMatch[0].includes('bg-transparent'));
+  assert.ok(hudSrc.includes('ps1-tutorial-frosted mt-1 cursor-pointer border-2 border-white'));
+});
+
+test('peaceful monster sightings cap at 3 through day 3 and scale up to 6 spaced slots from day 4 onward', () => {
+  assert.equal(getMaxPeacefulSightingsForDay(1), 3);
+  assert.equal(getMaxPeacefulSightingsForDay(2), 3);
+  assert.equal(getMaxPeacefulSightingsForDay(3), 3);
+  assert.equal(getMaxPeacefulSightingsForDay(4), 5);
+  assert.equal(getMaxPeacefulSightingsForDay(5), 6);
+  assert.equal(getMaxPeacefulSightingsForDay(8), 6);
+
+  const makeRng = (seedInit: number) => {
+    let seed = seedInit >>> 0;
+    return () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+  };
+
+  for (const day of [1, 2, 3, 4, 5, 7]) {
+    const rng = makeRng(day * 97 + 13);
+    const maxExpected = getMaxPeacefulSightingsForDay(day);
+    let maxObservedRoute = 0;
+    let maxObservedOffRoad = 0;
+
+    for (let sample = 0; sample < 60; sample++) {
+      const routeCount = rollSingleTripEncounterCount(day + 1, rng, 1, {
+        day,
+        tutorialCompleted: true,
+      });
+      assert.ok(
+        routeCount >= 0 && routeCount <= maxExpected,
+        `Day ${day} route count ${routeCount} must stay within 0..${maxExpected}`
+      );
+      maxObservedRoute = Math.max(maxObservedRoute, routeCount);
+
+      const offRoadCount = rollOffRoadEncounterCount(day + 1, rng, 1, {
+        day,
+        tutorialCompleted: true,
+      });
+      assert.ok(
+        offRoadCount >= 1 && offRoadCount <= maxExpected,
+        `Day ${day} off-road count ${offRoadCount} must stay within 1..${maxExpected}`
+      );
+      maxObservedOffRoad = Math.max(maxObservedOffRoad, offRoadCount);
+
+      const plan = generateRouteEncounterPlan(day + 1, rng, 1, {
+        day,
+        tutorialCompleted: true,
+        direction: sample % 2 === 0 ? 'outbound' : 'inbound',
+      });
+      for (const tid of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
+        const slots = plan[tid];
+        assert.ok(slots.length <= maxExpected);
+        let hostileCount = 0;
+        for (let i = 0; i < slots.length; i++) {
+          if (day <= 2) {
+            assert.equal(
+              isHostileArchetype(slots[i].archetype),
+              false,
+              `Day ${day} route encounters must remain peaceful`
+            );
+            assert.ok(PEACEFUL_MONSTER_ARCHETYPES.includes(slots[i].archetype));
+          } else if (isHostileArchetype(slots[i].archetype)) {
+            hostileCount += 1;
+          }
+          if (i > 0) {
+            const gap = slots[i].triggerProgress - slots[i - 1].triggerProgress;
+            assert.ok(
+              gap >= 0.11,
+              `Day ${day} route slots must remain spaced apart (gap=${gap.toFixed(3)})`
+            );
+          }
+        }
+        assert.ok(hostileCount <= 3, `Hostile encounters stay capped <= 3 on Day ${day}`);
+      }
+
+      const offRoadPlan = generateOffRoadEncounterPlan(day + 1, rng, 1, {
+        day,
+        tutorialCompleted: true,
+      });
+      assert.ok(offRoadPlan.length <= maxExpected);
+      const offRoadHostiles = offRoadPlan.filter((s) => isHostileArchetype(s.archetype)).length;
+      if (day <= 2) {
+        assert.equal(offRoadHostiles, 0);
+      } else {
+        assert.ok(offRoadHostiles <= 3);
+      }
+      for (let i = 1; i < offRoadPlan.length; i++) {
+        assert.ok(
+          offRoadPlan[i].triggerTravelDist - offRoadPlan[i - 1].triggerTravelDist >= 25,
+          `Off-road spawns on Day ${day} must not stack at the same distance`
+        );
+      }
+    }
+
+    assert.equal(maxObservedRoute, maxExpected, `Day ${day} reaches max ${maxExpected} route sightings`);
+    assert.equal(
+      maxObservedOffRoad,
+      maxExpected,
+      `Day ${day} reaches max ${maxExpected} off-road sightings`
+    );
+  }
+});
+
+test('nocturnal tension ambient sounds trigger spatial whispers, whistles, and bush noises outdoors at night and stop indoors or at dawn', () => {
+  for (const expectedKind of [
+    'distant_whisper',
+    'eerie_whistle',
+    'bush_rustle',
+    'twig_crunch',
+    'distant_footsteps',
+  ] as const) {
+    assert.ok(
+      EARLY_NIGHT_SUSPENSE_VARIANTS.includes(expectedKind),
+      `Expected ${expectedKind} in early night suspense variants`
+    );
+  }
+
+  const baseNightOutside = {
+    nightFactor: 0.85,
+    escalation: 0.48,
+    day: 1,
+    completedDeliveriesCount: 0,
+    inCabinSafeZone: false,
+    inCabin: false,
+    inShopInterior: false,
+    inTownSanctuary: false,
+    hasVisibleOrChasingMonster: false,
+  };
+
+  assert.equal(computeNightSuspenseProfile(baseNightOutside).active, true);
+  assert.equal(computeNightSuspenseProfile({ ...baseNightOutside, nightFactor: 0.12 }).active, false);
+  assert.equal(computeNightSuspenseProfile({ ...baseNightOutside, inCabin: true }).active, false);
+  assert.equal(
+    computeNightSuspenseProfile({ ...baseNightOutside, inCabinSafeZone: true }).active,
+    false
+  );
+  assert.equal(
+    computeNightSuspenseProfile({ ...baseNightOutside, inShopInterior: true }).active,
+    false
+  );
+  assert.equal(
+    computeNightSuspenseProfile({ ...baseNightOutside, inTownSanctuary: true }).active,
+    false
+  );
+
+  const director = createNightSuspenseDirectorState(0.5);
+  let seqIdx = 0;
+  const seq = [0.22, 0.78, 0.12, 0.35, 0.61, 0.84];
+  const detRand = () => {
+    const v = seq[seqIdx % seq.length];
+    seqIdx += 1;
+    return v;
+  };
+
+  const graceTick = stepNightSuspenseDirector(director, baseNightOutside, 0.6, detRand);
+  assert.equal(graceTick.trigger, null);
+  assert.equal(graceTick.shouldStopImmediately, false);
+
+  const firstTick = stepNightSuspenseDirector(director, baseNightOutside, 2.5, detRand);
+  assert.ok(firstTick.trigger !== null);
+  assert.equal(firstTick.shouldStopImmediately, false);
+
+  const stopInsideShop = stepNightSuspenseDirector(
+    director,
+    { ...baseNightOutside, inShopInterior: true },
+    0.1,
+    detRand
+  );
+  assert.equal(stopInsideShop.trigger, null);
+  assert.equal(stopInsideShop.shouldStopImmediately, true);
+
+  stepNightSuspenseDirector(director, baseNightOutside, 10, detRand);
+  const stopAtDawn = stepNightSuspenseDirector(
+    director,
+    { ...baseNightOutside, nightFactor: 0.08 },
+    0.1,
+    detRand
+  );
+  assert.equal(stopAtDawn.trigger, null);
+  assert.equal(stopAtDawn.shouldStopImmediately, true);
+
+  const listenerPos = { x: 12, y: 1.7, z: 40 };
+  const listenerFwd = { x: 0, z: 1 };
+  const leftWhisper = computeNightSuspenseSpatialParams(
+    {
+      kind: 'distant_whisper',
+      stage: 'early',
+      intensity: 0.35,
+      gainScale: 0.9,
+      angleRad: Math.PI * 0.5,
+      distance: 14,
+      variationSeed: 0.25,
+      pitchScale: 0.91,
+      volumeJitter: 0.88,
+    },
+    listenerPos,
+    listenerFwd
+  );
+  const oppositeWhistle = computeNightSuspenseSpatialParams(
+    {
+      kind: 'eerie_whistle',
+      stage: 'early',
+      intensity: 0.35,
+      gainScale: 0.9,
+      angleRad: Math.PI * 1.5,
+      distance: 22,
+      variationSeed: 0.75,
+      pitchScale: 1.12,
+      volumeJitter: 1.1,
+    },
+    listenerPos,
+    listenerFwd
+  );
+  assert.ok(leftWhisper.stereoPan * oppositeWhistle.stereoPan < 0, 'Opposite angles pan to opposite ears');
+  assert.ok(leftWhisper.distanceAtten > oppositeWhistle.distanceAtten, 'Farther whistles attenuate more');
+  assert.notEqual(leftWhisper.pitchScale, oppositeWhistle.pitchScale);
+
+  const audio = new GameAudio();
+  audio.setMuted(true);
+  assert.doesNotThrow(() => {
+    audio.playNightSuspenseSound3D({
+      kind: 'distant_whisper',
+      stage: 'early',
+      intensity: 0.4,
+      gainScale: 0.85,
+      angleRad: 1.1,
+      distance: 15,
+      variationSeed: 0.4,
+    });
+    audio.updateNightSuspenseAudio(1.0, baseNightOutside);
+    audio.stopNightSuspenseAudio();
+  });
+});
+
+test('planting menu and all non-parchment menus use frosted dark panels with white borders instead of wood/brown backgrounds', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = process.cwd();
+
+  const indexCss = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
+  assert.ok(!/\.ps1-wood-/.test(indexCss), 'index.css should not define legacy ps1-wood-* rules');
+  assert.match(indexCss, /\.ps1-title-panel\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/s);
+  assert.match(indexCss, /\.ps1-title-panel\s*\{[^}]*border:\s*2px\s+solid\s+#ffffff/s);
+  assert.match(indexCss, /\.ps1-tutorial-frosted\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/s);
+
+  const standardizedComponents = [
+    'src/components/CabinStationModal.tsx',
+    'src/components/TownDialogueModal.tsx',
+    'src/components/AchievementsModal.tsx',
+    'src/components/GameModals.tsx',
+    'src/components/ErrorBoundary.tsx',
+    'src/components/PhotoGalleryModal.tsx',
+    'src/components/GameHud.tsx',
+    'src/components/TownCrystalsOverlay.tsx',
+  ];
+
+  for (const relPath of standardizedComponents) {
+    const src = fs.readFileSync(path.join(root, relPath), 'utf8');
+    assert.ok(!/ps1-wood-/.test(src), `${relPath} must not reference ps1-wood-* classes`);
+    assert.ok(
+      !/bg-\[#(?:241409|1c0f07|2c190c|382113|4a2b18|6e3a20|2a170c|1a0e06|160c05|9f7549|1a110a)\]/.test(src),
+      `${relPath} must not use legacy brown/wood container backgrounds`
+    );
+  }
+
+  const cabinModalSrc = fs.readFileSync(path.join(root, 'src/components/CabinStationModal.tsx'), 'utf8');
+  const plantBedSection = cabinModalSrc.slice(cabinModalSrc.indexOf('if (isPlantBedOpen)'));
+  assert.ok(
+    plantBedSection.includes('ps1-title-panel') && plantBedSection.includes('ps1-title-btn'),
+    'Planting menu should use ps1-title-panel and ps1-title-btn'
+  );
+  assert.ok(
+    cabinModalSrc.includes('ParchmentScrollFrame'),
+    'Cabin order board should preserve ParchmentScrollFrame identity'
+  );
+
+  const townModalSrc = fs.readFileSync(path.join(root, 'src/components/TownDialogueModal.tsx'), 'utf8');
+  assert.ok(
+    townModalSrc.includes('ps1-title-panel') && townModalSrc.includes('ps1-title-box'),
+    'Town shop and delivery modals should use ps1-title-panel and ps1-title-box'
+  );
+
+  const gallerySrc = fs.readFileSync(path.join(root, 'src/components/PhotoGalleryModal.tsx'), 'utf8');
+  assert.ok(
+    gallerySrc.includes('ps1-title-panel') && gallerySrc.includes('ps1-title-btn-selected'),
+    'Photo gallery modal should use frosted dark panel with white border styling'
+  );
+
+  const crystalSrc = fs.readFileSync(path.join(root, 'src/components/TownCrystalsOverlay.tsx'), 'utf8');
+  assert.ok(
+    crystalSrc.includes('ps1-tutorial-frosted') && crystalSrc.includes('border-white'),
+    'Town crystals overlay hint banner should use frosted dark panel with white border'
+  );
+});

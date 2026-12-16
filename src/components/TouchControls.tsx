@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { HudSnapshot } from '../game/types';
+import { PixelMushroomCoatIcon } from './PixelMushroomCoatIcon';
 import { PixelRaincoatIcon } from './PixelRaincoatIcon';
 import { PixelShopItemIcon } from './PixelShopItemIcon';
 
@@ -15,6 +16,7 @@ interface TouchControlsProps {
   onUseHotTea: () => void;
   onUseWarmElixir: () => void;
   onUnequipRaincoat: () => void;
+  onUnequipMushroomCoat: () => void;
   onTogglePolaroid: () => void;
   onShootPolaroid: () => void;
   onReloadPolaroid: () => void;
@@ -47,6 +49,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onUseHotTea,
   onUseWarmElixir,
   onUnequipRaincoat,
+  onUnequipMushroomCoat,
   onTogglePolaroid,
   onShootPolaroid,
   onReloadPolaroid,
@@ -559,6 +562,22 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             >
               <PixelRaincoatIcon size={18} worn />
               <span>{en ? 'Remove Coat' : 'Tirar Capa'}</span>
+            </button>
+          )}
+          {hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={en ? 'Remove mushroom coat' : 'Tirar casaco de cogumelos'}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onUnequipMushroomCoat();
+              }}
+              className="font-pixel ps1-hud-text inline-flex min-h-[42px] touch-none cursor-pointer items-center gap-1.5 border-2 border-[#d16244] bg-[#4f2217]/80 px-3 py-2 text-sm font-bold uppercase text-[#f6d0a4] shadow-[2px_2px_0px_#000000] active:scale-95"
+            >
+              <PixelMushroomCoatIcon size={18} worn />
+              <span>{en ? 'Remove Coat' : 'Tirar Casaco'}</span>
             </button>
           )}
           {showSecondaryAction && (

@@ -1829,9 +1829,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     bg.add(body, contents);
     interiorDetailGroup.add(bg);
   };
-  // Right-front corner behind packing bench
-  buildCornerCrate(2.92, 0.2, 2.9, 0.48, 0.42, 0.48, 0.14);
-  buildFloorBasket(2.44, 0.2, 2.98, 0.19);
+  // Right-front corner tucked cleanly beside coat rack (clear of full-body mirror at 2.84, 2.76)
+  buildFloorBasket(2.24, 0.2, 3.06, 0.17);
   // Back-right tucked next to oil barrel stand
   buildFloorBasket(1.42, 0.2, -2.92, 0.18);
   // Back-left tucked between cauldron bench & back wall

@@ -77,15 +77,15 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
       : '';
 
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/52 p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="shop-dialogue-title"
-          className="ps1-wood-panel font-pixel max-h-[94vh] w-full max-w-4xl overflow-y-auto touch-pan-y p-6 sm:p-7"
+          className="ps1-title-panel font-pixel max-h-[94vh] w-full max-w-4xl overflow-y-auto touch-pan-y p-6 sm:p-7"
         >
           {/* Topo: Nome da Cidade em branco pixelado + Saldo de moedas de casca no canto superior direito */}
-          <div className="ps1-wood-divider flex flex-wrap items-start justify-between gap-4 border-b-2 pb-3">
+          <div className="ps1-title-divider flex flex-wrap items-start justify-between gap-4 border-b-2 pb-3">
             <div>
               <h2
                 id="shop-dialogue-title"
@@ -99,7 +99,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="ps1-wood-box flex items-center gap-2 px-3 py-1.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]">
+              <div className="ps1-title-box flex items-center gap-2 px-3 py-1.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]">
                 <PixelShopItemIcon id="bark_coin" size={20} />
                 <span>
                   {hud.barkCoins} {en ? 'bark coins' : 'moedas de casca'}
@@ -108,7 +108,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
+                className="ps1-title-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold text-white"
               >
                 {isTouch ? (en ? 'Close' : 'Fechar') : en ? 'Close [E / Esc]' : 'Fechar [E / Esc]'}
               </button>
@@ -117,9 +117,9 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
 
           {/* Área de Entrega de Encomenda no topo quando o jogador traz a Caixa Embalada desta cidade */}
           {hasPackedBoxForTown && townOrder && deliveryReward && (
-            <div className="ps1-wood-box mt-4 flex flex-wrap items-center justify-between gap-4 border-2 !border-[#ffd966] p-4 shadow-[inset_0_0_0_2px_#7a5118]">
+            <div className="ps1-title-box mt-4 flex flex-wrap items-center justify-between gap-4 border-2 !border-[#ffd966] p-4 shadow-[inset_0_0_0_1px_rgba(255,217,102,0.35)]">
               <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center border-2 border-[#120904] bg-[#160c05] shadow-[inset_1px_1px_0_0_#4a2d18]">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center border-2 border-white/75 bg-black/50">
                   <PixelShopItemIcon id="sealed_crate" size={40} />
                 </div>
                 <div className="min-w-0">
@@ -155,7 +155,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                 disabled={!isNight}
                 onClick={onConfirmDelivery}
                 className={`shrink-0 whitespace-nowrap px-5 py-2.5 text-base font-bold ${
-                  isNight ? 'ps1-wood-btn-selected cursor-pointer' : 'ps1-wood-btn'
+                  isNight ? 'ps1-title-btn-selected cursor-pointer' : 'ps1-title-btn'
                 }`}
               >
                 {isNight
@@ -170,13 +170,13 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
           )}
 
           {/* Fala do lojista */}
-          <blockquote className="ps1-wood-box mt-4 px-4 py-3 text-base leading-relaxed text-white">
+          <blockquote className="ps1-title-box mt-4 px-4 py-3 text-base leading-relaxed text-white">
             “{dlg.greeting}”
           </blockquote>
 
-          {/* Prateleira de Suprimentos (Grade de Itens com divisórias rústicas e etiqueta em papel rasgado) */}
-          <div className="ps1-wood-box mt-4 p-4">
-            <div className="mb-3 flex items-center justify-between border-b-4 border-[#120904] pb-2 shadow-[0_2px_0_#5c381e]">
+          {/* Prateleira de Suprimentos */}
+          <div className="ps1-title-box mt-4 p-4">
+            <div className="ps1-title-divider mb-3 flex items-center justify-between border-b-2 pb-2">
               <span className="text-base font-bold uppercase tracking-wider text-white">
                 {en ? 'Supply Shelf' : 'Prateleira de Suprimentos'}
               </span>
@@ -231,13 +231,13 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                       onClick={() => onBuyOffer(shop.id, offer.id)}
                       className={`flex h-full flex-col justify-between gap-3 p-3.5 text-left ${
                         canBuy
-                          ? 'ps1-wood-btn cursor-pointer hover:border-[#ffd966]'
-                          : 'ps1-wood-btn'
+                          ? 'ps1-title-btn cursor-pointer hover:border-[#ffd966]'
+                          : 'ps1-title-btn'
                       }`}
                     >
                       <div className="flex w-full items-start gap-3">
                         {/* Ícone pixel art nítido na prateleira */}
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center border-2 border-[#120904] bg-[#160c05] shadow-[inset_1px_1px_0_0_#4a2d18]">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center border-2 border-white/75 bg-black/50">
                           <PixelShopItemIcon id={offer.id} size={40} />
                         </div>
 
@@ -258,8 +258,8 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Divisória de prateleira + Etiqueta de papel rasgado (#1f1208) + Botão rústico [COMPRAR] */}
-                      <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t-2 border-[#120904] pt-2.5 shadow-[inset_0_1px_0_#5c381e]">
+                      {/* Divisória + Etiqueta de preço + Botão de compra */}
+                      <div className="ps1-title-divider flex w-full flex-wrap items-center justify-between gap-2 border-t-2 pt-2.5">
                         <TornPaperNote
                           pxWidth={92}
                           className="inline-block"
@@ -279,12 +279,12 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
                         <span
                           className={`inline-block border-2 px-3.5 py-1.5 text-sm font-bold uppercase [text-shadow:2px_2px_0px_#000000] ${
                             isMaxed || isInstalled
-                              ? 'border-[#ffd966] bg-[#1a0e06] text-[#ffd966]'
+                              ? 'border-[#ffd966] bg-black/55 text-[#ffd966]'
                               : !available
-                              ? 'border-[#5c381e] bg-[#1a0e06] text-white'
+                              ? 'border-white/40 bg-black/45 text-white/75'
                               : canBuy
-                              ? 'border-white bg-[#2c190c] text-white underline decoration-2 underline-offset-4'
-                              : 'border-[#5c381e] bg-[#1a0e06] text-white'
+                              ? 'border-white bg-white/15 text-white underline decoration-2 underline-offset-4'
+                              : 'border-white/45 bg-black/45 text-white/80'
                           }`}
                         >
                           {isMaxed
@@ -363,14 +363,14 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
     : '';
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/52 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="recipient-dialogue-title"
-        className="ps1-wood-panel font-pixel max-h-[94vh] w-full max-w-xl overflow-y-auto touch-pan-y p-6 sm:p-7"
+        className="ps1-title-panel font-pixel max-h-[94vh] w-full max-w-xl overflow-y-auto touch-pan-y p-6 sm:p-7"
       >
-        <div className="ps1-wood-divider flex items-start justify-between gap-4 border-b-2 pb-3">
+        <div className="ps1-title-divider flex items-start justify-between gap-4 border-b-2 pb-3">
           <div>
             <div className="text-base font-bold text-white">
               {dlg.townName}
@@ -384,19 +384,19 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
+            className="ps1-title-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold text-white"
           >
             {isTouch ? (en ? 'Close' : 'Fechar') : en ? 'Close [E / Esc]' : 'Fechar [E / Esc]'}
           </button>
         </div>
 
-        <blockquote className="ps1-wood-box mt-4 px-4 py-3 text-base leading-relaxed text-white">
+        <blockquote className="ps1-title-box mt-4 px-4 py-3 text-base leading-relaxed text-white">
           “{dlg.greeting}”
         </blockquote>
 
         {order && (
-          <div className="ps1-wood-box mt-4 flex items-center gap-3.5 p-4 text-white">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center border-2 border-[#120904] bg-[#160c05] shadow-[inset_1px_1px_0_0_#4a2d18]">
+          <div className="ps1-title-box mt-4 flex items-center gap-3.5 p-4 text-white">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center border-2 border-white/75 bg-black/50">
               <PixelShopItemIcon id="sealed_crate" size={32} />
             </div>
             <div className="min-w-0 flex-1">
@@ -448,7 +448,7 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             disabled={!canDeliver}
             onClick={onConfirmDelivery}
             className={`shrink-0 whitespace-nowrap px-5 py-2.5 text-base font-bold ${
-              canDeliver ? 'ps1-wood-btn-selected cursor-pointer' : 'ps1-wood-btn'
+              canDeliver ? 'ps1-title-btn-selected cursor-pointer' : 'ps1-title-btn'
             }`}
           >
             {!isNight

@@ -330,6 +330,7 @@ export interface ViewmodelRig {
   polaroidCamGroup: THREE.Group;
   studyPickupGroup: THREE.Group;
   raincoatGroup: THREE.Group;
+  mushroomCoatGroup: THREE.Group;
   updateParcelBoxTexture: (
     townName: string,
     potionName: string,
@@ -401,7 +402,9 @@ export interface ViewmodelRig {
     holdingWaterBucket?: boolean,
     waterBucketHasWater?: boolean,
     wateringCanWater?: number,
-    bucketPourProgress?: number
+    bucketPourProgress?: number,
+    wearingMushroomCoat?: boolean,
+    coatEquipAnim?: number
   ) => void;
   dispose: () => void;
 }
@@ -919,6 +922,88 @@ export function createViewmodelRig(): ViewmodelRig {
 
   raincoatGroup.add(leftLapel, rightLapel);
   scene.add(raincoatGroup);
+
+  // Subtle first-person Mushroom Coat lapels (velvety umber wool + spotted mushroom-cap collar trim)
+  const mushroomCoatTex = makeCratePixelTex(16, (ctx, s) => {
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const seam = x === 0 || x === s - 1 || y === s - 2;
+        const weave = (x * 3 + y * 5) % 7 === 0;
+        ctx.fillStyle = seam ? '#3e2318' : weave ? '#6d4431' : '#583424';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  });
+  textures.push(mushroomCoatTex);
+
+  const mushroomTrimTex = makeCratePixelTex(16, (ctx, s) => {
+    ctx.fillStyle = '#8b2f21';
+    ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = '#6f2116';
+    ctx.fillRect(0, s - 3, s, 3);
+    ctx.fillStyle = '#f3e1c4';
+    ctx.fillRect(3, 3, 3, 2);
+    ctx.fillRect(10, 5, 3, 3);
+    ctx.fillRect(5, 10, 2, 2);
+    ctx.fillRect(12, 12, 2, 2);
+  });
+  textures.push(mushroomTrimTex);
+
+  const mushCoatMat = trackMat(
+    {
+      color: 0xffffff,
+      map: mushroomCoatTex,
+      emissive: 0x26140c,
+      emissiveIntensity: 0.35,
+    },
+    0.45,
+    0.82
+  );
+  const mushCapTrimMat = trackMat(
+    {
+      color: 0xffffff,
+      map: mushroomTrimTex,
+      emissive: 0x2d0f09,
+      emissiveIntensity: 0.3,
+    },
+    0.4,
+    0.72
+  );
+  const mushGillTrimMat = trackMat(
+    {
+      color: 0xdcc6a4,
+      emissive: 0x291e12,
+      emissiveIntensity: 0.25,
+    },
+    0.45,
+    0.85
+  );
+
+  const mushroomCoatGroup = new THREE.Group();
+  mushroomCoatGroup.visible = false;
+
+  const mushLeftLapel = new THREE.Group();
+  mushLeftLapel.position.set(-0.34, -0.34, -0.3);
+  mushLeftLapel.rotation.set(0.18, 0.42, -0.22);
+  const mushLeftBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.165, 0.22, 0.08)), mushCoatMat);
+  const mushLeftCapTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.22, 0.092)), mushCapTrimMat);
+  mushLeftCapTrim.position.x = 0.072;
+  const mushLeftGill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.21, 0.096)), mushGillTrimMat);
+  mushLeftGill.position.x = 0.092;
+  mushLeftLapel.add(mushLeftBody, mushLeftCapTrim, mushLeftGill);
+
+  const mushRightLapel = new THREE.Group();
+  mushRightLapel.position.set(0.34, -0.34, -0.3);
+  mushRightLapel.rotation.set(0.18, -0.42, 0.22);
+  const mushRightBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.165, 0.22, 0.08)), mushCoatMat);
+  const mushRightCapTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.22, 0.092)), mushCapTrimMat);
+  mushRightCapTrim.position.x = -0.072;
+  const mushRightGill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.21, 0.096)), mushGillTrimMat);
+  mushRightGill.position.x = -0.092;
+  mushRightLapel.add(mushRightBody, mushRightCapTrim, mushRightGill);
+
+  mushroomCoatGroup.add(mushLeftLapel, mushRightLapel);
+  scene.add(mushroomCoatGroup);
 
   // =========================================================================
   // STUDY KIT PICKUP ANIMATION (Book -> Backpack + Camera Strap Over Head)
@@ -1909,7 +1994,9 @@ export function createViewmodelRig(): ViewmodelRig {
     holdingWaterBucket = false,
     waterBucketHasWater = false,
     wateringCanWater = 4,
-    bucketPourProgress = 0
+    bucketPourProgress = 0,
+    wearingMushroomCoat = false,
+    coatEquipAnim = 0
   ) => {
     const rawDt = lastElapsed < 0 ? 0.016 : elapsed - lastElapsed;
     lastElapsed = elapsed;
@@ -2036,7 +2123,9 @@ export function createViewmodelRig(): ViewmodelRig {
     polaroidFilmGroup.visible = showPolaroidFilm;
     waterBucketGroup.visible = showWaterBucket;
     bucketWaterSurface.visible = waterBucketHasWater;
+    const showMushroomCoat = Boolean(wearingMushroomCoat && !wearingRaincoat);
     raincoatGroup.visible = wearingRaincoat;
+    mushroomCoatGroup.visible = showMushroomCoat;
 
     let sneezeDropY = 0;
     let sneezeJoltZ = 0;
@@ -2067,12 +2156,26 @@ export function createViewmodelRig(): ViewmodelRig {
         ? Math.abs(Math.sin(gaitPhase)) * 0.016 * moveFactor
         : Math.sin(elapsed * 2.2) * 0.005) - sneezeDropY;
 
+    const drapeT = Math.min(1, Math.max(0, coatEquipAnim));
+    const drapeOffsetY = drapeT > 0 ? Math.sin(drapeT * Math.PI) * 0.045 - (1 - drapeT) * 0.055 : 0;
+    const drapeScale = drapeT > 0 ? 0.94 + Math.sin(drapeT * Math.PI * 0.5) * 0.08 : 1;
+
     if (wearingRaincoat) {
       const coatSwayX = -strafe * 0.018 + bobX * 0.55;
-      const coatBobY = -bobY * 0.65 + (isMounted ? Math.sin(elapsed * 4.5) * 0.008 : 0);
+      const coatBobY = -bobY * 0.65 + (isMounted ? Math.sin(elapsed * 4.5) * 0.008 : 0) + drapeOffsetY;
       raincoatGroup.position.set(coatSwayX, coatBobY, (isMounted ? -0.02 : 0) + sneezeJoltZ * 0.6);
       raincoatGroup.rotation.z = -strafe * 0.055 - bobX * 0.4;
       raincoatGroup.rotation.x = sneezePitch * 0.45;
+      raincoatGroup.scale.setScalar(drapeScale);
+    }
+
+    if (showMushroomCoat) {
+      const coatSwayX = -strafe * 0.018 + bobX * 0.55;
+      const coatBobY = -bobY * 0.65 + (isMounted ? Math.sin(elapsed * 4.5) * 0.008 : 0) + drapeOffsetY;
+      mushroomCoatGroup.position.set(coatSwayX, coatBobY, (isMounted ? -0.02 : 0) + sneezeJoltZ * 0.6);
+      mushroomCoatGroup.rotation.z = -strafe * 0.055 - bobX * 0.4;
+      mushroomCoatGroup.rotation.x = sneezePitch * 0.45;
+      mushroomCoatGroup.scale.setScalar(drapeScale);
     }
 
     // 1) Study Kit Pickup Choreography (4 stages across 1.6s) OR Polaroid Neck-to-Eye Equip/Unequip
@@ -2437,6 +2540,7 @@ export function createViewmodelRig(): ViewmodelRig {
     polaroidCamGroup,
     studyPickupGroup,
     raincoatGroup,
+    mushroomCoatGroup,
     updateParcelBoxTexture,
     setPolaroidCapturedImage,
     setPolaroidFilmStatus: drawFilmCounterCanvas,

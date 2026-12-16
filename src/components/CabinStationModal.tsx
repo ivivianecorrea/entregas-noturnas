@@ -499,19 +499,19 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
   // 2. PLANTIO NO CANTEIRO
   if (isPlantBedOpen) {
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/52 p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="plant-bed-title"
-          className="ps1-wood-panel w-full max-w-md p-6 sm:p-7"
+          className="ps1-title-panel font-pixel w-full max-w-md p-6 sm:p-7"
         >
-          <div className="flex items-start justify-between gap-4 border-b-2 ps1-wood-divider pb-3">
+          <div className="ps1-title-divider flex items-start justify-between gap-4 border-b-2 pb-3">
             <div>
               <h2 id="plant-bed-title" className="text-2xl font-bold text-white">
                 {en ? 'Plant in Garden Bed' : 'Plantar no Canteiro'}
               </h2>
-              <p className="mt-1 text-base text-white">
+              <p className="mt-1 text-sm leading-snug text-white/90 sm:text-base">
                 {en
                   ? 'Pick a sprout and then water it using the Watering Can by the door.'
                   : 'Escolha uma muda e depois regue com o Regador da porta.'}
@@ -520,38 +520,51 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="ps1-wood-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold"
+              className="ps1-title-btn shrink-0 cursor-pointer whitespace-nowrap px-4 py-2 text-base font-bold text-white"
             >
               {en ? 'Close' : 'Fechar'}
             </button>
           </div>
 
-          <div className="mt-4 max-h-[55vh] overflow-y-auto pr-1 flex flex-col gap-3">
+          <div className="mt-4 flex max-h-[55vh] flex-col gap-3 overflow-y-auto pr-1">
             {PLANT_IDS.map((pid) => {
               const seedCount = hud.seeds[pid] ?? 0;
               const ingFallback = seedCount > 0 ? 0 : hud.ingredients[pid] ?? 0;
               const count = seedCount > 0 ? seedCount : ingFallback;
               const ingName = getIngredientName(pid, lang, INGREDIENT_NAMES[pid]);
+              const available = count > 0;
               return (
                 <button
                   key={pid}
                   type="button"
-                  disabled={count <= 0}
+                  disabled={!available}
                   onClick={() => onPlantSeed(pid)}
-                  className="ps1-wood-btn flex cursor-pointer items-center justify-between p-4 text-left"
+                  className={`ps1-title-btn flex items-center justify-between gap-3 p-4 text-left ${
+                    available ? 'cursor-pointer' : 'cursor-not-allowed'
+                  }`}
                 >
-                  <div>
-                    <div className="text-lg font-bold text-white">
-                      {count > 0 ? '> ' : ''}
+                  <div className="min-w-0">
+                    <div
+                      className={`text-lg font-bold ${
+                        available ? 'text-white' : 'text-white/75'
+                      }`}
+                    >
+                      {available ? '> ' : ''}
                       {en ? `${ingName} Seed` : `Muda de ${ingName}`}
                     </div>
-                    <div className="text-base text-white">
+                    <div className="mt-0.5 text-xs leading-snug text-white/85 sm:text-sm">
                       {en
                         ? '2 days if watered (3 days without water)'
                         : '2 dias se regar (3 dias sem regar)'}
                     </div>
                   </div>
-                  <span className="text-lg font-bold text-white">x{count}</span>
+                  <span
+                    className={`shrink-0 text-lg font-bold tabular-nums ${
+                      available ? 'text-[#a7f3d0]' : 'text-white/60'
+                    }`}
+                  >
+                    x{count}
+                  </span>
                 </button>
               );
             })}

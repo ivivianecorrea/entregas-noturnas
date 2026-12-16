@@ -175,6 +175,7 @@ export interface ColdExposureStepInput {
   rainIntensity: number;
   isInsideCabin: boolean;
   wearingRaincoat: boolean;
+  wearingMushroomCoat?: boolean;
   coldImmune?: boolean;
   cabinHearthLit?: boolean;
   isNight?: boolean;
@@ -217,7 +218,7 @@ export function stepRainColdExposure(
   const rainingOutdoors = !input.isInsideCabin && intensity >= 0.15;
   const coldUnheatedCabin = input.isInsideCabin && input.cabinHearthLit === false;
 
-  if (input.coldImmune) {
+  if (input.coldImmune || input.wearingMushroomCoat) {
     if (state.pendingCold) {
       state.exposure = COLD_EXPOSURE_THRESHOLD;
       return {
@@ -226,7 +227,7 @@ export function stepRainColdExposure(
       };
     }
     const prevExp = state.exposure;
-    const warmDecay = 3.5;
+    const warmDecay = input.coldImmune ? 3.5 : 2.6;
     state.exposure = clamp(state.exposure - warmDecay * safeDt, 0, COLD_EXPOSURE_THRESHOLD);
     return {
       justCrossedThreshold: false,
@@ -490,6 +491,160 @@ export function loadPersistedRaincoatState(
     return {
       hasRaincoat,
       wearingRaincoat: hasRaincoat && Boolean(parsed.wearingRaincoat),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export const MUSHROOM_COAT_STATE_KEY = 'vespera_mushroom_coat_state_v1';
+
+export interface PersistedMushroomCoatState {
+  hasMushroomCoat: boolean;
+  wearingMushroomCoat: boolean;
+}
+
+export interface CoatRackGarmentState {
+  hasRaincoat: boolean;
+  wearingRaincoat: boolean;
+  hasMushroomCoat: boolean;
+  wearingMushroomCoat: boolean;
+}
+
+export type CoatRackGarmentTarget = 'raincoat' | 'mushroom_coat';
+
+export interface CoatRackGarmentResult {
+  hasRaincoat: boolean;
+  wearingRaincoat: boolean;
+  hasMushroomCoat: boolean;
+  wearingMushroomCoat: boolean;
+  rackHasRaincoat: boolean;
+  rackHasMushroomCoat: boolean;
+  action: 'picked_up' | 'equipped' | 'swapped' | 'hung_up';
+  swappedOut: CoatRackGarmentTarget | null;
+  wasWearing: boolean;
+  message: string;
+}
+
+export function interactCoatRackGarment(
+  state: CoatRackGarmentState,
+  target: CoatRackGarmentTarget,
+  lang: GameLanguage = 'pt-BR'
+): CoatRackGarmentResult {
+  const en = lang === 'en';
+  const curHasRain = Boolean(state.hasRaincoat);
+  const curWearRain = curHasRain && Boolean(state.wearingRaincoat);
+  const curHasMush = Boolean(state.hasMushroomCoat);
+  const curWearMush = curHasMush && Boolean(state.wearingMushroomCoat);
+
+  if (target === 'mushroom_coat') {
+    if (!curHasMush) {
+      const swappedRaincoat = curHasRain || curWearRain;
+      return {
+        hasRaincoat: false,
+        wearingRaincoat: false,
+        hasMushroomCoat: true,
+        wearingMushroomCoat: true,
+        rackHasRaincoat: true,
+        rackHasMushroomCoat: false,
+        action: swappedRaincoat ? 'swapped' : 'equipped',
+        swappedOut: swappedRaincoat ? 'raincoat' : null,
+        wasWearing: curWearRain,
+        message: swappedRaincoat
+          ? en
+            ? 'You returned the Yellow Raincoat to its hook and put on the Mushroom Coat!'
+            : 'Você devolveu a Capa de Chuva ao gancho e vestiu o Casaco de Cogumelos!'
+          : en
+          ? 'You put on the Mushroom Coat! Its velvety warmth shields you from the cold.'
+          : 'Você vestiu o Casaco de Cogumelos! O calor aveludado protege contra o frio.',
+      };
+    }
+    return {
+      hasRaincoat: curHasRain,
+      wearingRaincoat: curWearRain,
+      hasMushroomCoat: false,
+      wearingMushroomCoat: false,
+      rackHasRaincoat: !curHasRain,
+      rackHasMushroomCoat: true,
+      action: 'hung_up',
+      swappedOut: null,
+      wasWearing: curWearMush,
+      message: curWearMush
+        ? en
+          ? 'You took off and hung the Mushroom Coat on the coat rack.'
+          : 'Você tirou e pendurou o Casaco de Cogumelos no cabideiro.'
+        : en
+        ? 'You hung the Mushroom Coat back on the coat rack.'
+        : 'Você pendurou o Casaco de Cogumelos de volta no cabideiro.',
+    };
+  }
+
+  // Target: yellow raincoat
+  if (!curHasRain && (curHasMush || curWearMush)) {
+    return {
+      hasRaincoat: true,
+      wearingRaincoat: true,
+      hasMushroomCoat: false,
+      wearingMushroomCoat: false,
+      rackHasRaincoat: false,
+      rackHasMushroomCoat: true,
+      action: 'swapped',
+      swappedOut: 'mushroom_coat',
+      wasWearing: curWearMush,
+      message: en
+        ? 'You returned the Mushroom Coat to its hook and put on the Yellow Raincoat!'
+        : 'Você devolveu o Casaco de Cogumelos ao gancho e vestiu a Capa de Chuva Amarela!',
+    };
+  }
+
+  const rainRes = interactRaincoatRack(curHasRain, curWearRain, lang);
+  return {
+    hasRaincoat: rainRes.hasRaincoat,
+    wearingRaincoat: rainRes.wearingRaincoat,
+    hasMushroomCoat: curHasMush,
+    wearingMushroomCoat: curWearMush,
+    rackHasRaincoat: rainRes.rackHasRaincoat,
+    rackHasMushroomCoat: !curHasMush,
+    action: rainRes.action,
+    swappedOut: null,
+    wasWearing: rainRes.wasWearing,
+    message: rainRes.message,
+  };
+}
+
+export function savePersistedMushroomCoatState(
+  hasMushroomCoat: boolean,
+  wearingMushroomCoat: boolean,
+  storage?: StorageLike | null
+): void {
+  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!target) return;
+  try {
+    const cleanHas = Boolean(hasMushroomCoat);
+    const payload: PersistedMushroomCoatState = {
+      hasMushroomCoat: cleanHas,
+      wearingMushroomCoat: cleanHas && Boolean(wearingMushroomCoat),
+    };
+    target.setItem(MUSHROOM_COAT_STATE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+export function loadPersistedMushroomCoatState(
+  storage?: StorageLike | null
+): PersistedMushroomCoatState | null {
+  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!target) return null;
+  try {
+    const raw = target.getItem(MUSHROOM_COAT_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedMushroomCoatState>;
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const hasMushroomCoat = Boolean(parsed.hasMushroomCoat);
+    return {
+      hasMushroomCoat,
+      wearingMushroomCoat: hasMushroomCoat && Boolean(parsed.wearingMushroomCoat),
     };
   } catch {
     return null;
@@ -767,3 +922,102 @@ export function writeLightningBoltSegments(
 
   return segIdx * 2;
 }
+
+export interface HudWeatherTempInput {
+  hourFloat: number;
+  weatherState: WeatherKind;
+  rainIntensity: number;
+  inCrossroadsFog: boolean;
+  inCabin: boolean;
+  cabinHearthLit: boolean;
+  nearCampfire: boolean;
+  coldImmunityTimer: number;
+  wearingMushroomCoat: boolean;
+  wearingRaincoat: boolean;
+}
+
+export interface HudWeatherTempInfo {
+  weatherLabel: string;
+  temperatureC: number;
+  tone: 'clear' | 'rain' | 'storm' | 'cold';
+}
+
+export function computeHudWeatherTemperature(
+  input: HudWeatherTempInput,
+  lang: GameLanguage = 'pt-BR'
+): HudWeatherTempInfo {
+  const en = lang === 'en';
+  const rawHour = Number.isFinite(input.hourFloat) ? input.hourFloat : 13.5;
+  const h = ((rawHour % 24) + 24) % 24;
+  const intensity = clamp(input.rainIntensity, 0, 1);
+  const isStorm = input.weatherState === 'heavy_rain' || intensity >= 0.72;
+  const isRain = !isStorm && (input.weatherState === 'light_rain' || intensity >= 0.15);
+
+  let temp = 14.5 + 6.5 * Math.cos(((h - 14.0) / 24) * Math.PI * 2);
+
+  if (isStorm) {
+    temp -= 4.5;
+  } else if (isRain) {
+    temp -= 2.5;
+  }
+  if (input.inCrossroadsFog) {
+    temp -= 2.0;
+  }
+
+  if (input.inCabin) {
+    if (input.cabinHearthLit) {
+      temp = Math.max(temp + 5, 20);
+    } else {
+      temp -= 3;
+    }
+  }
+  if (input.nearCampfire) {
+    temp = Math.max(temp + 7, 23);
+  }
+  if (input.coldImmunityTimer > 0) {
+    temp = Math.max(temp + 5, 19);
+  }
+  if (input.wearingMushroomCoat) {
+    temp = Math.max(temp + 6, 18);
+  } else if (input.wearingRaincoat && (isRain || isStorm) && !input.inCabin) {
+    temp += 2;
+  }
+
+  const temperatureC = Math.round(clamp(temp, 2, 32));
+
+  if (isStorm) {
+    return {
+      weatherLabel: en ? 'Storm' : 'Tempestade',
+      temperatureC,
+      tone: 'storm',
+    };
+  }
+  if (isRain) {
+    return {
+      weatherLabel: en ? 'Rainy' : 'Chuvoso',
+      temperatureC,
+      tone: 'rain',
+    };
+  }
+  if (input.inCrossroadsFog) {
+    return {
+      weatherLabel: en ? 'Foggy' : 'Neblina',
+      temperatureC,
+      tone: 'cold',
+    };
+  }
+  if (temperatureC <= 11) {
+    return {
+      weatherLabel: en ? 'Cold' : 'Frio',
+      temperatureC,
+      tone: 'cold',
+    };
+  }
+
+  return {
+    weatherLabel: en ? 'Clear' : 'Limpo',
+    temperatureC,
+    tone: 'clear',
+  };
+}
+

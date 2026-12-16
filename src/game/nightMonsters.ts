@@ -301,61 +301,155 @@ export function areHostileMonstersUnlocked(
   return deliveryNumber >= 3;
 }
 
-function pickHarmlessSighting(rng: () => number, day?: number): MonsterArchetype {
-  const silChance = day !== undefined && day <= 1 ? 0.58 : 0.28;
-  if (rng() < silChance) return 'distant_silhouette';
-  return UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
+export const PEACEFUL_MONSTER_ARCHETYPES: readonly MonsterArchetype[] = [
+  'distant_silhouette',
+  'peeking_gnome',
+  'tall_big_eyes',
+  'smooth_watcher',
+];
+
+export function getMaxPeacefulSightingsForDay(day: number): number {
+  const safeDay = Math.max(1, Math.floor(Number.isFinite(day) ? day : 1));
+  if (safeDay <= 3) return 3;
+  if (safeDay === 4) return 5;
+  return 6;
+}
+
+function pickHarmlessSighting(
+  rng: () => number,
+  day?: number,
+  avoidArchetype?: MonsterArchetype | null
+): MonsterArchetype {
+  const silChance = day !== undefined && day <= 1 ? 0.56 : 0.28;
+  let picked: MonsterArchetype =
+    rng() < silChance
+      ? 'distant_silhouette'
+      : UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
+  if (avoidArchetype && picked === avoidArchetype && rng() < 0.85) {
+    const alts = PEACEFUL_MONSTER_ARCHETYPES.filter((a) => a !== avoidArchetype);
+    picked = alts[Math.floor(rng() * alts.length)];
+  }
+  return picked;
+}
+
+function pickWeightedCount(
+  r: number,
+  weights: ReadonlyArray<{ count: number; weight: number }>
+): number {
+  const total = weights.reduce((acc, entry) => acc + Math.max(0, entry.weight), 0);
+  if (total <= 0) return weights[0]?.count ?? 0;
+  let cursor = r * total;
+  for (const entry of weights) {
+    cursor -= Math.max(0, entry.weight);
+    if (cursor < 0) return entry.count;
+  }
+  return weights[weights.length - 1].count;
 }
 
 /**
- * Rolls between 0 and 3 creature encounters for a single route trip (never > 3, not always 3).
- * Nights 1-2 & tutorial only produce optional harmless sightings; Night 3+ unlocks real hostiles.
+ * Rolls creature encounters for a single route trip:
+ * - Days 1-3 (and legacy day-less mode): capped at <= 3 encounters per trip (wider spacing on Days 1-2).
+ * - Day 4+: progressively scales up to 5 (Day 4) and 6 (Day 5+) encounters per trip.
+ * - Nights 1-2 & unfinished tutorial only produce peaceful observer sightings; Day 3+ unlocks hostiles.
  */
 export function rollSingleTripEncounterCount(
   deliveryNumber = 3,
   rng: () => number = Math.random,
   aggroScale = 1,
   options?: RouteEncounterOptions
-): 0 | 1 | 2 | 3 {
-  const r = rng();
+): number {
+  const r = Math.min(0.999999, Math.max(0, rng()));
 
   if (options?.tutorialCompleted === false) {
-    return r < 0.55 ? 0 : 1;
+    const day = Math.max(1, options.day ?? 1);
+    if (day <= 1) {
+      return r < 0.4 ? 0 : r < 0.78 ? 1 : r < 0.94 ? 2 : 3;
+    }
+    return r < 0.22 ? 0 : r < 0.58 ? 1 : r < 0.85 ? 2 : 3;
   }
 
   if (options?.day !== undefined) {
     const day = Math.max(1, options.day);
+    const maxForDay = getMaxPeacefulSightingsForDay(day);
+
     if (day === 1) {
-      if (r < 0.5) return 0;
-      return r < 0.88 ? 1 : 2;
+      const calmBoost = aggroScale < 1 ? (1 - aggroScale) * 0.18 : 0;
+      const fierceBoost = aggroScale > 1 ? (aggroScale - 1) * 0.08 : 0;
+      return Math.min(
+        maxForDay,
+        pickWeightedCount(r, [
+          { count: 0, weight: Math.max(0.14, 0.28 + calmBoost - fierceBoost) },
+          { count: 1, weight: 0.38 },
+          { count: 2, weight: 0.22 },
+          { count: 3, weight: Math.max(0.06, 0.12 - calmBoost * 0.4 + fierceBoost) },
+        ])
+      );
     }
     if (day === 2) {
-      if (r < 0.25) return 0;
-      if (r < 0.7) return 1;
-      return 2;
+      const calmBoost = aggroScale < 1 ? (1 - aggroScale) * 0.14 : 0;
+      const fierceBoost = aggroScale > 1 ? (aggroScale - 1) * 0.08 : 0;
+      return Math.min(
+        maxForDay,
+        pickWeightedCount(r, [
+          { count: 0, weight: Math.max(0.08, 0.15 + calmBoost - fierceBoost) },
+          { count: 1, weight: 0.30 },
+          { count: 2, weight: 0.33 },
+          { count: 3, weight: Math.max(0.10, 0.22 - calmBoost * 0.4 + fierceBoost) },
+        ])
+      );
+    }
+    if (day === 3) {
+      let pZero = 0.10;
+      let pOne = 0.22;
+      let pTwo = 0.66;
+      if (aggroScale < 1) {
+        const calm = 1 - aggroScale;
+        pZero = Math.min(0.32, pZero + calm * 0.2);
+        pOne = Math.min(0.42, pOne + calm * 0.14);
+        pTwo = Math.min(0.88, pTwo + calm * 0.18);
+      } else if (aggroScale > 1) {
+        const fierce = aggroScale - 1;
+        pZero = Math.max(0.04, pZero - fierce * 0.08);
+        pOne = Math.max(0.12, pOne - fierce * 0.12);
+        pTwo = Math.max(0.46, pTwo - fierce * 0.22);
+      }
+      if (r < pZero) return 0;
+      if (r < pZero + pOne) return 1;
+      if (r < pTwo) return 2;
+      return 3;
     }
 
-    const lateRamp = Math.min(0.06, (day - 3) * 0.02);
-    let pZero = Math.max(0.08, 0.14 - lateRamp);
-    let pOne = Math.max(0.18, 0.26 - lateRamp);
-    let pTwo = Math.max(0.56, 0.68 - lateRamp * 2);
-
-    if (aggroScale < 1) {
-      const calm = 1 - aggroScale;
-      pZero = Math.min(0.42, pZero + calm * 0.24);
-      pOne = Math.min(0.45, pOne + calm * 0.12);
-      pTwo = Math.min(0.92, pTwo + calm * 0.2);
-    } else if (aggroScale > 1) {
-      const fierce = aggroScale - 1;
-      pZero = Math.max(0.04, pZero - fierce * 0.1);
-      pOne = Math.max(0.1, pOne - fierce * 0.14);
-      pTwo = Math.max(0.42, pTwo - fierce * 0.25);
+    if (day === 4) {
+      const calm = aggroScale < 1 ? 1 - aggroScale : 0;
+      const fierce = aggroScale > 1 ? aggroScale - 1 : 0;
+      return Math.min(
+        maxForDay,
+        pickWeightedCount(r, [
+          { count: 0, weight: calm > 0.05 ? 0.08 * calm : 0 },
+          { count: 1, weight: Math.max(0.05, 0.10 + calm * 0.12 - fierce * 0.04) },
+          { count: 2, weight: Math.max(0.12, 0.22 + calm * 0.10 - fierce * 0.06) },
+          { count: 3, weight: 0.30 },
+          { count: 4, weight: Math.max(0.14, 0.24 - calm * 0.08 + fierce * 0.08) },
+          { count: 5, weight: Math.max(0.06, 0.14 - calm * 0.10 + fierce * 0.10) },
+        ])
+      );
     }
 
-    if (r < pZero) return 0;
-    if (r < pZero + pOne) return 1;
-    if (r < pTwo) return 2;
-    return 3;
+    // Day 5+: scales gradually up to 6 spaced sightings per route trip
+    const lateShift = Math.min(0.10, Math.max(0, day - 5) * 0.03);
+    const calm = aggroScale < 1 ? 1 - aggroScale : 0;
+    const fierce = aggroScale > 1 ? aggroScale - 1 : 0;
+    return Math.min(
+      maxForDay,
+      pickWeightedCount(r, [
+        { count: 1, weight: calm > 0.05 ? 0.12 * calm : 0 },
+        { count: 2, weight: Math.max(0.04, 0.10 + calm * 0.10 - lateShift * 0.4) },
+        { count: 3, weight: Math.max(0.10, 0.20 + calm * 0.08 - lateShift * 0.4) },
+        { count: 4, weight: 0.28 },
+        { count: 5, weight: Math.max(0.14, 0.24 + lateShift * 0.4 - calm * 0.08 + fierce * 0.06) },
+        { count: 6, weight: Math.max(0.08, 0.18 + lateShift * 0.6 - calm * 0.10 + fierce * 0.10) },
+      ])
+    );
   }
 
   const stage = getDeliveryStage(deliveryNumber);
@@ -400,10 +494,15 @@ export function rollSingleTripEncounterCount(
   return 3;
 }
 
+const ROUTE_SPACED_ANCHORS_4 = [0.14, 0.37, 0.61, 0.84] as const;
+const ROUTE_SPACED_ANCHORS_5 = [0.13, 0.31, 0.49, 0.67, 0.85] as const;
+const ROUTE_SPACED_ANCHORS_6 = [0.12, 0.27, 0.42, 0.57, 0.72, 0.87] as const;
+
 /**
- * Generates an unpredictable 0-3 encounter schedule per town route based on current delivery number,
- * advancing night count, traversal direction (outbound/inbound), and town-specific monster exclusivity.
- * Hostile monsters are strictly locked until Night 3+ (after tutorial completion).
+ * Generates a spatially separated encounter schedule per town route based on current day,
+ * delivery number, traversal direction (outbound/inbound), and town-specific exclusivity.
+ * Hostile monsters are strictly locked until Day 3+ (after tutorial completion) and capped at
+ * <= 3 per route trip, while peaceful observer sightings scale from max 3 (Days 1-3) up to 6 (Day 5+).
  */
 export function generateRouteEncounterPlan(
   deliveryNumber = 3,
@@ -426,28 +525,43 @@ export function generateRouteEncounterPlan(
     const count = rollSingleTripEncounterCount(deliveryNumber, rng, aggroScale, options);
     if (count === 0) continue;
 
-    // Candidate windows leaving silent stretches at start, middle, and town entrance
-    const candidateWindows = [0.20, 0.36, 0.54, 0.70, 0.84];
     const picked: number[] = [];
-    const pool = [...candidateWindows];
-
-    for (let i = 0; i < count && pool.length > 0; i++) {
-      const idx = Math.floor(rng() * pool.length);
-      const base = pool.splice(idx, 1)[0];
-      const jitter = (rng() - 0.5) * 0.05;
-      picked.push(Math.max(0.16, Math.min(0.86, base + jitter)));
-      // Remove adjacent window to enforce quiet suspenseful stretches between encounters
-      for (let j = pool.length - 1; j >= 0; j--) {
-        if (Math.abs(pool[j] - base) < 0.17) {
-          pool.splice(j, 1);
+    if (count <= 3) {
+      // Wide quiet stretches at start, middle, and town entrance
+      const pool = [0.18, 0.35, 0.53, 0.70, 0.86];
+      for (let i = 0; i < count && pool.length > 0; i++) {
+        const idx = Math.floor(rng() * pool.length);
+        const base = pool.splice(idx, 1)[0];
+        const jitter = (rng() - 0.5) * 0.045;
+        picked.push(Math.max(0.15, Math.min(0.88, base + jitter)));
+        for (let j = pool.length - 1; j >= 0; j--) {
+          if (Math.abs(pool[j] - base) < 0.17) {
+            pool.splice(j, 1);
+          }
         }
+      }
+      picked.sort((a, b) => a - b);
+    } else {
+      const anchors =
+        count === 4
+          ? ROUTE_SPACED_ANCHORS_4
+          : count === 5
+          ? ROUTE_SPACED_ANCHORS_5
+          : ROUTE_SPACED_ANCHORS_6;
+      const jitterSpan = count === 4 ? 0.04 : count === 5 ? 0.032 : 0.026;
+      for (let i = 0; i < anchors.length; i++) {
+        const base = anchors[i];
+        const jitter = (rng() - 0.5) * jitterSpan;
+        picked.push(Math.max(0.10, Math.min(0.89, base + jitter)));
       }
     }
 
-    picked.sort((a, b) => a - b);
-
     const exclusive = ROUTE_EXCLUSIVE_MONSTER[townId];
     const allowJumpscareStalker = hostilesUnlocked && deliveryNumber >= 3;
+    const maxHostilesThisTrip = 3;
+    let hostilesAssigned = 0;
+    let lastPeaceful: MonsterArchetype | null = null;
+
     plan[townId] = picked.map((triggerProgress, i) => {
       let archetype: MonsterArchetype;
 
@@ -458,13 +572,21 @@ export function generateRouteEncounterPlan(
         } else if (day === undefined && deliveryNumber === 2) {
           archetype = UNCANNY_ARCHETYPES[Math.floor(rng() * UNCANNY_ARCHETYPES.length)];
         } else {
-          archetype = pickHarmlessSighting(rng, day);
+          archetype = pickHarmlessSighting(rng, day, lastPeaceful);
         }
       } else {
-        // Night 3+ (with tutorial completed): alternate organically between hostiles and uncanny sightings
-        const eerieChance = picked.length >= 2 && i === 0 ? 0.32 : 0.18;
-        if (rng() < eerieChance) {
-          archetype = pickHarmlessSighting(rng, day);
+        // Day 3+ (with tutorial completed): keep hostiles capped <= 3 per trip while peaceful
+        // observer sightings fill additional slots up to 5 (Day 4) or 6 (Day 5+)
+        const remainingSlots = picked.length - i;
+        const eerieChance =
+          picked.length >= 4
+            ? 0.42
+            : picked.length >= 2 && i === 0
+            ? 0.32
+            : 0.18;
+        const mustBePeaceful = hostilesAssigned >= maxHostilesThisTrip;
+        if (mustBePeaceful || (rng() < eerieChance && (hostilesAssigned > 0 || remainingSlots > 1))) {
+          archetype = pickHarmlessSighting(rng, day, lastPeaceful);
         } else if (day !== undefined) {
           const stalkerChance = allowJumpscareStalker
             ? Math.min(0.36, 0.18 + Math.max(0, day - 3) * 0.06)
@@ -480,14 +602,22 @@ export function generateRouteEncounterPlan(
               : NON_STALKER_LATE_ARCHETYPES;
             archetype = latePool[Math.floor(rng() * latePool.length)];
           }
+          hostilesAssigned += 1;
         } else if (i === picked.length - 1 && rng() < 0.6) {
           archetype = exclusive;
+          hostilesAssigned += 1;
         } else if (rng() < 0.35) {
           archetype = exclusive;
+          hostilesAssigned += 1;
         } else {
           archetype =
             COMMON_HOSTILE_ARCHETYPES[Math.floor(rng() * COMMON_HOSTILE_ARCHETYPES.length)];
+          hostilesAssigned += 1;
         }
+      }
+
+      if (!isHostileArchetype(archetype)) {
+        lastPeaceful = archetype;
       }
 
       return {
@@ -504,9 +634,9 @@ export function generateRouteEncounterPlan(
   return plan;
 }
 
-export const ON_ROAD_MAX_ENCOUNTER_CHANCES = 3;
-export const OFF_ROAD_MIN_ENCOUNTER_CHANCES = 4;
-export const OFF_ROAD_MAX_ENCOUNTER_CHANCES = 5;
+export const ON_ROAD_MAX_ENCOUNTER_CHANCES = 6;
+export const OFF_ROAD_MIN_ENCOUNTER_CHANCES = 1;
+export const OFF_ROAD_MAX_ENCOUNTER_CHANCES = 6;
 export const OFF_ROAD_DISTANCE_THRESHOLD = 14;
 
 export interface OffRoadEncounterSlot extends RouteEncounterSlot {
@@ -533,21 +663,48 @@ export function getNearestTownSector(x: number, z: number): TownId {
 }
 
 /**
- * Off-road exploration across the full forest yields 4 to 5 encounter chances from Night 3+
- * (higher sighting density than the 0..3 chances along the marked roads), while Nights 1-2 stay non-hostile.
+ * Off-road exploration across the forest follows the day curve when `day` is provided:
+ * - Days 1-3: 1..3 spaced encounters (peaceful only on Days 1-2)
+ * - Day 4: up to 5 encounters; Day 5+: up to 6 encounters (hostiles capped <= 3)
  */
 export function rollOffRoadEncounterCount(
   deliveryNumber = 3,
   rng: () => number = Math.random,
   aggroScale = 1,
   options?: RouteEncounterOptions
-): 4 | 5 {
+): number {
   const day = options?.day;
+  const r = Math.min(0.999999, Math.max(0, rng()));
+
+  if (day !== undefined) {
+    if (!areHostileMonstersUnlocked(deliveryNumber, options) || day <= 3) {
+      if (day === 1) return r < 0.45 ? 1 : r < 0.85 ? 2 : 3;
+      if (day === 2) return r < 0.25 ? 1 : r < 0.68 ? 2 : 3;
+      return r < 0.16 ? 1 : r < 0.54 ? 2 : 3;
+    }
+    if (day === 4) {
+      const calm = aggroScale < 1 ? 1 - aggroScale : 0;
+      const fierce = aggroScale > 1 ? aggroScale - 1 : 0;
+      return pickWeightedCount(r, [
+        { count: 2, weight: Math.max(0.06, 0.12 + calm * 0.14) },
+        { count: 3, weight: 0.28 },
+        { count: 4, weight: 0.34 },
+        { count: 5, weight: Math.max(0.14, 0.26 - calm * 0.12 + fierce * 0.12) },
+      ]);
+    }
+    const calm = aggroScale < 1 ? 1 - aggroScale : 0;
+    const fierce = aggroScale > 1 ? aggroScale - 1 : 0;
+    return pickWeightedCount(r, [
+      { count: 3, weight: Math.max(0.08, 0.16 + calm * 0.14) },
+      { count: 4, weight: 0.26 },
+      { count: 5, weight: 0.30 },
+      { count: 6, weight: Math.max(0.14, 0.28 - calm * 0.14 + fierce * 0.12) },
+    ]);
+  }
+
   let pFive = 0.52;
   if (!areHostileMonstersUnlocked(deliveryNumber, options)) {
     pFive = 0.22;
-  } else if (day !== undefined) {
-    pFive = Math.min(0.84, 0.66 + Math.max(0, day - 3) * 0.06);
   } else {
     pFive = Math.min(0.8, 0.55 + Math.max(0, deliveryNumber - 3) * 0.08);
   }
@@ -558,8 +715,17 @@ export function rollOffRoadEncounterCount(
     pFive = Math.min(0.92, pFive + (aggroScale - 1) * 0.2);
   }
 
-  return rng() < pFive ? 5 : 4;
+  return r < pFive ? 5 : 4;
 }
+
+const OFF_ROAD_DIST_WINDOWS: Record<number, readonly number[]> = {
+  1: [42],
+  2: [32, 118],
+  3: [26, 84, 152],
+  4: [22, 74, 130, 188],
+  5: [20, 62, 108, 156, 206],
+  6: [18, 56, 96, 138, 182, 226],
+};
 
 export function generateOffRoadEncounterPlan(
   deliveryNumber = 3,
@@ -573,12 +739,13 @@ export function generateOffRoadEncounterPlan(
   const dirTag = options?.direction ?? 'wild';
   const allowJumpscareStalker = hostilesUnlocked && deliveryNumber >= 3;
 
-  const baseWindows =
-    count === 5 ? [20, 62, 108, 156, 206] : [22, 74, 130, 188];
+  const baseWindows = OFF_ROAD_DIST_WINDOWS[Math.min(6, Math.max(1, count))] ?? OFF_ROAD_DIST_WINDOWS[4];
 
   const slots: OffRoadEncounterSlot[] = [];
+  let hostilesAssigned = 0;
+  let lastPeaceful: MonsterArchetype | null = null;
   for (let i = 0; i < count; i++) {
-    const baseDist = baseWindows[i];
+    const baseDist = baseWindows[i] ?? 24 + i * 38;
     const jitter = (rng() - 0.5) * 10;
     const triggerTravelDist = Math.max(14, Math.round(baseDist + jitter));
 
@@ -597,10 +764,10 @@ export function generateOffRoadEncounterPlan(
       archetype =
         options?.tutorialCompleted === false || (day === undefined && deliveryNumber <= 1)
           ? 'distant_silhouette'
-          : pickHarmlessSighting(rng, day);
-    } else if (rng() < 0.22) {
-      // Night 3+: keep organic eerie sightings mixed into wild forest runs
-      archetype = pickHarmlessSighting(rng, day);
+          : pickHarmlessSighting(rng, day, lastPeaceful);
+    } else if (hostilesAssigned >= 3 || rng() < (count >= 4 ? 0.34 : 0.22)) {
+      // Night 3+: keep organic eerie sightings mixed into wild forest runs while hostiles stay capped <= 3
+      archetype = pickHarmlessSighting(rng, day, lastPeaceful);
     } else if (day !== undefined) {
       const stalkerChance = allowJumpscareStalker
         ? Math.min(0.38, 0.2 + Math.max(0, day - 3) * 0.06)
@@ -616,10 +783,17 @@ export function generateOffRoadEncounterPlan(
           : NON_STALKER_LATE_ARCHETYPES;
         archetype = latePool[Math.floor(rng() * latePool.length)];
       }
+      hostilesAssigned += 1;
     } else if (rng() < 0.34) {
       archetype = exclusive;
+      hostilesAssigned += 1;
     } else {
       archetype = COMMON_HOSTILE_ARCHETYPES[Math.floor(rng() * COMMON_HOSTILE_ARCHETYPES.length)];
+      hostilesAssigned += 1;
+    }
+
+    if (!isHostileArchetype(archetype)) {
+      lastPeaceful = archetype;
     }
 
     slots.push({

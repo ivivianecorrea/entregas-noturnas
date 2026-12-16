@@ -126,6 +126,8 @@ const INITIAL_HUD: HudSnapshot = {
   hasRecipeBook: false,
   hasRaincoat: false,
   wearingRaincoat: false,
+  hasMushroomCoat: false,
+  wearingMushroomCoat: false,
   hasCold: false,
   coldNightsRemaining: 0,
   pendingCold: false,
@@ -726,6 +728,7 @@ export default function App() {
               onUseHotTea={() => engineRef.current?.useHotTea()}
               onUseWarmElixir={() => engineRef.current?.useWarmElixir()}
               onUnequipRaincoat={() => engineRef.current?.unequipRaincoat()}
+              onUnequipMushroomCoat={() => engineRef.current?.unequipMushroomCoat()}
               onTogglePolaroid={() => engineRef.current?.togglePolaroidViewfinder()}
               onShootPolaroid={() => engineRef.current?.capturePolaroidPhoto()}
               onReloadPolaroid={() => engineRef.current?.reloadPolaroidFilm()}
@@ -762,6 +765,7 @@ export default function App() {
               onUseHotTea={() => engineRef.current?.useHotTea()}
               onUseWarmElixir={() => engineRef.current?.useWarmElixir()}
               onUnequipRaincoat={() => engineRef.current?.unequipRaincoat()}
+              onUnequipMushroomCoat={() => engineRef.current?.unequipMushroomCoat()}
               onTogglePolaroid={() => engineRef.current?.togglePolaroidViewfinder()}
               onShootPolaroid={() => engineRef.current?.capturePolaroidPhoto()}
               onReloadPolaroid={() => engineRef.current?.reloadPolaroidFilm()}

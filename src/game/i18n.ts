@@ -1519,6 +1519,11 @@ export function getLocalizedInteractablePrompt(
         label: 'Cabin Coat Rack',
         hint: '[E] Yellow Raincoat',
       };
+    case 'mushroom_coat_rack':
+      return {
+        label: 'Mushroom Coat',
+        hint: '[E] MUSHROOM COAT',
+      };
     case 'polaroid_camera':
       return {
         label: 'Polaroid Camera',
@@ -1613,6 +1618,11 @@ export function getLocalizedInteractablePrompt(
       return {
         label: 'PACKING BENCH',
         hint: 'PACKING BENCH',
+      };
+    case 'cabin_mirror':
+      return {
+        label: 'Full-Body Mirror',
+        hint: '[E] Look in Mirror',
       };
     case 'oil_barrel':
       return {

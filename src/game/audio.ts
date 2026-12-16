@@ -735,27 +735,33 @@ export type NightSuspenseSoundKind =
   | 'bush_rustle'
   | 'twig_crunch'
   | 'eerie_whistle'
+  | 'distant_whisper'
   | 'muffled_murmur'
   | 'hollow_breath'
   | 'unsettling_scrape';
 
 export const EARLY_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
-  'distant_footsteps',
   'bush_rustle',
   'twig_crunch',
-];
-
-export const MID_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
   'distant_footsteps',
-  'bush_rustle',
-  'twig_crunch',
-  'hollow_breath',
+  'distant_whisper',
   'eerie_whistle',
 ];
 
-export const INTENSE_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
-  'distant_footsteps',
+export const MID_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
   'bush_rustle',
+  'twig_crunch',
+  'distant_footsteps',
+  'distant_whisper',
+  'eerie_whistle',
+  'hollow_breath',
+];
+
+export const INTENSE_NIGHT_SUSPENSE_VARIANTS: readonly NightSuspenseSoundKind[] = [
+  'bush_rustle',
+  'twig_crunch',
+  'distant_footsteps',
+  'distant_whisper',
   'eerie_whistle',
   'muffled_murmur',
   'hollow_breath',
@@ -770,6 +776,8 @@ export interface NightSuspenseInput {
   inCabinSafeZone: boolean;
   inCabin: boolean;
   hasVisibleOrChasingMonster: boolean;
+  inShopInterior?: boolean;
+  inTownSanctuary?: boolean;
 }
 
 export interface NightSuspenseProfile {
@@ -796,6 +804,61 @@ export interface NightSuspenseTrigger {
   angleRad: number;
   distance: number;
   variationSeed: number;
+  pitchScale?: number;
+  volumeJitter?: number;
+}
+
+export interface NightSuspenseSpatialParams {
+  pos: ScatteredNaturePosition;
+  stereoPan: number;
+  distanceAtten: number;
+  pitchScale: number;
+  volumeScale: number;
+}
+
+export function computeNightSuspenseSpatialParams(
+  trigger: NightSuspenseTrigger,
+  listenerPos: { x: number; y: number; z: number },
+  listenerFwd: { x: number; z: number }
+): NightSuspenseSpatialParams {
+  const isGroundSound =
+    trigger.kind === 'distant_footsteps' ||
+    trigger.kind === 'bush_rustle' ||
+    trigger.kind === 'twig_crunch';
+  const yOffset = isGroundSound
+    ? -0.6 + trigger.variationSeed * 0.5
+    : 0.6 + trigger.variationSeed * 2.6;
+  const pos = computeScatteredNaturePosition(
+    listenerPos.x,
+    listenerPos.y,
+    listenerPos.z,
+    Math.max(8, trigger.distance * 0.92),
+    Math.max(10, trigger.distance * 1.08),
+    trigger.angleRad,
+    yOffset,
+    0.5,
+    listenerFwd.x,
+    listenerFwd.z
+  );
+  const pitchScale = clamp(
+    trigger.pitchScale ?? 0.85 + trigger.variationSeed * 0.32,
+    0.78,
+    1.24
+  );
+  const volumeJitter = clamp(
+    trigger.volumeJitter ?? 0.82 + ((trigger.variationSeed * 1.73) % 1) * 0.32,
+    0.7,
+    1.25
+  );
+  const distanceAtten = clamp(1 - (pos.distance - 8) / 30, 0.28, 0.94);
+  const volumeScale = distanceAtten * clamp(trigger.gainScale, 0.65, 1.35) * volumeJitter;
+  return {
+    pos,
+    stereoPan: pos.stereoPan,
+    distanceAtten,
+    pitchScale,
+    volumeScale,
+  };
 }
 
 export function computeNightSuspenseProfile(
@@ -805,6 +868,8 @@ export function computeNightSuspenseProfile(
   const active =
     !input.inCabinSafeZone &&
     !input.inCabin &&
+    !input.inShopInterior &&
+    !input.inTownSanctuary &&
     !input.hasVisibleOrChasingMonster &&
     nf >= 0.22;
 
@@ -834,9 +899,9 @@ export function computeNightSuspenseProfile(
       active: true,
       stage: 'early',
       intensity,
-      intervalMinSec: 10.5,
-      intervalMaxSec: 19.5,
-      gainScale: 0.72 + intensity * 0.45,
+      intervalMinSec: 9.5,
+      intervalMaxSec: 18.0,
+      gainScale: 0.76 + intensity * 0.45,
       availableSounds: EARLY_NIGHT_SUSPENSE_VARIANTS,
     };
   }
@@ -846,8 +911,8 @@ export function computeNightSuspenseProfile(
       active: true,
       stage: 'mid',
       intensity,
-      intervalMinSec: 8.0,
-      intervalMaxSec: 15.5,
+      intervalMinSec: 7.8,
+      intervalMaxSec: 15.0,
       gainScale: 0.88 + (intensity - 0.34) * 0.52,
       availableSounds: MID_NIGHT_SUSPENSE_VARIANTS,
     };
@@ -857,7 +922,7 @@ export function computeNightSuspenseProfile(
     active: true,
     stage: 'intense',
     intensity,
-    intervalMinSec: 5.8,
+    intervalMinSec: 6.0,
     intervalMaxSec: 12.2,
     gainScale: 1.02 + (intensity - 0.62) * 0.45,
     availableSounds: INTENSE_NIGHT_SUSPENSE_VARIANTS,
@@ -918,6 +983,8 @@ export function stepNightSuspenseDirector(
   const distance = minDist + rand() * (maxDist - minDist);
   const angleRad = rand() * Math.PI * 2;
   const variationSeed = rand();
+  const pitchScale = 0.85 + rand() * 0.32;
+  const volumeJitter = 0.8 + rand() * 0.36;
 
   state.cooldownSec =
     profile.intervalMinSec + rand() * (profile.intervalMaxSec - profile.intervalMinSec);
@@ -931,6 +998,8 @@ export function stepNightSuspenseDirector(
       angleRad,
       distance,
       variationSeed,
+      pitchScale,
+      volumeJitter,
     },
     profile,
     shouldStopImmediately: false,
@@ -3539,41 +3608,33 @@ export class GameAudio {
       this.suspenseBus.gain.setValueAtTime(1, now);
     }
 
-    const isGroundSound =
-      trigger.kind === 'distant_footsteps' ||
-      trigger.kind === 'bush_rustle' ||
-      trigger.kind === 'twig_crunch';
-    const yOffset = isGroundSound ? -0.6 + trigger.variationSeed * 0.5 : 0.4 + trigger.variationSeed * 2.2;
-    const pos = computeScatteredNaturePosition(
-      this.lastListenerPos.x,
-      this.lastListenerPos.y,
-      this.lastListenerPos.z,
-      Math.max(8, trigger.distance * 0.92),
-      Math.max(10, trigger.distance * 1.08),
-      trigger.angleRad,
-      yOffset,
-      0.5,
-      this.lastListenerFwd.x,
-      this.lastListenerFwd.z
+    const spatial = computeNightSuspenseSpatialParams(
+      trigger,
+      this.lastListenerPos,
+      this.lastListenerFwd
     );
+    const { pos, pitchScale } = spatial;
 
-    const atten = clamp(1 - (pos.distance - 8) / 30, 0.28, 0.92) * clamp(trigger.gainScale, 0.65, 1.35);
     const out = this.createSpatialOutput3D(
       ctx,
       pos.x,
       pos.y,
       pos.z,
       7.5,
-      44,
+      46,
       0.95,
-      pos.stereoPan,
-      atten,
+      spatial.stereoPan,
+      spatial.volumeScale,
       'ambience',
       this.suspenseBus
     );
     this.registerSuspenseNode(out);
 
-    const gScale = clamp(trigger.gainScale, 0.65, 1.32);
+    const gScale = clamp(
+      trigger.gainScale * (trigger.volumeJitter ?? 1),
+      0.58,
+      1.38
+    );
     let totalDurationMs = 1500;
 
     if (trigger.kind === 'distant_footsteps') {
@@ -3585,8 +3646,8 @@ export class GameAudio {
 
         const thumpOsc = ctx.createOscillator();
         thumpOsc.type = 'sine';
-        thumpOsc.frequency.setValueAtTime(102 + Math.random() * 24, cursor);
-        thumpOsc.frequency.exponentialRampToValueAtTime(44, cursor + 0.055);
+        thumpOsc.frequency.setValueAtTime((102 + Math.random() * 24) * pitchScale, cursor);
+        thumpOsc.frequency.exponentialRampToValueAtTime(44 * pitchScale, cursor + 0.055);
         const thumpGain = ctx.createGain();
         thumpGain.gain.setValueAtTime(0.0004, cursor);
         thumpGain.gain.linearRampToValueAtTime(0.072 * gScale * approachBoost, cursor + 0.008);
@@ -3601,7 +3662,7 @@ export class GameAudio {
         crunchSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.14);
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(940 + Math.random() * 440, cursor);
+        bp.frequency.setValueAtTime((940 + Math.random() * 440) * pitchScale, cursor);
         bp.Q.value = 1.6;
         const cGain = ctx.createGain();
         cGain.gain.setValueAtTime(0.0004, cursor);
@@ -3614,11 +3675,11 @@ export class GameAudio {
         crunchSrc.stop(cursor + stepDur + 0.02);
         this.registerSuspenseNode(crunchSrc);
 
-        cursor += 0.44 + Math.random() * 0.24;
+        cursor += 0.42 + Math.random() * 0.24;
       }
       totalDurationMs = Math.round((cursor - now + 0.35) * 1000);
     } else if (trigger.kind === 'bush_rustle') {
-      const swells = 2;
+      const swells = 2 + (trigger.variationSeed > 0.55 ? 1 : 0);
       let cursor = now;
       for (let i = 0; i < swells; i++) {
         const dur = 0.28 + Math.random() * 0.22;
@@ -3626,9 +3687,9 @@ export class GameAudio {
         src.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.1);
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(520 + Math.random() * 260, cursor);
-        bp.frequency.exponentialRampToValueAtTime(1180 + Math.random() * 240, cursor + dur * 0.45);
-        bp.frequency.exponentialRampToValueAtTime(480, cursor + dur);
+        bp.frequency.setValueAtTime((520 + Math.random() * 260) * pitchScale, cursor);
+        bp.frequency.exponentialRampToValueAtTime((1180 + Math.random() * 240) * pitchScale, cursor + dur * 0.45);
+        bp.frequency.exponentialRampToValueAtTime(480 * pitchScale, cursor + dur);
         bp.Q.value = 1.3;
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.0004, cursor);
@@ -3648,7 +3709,7 @@ export class GameAudio {
       snapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.14);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1180 + Math.random() * 420, now);
+      bp.frequency.setValueAtTime((1180 + Math.random() * 420) * pitchScale, now);
       bp.Q.value = 2.5;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0004, now);
@@ -3663,8 +3724,8 @@ export class GameAudio {
 
       const woodOsc = ctx.createOscillator();
       woodOsc.type = 'triangle';
-      woodOsc.frequency.setValueAtTime(295, now);
-      woodOsc.frequency.exponentialRampToValueAtTime(112, now + 0.055);
+      woodOsc.frequency.setValueAtTime(295 * pitchScale, now);
+      woodOsc.frequency.exponentialRampToValueAtTime(112 * pitchScale, now + 0.055);
       const wg = ctx.createGain();
       wg.gain.setValueAtTime(0.0004, now);
       wg.gain.linearRampToValueAtTime(0.058 * gScale, now + 0.004);
@@ -3676,74 +3737,165 @@ export class GameAudio {
       this.registerSuspenseNode(woodOsc);
       totalDurationMs = 520;
     } else if (trigger.kind === 'eerie_whistle') {
-      // Distant haunting breathy whistle drifting through dark woods
-      const notes = trigger.variationSeed > 0.45 ? 2 : 1;
+      // Short sharp OR eerie 3-note melodic whistle echoing through distant trees
+      const melodic = trigger.variationSeed > 0.46;
+      const intervals = melodic
+        ? trigger.variationSeed > 0.72
+          ? [1.0, 1.12, 0.84]
+          : [1.0, 0.91, 0.76]
+        : [1.0, 0.86];
+      const noteCount = trigger.variationSeed < 0.22 ? 1 : intervals.length;
+      const baseHz = (540 + Math.random() * 195) * pitchScale;
+
+      const echoPos = computeScatteredNaturePosition(
+        this.lastListenerPos.x,
+        this.lastListenerPos.y,
+        this.lastListenerPos.z,
+        pos.distance + 8,
+        pos.distance + 15,
+        trigger.angleRad + (trigger.variationSeed > 0.5 ? 0.95 : -0.95),
+        1.6,
+        0.5,
+        this.lastListenerFwd.x,
+        this.lastListenerFwd.z
+      );
+      const echoOut = this.createSpatialOutput3D(
+        ctx,
+        echoPos.x,
+        echoPos.y,
+        echoPos.z,
+        10,
+        56,
+        0.92,
+        echoPos.stereoPan,
+        spatial.volumeScale * 0.42,
+        'ambience',
+        this.suspenseBus
+      );
+      this.registerSuspenseNode(echoOut);
+
       let cursor = now;
-      const baseHz = 560 + Math.random() * 190;
-      for (let i = 0; i < notes; i++) {
-        const dur = i === 0 ? 0.72 + Math.random() * 0.28 : 0.95 + Math.random() * 0.35;
-        const startHz = baseHz * (i === 0 ? 1 : 0.86);
-        const endHz = startHz * (i === 0 ? 0.84 : 0.72);
+      for (let i = 0; i < noteCount; i++) {
+        const dur = melodic
+          ? 0.44 + Math.random() * 0.24
+          : 0.58 + Math.random() * 0.34;
+        const startHz = baseHz * intervals[i];
+        const endHz = startHz * (melodic ? 0.94 : 0.82);
 
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(startHz * 0.96, cursor);
-        osc.frequency.linearRampToValueAtTime(startHz, cursor + 0.14);
-        osc.frequency.exponentialRampToValueAtTime(endHz, cursor + dur);
+        const scheduleWhistleVoice = (
+          startAt: number,
+          targetOut: AudioNode,
+          levelScale: number,
+          maxCutoffHz: number
+        ) => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(startHz * 0.96, startAt);
+          osc.frequency.linearRampToValueAtTime(startHz, startAt + 0.11);
+          osc.frequency.exponentialRampToValueAtTime(endHz, startAt + dur);
 
-        const lfo = ctx.createOscillator();
-        lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(4.1 + Math.random() * 0.9, cursor);
-        const lfoDepth = ctx.createGain();
-        lfoDepth.gain.setValueAtTime(7.5, cursor);
-        lfo.connect(lfoDepth);
-        lfoDepth.connect(osc.frequency);
+          const lfo = ctx.createOscillator();
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(4.0 + Math.random() * 1.1, startAt);
+          const lfoDepth = ctx.createGain();
+          lfoDepth.gain.setValueAtTime(6.8 * pitchScale, startAt);
+          lfo.connect(lfoDepth);
+          lfoDepth.connect(osc.frequency);
 
-        const breathSrc = ctx.createBufferSource();
-        breathSrc.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.12);
-        const breathBp = ctx.createBiquadFilter();
-        breathBp.type = 'bandpass';
-        breathBp.frequency.setValueAtTime(startHz, cursor);
-        breathBp.frequency.exponentialRampToValueAtTime(endHz, cursor + dur);
-        breathBp.Q.value = 5.5;
-        const breathGain = ctx.createGain();
-        breathGain.gain.setValueAtTime(0.32, cursor);
+          const breathSrc = ctx.createBufferSource();
+          breathSrc.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.12);
+          const breathBp = ctx.createBiquadFilter();
+          breathBp.type = 'bandpass';
+          breathBp.frequency.setValueAtTime(startHz, startAt);
+          breathBp.frequency.exponentialRampToValueAtTime(endHz, startAt + dur);
+          breathBp.Q.value = 5.5;
+          const breathGain = ctx.createGain();
+          breathGain.gain.setValueAtTime(0.32, startAt);
+
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(maxCutoffHz, startAt);
+          lp.Q.value = 0.8;
+
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.0004, startAt);
+          env.gain.linearRampToValueAtTime(0.052 * gScale * levelScale, startAt + dur * 0.25);
+          env.gain.exponentialRampToValueAtTime(0.0004, startAt + dur);
+
+          osc.connect(lp);
+          breathSrc.connect(breathBp);
+          breathBp.connect(breathGain);
+          breathGain.connect(lp);
+          lp.connect(env);
+          env.connect(targetOut);
+
+          osc.start(startAt);
+          lfo.start(startAt);
+          breathSrc.start(startAt);
+          osc.stop(startAt + dur + 0.03);
+          lfo.stop(startAt + dur + 0.03);
+          breathSrc.stop(startAt + dur + 0.03);
+          this.registerSuspenseNode(osc);
+          this.registerSuspenseNode(lfo);
+          this.registerSuspenseNode(breathSrc);
+        };
+
+        scheduleWhistleVoice(cursor, out, 1.0, 1460);
+        scheduleWhistleVoice(cursor + 0.31 + trigger.variationSeed * 0.09, echoOut, 0.36, 940);
+
+        cursor += dur + (melodic ? 0.14 + Math.random() * 0.12 : 0.22 + Math.random() * 0.14);
+      }
+      totalDurationMs = Math.round((cursor - now + 0.85) * 1000);
+      this.scheduleDisconnect(echoOut, totalDurationMs);
+    } else if (trigger.kind === 'distant_whisper') {
+      // Hushed muffled whispers drifting through trees with dual vocal formants
+      const sylCount = 2 + Math.floor(trigger.variationSeed * 3);
+      let cursor = now;
+      for (let i = 0; i < sylCount; i++) {
+        const sylDur = 0.24 + Math.random() * 0.22;
+        const gap = 0.11 + Math.random() * 0.15;
+        const src = ctx.createBufferSource();
+        src.buffer = this.createPinkNoiseBuffer(ctx, sylDur + 0.08);
+
+        const f1 = ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.frequency.setValueAtTime((490 + Math.random() * 190) * pitchScale, cursor);
+        f1.frequency.linearRampToValueAtTime((390 + Math.random() * 160) * pitchScale, cursor + sylDur);
+        f1.Q.value = 3.5;
+
+        const f2 = ctx.createBiquadFilter();
+        f2.type = 'bandpass';
+        f2.frequency.setValueAtTime((1240 + Math.random() * 410) * pitchScale, cursor);
+        f2.frequency.linearRampToValueAtTime((1020 + Math.random() * 290) * pitchScale, cursor + sylDur);
+        f2.Q.value = 4.0;
 
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1420, cursor);
-        lp.Q.value = 0.8;
+        lp.frequency.value = 1950;
 
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.0004, cursor);
-        env.gain.linearRampToValueAtTime(0.052 * gScale, cursor + dur * 0.25);
-        env.gain.exponentialRampToValueAtTime(0.0004, cursor + dur);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0004, cursor);
+        gain.gain.linearRampToValueAtTime((0.056 + Math.random() * 0.022) * gScale, cursor + sylDur * 0.34);
+        gain.gain.exponentialRampToValueAtTime(0.0004, cursor + sylDur);
 
-        osc.connect(lp);
-        breathSrc.connect(breathBp);
-        breathBp.connect(breathGain);
-        breathGain.connect(lp);
-        lp.connect(env);
-        env.connect(out);
+        src.connect(f1);
+        src.connect(f2);
+        f1.connect(lp);
+        f2.connect(lp);
+        lp.connect(gain);
+        gain.connect(out);
 
-        osc.start(cursor);
-        lfo.start(cursor);
-        breathSrc.start(cursor);
-        osc.stop(cursor + dur + 0.03);
-        lfo.stop(cursor + dur + 0.03);
-        breathSrc.stop(cursor + dur + 0.03);
-        this.registerSuspenseNode(osc);
-        this.registerSuspenseNode(lfo);
-        this.registerSuspenseNode(breathSrc);
-
-        cursor += dur + 0.24 + Math.random() * 0.16;
+        src.start(cursor);
+        src.stop(cursor + sylDur + 0.03);
+        this.registerSuspenseNode(src);
+        cursor += sylDur + gap;
       }
-      totalDurationMs = Math.round((cursor - now + 0.35) * 1000);
+      totalDurationMs = Math.round((cursor - now + 0.32) * 1000);
     } else if (trigger.kind === 'muffled_murmur') {
       // Muffled unintelligible voices murmuring in the dark
       const sylCount = 3 + Math.floor(Math.random() * 3);
       let cursor = now;
-      const basePitch = 118 + Math.random() * 38;
+      const basePitch = (118 + Math.random() * 38) * pitchScale;
       for (let i = 0; i < sylCount; i++) {
         const sylDur = 0.21 + Math.random() * 0.2;
         const gap = 0.08 + Math.random() * 0.13;
@@ -3762,14 +3914,14 @@ export class GameAudio {
 
         const f1 = ctx.createBiquadFilter();
         f1.type = 'bandpass';
-        f1.frequency.setValueAtTime(360 + Math.random() * 190, cursor);
-        f1.frequency.linearRampToValueAtTime(310 + Math.random() * 150, cursor + sylDur);
+        f1.frequency.setValueAtTime((360 + Math.random() * 190) * pitchScale, cursor);
+        f1.frequency.linearRampToValueAtTime((310 + Math.random() * 150) * pitchScale, cursor + sylDur);
         f1.Q.value = 3.2;
 
         const f2 = ctx.createBiquadFilter();
         f2.type = 'bandpass';
-        f2.frequency.setValueAtTime(920 + Math.random() * 340, cursor);
-        f2.frequency.linearRampToValueAtTime(780 + Math.random() * 260, cursor + sylDur);
+        f2.frequency.setValueAtTime((920 + Math.random() * 340) * pitchScale, cursor);
+        f2.frequency.linearRampToValueAtTime((780 + Math.random() * 260) * pitchScale, cursor + sylDur);
         f2.Q.value = 3.6;
 
         const muffleLp = ctx.createBiquadFilter();
@@ -3809,8 +3961,8 @@ export class GameAudio {
       src.buffer = this.createPinkNoiseBuffer(ctx, dur + 0.12);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(420 + Math.random() * 140, now);
-      bp.frequency.exponentialRampToValueAtTime(215, now + dur);
+      bp.frequency.setValueAtTime((420 + Math.random() * 140) * pitchScale, now);
+      bp.frequency.exponentialRampToValueAtTime(215 * pitchScale, now + dur);
       bp.Q.value = 3.1;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0004, now);
@@ -3828,8 +3980,8 @@ export class GameAudio {
       const dur = 0.68 + Math.random() * 0.36;
       const groan = ctx.createOscillator();
       groan.type = 'sawtooth';
-      groan.frequency.setValueAtTime(165 + Math.random() * 45, now);
-      groan.frequency.exponentialRampToValueAtTime(84, now + dur);
+      groan.frequency.setValueAtTime((165 + Math.random() * 45) * pitchScale, now);
+      groan.frequency.exponentialRampToValueAtTime(84 * pitchScale, now + dur);
 
       const mod = ctx.createOscillator();
       mod.type = 'sine';
@@ -3841,8 +3993,8 @@ export class GameAudio {
 
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(620 + Math.random() * 240, now);
-      bp.frequency.exponentialRampToValueAtTime(320, now + dur);
+      bp.frequency.setValueAtTime((620 + Math.random() * 240) * pitchScale, now);
+      bp.frequency.exponentialRampToValueAtTime(320 * pitchScale, now + dur);
       bp.Q.value = 3.8;
 
       const gritSrc = ctx.createBufferSource();

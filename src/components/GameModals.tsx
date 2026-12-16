@@ -235,18 +235,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
       orderHistory: hud.orderHistory,
     });
 
-    const panelClass = isVictory ? 'ps1-title-panel' : 'ps1-wood-panel';
-    const dividerClass = isVictory ? 'ps1-title-divider' : 'ps1-wood-divider';
-    const boxClass = isVictory ? 'ps1-title-box' : 'ps1-wood-box';
-    const primaryBtnClass = isVictory
-      ? 'ps1-title-btn-selected'
-      : 'ps1-wood-btn-selected';
-    const secondaryBtnClass = isVictory ? 'ps1-title-btn' : 'ps1-wood-btn';
+    const panelClass = 'ps1-title-panel';
+    const dividerClass = 'ps1-title-divider';
+    const boxClass = 'ps1-title-box';
+    const primaryBtnClass = 'ps1-title-btn-selected';
+    const secondaryBtnClass = 'ps1-title-btn';
 
     return (
       <div
         className={`fixed inset-0 z-30 flex items-center justify-center p-4 ${
-          isVictory ? 'bg-black/48' : 'bg-black/80'
+          isVictory ? 'bg-black/48' : 'bg-black/58'
         }`}
       >
         <div

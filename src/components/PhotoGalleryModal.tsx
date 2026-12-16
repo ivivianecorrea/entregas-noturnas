@@ -141,7 +141,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3 sm:p-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-3 sm:p-6 backdrop-blur-[2px]"
       onPointerDown={(e) => {
         backdropPointerDownRef.current = e.target === e.currentTarget;
       }}
@@ -156,20 +156,20 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={en ? 'Cabin Photo Gallery Board' : 'Mural de Fotos da Cabana'}
-        className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-[#382113] border-4 border-[#1b0e07] shadow-[0_24px_60px_rgba(0,0,0,0.8)] text-[#231409]"
+        className="ps1-title-panel font-pixel w-full max-w-5xl max-h-[92vh] flex flex-col text-white"
       >
-        {/* Wooden Gallery Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#4a2b18] border-b-2 border-[#231208] text-[#f5e7c9]">
+        {/* Frosted Gallery Header */}
+        <header className="ps1-title-divider flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b-2 text-white">
           <div className="flex items-center gap-3 min-w-0">
             <span
-              className="inline-block w-3 h-3 bg-[#d6a84e] border border-[#241309] shrink-0"
+              className="inline-block w-3 h-3 bg-[#ffd966] border border-white shrink-0"
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold tracking-wider uppercase text-[#fff1d4] truncate">
+              <h2 className="text-sm sm:text-base font-bold tracking-wider uppercase text-white truncate">
                 {en ? 'Cabin Polaroid Gallery' : 'Mural de Polaroids da Cabana'}
               </h2>
-              <p className="text-xs text-[#e5cba0]">
+              <p className="text-xs text-white/85">
                 {items.length > 0
                   ? en
                     ? `${items.length} pinned · ${creatureCount} bestiary · ${scenicCount} scenic`
@@ -183,7 +183,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
 
           <div className="flex items-center gap-2">
             {items.length > 0 && (
-              <div className="flex border border-[#241208] bg-[#2a170c]">
+              <div className="flex gap-1.5">
                 {(
                   [
                     ['all', en ? `All (${items.length})` : `Todas (${items.length})`],
@@ -197,10 +197,8 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                       key={key}
                       type="button"
                       onClick={() => setFilter(key)}
-                      className={`min-h-[40px] px-2.5 text-[11px] font-bold uppercase tracking-wide cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#e7d4ae] text-[#1f1108]'
-                          : 'text-[#d9be90] hover:bg-[#3d2314]'
+                      className={`min-h-[40px] px-2.5 text-[11px] font-bold uppercase tracking-wide cursor-pointer ${
+                        active ? 'ps1-title-btn-selected' : 'ps1-title-btn'
                       }`}
                     >
                       {label}
@@ -213,26 +211,26 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-3 bg-[#6e3a20] hover:bg-[#824527] text-[#fff2d9] border border-[#241208] text-xs font-bold uppercase tracking-wider cursor-pointer"
+              className="ps1-title-btn min-h-[40px] px-3 text-xs font-bold uppercase tracking-wider cursor-pointer text-white"
             >
               {en ? 'Close [ESC]' : 'Fechar [ESC]'}
             </button>
           </div>
         </header>
 
-        {/* Corkboard Body */}
+        {/* Dark Frosted Pinboard Body */}
         <div className="flex-1 min-h-0 overflow-hidden p-3 sm:p-4 polaroid-cork-surface">
           {items.length === 0 ? (
             <div className="h-full min-h-[260px] flex items-center justify-center p-4">
-              <div className="max-w-md w-full bg-[#f5e9cb] border-2 border-[#7b5d38] shadow-[6px_8px_0_rgba(32,18,8,0.45)] p-6 text-center relative">
+              <div className="ps1-title-box max-w-md w-full p-6 text-center relative">
                 <span
-                  className="inline-block w-3.5 h-3.5 rounded-full bg-[#b52e27] border border-[#5f1410] mb-3"
+                  className="inline-block w-3.5 h-3.5 rounded-full bg-[#b52e27] border border-white/75 mb-3"
                   aria-hidden="true"
                 />
-                <h3 className="text-base font-bold uppercase tracking-wider text-[#24140a] mb-2">
+                <h3 className="text-base font-bold uppercase tracking-wider text-white mb-2">
                   {en ? 'No Polaroids Pinned Yet' : 'Nenhuma Foto Fixada Ainda'}
                 </h3>
-                <p className="text-sm text-[#4a2e18] leading-relaxed">
+                <p className="text-sm text-white/90 leading-relaxed">
                   {en
                     ? 'Take your Polaroid Camera [X] into the forest or town and snap shots of creatures, residents, or scenery. Every developed print appears here so you can write memos and stamp dates!'
                     : 'Leve a Câmera Polaroid [X] pela floresta ou cidade para fotografar seres, moradores ou paisagens. Cada foto revelada aparece aqui para você escrever notas à mão e carimbar datas!'}
@@ -244,7 +242,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
               {/* Left: Pinned Polaroid Grid */}
               <div className="lg:col-span-7 min-h-0 overflow-y-auto pr-1">
                 {filteredItems.length === 0 ? (
-                  <div className="bg-[#f5e9cb] border-2 border-[#7b5d38] p-5 text-center text-sm font-bold text-[#3f2614]">
+                  <div className="ps1-title-box p-5 text-center text-sm font-bold text-white">
                     {en
                       ? 'No Polaroids in this filter yet.'
                       : 'Nenhuma Polaroid nesta categoria ainda.'}
@@ -321,13 +319,13 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
 
               {/* Right: Focused Polaroid Preview + Handwritten Memo & Date Stamp Editor */}
               {selectedItem && (
-                <div className="lg:col-span-5 flex flex-col gap-3 min-h-0 overflow-y-auto bg-[#f4e8cd] border-2 border-[#6e502f] shadow-[5px_7px_0_rgba(28,15,6,0.45)] p-3.5">
-                  <div className="flex items-center justify-between gap-2 border-b border-[#c8b288] pb-2">
+                <div className="ps1-title-box lg:col-span-5 flex flex-col gap-3 min-h-0 overflow-y-auto p-3.5 text-white">
+                  <div className="ps1-title-divider flex items-center justify-between gap-2 border-b-2 pb-2">
                     <div className="min-w-0">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#6a4828]">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#ffd966]">
                         {selectedItem.categoryLabel} · {selectedItem.badge}
                       </div>
-                      <div className="text-xs font-semibold text-[#3a2312] truncate">
+                      <div className="text-xs font-semibold text-white truncate">
                         {selectedItem.defaultCaption}
                       </div>
                     </div>
@@ -336,7 +334,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                         type="button"
                         onClick={() => handleStep(-1)}
                         disabled={navPool.length <= 1}
-                        className="min-h-[40px] px-2.5 bg-[#e5d2ab] hover:bg-[#d8be8f] disabled:opacity-45 border border-[#735432] text-xs font-bold cursor-pointer"
+                        className="ps1-title-btn min-h-[40px] px-2.5 text-xs font-bold cursor-pointer"
                         aria-label={en ? 'Previous Polaroid' : 'Polaroid Anterior'}
                       >
                         ←
@@ -345,7 +343,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                         type="button"
                         onClick={() => handleStep(1)}
                         disabled={navPool.length <= 1}
-                        className="min-h-[40px] px-2.5 bg-[#e5d2ab] hover:bg-[#d8be8f] disabled:opacity-45 border border-[#735432] text-xs font-bold cursor-pointer"
+                        className="ps1-title-btn min-h-[40px] px-2.5 text-xs font-bold cursor-pointer"
                         aria-label={en ? 'Next Polaroid' : 'Próxima Polaroid'}
                       >
                         →
@@ -353,8 +351,8 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Large Live Polaroid Preview Card */}
-                  <div className="mx-auto w-full max-w-[260px] bg-[#fbf6ea] border-2 border-[#9d8968] p-2.5 pb-3 shadow-[4px_6px_0_rgba(32,18,8,0.28)] -rotate-[0.7deg]">
+                  {/* Large Live Polaroid Preview Card (authentic instant print film) */}
+                  <div className="mx-auto w-full max-w-[260px] bg-[#fbf6ea] border-2 border-white p-2.5 pb-3 text-[#24170c] [text-shadow:none] shadow-[4px_6px_0_rgba(0,0,0,0.45)] -rotate-[0.7deg]">
                     <div className="aspect-[7/6] w-full bg-[#121614] border-2 border-[#2a2016] overflow-hidden mb-2">
                       {selectedItem.dataUrl ? (
                         <img
@@ -386,7 +384,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                   {/* Editor Form */}
                   <form onSubmit={handleSave} className="flex flex-col gap-3">
                     <div>
-                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-[#4f331b] mb-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-white/90 mb-1">
                         <label htmlFor="polaroid-memo-input">
                           {en ? 'Handwritten Memo' : 'Nota Manuscrita'}
                         </label>
@@ -404,12 +402,12 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                           setJustSaved(false);
                         }}
                         placeholder={selectedItem.defaultCaption}
-                        className="w-full min-h-[42px] px-3 py-1.5 bg-[#fffaf0] border-2 border-[#7b5c3a] focus:border-[#b8322c] focus:outline-none font-polaroid-hand text-xl text-[#1b2b4c] placeholder:text-[#8b7a62]"
+                        className="w-full min-h-[42px] px-3 py-1.5 bg-black/55 border-2 border-white/75 focus:border-white focus:outline-none font-polaroid-hand text-xl text-white placeholder:text-white/45"
                       />
                     </div>
 
                     <div>
-                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-[#4f331b] mb-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-white/90 mb-1">
                         <label htmlFor="polaroid-date-input">
                           {en ? 'Date Stamp' : 'Carimbo de Data'}
                         </label>
@@ -427,7 +425,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                           setJustSaved(false);
                         }}
                         placeholder={selectedItem.defaultDateStamp || gameNowStamp}
-                        className="w-full min-h-[40px] px-3 py-1.5 bg-[#fffaf0] border-2 border-[#7b5c3a] focus:border-[#b8322c] focus:outline-none font-mono text-sm font-bold text-[#8b2f1c] placeholder:text-[#b48f7e]"
+                        className="w-full min-h-[40px] px-3 py-1.5 bg-black/55 border-2 border-white/75 focus:border-white focus:outline-none font-mono text-sm font-bold text-[#ffd966] placeholder:text-white/45"
                       />
                       <div className="flex flex-wrap gap-1.5 mt-1.5">
                         <button
@@ -436,7 +434,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                             setDateDraft(gameNowStamp);
                             setJustSaved(false);
                           }}
-                          className="min-h-[34px] px-2 bg-[#e8d7b4] hover:bg-[#dcc392] border border-[#8d6e47] text-[11px] font-mono font-bold text-[#472c18] cursor-pointer"
+                          className="ps1-title-btn min-h-[34px] px-2 text-[11px] font-mono font-bold text-white cursor-pointer"
                         >
                           {gameNowStamp}
                         </button>
@@ -446,7 +444,7 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                             setDateDraft(realTodayStamp);
                             setJustSaved(false);
                           }}
-                          className="min-h-[34px] px-2 bg-[#e8d7b4] hover:bg-[#dcc392] border border-[#8d6e47] text-[11px] font-mono font-bold text-[#472c18] cursor-pointer"
+                          className="ps1-title-btn min-h-[34px] px-2 text-[11px] font-mono font-bold text-white cursor-pointer"
                         >
                           {realTodayStamp}
                         </button>
@@ -457,14 +455,14 @@ export const PhotoGalleryModal: React.FC<PhotoGalleryModalProps> = ({
                       <button
                         type="button"
                         onClick={handleReset}
-                        className="min-h-[42px] px-3 bg-[#e5d2ab] hover:bg-[#d8be8f] border-2 border-[#735432] text-xs font-bold uppercase tracking-wide text-[#3d2312] cursor-pointer"
+                        className="ps1-title-btn min-h-[42px] px-3 text-xs font-bold uppercase tracking-wide text-white cursor-pointer"
                       >
                         {en ? 'Reset Default' : 'Restaurar Padrão'}
                       </button>
 
                       <button
                         type="submit"
-                        className="min-h-[42px] px-4 bg-[#3d6b4b] hover:bg-[#497f59] border-2 border-[#1f3b27] text-xs font-bold uppercase tracking-wider text-[#fff7e6] cursor-pointer"
+                        className="ps1-title-btn-selected min-h-[42px] px-4 text-xs font-bold uppercase tracking-wider text-white cursor-pointer"
                       >
                         {justSaved
                           ? en
