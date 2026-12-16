@@ -1,30 +1,31 @@
 import * as THREE from 'three';
-import type { Ps1Materials } from './ps1Materials';
+import type { Ps1MaterialSet } from './ps1Materials';
 
+// Seated flush against the front-left cabin wall between the bed (-1.75) and left door jamb (-0.80), facing inward (-Z)
 export const CABIN_MIRROR_LOCAL = {
-  x: 2.84,
+  x: -1.28,
   y: 0.2,
-  z: 2.76,
-  rotY: -Math.PI * 0.72,
+  z: 3.04,
+  rotY: Math.PI,
 } as const;
 
 export const CABIN_MIRROR_COLLIDER = {
-  minX: 2.46,
-  maxX: 3.35,
-  minZ: 2.40,
-  maxZ: 3.35,
-  maxY: 2.2,
+  minX: -1.72,
+  maxX: -0.84,
+  minZ: 2.86,
+  maxZ: 3.30,
+  maxY: 2.15,
 } as const;
 
 export const CABIN_MIRROR_GLASS_BOUNDS = {
-  width: 0.74,
+  width: 0.70,
   height: 1.70,
   centerY: 1.03,
   localZ: 0.036,
 } as const;
 
-export const MIRROR_INSPECT_AVATAR_DIST = 1.48;
-export const MIRROR_INSPECT_CAM_DIST = 1.66;
+export const MIRROR_INSPECT_AVATAR_DIST = 1.92;
+export const MIRROR_INSPECT_CAM_DIST = 1.68;
 
 export interface MirrorReflectionWorkspace {
   mirrorWorldPos: THREE.Vector3;
@@ -162,7 +163,7 @@ export interface CabinMirrorBuildResult {
 }
 
 export function buildCabinMirror(
-  mats: Ps1Materials,
+  mats: Ps1MaterialSet,
   hitProxyMat: THREE.Material,
   tagInteractable: (obj: THREE.Object3D, id: string) => void
 ): CabinMirrorBuildResult {
@@ -196,23 +197,23 @@ export function buildCabinMirror(
   const glassCenterY = CABIN_MIRROR_GLASS_BOUNDS.centerY;
   const glassZ = CABIN_MIRROR_GLASS_BOUNDS.localZ;
 
-  // Splayed wooden feet resting flush at y = 0
+  // Splayed wooden feet resting flush at y = 0 (total width 0.88m fits cleanly between bed and doorway)
   for (const sx of [-1, 1]) {
-    const foot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.08, 0.36)), darkTrimMat);
-    foot.position.set(sx * 0.41, 0.04, 0.0);
-    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 1.88, 0.095)), frameWoodMat);
-    post.position.set(sx * 0.41, 0.98, 0.0);
-    const pin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.055, 0.055)), mats.brassMat);
-    pin.position.set(sx * 0.41, 1.94, 0.0);
+    const foot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.10, 0.08, 0.32)), darkTrimMat);
+    foot.position.set(sx * 0.39, 0.04, 0.0);
+    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 1.88, 0.095)), frameWoodMat);
+    post.position.set(sx * 0.39, 0.98, 0.0);
+    const pin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.052, 0.052, 0.052)), mats.brassMat);
+    pin.position.set(sx * 0.39, 1.94, 0.0);
     group.add(foot, post, pin);
   }
 
   // Bottom & top crossbars framing the glass
-  const bottomRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.09, 0.09)), frameWoodMat);
+  const bottomRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.09, 0.09)), frameWoodMat);
   bottomRail.position.set(0, 0.145, 0.0);
-  const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.11, 0.105)), frameWoodMat);
+  const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.88, 0.11, 0.105)), frameWoodMat);
   topRail.position.set(0, 1.92, 0.0);
-  const crownArch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.065, 0.095)), darkTrimMat);
+  const crownArch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.60, 0.065, 0.095)), darkTrimMat);
   crownArch.position.set(0, 2.0, 0.0);
 
   // Subtle brass mushroom crest ornament centered on top frame
@@ -307,7 +308,7 @@ export function buildCabinMirror(
 
   // 3. Invisible Hit Proxy for Center Raycast
   const hitProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.96, 2.02, 0.34)),
+    trackGeo(new THREE.BoxGeometry(0.88, 2.02, 0.32)),
     hitProxyMat
   );
   hitProxy.position.set(0, 1.01, 0.02);
@@ -324,11 +325,9 @@ export function buildCabinMirror(
     const floorY = baseY + 0.2;
     const sinR = Math.sin(CABIN_MIRROR_LOCAL.rotY);
     const cosR = Math.cos(CABIN_MIRROR_LOCAL.rotY);
-    // Front normal (+Z rotated by rotY) and right axis (+X rotated by rotY)
+    // Front normal (+Z rotated by rotY)
     const fwdX = sinR;
     const fwdZ = cosR;
-    const rightX = cosR;
-    const rightZ = -sinR;
 
     const mx = CABIN_MIRROR_LOCAL.x + fwdX * glassZ;
     const mz = CABIN_MIRROR_LOCAL.z + fwdZ * glassZ;
@@ -338,13 +337,13 @@ export function buildCabinMirror(
       floorY,
       mz + fwdZ * MIRROR_INSPECT_AVATAR_DIST
     );
-    // Offset camera slightly to the side & above waist so full-body reflection fills the glass cleanly
+    // Centered on the mirror normal (protagonist is hidden in Pass 1) so the wide mushroom hat and feet never clip laterally
     outCamPos.set(
-      mx + fwdX * MIRROR_INSPECT_CAM_DIST + rightX * 0.36,
-      floorY + 1.18,
-      mz + fwdZ * MIRROR_INSPECT_CAM_DIST + rightZ * 0.36
+      mx + fwdX * MIRROR_INSPECT_CAM_DIST,
+      floorY + 0.98,
+      mz + fwdZ * MIRROR_INSPECT_CAM_DIST
     );
-    outLookTarget.set(mx, floorY + 0.96, mz);
+    outLookTarget.set(mx, floorY + 0.98, mz);
   };
 
   return {

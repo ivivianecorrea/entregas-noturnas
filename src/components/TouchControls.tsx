@@ -77,7 +77,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     hud.activeStation !== 'none' ||
     hud.activeDialogue !== null ||
     hud.activeOverlay !== 'none' ||
-    hud.backpackOpen;
+    hud.backpackOpen ||
+    Boolean(hud.mirrorFocusActive);
 
   if (
     hud.mode !== 'playing' ||

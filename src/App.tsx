@@ -243,6 +243,7 @@ const INITIAL_HUD: HudSnapshot = {
   activeOrderStampEvent: null,
   crystalFocusActive: false,
   crystalScreenBounds: [],
+  mirrorFocusActive: false,
   faunaMarkers: [],
   activePrompt: null,
   toastMessage: null,
@@ -811,6 +812,63 @@ export default function App() {
             lang={hud.settings.language}
             controlMode={hud.activeControlMode}
           />
+        )}
+
+        {hud.mode === 'playing' && hud.mirrorFocusActive && (
+          <div
+            data-mirror-inspect-bar="true"
+            className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4 select-none"
+          >
+            {hud.activeControlMode === 'touch' ? (
+              <div className="pointer-events-auto font-pixel flex items-center gap-2 border-2 border-white bg-black/80 px-2.5 py-1.5 text-xs font-bold text-white shadow-[2px_2px_0px_#000000]">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.rotateMirrorPreview(-Math.PI / 4)}
+                  className="cursor-pointer border border-white/70 bg-black/70 px-2.5 py-1 text-white active:bg-white active:text-black"
+                  aria-label={hud.settings.language === 'en' ? 'Rotate left' : 'Girar à esquerda'}
+                >
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.toggleMirrorCrouchPreview()}
+                  className="cursor-pointer border border-white/70 bg-black/70 px-2.5 py-1 text-white active:bg-white active:text-black"
+                >
+                  {hud.settings.language === 'en' ? 'Crouch' : 'Agachar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.rotateMirrorPreview(Math.PI / 4)}
+                  className="cursor-pointer border border-white/70 bg-black/70 px-2.5 py-1 text-white active:bg-white active:text-black"
+                  aria-label={hud.settings.language === 'en' ? 'Rotate right' : 'Girar à direita'}
+                >
+                  ▶
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.closeMirrorInspect()}
+                  className="cursor-pointer border border-white bg-white/15 px-3 py-1 text-white active:bg-white active:text-black"
+                >
+                  {hud.settings.language === 'en' ? 'Exit' : 'Sair'}
+                </button>
+              </div>
+            ) : (
+              <div className="pointer-events-auto font-pixel flex items-center gap-3 border-2 border-white bg-black/80 px-4 py-1.5 text-xs font-bold tracking-wide text-white shadow-[2px_2px_0px_#000000]">
+                <span className="text-white/90">
+                  {hud.settings.language === 'en'
+                    ? '[A/D] Rotate · [Ctrl] Crouch'
+                    : '[A/D] Girar · [Ctrl] Agachar'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.closeMirrorInspect()}
+                  className="cursor-pointer border-l border-white/50 pl-3 text-white hover:underline hover:decoration-2 hover:underline-offset-4 focus-visible:outline-none"
+                >
+                  {hud.settings.language === 'en' ? '[E / Esc] Exit' : '[E / Esc] Sair'}
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {hud.mode === 'playing' && (

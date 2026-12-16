@@ -2,7 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual } from './monsterBuilder';
+import {
+  buildProtagonistModel,
+  evaluateProtagonistPose,
+  PROTAGONIST_CAP_RADIUS,
+  PROTAGONIST_HEIGHT,
+  PROTAGONIST_PENDANT_COUNT,
+} from './protagonistBuilder';
+import {
+  CABIN_MIRROR_COLLIDER,
+  CABIN_MIRROR_GLASS_BOUNDS,
+  CABIN_MIRROR_LOCAL,
+  createMirrorReflectionWorkspace,
+  MIRROR_INSPECT_AVATAR_DIST,
+  MIRROR_INSPECT_CAM_DIST,
+  updateMirrorReflectionCamera,
+} from './cabinMirror';
 import {
   abandonActiveOrder,
   abandonOrderContract,
@@ -14153,4 +14170,153 @@ test('planting menu and all non-parchment menus use frosted dark panels with whi
     crystalSrc.includes('ps1-tutorial-frosted') && crystalSrc.includes('border-white'),
     'Town crystals overlay hint banner should use frosted dark panel with white border'
   );
+});
+
+test('protagonist model builds headlessly with outward mushroom cap normals, 10 pendants, two yellow eyes, grounded crouch pose, and coat toggles', () => {
+  assert.equal(PROTAGONIST_PENDANT_COUNT, 10);
+  assert.ok(PROTAGONIST_HEIGHT > 1.5 && PROTAGONIST_HEIGHT < 1.8);
+
+  const model = buildProtagonistModel();
+  try {
+    assert.equal(model.pendants.length, 10);
+    assert.ok(model.eyeL && model.eyeR);
+    assert.ok(model.eyeL.position.z < 0 && model.eyeR.position.z < 0, 'Eyes face forward (-Z)');
+    assert.ok(model.eyeL.position.x < 0 && model.eyeR.position.x > 0, 'Eyes sit left/right symmetrically');
+    const eyeMat = model.eyeL.material as THREE.MeshBasicMaterial;
+    assert.equal(eyeMat.color.getHex(), 0xffe44d, 'Eyes are glowing yellow');
+
+    const capDome = model.capGroup.getObjectByName('protagonist_cap_dome') as THREE.Mesh | undefined;
+    assert.ok(capDome, 'Mushroom cap dome mesh exists');
+    const pos = capDome.geometry.attributes.position;
+    const norm = capDome.geometry.attributes.normal;
+    let outwardCount = 0;
+    let checked = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getZ(i));
+      if (r > 0.1) {
+        checked++;
+        const radialDot = pos.getX(i) * norm.getX(i) + pos.getZ(i) * norm.getZ(i);
+        if (radialDot > 0) outwardCount++;
+      }
+    }
+    assert.ok(checked > 0 && outwardCount === checked, 'Mushroom cap LatheGeometry normals must point outward');
+
+    // Coat visibility toggling matches viewmodel priority (raincoat takes precedence if both true)
+    assert.equal(model.raincoatGroup.visible, false);
+    assert.equal(model.mushroomCoatGroup.visible, false);
+    model.syncEquipment(true, false);
+    assert.equal(model.raincoatGroup.visible, true);
+    assert.equal(model.raincoatSleeveL.visible, true);
+    assert.equal(model.mushroomCoatGroup.visible, false);
+    model.syncEquipment(false, true);
+    assert.equal(model.raincoatGroup.visible, false);
+    assert.equal(model.mushroomCoatGroup.visible, true);
+    assert.equal(model.mushroomSleeveR.visible, true);
+    model.syncEquipment(true, true);
+    assert.equal(model.raincoatGroup.visible, true);
+    assert.equal(model.mushroomCoatGroup.visible, false);
+
+    // Pose responsiveness: idle -> walk -> crouch
+    const idle = evaluateProtagonistPose({
+      elapsed: 0.4,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+    });
+    const walk = evaluateProtagonistPose({
+      elapsed: 0.4,
+      walkDistance: 0.7,
+      horizontalSpeed: 4.0,
+      sprinting: false,
+      crouching: false,
+    });
+    const crouch = evaluateProtagonistPose({
+      elapsed: 0.4,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: true,
+    });
+    assert.ok(Math.abs(walk.legLRotX - walk.legRRotX) > 0.5, 'Walking alternates left and right legs');
+    assert.ok(crouch.bodyOffsetY < idle.bodyOffsetY && crouch.bodyOffsetY > -0.22, 'Crouch lowers body without sinking feet through floor');
+    assert.ok(crouch.legLRotX > 0.5 && crouch.kneeLRotX < -1.0, 'Crouch bends thighs forward (+X) and knees backward (-X)');
+    assert.ok(crouch.armLRotX > 0.1, 'Crouch reaches arms slightly forward (+X)');
+
+    model.updatePose({
+      elapsed: 1.2,
+      walkDistance: 2.1,
+      horizontalSpeed: 5.0,
+      sprinting: true,
+      crouching: false,
+      turnDeltaYaw: 0.12,
+    });
+    assert.ok(Math.abs(model.capGroup.rotation.z) > 0.01, 'Hat rolls subtly on turns and movement');
+  } finally {
+    model.dispose();
+  }
+});
+
+test('cabin mirror collider sits unobstructed between bed and doorway and framing keeps full body and mushroom hat inside glass', () => {
+  const colliders = createStaticColliders();
+  const hasMirrorCollider = colliders.some(
+    (c) =>
+      c.minX === CABIN_MIRROR_COLLIDER.minX &&
+      c.maxX === CABIN_MIRROR_COLLIDER.maxX &&
+      c.minZ === CABIN_MIRROR_COLLIDER.minZ &&
+      c.maxZ === CABIN_MIRROR_COLLIDER.maxZ
+  );
+  assert.ok(hasMirrorCollider, 'CABIN_MIRROR_COLLIDER is included in createStaticColliders()');
+
+  // Clear of bed (maxX = -1.75) and front doorway opening (x in [-0.80, +0.80])
+  assert.ok(CABIN_MIRROR_COLLIDER.minX > -1.75, 'Mirror does not overlap the bed collider');
+  assert.ok(CABIN_MIRROR_COLLIDER.maxX < -0.80, 'Mirror does not obstruct the cabin doorway');
+  assert.ok(CABIN_MIRROR_LOCAL.z < 3.2, 'Mirror stands inside the front cabin wall');
+
+  // Projected avatar hat width & height fit inside mirror glass bounds during inspection
+  const ratio = MIRROR_INSPECT_CAM_DIST / (MIRROR_INSPECT_CAM_DIST + MIRROR_INSPECT_AVATAR_DIST);
+  const projectedHatHalfW = PROTAGONIST_CAP_RADIUS * ratio;
+  assert.ok(
+    projectedHatHalfW < CABIN_MIRROR_GLASS_BOUNDS.width * 0.5 - 0.03,
+    `Projected hat half-width (${projectedHatHalfW.toFixed(3)}) must fit comfortably inside glass half-width (${(CABIN_MIRROR_GLASS_BOUNDS.width * 0.5).toFixed(3)})`
+  );
+
+  // Planar reflection virtual camera reflects symmetrically in front of mirror and culls when behind
+  const ws = createMirrorReflectionWorkspace();
+  const mirrorPlane = new THREE.Object3D();
+  mirrorPlane.position.set(CABIN_MIRROR_LOCAL.x, 1.23, CABIN_MIRROR_LOCAL.z);
+  mirrorPlane.rotation.y = CABIN_MIRROR_LOCAL.rotY;
+  mirrorPlane.updateMatrixWorld(true);
+
+  const cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 65);
+  cam.position.set(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z - 1.68);
+  cam.lookAt(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z);
+  cam.updateMatrixWorld(true);
+  assert.equal(updateMirrorReflectionCamera(ws, mirrorPlane, cam), true);
+  assert.ok(
+    Math.abs(ws.virtualCamera.position.z - (CABIN_MIRROR_LOCAL.z + 1.68)) < 1e-3,
+    'Virtual camera reflects symmetrically behind the mirror plane'
+  );
+
+  cam.position.set(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z + 1.2);
+  cam.updateMatrixWorld(true);
+  assert.equal(updateMirrorReflectionCamera(ws, mirrorPlane, cam), false, 'Viewer behind mirror skips reflection render');
+});
+
+test('cabin mirror interaction, reflection pass, minimal overlay, and disposal are wired cleanly', () => {
+  const root = process.cwd();
+  const engineSrc = fs.readFileSync(path.join(root, 'src/game/engine.ts'), 'utf8');
+  const hudSrc = fs.readFileSync(path.join(root, 'src/components/GameHud.tsx'), 'utf8');
+  const touchSrc = fs.readFileSync(path.join(root, 'src/components/TouchControls.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+
+  assert.ok(engineSrc.includes("case 'cabin_mirror':"), 'handleInteract handles cabin_mirror');
+  assert.ok(engineSrc.includes('this.renderMirrorReflectionPass();'), 'loop renders mirror reflection pass');
+  assert.ok(engineSrc.includes('this.syncPs1LightUniforms(this.mirrorWorkspace.virtualCamera, true)'), 'mirror pass syncs view-space PS1 lights for virtual camera');
+  assert.ok(engineSrc.includes('mirrorFocusActive: this.mirrorFocusPhase !== \'idle\''), 'emitHud emits mirrorFocusActive');
+  assert.ok(engineSrc.includes('this.mirrorRT.dispose();'), 'dispose releases mirrorRT');
+  assert.ok(engineSrc.includes('this.protagonist.dispose();'), 'dispose releases protagonist resources');
+  assert.ok(hudSrc.includes('if (hud.mirrorFocusActive)'), 'GameHud hides clutter during mirror inspection');
+  assert.ok(touchSrc.includes('Boolean(hud.mirrorFocusActive)'), 'TouchControls hides during mirror inspection');
+  assert.ok(appSrc.includes('data-mirror-inspect-bar="true"'), 'App renders minimal mirror inspect hint bar');
 });

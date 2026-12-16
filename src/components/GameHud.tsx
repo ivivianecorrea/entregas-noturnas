@@ -498,6 +498,10 @@ const GameHudInner: React.FC<GameHudProps> = ({
   const oilRatio = Math.max(0, Math.min(1, hud.lanternOil / Math.max(1, hud.maxLanternOil)));
   const oilPct = Math.round(oilRatio * 100);
 
+  if (hud.mirrorFocusActive) {
+    return null;
+  }
+
   if (hud.wakeCutscene.active) {
     const {
       phase,

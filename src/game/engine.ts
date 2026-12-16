@@ -1127,7 +1127,7 @@ export class VesperaEngine {
     });
     this.ps1PostPass.setInputTexture(this.ps1RenderTarget.texture);
 
-    this.mirrorRT = new THREE.WebGLRenderTarget(192, 256, {
+    this.mirrorRT = new THREE.WebGLRenderTarget(340, 192, {
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
       generateMipmaps: false,
@@ -1297,6 +1297,15 @@ export class VesperaEngine {
       this.activeOrderBoardTarget = null;
       this.orderBoardFocusPhase = 'idle';
       this.orderBoardZoomProgress = 0;
+      if (this.mirrorFocusPhase !== 'idle') {
+        this.mirrorFocusPhase = 'idle';
+        this.mirrorFocusProgress = 0;
+        this.mirrorSpinOffset = 0;
+        this.mirrorCrouchPreview = false;
+        this.camera.position.copy(this.mirrorBaseCamPos);
+        this.camera.quaternion.copy(this.mirrorBaseCamQuat);
+        this.camera.updateMatrixWorld();
+      }
       this.activeDialogue = null;
       this.activeOverlay = 'none';
       this.closePolaroidViewfinder(false, true);
@@ -1827,6 +1836,11 @@ export class VesperaEngine {
     this.activeOrderBoardTarget = null;
     this.orderBoardFocusPhase = 'idle';
     this.orderBoardZoomProgress = 0;
+    this.mirrorFocusPhase = 'idle';
+    this.mirrorFocusProgress = 0;
+    this.mirrorSpinOffset = 0;
+    this.mirrorCrouchPreview = false;
+    this.mirrorWalkDistance = 0;
     this.activeDialogue = null;
     this.activeOverlay = 'none';
     this.activeGalleryPinId = null;
@@ -2189,6 +2203,7 @@ export class VesperaEngine {
       this.backpackPhase !== 'closed' ||
       this.activeStation !== 'none' ||
       this.orderBoardFocusPhase !== 'idle' ||
+      this.mirrorFocusPhase !== 'idle' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none'
     ) {
@@ -2267,7 +2282,8 @@ export class VesperaEngine {
       this.wakeCutscene.active ||
       this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
-      this.activeDialogue !== null
+      this.activeDialogue !== null ||
+      this.mirrorFocusPhase !== 'idle'
     )
       return;
     if (overlay === 'backpack') {
@@ -2411,7 +2427,8 @@ export class VesperaEngine {
       this.wakeCutscene.active ||
       this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
-      this.activeDialogue !== null
+      this.activeDialogue !== null ||
+      this.mirrorFocusPhase !== 'idle'
     )
       return;
     if (this.backpackPhase === 'opening' || this.backpackPhase === 'open') {
@@ -2426,6 +2443,7 @@ export class VesperaEngine {
       this.mode !== 'playing' ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
+      this.mirrorFocusPhase !== 'idle' ||
       this.isBeingDragged
     ) {
       return;
@@ -4809,6 +4827,10 @@ export class VesperaEngine {
       this.closeOverlay();
       return;
     }
+    if (this.mirrorFocusPhase !== 'idle') {
+      this.closeMirrorInspect();
+      return;
+    }
     if (this.activeStation !== 'none') {
       this.closeStationModal();
       return;
@@ -5639,7 +5661,13 @@ export class VesperaEngine {
   }
 
   public toggleBestiaryInHand() {
-    if (this.mode !== 'playing' || this.wakeCutscene.active || this.studyPickupAnimTimer > 0) return;
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
+      this.mirrorFocusPhase !== 'idle'
+    )
+      return;
     if (!this.hasBestiaryKit) {
       this.audio.playHurt();
       this.showToast(
@@ -5773,7 +5801,13 @@ export class VesperaEngine {
   }
 
   public toggleRecipeBookInHand() {
-    if (this.mode !== 'playing' || this.wakeCutscene.active || this.studyPickupAnimTimer > 0) return;
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
+      this.mirrorFocusPhase !== 'idle'
+    )
+      return;
     if (!this.hasRecipeBook) {
       this.audio.playHurt();
       this.showToast(
@@ -5909,7 +5943,8 @@ export class VesperaEngine {
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none' ||
-      this.backpackPhase !== 'closed'
+      this.backpackPhase !== 'closed' ||
+      this.mirrorFocusPhase !== 'idle'
     ) {
       return;
     }
@@ -6443,6 +6478,10 @@ export class VesperaEngine {
     const ps1 = computePs1InternalSize(w, h, this.settings.graphicsQuality ?? 'high');
     this.renderer.setSize(ps1.width, ps1.height, false);
     this.ps1RenderTarget.setSize(ps1.width, ps1.height);
+    this.mirrorRT.setSize(
+      Math.max(160, Math.round(ps1.width * 0.8)),
+      Math.max(120, Math.round(ps1.height * 0.8))
+    );
     this.ps1Uniforms.uSnapResolution.value.set(ps1.width, ps1.height);
     this.viewmodel.uniforms.uSnapResolution.value.set(ps1.width, ps1.height);
     this.camera.aspect = w / h;
@@ -6495,6 +6534,25 @@ export class VesperaEngine {
       (this.roadGiantState.phase === 'pass_cutscene' ||
         this.roadGiantState.phase === 'crush_cutscene')
     ) {
+      return;
+    }
+
+    if (this.mirrorFocusPhase !== 'idle') {
+      if (!e.repeat && (code === 'Escape' || code === 'KeyE')) {
+        e.preventDefault();
+        this.closeMirrorInspect();
+      } else if (!e.repeat && (code === 'ControlLeft' || code === 'ControlRight')) {
+        e.preventDefault();
+        this.toggleMirrorCrouchPreview();
+      } else if (
+        code === 'KeyA' ||
+        code === 'ArrowLeft' ||
+        code === 'KeyD' ||
+        code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+        this.keysHeld.add(code);
+      }
       return;
     }
 
@@ -6848,6 +6906,18 @@ export class VesperaEngine {
     const touch = e.changedTouches[0];
     if (!touch) return;
 
+    if (this.mirrorFocusPhase !== 'idle') {
+      if (this.activeLookTouchId === null) {
+        this.activeLookTouchId = touch.identifier;
+        this.lastLookTouchX = touch.clientX;
+        this.lastLookTouchY = touch.clientY;
+        this.lookTouchStartX = touch.clientX;
+        this.lookTouchStartY = touch.clientY;
+        this.lookTouchMoved = false;
+      }
+      return;
+    }
+
     if (this.backpackPhase !== 'closed') {
       this.backpackSelectionMode = 'pointer';
       this.activeLookTouchId = touch.identifier;
@@ -6896,6 +6966,14 @@ export class VesperaEngine {
       return;
     }
 
+    if (this.mirrorFocusPhase !== 'idle') {
+      const mdx = tracked.clientX - this.lastLookTouchX;
+      this.lastLookTouchX = tracked.clientX;
+      this.lastLookTouchY = tracked.clientY;
+      this.mirrorSpinOffset += mdx * 0.011;
+      return;
+    }
+
     const dx = tracked.clientX - this.lastLookTouchX;
     const dy = tracked.clientY - this.lastLookTouchY;
     this.lastLookTouchX = tracked.clientX;
@@ -6911,6 +6989,10 @@ export class VesperaEngine {
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === this.activeLookTouchId) {
+        if (this.mirrorFocusPhase !== 'idle') {
+          this.activeLookTouchId = null;
+          break;
+        }
         if (this.backpackPhase === 'open' && !this.lookTouchMoved) {
           this.updateBackpackNdcFromClient(t.clientX, t.clientY);
           this.updateBackpackHover();
@@ -6948,7 +7030,8 @@ export class VesperaEngine {
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none' ||
-      this.backpackPhase !== 'closed'
+      this.backpackPhase !== 'closed' ||
+      this.mirrorFocusPhase !== 'idle'
     ) {
       return;
     }
@@ -7001,6 +7084,13 @@ export class VesperaEngine {
       if (e.button === 0) {
         e.preventDefault();
         this.skipWakeCutscene();
+      }
+      return;
+    }
+    if (this.mirrorFocusPhase !== 'idle') {
+      e.preventDefault();
+      if (e.button === 0) {
+        this.isDraggingLook = true;
       }
       return;
     }
@@ -7129,6 +7219,12 @@ export class VesperaEngine {
       }
       return;
     }
+    if (this.mirrorFocusPhase !== 'idle') {
+      if (this.isDraggingLook) {
+        this.mirrorSpinOffset += e.movementX * 0.0085;
+      }
+      return;
+    }
     if (this.isPointerLocked || this.isDraggingLook) {
       const sens = 0.0024;
       this.pendingYawDelta -= e.movementX * sens;
@@ -7151,8 +7247,8 @@ export class VesperaEngine {
     );
   }
 
-  private syncPs1LightUniforms() {
-    const viewMatrix = this.camera.matrixWorldInverse;
+  private syncPs1LightUniforms(cam: THREE.Camera = this.camera, forceInsideCabin?: boolean) {
+    const viewMatrix = cam.matrixWorldInverse;
 
     this._v1.set(0, 1, 0).transformDirection(viewMatrix).normalize();
     this.ps1Uniforms.uHemiViewDir.value.copy(this._v1);
@@ -7172,7 +7268,7 @@ export class VesperaEngine {
     this.ps1Uniforms.uLanternRadius.value = this.playerLanternLight.distance;
 
     // Inside cabin: central ceiling lamp + warm hearth, candles & window sky bounce lights illuminate PS1 Gouraud interior
-    const activeLightPool = this.isCameraInsideCabin()
+    const activeLightPool = (forceInsideCabin ?? this.isCameraInsideCabin())
       ? this.world.cabinLights
       : this.world.ambientLights;
 
@@ -7258,11 +7354,13 @@ export class VesperaEngine {
     }
 
     this.updateAtmosphere(dt);
+    this.renderMirrorReflectionPass();
     this.syncPs1LightUniforms();
 
     const readingOpenBook =
       this.mode === 'playing' &&
       !this.wakeCutscene.active &&
+      this.mirrorFocusPhase === 'idle' &&
       this.backpackPhase === 'closed' &&
       !this.polaroidViewfinderActive &&
       ((this.leftHandItem === 'bestiary' &&
@@ -7273,6 +7371,7 @@ export class VesperaEngine {
     const hasViewmodelInPass1 =
       this.mode === 'playing' &&
       !this.wakeCutscene.active &&
+      this.mirrorFocusPhase === 'idle' &&
       this.backpackPhase !== 'opening' &&
       this.backpackPhase !== 'open' &&
       !readingOpenBook &&
@@ -7955,6 +8054,7 @@ export class VesperaEngine {
       this.mode !== 'playing' ||
       this.body.isMounted ||
       this.wakeCutscene.active ||
+      this.mirrorFocusPhase !== 'idle' ||
       this.crystalFocusPhase === 'rising' ||
       this.crystalFocusPhase === 'inspecting'
     ) {
@@ -7985,6 +8085,231 @@ export class VesperaEngine {
     this.crystalFocusPhase = 'lowering';
     this.audio.playCrystalLevitate(false);
     this.emitHud(true);
+  }
+
+  public openMirrorInspect() {
+    if (
+      this.mode !== 'playing' ||
+      this.body.isMounted ||
+      this.wakeCutscene.active ||
+      this.studyPickupAnimTimer > 0 ||
+      this.jumpscareTimer > 0 ||
+      this.isBeingDragged ||
+      this.roadGiantState.phase !== 'idle' ||
+      this.backpackPhase !== 'closed' ||
+      this.activeStation !== 'none' ||
+      this.orderBoardFocusPhase !== 'idle' ||
+      this.crystalFocusPhase !== 'idle' ||
+      this.mirrorFocusPhase === 'zooming_in' ||
+      this.mirrorFocusPhase === 'inspecting' ||
+      this.activeDialogue !== null ||
+      this.activeOverlay !== 'none'
+    ) {
+      return;
+    }
+    if (this.polaroidViewfinderActive) {
+      this.closePolaroidViewfinder(false, true);
+    }
+    if (this.bestiaryBookPhase !== 'closed') {
+      this.resetBestiaryBookState();
+    }
+    if (this.recipeBookPhase !== 'closed') {
+      this.resetRecipeBookState();
+    }
+    if (this.mirrorFocusPhase === 'idle') {
+      this.mirrorBaseCamPos.copy(this.camera.position);
+      this.mirrorBaseCamQuat.copy(this.camera.quaternion);
+    }
+    const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
+    this.world.cabinMirror.getInspectWorldPoses(
+      baseY,
+      this._mirrorAvatarPos,
+      this.mirrorTargetCamPos,
+      this._mirrorLookTarget
+    );
+    this._mirrorLookMat.lookAt(
+      this.mirrorTargetCamPos,
+      this._mirrorLookTarget,
+      this._camUp
+    );
+    this.mirrorTargetCamQuat.setFromRotationMatrix(this._mirrorLookMat);
+    this.mirrorSpinOffset = 0;
+    this.mirrorCrouchPreview = Boolean(this.body.isCrouching);
+    this.mirrorWalkDistance = this.body.walkDistance;
+    this.prevProtagonistYaw = CABIN_MIRROR_LOCAL.rotY;
+    this.mirrorFocusPhase = 'zooming_in';
+    this.activePrompt = null;
+    this.keysHeld.clear();
+    this.isDraggingLook = false;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.audio.playInteract();
+    this.emitHud(true);
+  }
+
+  public closeMirrorInspect() {
+    if (this.mirrorFocusPhase === 'idle' || this.mirrorFocusPhase === 'zooming_out') return;
+    this.mirrorFocusPhase = 'zooming_out';
+    this.keysHeld.clear();
+    this.isDraggingLook = false;
+    this.audio.playInteract();
+    this.emitHud(true);
+  }
+
+  public rotateMirrorPreview(deltaRadians: number) {
+    if (this.mirrorFocusPhase === 'idle') return;
+    this.mirrorSpinOffset += deltaRadians;
+  }
+
+  public toggleMirrorCrouchPreview() {
+    if (this.mirrorFocusPhase === 'idle') return;
+    this.mirrorCrouchPreview = !this.mirrorCrouchPreview;
+    this.audio.playInteract();
+  }
+
+  private renderMirrorReflectionPass() {
+    const mirror = this.world.cabinMirror;
+    const uniforms = mirror.reflectionUniforms;
+    uniforms.uFogColor.value.copy(this.fog.color);
+    uniforms.uTime.value = this.elapsed;
+
+    const isInspecting = this.mirrorFocusPhase !== 'idle';
+    if (
+      this.mode !== 'playing' ||
+      this.wakeCutscene.active ||
+      this.jumpscareTimer > 0 ||
+      this.roadGiantState.phase !== 'idle'
+    ) {
+      uniforms.uHasReflection.value = 0.0;
+      return;
+    }
+
+    if (!isInspecting) {
+      if (!this.world.cabinInteriorDetailGroup.visible || !this.isCameraInsideCabin()) {
+        uniforms.uHasReflection.value = 0.0;
+        return;
+      }
+      mirror.mirrorPlaneObj.getWorldPosition(this._v1);
+      const dx = this._v1.x - this.camera.position.x;
+      const dy = this._v1.y - this.camera.position.y;
+      const dz = this._v1.z - this.camera.position.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > 6.6 * 6.6 || distSq < 0.0001) {
+        uniforms.uHasReflection.value = 0.0;
+        return;
+      }
+      this._forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      const invDist = 1 / Math.sqrt(distSq);
+      if (this._forward.x * dx * invDist + this._forward.z * dz * invDist < 0.08) {
+        uniforms.uHasReflection.value = 0.0;
+        return;
+      }
+    }
+
+    if (!updateMirrorReflectionCamera(this.mirrorWorkspace, mirror.mirrorPlaneObj, this.camera)) {
+      uniforms.uHasReflection.value = 0.0;
+      return;
+    }
+
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
+    let targetYaw: number;
+    if (isInspecting) {
+      const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
+      mirror.getInspectWorldPoses(
+        baseY,
+        this._mirrorAvatarPos,
+        this._v1,
+        this._mirrorLookTarget
+      );
+      this.protagonist.group.position.copy(this._mirrorAvatarPos);
+      targetYaw = CABIN_MIRROR_LOCAL.rotY + this.mirrorSpinOffset;
+      const rawDelta = Math.atan2(
+        Math.sin(targetYaw - this.prevProtagonistYaw),
+        Math.cos(targetYaw - this.prevProtagonistYaw)
+      );
+      this.protagonist.group.rotation.set(0, targetYaw, 0);
+      this.protagonist.updatePose({
+        elapsed: this.elapsed,
+        walkDistance: this.mirrorWalkDistance,
+        horizontalSpeed: 0,
+        sprinting: false,
+        crouching: this.mirrorCrouchPreview,
+        turnDeltaYaw: rawDelta * 1.5,
+      });
+    } else {
+      this.protagonist.group.position.set(this.body.x, this.body.y, this.body.z);
+      targetYaw = this.body.yaw;
+      const rawDelta = Math.atan2(
+        Math.sin(targetYaw - this.prevProtagonistYaw),
+        Math.cos(targetYaw - this.prevProtagonistYaw)
+      );
+      const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
+      const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
+      const isSprint = !isCrouch && horizSpeed > WALK_SPEED * 1.18;
+      this.protagonist.group.rotation.set(0, targetYaw, 0);
+      this.protagonist.updatePose({
+        elapsed: this.elapsed,
+        walkDistance: this.body.walkDistance,
+        horizontalSpeed: horizSpeed,
+        sprinting: isSprint,
+        crouching: isCrouch,
+        turnDeltaYaw: rawDelta * 1.5,
+      });
+    }
+    this.prevProtagonistYaw = targetYaw;
+    this.protagonist.group.updateMatrixWorld(true);
+
+    // Subtle warm front fill exclusively during the mirror pass so the protagonist remains legible against the cozy cabin
+    const lantern = this.playerLanternLight;
+    const savedLx = lantern.position.x;
+    const savedLy = lantern.position.y;
+    const savedLz = lantern.position.z;
+    const savedLr = lantern.color.r;
+    const savedLg = lantern.color.g;
+    const savedLb = lantern.color.b;
+    const savedLInt = lantern.intensity;
+    const savedLDist = lantern.distance;
+    const minMirrorFill = isInspecting ? (this.cabinLampOn ? 2.15 : 1.35) : 1.15;
+    if (savedLInt < minMirrorFill || isInspecting) {
+      const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
+      const sinR = Math.sin(CABIN_MIRROR_LOCAL.rotY);
+      const cosR = Math.cos(CABIN_MIRROR_LOCAL.rotY);
+      lantern.position.set(
+        CABIN_CENTER.x + CABIN_MIRROR_LOCAL.x + sinR * 0.72,
+        baseY + 1.68,
+        CABIN_CENTER.z + CABIN_MIRROR_LOCAL.z + cosR * 0.72
+      );
+      lantern.color.setHex(0xffd4a6);
+      lantern.intensity = Math.max(savedLInt, minMirrorFill);
+      lantern.distance = Math.max(savedLDist, 6.8);
+    }
+
+    this.syncPs1LightUniforms(this.mirrorWorkspace.virtualCamera, true);
+
+    lantern.position.set(savedLx, savedLy, savedLz);
+    lantern.color.setRGB(savedLr, savedLg, savedLb);
+    lantern.intensity = savedLInt;
+    lantern.distance = savedLDist;
+
+    const prevRainVisible = this.rainLines.visible;
+    const prevBoltVisible = this.boltLines.visible;
+    mirror.glassMesh.visible = false;
+    this.protagonist.group.visible = true;
+    this.rainLines.visible = false;
+    this.boltLines.visible = false;
+
+    this.renderer.setRenderTarget(this.mirrorRT);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.mirrorWorkspace.virtualCamera);
+
+    mirror.glassMesh.visible = true;
+    this.protagonist.group.visible = false;
+    this.rainLines.visible = prevRainVisible;
+    this.boltLines.visible = prevBoltVisible;
+
+    uniforms.uTextureMatrix.value.copy(this.mirrorWorkspace.textureMatrix);
+    uniforms.uHasReflection.value = 1.0;
   }
 
   private handleWrongDeliveryAttempt(order: DeliveryOrder) {
@@ -8270,6 +8595,53 @@ export class VesperaEngine {
       return;
     }
     this.world.townCrystals.updateAnimation(dt, this.elapsed, this.crystalFocusProgress);
+    if (this.mirrorFocusPhase !== 'idle') {
+      this.audio.silenceDragonflyFlightAudio();
+      this.body.vx = 0;
+      this.body.vz = 0;
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.pendingYawDelta = 0;
+      this.pendingPitchDelta = 0;
+      this.activePrompt = null;
+
+      if (this.mirrorFocusPhase === 'zooming_in' || this.mirrorFocusPhase === 'inspecting') {
+        const spinLeft = this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft');
+        const spinRight = this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight');
+        const spinDir = (spinRight ? 1 : 0) - (spinLeft ? 1 : 0);
+        if (spinDir !== 0) {
+          this.mirrorSpinOffset += spinDir * 2.35 * dt;
+        }
+      }
+
+      if (this.mirrorFocusPhase === 'zooming_in') {
+        this.mirrorFocusProgress = Math.min(1, this.mirrorFocusProgress + dt / 0.34);
+        if (this.mirrorFocusProgress >= 1) {
+          this.mirrorFocusPhase = 'inspecting';
+          this.emitHud(true);
+        }
+      } else if (this.mirrorFocusPhase === 'zooming_out') {
+        this.mirrorFocusProgress = Math.max(0, this.mirrorFocusProgress - dt / 0.28);
+        if (this.mirrorFocusProgress <= 0) {
+          this.mirrorFocusPhase = 'idle';
+          this.camera.position.copy(this.mirrorBaseCamPos);
+          this.camera.quaternion.copy(this.mirrorBaseCamQuat);
+          this.camera.updateMatrixWorld();
+          this.emitHud(true);
+          return;
+        }
+      }
+
+      const focusT = THREE.MathUtils.smoothstep(this.mirrorFocusProgress, 0, 1);
+      this.camera.position.lerpVectors(this.mirrorBaseCamPos, this.mirrorTargetCamPos, focusT);
+      this.camera.quaternion.slerpQuaternions(
+        this.mirrorBaseCamQuat,
+        this.mirrorTargetCamQuat,
+        focusT
+      );
+      this.camera.updateMatrixWorld();
+      return;
+    }
     if (this.crystalFocusPhase !== 'idle') {
       this.audio.silenceDragonflyFlightAudio();
       this.body.vx = 0;
@@ -12062,6 +12434,17 @@ export class VesperaEngine {
         };
         return;
       }
+      if (best.kind === 'cabin_mirror') {
+        this.activePrompt = {
+          label: this.t('Espelho da Cabana', 'Full-Body Mirror'),
+          hint:
+            this.getActiveControlMode() === 'touch'
+              ? this.t('Toque para olhar no espelho', 'Tap to look in mirror')
+              : this.t('[E] Olhar no Espelho', '[E] Look in Mirror'),
+          available: true,
+        };
+        return;
+      }
       if (best.kind === 'town_crystals') {
         this.activePrompt = {
           label: this.t('Cristais das Cidades', 'Town Crystals'),
@@ -12957,6 +13340,10 @@ export class VesperaEngine {
       }
       case 'town_crystals': {
         this.openTownCrystalsInspect();
+        break;
+      }
+      case 'cabin_mirror': {
+        this.openMirrorInspect();
         break;
       }
       case 'campfire': {
@@ -13887,6 +14274,7 @@ export class VesperaEngine {
       this.orderHistory.length,
       this.activeOrderStampEvent?.id ?? 0,
       this.crystalFocusPhase,
+      this.mirrorFocusPhase,
       this.tutorialProgress.completedDays.join(','),
       Object.values(this.tutorialProgress.flags)
         .map((v) => (v ? '1' : '0'))
@@ -14101,6 +14489,7 @@ export class VesperaEngine {
       crystalFocusActive: this.crystalFocusPhase !== 'idle',
       crystalScreenBounds:
         this.crystalFocusPhase !== 'idle' ? this.crystalScreenBounds : [],
+      mirrorFocusActive: this.mirrorFocusPhase !== 'idle',
       faunaMarkers:
         this.activeOverlay === 'map'
           ? this.world.critters.map((c) => {
@@ -14184,8 +14573,10 @@ export class VesperaEngine {
     this.boltGeo.dispose();
     this.boltMat.dispose();
     this.photoCaptureRT.dispose();
+    this.mirrorRT.dispose();
     this.ps1RenderTarget.dispose();
     this.ps1PostPass.dispose();
+    this.protagonist.dispose();
     this.world.dispose();
     this.backpackRig.dispose();
     this.viewmodel.dispose();

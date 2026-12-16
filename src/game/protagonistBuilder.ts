@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Ps1Materials } from './ps1Materials';
+import type { Ps1MaterialSet } from './ps1Materials';
 
 export const PROTAGONIST_HEIGHT = 1.64;
 export const PROTAGONIST_CAP_RADIUS = 0.61;
@@ -51,22 +51,23 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
 
   const idleBounce = breath * 0.014 * (1 - moveWeight * 0.5);
   const walkBounce = strideAbs * (0.036 + sprintWeight * 0.032) * moveWeight;
-  const crouchDropY = -0.33 * crouchW;
+  const crouchDropY = -0.145 * crouchW;
   const bodyOffsetY = crouchDropY + idleBounce + walkBounce;
 
+  // Model faces local -Z; legs hang along -Y so +X rotation swings a limb forward (-Z) and -X swings backward (+Z)
   const legAmp = (0.58 + sprintWeight * 0.36) * moveWeight * (1 - crouchW * 0.65);
-  const legLRotX = strideSin * legAmp - 1.05 * crouchW;
-  const legRRotX = -strideSin * legAmp - 1.05 * crouchW;
+  const legLRotX = strideSin * legAmp + 1.16 * crouchW;
+  const legRRotX = -strideSin * legAmp + 1.16 * crouchW;
 
-  // Knee bend on backswing & higher knee lift while sprinting, or tucked crouch sit
+  // Knee bends backward (-X) on backswing/lift and deeply in a grounded crouch tuck
   const kneeSwingL = Math.max(0, -strideSin) * (0.55 + sprintWeight * 0.55) * moveWeight;
   const kneeSwingR = Math.max(0, strideSin) * (0.55 + sprintWeight * 0.55) * moveWeight;
-  const kneeLRotX = kneeSwingL + 1.32 * crouchW;
-  const kneeRRotX = kneeSwingR + 1.32 * crouchW;
+  const kneeLRotX = -(kneeSwingL + 1.82 * crouchW);
+  const kneeRRotX = -(kneeSwingR + 1.82 * crouchW);
 
   const armAmp = (0.48 + sprintWeight * 0.38) * moveWeight * (1 - crouchW * 0.45);
-  const armLRotX = -strideSin * armAmp + breath * 0.03 - 0.25 * crouchW;
-  const armRRotX = strideSin * armAmp - breath * 0.03 - 0.25 * crouchW;
+  const armLRotX = -strideSin * armAmp + breath * 0.03 + 0.30 * crouchW;
+  const armRRotX = strideSin * armAmp - breath * 0.03 + 0.30 * crouchW;
   const armSpreadZ = 0.14 + 0.05 * sprintWeight + 0.12 * crouchW;
 
   // Notice: model faces local -Z, so leaning forward tilts +X negative? Wait: rotating around +X by positive tilts +Y toward +Z (backwards); negative X rotation tilts +Y toward -Z (forward)!
@@ -180,7 +181,7 @@ function hash2d(x: number, y: number, seed: number): number {
  *
  * Facing convention: local -Z is forward (matches `rotation.y = body.yaw`).
  */
-export function buildProtagonistModel(mats?: Ps1Materials): ProtagonistModel {
+export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
@@ -471,19 +472,21 @@ export function buildProtagonistModel(mats?: Ps1Materials): ProtagonistModel {
   capGroup.position.set(0, 0.21, 0.01);
   headGroup.add(capGroup);
 
+  // Ordered bottom-to-top so Three.js LatheGeometry generates outward-facing normals and v=0 maps to the shaded brim
   const capProfile = [
-    new THREE.Vector2(0.015, 0.57),
-    new THREE.Vector2(0.13, 0.51),
-    new THREE.Vector2(0.29, 0.40),
-    new THREE.Vector2(0.45, 0.27),
-    new THREE.Vector2(0.575, 0.13),
-    new THREE.Vector2(PROTAGONIST_CAP_RADIUS, 0.015),
     new THREE.Vector2(0.585, -0.015),
+    new THREE.Vector2(PROTAGONIST_CAP_RADIUS, 0.015),
+    new THREE.Vector2(0.575, 0.13),
+    new THREE.Vector2(0.45, 0.27),
+    new THREE.Vector2(0.29, 0.40),
+    new THREE.Vector2(0.13, 0.51),
+    new THREE.Vector2(0.015, 0.57),
   ];
   const capDome = new THREE.Mesh(
     trackGeo(new THREE.LatheGeometry(capProfile, 14)),
     capMat
   );
+  capDome.name = 'protagonist_cap_dome';
   capDome.scale.set(1.02, 1.0, 0.98);
   capGroup.add(capDome);
 
@@ -721,8 +724,8 @@ export function buildProtagonistModel(mats?: Ps1Materials): ProtagonistModel {
   armRPivot.add(mushroomSleeveR);
 
   const syncEquipment = (wearingRaincoat: boolean, wearingMushroomCoat: boolean) => {
-    const showMush = Boolean(wearingMushroomCoat);
-    const showRain = Boolean(wearingRaincoat) && !showMush;
+    const showRain = Boolean(wearingRaincoat);
+    const showMush = Boolean(wearingMushroomCoat) && !showRain;
     raincoatGroup.visible = showRain;
     raincoatSleeveL.visible = showRain;
     raincoatSleeveR.visible = showRain;

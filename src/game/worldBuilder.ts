@@ -450,6 +450,7 @@ export interface WorldRefs {
   cabinLights: THREE.PointLight[];
   cabinDecor: CabinDecorRefs;
   townCrystals: TownCrystalsDisplayRefs;
+  cabinMirror: CabinMirrorBuildResult;
   firefliesPoints: THREE.Points;
   firefliesUniforms: {
     uTime: { value: number };
