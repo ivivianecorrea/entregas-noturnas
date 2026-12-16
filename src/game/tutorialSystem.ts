@@ -5,6 +5,7 @@ import {
   getPotionIngredients,
 } from './alchemy';
 import { getIngredientName, getPotionName, getTownName, type GameLanguage } from './i18n';
+import { isNightPeriod } from './timeCycle';
 import { TOWN_CENTER_BY_ID } from './townLayout';
 import type {
   DeliveryOrder,
@@ -537,8 +538,8 @@ function evaluateDay1(
       dayLabel,
       heading: en ? 'Study Desk Kit' : 'Kit da Escrivaninha',
       body: en
-        ? 'Pick up the Camera, Bestiary [Z], and Recipe Book [Q] on the desk. Press a book key once to hold it, and again to open.'
-        : 'Pegue a Câmera, o Bestiário [Z] e o Livro de Receitas [Q] na escrivaninha. Aperte 1x para segurar o livro e outra para abrir.',
+        ? 'Pick up the camera, bestiary, and recipe book on the cabin desk.'
+        : 'Pegue a câmera, o bestiário e o livro de receitas na mesa da cabana.',
       rewardHint: null,
       readyToSleep: false,
     };
@@ -553,7 +554,7 @@ function evaluateDay1(
 
   const activeOrder = getActiveOrder(input);
   const hasAnyBox = Object.values(input.packedBoxes).some((n) => n > 0);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !hasAnyBox) {
     const alreadyHasTargetPotion =
@@ -598,7 +599,7 @@ function evaluateDay1(
         heading: en ? 'Light the Hearth' : 'Acender a Lareira',
         body: en
           ? 'Feed or light the hearth under the cauldron [E] with sticks (found around the cabin and in the wood shed).'
-          : 'Acenda ou alimente a lareira sob o caldeirão [E] com gravetos (há gravetos ao redor da cabana e no barracão).',
+          : 'Acenda ou alimente a lareira sob o caldeirão [E] com gravetos (há gravetos ao redor da cabana e no armazém de madeira).',
         rewardHint: null,
         readyToSleep: false,
       };
@@ -808,7 +809,7 @@ function evaluateDay2(
 
   const activeOrder = getActiveOrder(input);
   const hasAnyBox = Object.values(input.packedBoxes).some((n) => n > 0);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !hasAnyBox) {
     const anyBedTended =
@@ -965,7 +966,7 @@ function evaluateDay3(
 
   const activeOrder = getActiveOrder(input);
   const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !boxReady) {
     return {
@@ -1102,7 +1103,7 @@ function evaluateDay4(
 
   const activeOrder = getActiveOrder(input);
   const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !boxReady) {
     if (input.polaroidShotsCount <= 0 && !flags.usedPolaroidCamera) {
@@ -1239,7 +1240,7 @@ function evaluateDay5(
 
   const activeOrder = getActiveOrder(input);
   const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !boxReady) {
     if (!flags.inspectedTownCrystals) {
@@ -1409,7 +1410,7 @@ function evaluateDay6(
 
   const activeOrder = getActiveOrder(input);
   const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !boxReady) {
     if (!input.wearingRaincoat) {
@@ -1545,7 +1546,7 @@ function evaluateDay7(
 
   const activeOrder = getActiveOrder(input);
   const boxReady = getTownOrderBoxReady(input, activeOrder);
-  const isEveningOrLater = input.hourFloat >= 19.0;
+  const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !boxReady) {
     return {

@@ -682,16 +682,6 @@ export function createViewmodelRig(): ViewmodelRig {
   waterBucketGroup.position.set(-0.26, -0.23, -0.45);
   waterBucketGroup.visible = false;
 
-  const bucketWoodMat = trackMat(
-    {
-      color: 0xffffff,
-      map: canBrassTex,
-      emissive: 0x3b2412,
-      emissiveIntensity: 0.35,
-    },
-    0.45,
-    0.65
-  );
   const bucketStaveMat = trackMat(
     {
       color: 0x9e6736,
@@ -708,17 +698,25 @@ export function createViewmodelRig(): ViewmodelRig {
     emissiveIntensity: 0.55,
   });
 
+  const bucketProfilePoints = [
+    new THREE.Vector2(0, -0.0825),
+    new THREE.Vector2(0.072, -0.0825),
+    new THREE.Vector2(0.092, 0.0825),
+    new THREE.Vector2(0.0835, 0.0825),
+    new THREE.Vector2(0.0635, -0.0685),
+    new THREE.Vector2(0, -0.0685),
+  ];
   const bucketBody = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.092, 0.072, 0.165, 8)),
+    trackGeo(new THREE.LatheGeometry(bucketProfilePoints, 8)),
     bucketStaveMat
   );
   const bucketHoopTop = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.095, 0.093, 0.018, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.093, 0.0905, 0.018, 8, 1, true)),
     bucketIronMat
   );
   bucketHoopTop.position.y = 0.056;
   const bucketHoopBot = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.079, 0.075, 0.018, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.08, 0.077, 0.018, 8, 1, true)),
     bucketIronMat
   );
   bucketHoopBot.position.y = -0.054;
@@ -728,23 +726,17 @@ export function createViewmodelRig(): ViewmodelRig {
   );
   bucketBail.position.y = 0.082;
   bucketBail.rotation.y = 0.2;
-  const bucketRim = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.086, 0.086, 0.008, 8)),
-    bucketWoodMat
-  );
-  bucketRim.position.y = 0.082;
   const bucketWaterSurface = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.082, 0.082, 0.01, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.0815, 0.0798, 0.012, 8)),
     bucketWaterMat
   );
-  bucketWaterSurface.position.y = 0.068;
+  bucketWaterSurface.position.y = 0.056;
   bucketWaterSurface.visible = false;
   waterBucketGroup.add(
     bucketBody,
     bucketHoopTop,
     bucketHoopBot,
     bucketBail,
-    bucketRim,
     bucketWaterSurface
   );
   scene.add(waterBucketGroup);
@@ -2149,7 +2141,7 @@ export function createViewmodelRig(): ViewmodelRig {
         -0.45 - pourTilt * 0.07 + sneezeJoltZ
       );
       waterBucketGroup.rotation.set(
-        -0.06 + bobY * 0.45 - pourTilt * 0.48 + sneezePitch,
+        0.14 + bobY * 0.45 - pourTilt * 0.48 + sneezePitch,
         0.22 + swayRot * 0.55,
         -0.04 - bobX * 0.45 - pourTilt * 0.42
       );

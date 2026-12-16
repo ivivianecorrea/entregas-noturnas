@@ -22,8 +22,9 @@ export type { NightMonsterVisual, RoadGiantVisual } from './monsterBuilder';
 import {
   buildCozyCabinDecor,
   type CabinDecorRefs,
+  type DeskPickupItemKind,
 } from './cabinDecorBuilder';
-export type { CabinDecorRefs } from './cabinDecorBuilder';
+export type { CabinDecorRefs, DeskPickupItemKind } from './cabinDecorBuilder';
 import {
   buildTownCrystalsDisplay,
   CABIN_CRYSTAL_SHRINE_LOCAL,
@@ -309,6 +310,8 @@ export interface WorldRefs {
   syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
+  triggerDeskItemPickup: (kind: DeskPickupItemKind) => void;
+  updateDeskItemPickups: (dt: number, camera: THREE.Camera) => void;
   syncPhotoGalleryBoard: (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
@@ -1388,8 +1391,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   interactables.push({
     id: 'cauldron',
     kind: 'cauldron',
-    label: 'Caldeirão do Alquimista',
-    hint: 'Equipe um ingrediente [1] e aperte [E] para misturar',
+    label: 'CALDEIRÃO',
+    hint: 'CALDEIRÃO',
     x: -2.62,
     y: baseY + 1.2,
     z: -2.35,
@@ -1450,7 +1453,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'empty_flask_basket',
     kind: 'empty_flask_basket',
     label: 'Cesto de Frascos Vazios',
-    hint: '[E] Pegar Frasco Vazio',
+    hint: '[E] FRASCO VAZIO',
     x: -1.74,
     y: baseY + 1.2,
     z: -2.26,
@@ -1488,7 +1491,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'oil_barrel',
     kind: 'oil_barrel',
     label: 'Barril de Óleo Solar',
-    hint: '[E] Encher Lampião / Pegar Óleo (10/10 cargas)',
+    hint: '[E] Encher Lampião (10/10)',
     x: 2.35,
     y: baseY + 1.0,
     z: -2.35,
@@ -1624,8 +1627,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   interactables.push({
     id: 'packing_station',
     kind: 'packing_station',
-    label: 'Estação de Embalagem',
-    hint: 'Segure uma poção [1] e aperte [E] para colocar na caixa',
+    label: 'MESA DE EMBALAGEM',
+    hint: 'MESA DE EMBALAGEM',
     x: 2.45,
     y: baseY + 1.1,
     z: 1.3,
@@ -2012,7 +2015,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'coat_rack',
     kind: 'coat_rack',
     label: 'Cabideiro da Cabana',
-    hint: '[E] Pegar Capa de Chuva Amarela',
+    hint: '[E] CAPA DE CHUVA AMARELA',
     x: 1.78,
     y: baseY + 1.25,
     z: 2.98,
@@ -2076,7 +2079,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'watering_can',
     kind: 'watering_can',
     label: 'Regador da Cabana',
-    hint: '[E] Pegar Regador para molhar os canteiros',
+    hint: '[E] REGADOR',
     x: 1.68,
     y: baseY + 0.45,
     z: 3.88,
@@ -2097,7 +2100,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'town_crystals',
     kind: 'town_crystals',
     label: 'Cristais das Cidades',
-    hint: '[E] ou Clique para erguer os Cristais de Reputação',
+    hint: '[E] Cristais das Cidades',
     x: CABIN_CENTER.x + CABIN_CRYSTAL_SHRINE_LOCAL.x,
     y: baseY + CABIN_CRYSTAL_SHRINE_LOCAL.y + 0.72,
     z: CABIN_CENTER.z + CABIN_CRYSTAL_SHRINE_LOCAL.z,
@@ -2324,17 +2327,25 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   wellBucketGroup.position.set(0, 0.96, 0);
   const wellBucketWoodMat = mats.makeMat({ color: 0x9b6636, map: mats.cabinWallMat.map });
   const wellBucketIronMat = mats.makeMat({ color: 0x424a52 });
+  const wbProfilePoints = [
+    new THREE.Vector2(0, -0.16),
+    new THREE.Vector2(0.165, -0.16),
+    new THREE.Vector2(0.21, 0.16),
+    new THREE.Vector2(0.192, 0.16),
+    new THREE.Vector2(0.147, -0.135),
+    new THREE.Vector2(0, -0.135),
+  ];
   const wbBody = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.21, 0.165, 0.32, 8)),
+    trackGeo(new THREE.LatheGeometry(wbProfilePoints, 8)),
     wellBucketWoodMat
   );
   const wbHoopTop = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.215, 0.21, 0.036, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.212, 0.207, 0.036, 8, 1, true)),
     wellBucketIronMat
   );
   wbHoopTop.position.y = 0.11;
   const wbHoopBot = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.18, 0.172, 0.036, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.182, 0.176, 0.036, 8, 1, true)),
     wellBucketIronMat
   );
   wbHoopBot.position.y = -0.1;
@@ -2349,10 +2360,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     emissiveIntensity: 0.72,
   });
   const wellBucketWaterMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.188, 0.188, 0.024, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.1865, 0.1834, 0.02, 8)),
     wellBucketWaterMat
   );
-  wellBucketWaterMesh.position.y = 0.125;
+  wellBucketWaterMesh.position.y = 0.115;
   wellBucketWaterMesh.visible = false;
   wellBucketGroup.add(wbBody, wbHoopTop, wbHoopBot, wbBail, wellBucketWaterMesh);
   waterWellGroup.add(wellBucketGroup);
@@ -2371,7 +2382,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'water_well',
     kind: 'water_well',
     label: 'Poço de Água',
-    hint: '[E] Descer o balde no poço',
+    hint: '[E] Descer Balde',
     x: WELL_POS.x,
     y: wellBaseY + 1.05,
     z: WELL_POS.z,
@@ -2407,8 +2418,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wellBucketGroup.position.y = bucketY;
     wellBucketWaterMesh.visible =
       bucketState === 'top_full' ||
-      bucketState === 'bottom_water' ||
-      crankAnimKind === 'raising';
+      crankAnimKind === 'raising' ||
+      (bucketState === 'bottom_water' &&
+        (crankAnimKind !== 'lowering' || crankAnimProgress > 0.72));
     wellWaterRipple.visible =
       bucketState === 'bottom_water' ||
       (crankAnimKind === 'lowering' && crankAnimProgress > 0.72) ||
@@ -2524,7 +2536,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'wood_shed',
     kind: 'wood_shed',
     label: 'Armazém de Madeira',
-    hint: '[E] Guardar ou Pegar Gravetos',
+    hint: 'Armazém de Madeira',
     x: WOOD_SHED_POS.x,
     y: woodShedBaseY + 0.95,
     z: WOOD_SHED_POS.z,
@@ -2880,7 +2892,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: wc.id,
       kind: 'wild_plant',
       label: wc.label,
-      hint: `[E] Colher ${wc.label} (+Muda)`,
+      hint: `[E] ${wc.label.toUpperCase()}`,
       x: wc.x,
       y: gy + 0.45,
       z: wc.z,
@@ -3025,7 +3037,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: fc.id,
       kind: 'wild_plant',
       label: fc.label,
-      hint: `[E] Colher ${fc.label}`,
+      hint: `[E] ${fc.label.toUpperCase()}`,
       x: fc.x,
       y: gy + 0.42,
       z: fc.z,
@@ -3068,7 +3080,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         id: fid,
         kind: 'wild_plant',
         label: "Lótus d'Água",
-        hint: "[E] Colher Lótus d'Água",
+        hint: "[E] LÓTUS D'ÁGUA",
         x: fx,
         y: lake.waterLevel + 0.35,
         z: fz,
@@ -3078,7 +3090,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   });
 
-  // 4D. GRAVETOS COLETÁVEIS NA FLORESTA E AO REDOR DA CABANA (Visíveis e abundantes para a Lareira e Barracão)
+  // 4D. GRAVETOS COLETÁVEIS NA FLORESTA E AO REDOR DA CABANA (Visíveis e abundantes para a Lareira e Armazém de Madeira)
   const forestStickSpawns = generateForestStickSpawns(5150);
   const forestStickBarkMat = mats.makeMat({
     color: 0xa46f40,
@@ -3149,7 +3161,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: sp.id,
       kind: 'forest_stick',
       label: 'Graveto da Floresta',
-      hint: '[E] Coletar Graveto',
+      hint: '[E] GRAVETO',
       x: sp.x,
       y: gy + 0.34,
       z: sp.z,
@@ -4465,7 +4477,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: bb.id,
       kind: 'berry_bush',
       label: bb.labelPt,
-      hint: '[E] Comer Frutinha (Buff Temporário)',
+      hint: '[E] Comer Frutinha',
       x: bb.x,
       y: gy + 0.55,
       z: bb.z,
@@ -4537,7 +4549,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id: ft.id,
       kind: 'fruit_tree',
       label: 'Árvore Frutífera',
-      hint: '[E] Sacudir Copa para Derrubar Frutas',
+      hint: '[E] Sacudir Árvore',
       x: ft.x,
       y: baseY + 1.5,
       z: ft.z,
@@ -4599,7 +4611,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id,
       kind: 'fallen_fruit',
       label: 'Fruta Silvestre Caída',
-      hint: '[E] Coletar Fruta (+Vida & Energia)',
+      hint: '[E] FRUTA SILVESTRE',
       x: 0,
       y: -80,
       z: 0,
@@ -4950,7 +4962,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id,
       kind: 'bat',
       label: 'Morcego Noturno',
-      hint: '[E] Coletar Asa de Morcego com cuidado',
+      hint: '[E] ASA DE MORCEGO',
       x: spot.x,
       y: homeY,
       z: spot.z,
@@ -5293,10 +5305,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         signpostRecord.outboundHint = outboundBase.join(' · ');
         signpostRecord.returnHint = returnBase.join(' · ');
       } else {
-        info.label =
-          lang === 'en'
-            ? 'Mist-Veiled Signpost (Approach with Lantern)'
-            : 'Placa na Névoa (Aproxime com o Lampião)';
+        info.label = lang === 'en' ? 'Mist-Veiled Signpost' : 'Placa na Névoa';
         signpostRecord.outboundHint = outboundDisplay.join(' · ');
         signpostRecord.returnHint = returnDisplay.join(' · ');
       }
@@ -5354,7 +5363,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     id: 'dropped-parcel',
     kind: 'dropped_parcel',
     label: 'Caixa Embalada Derrubada',
-    hint: '[E] Recuperar Caixa do Chão',
+    hint: '[E] CAIXA EMBALADA',
     x: 0,
     y: -50,
     z: 0,
@@ -5495,7 +5504,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       id,
       kind: 'campfire',
       label: 'Fogueira da Floresta',
-      hint: '[E] Aquecer as Mãos (Imunidade ao Frio)',
+      hint: '[E] Aquecer as Mãos',
       x: 0,
       y: 0,
       z: 0,
@@ -6337,6 +6346,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     syncPolaroidCameraDeskProp: cabinDecor.syncPolaroidCameraDeskProp,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,
+    triggerDeskItemPickup: cabinDecor.triggerDeskItemPickup,
+    updateDeskItemPickups: cabinDecor.updateDeskItemPickups,
     syncPhotoGalleryBoard: cabinDecor.syncPhotoGalleryBoard,
     getPhotoGalleryCanvasPointFromWorld: cabinDecor.getPhotoGalleryCanvasPointFromWorld,
     firefliesPoints,

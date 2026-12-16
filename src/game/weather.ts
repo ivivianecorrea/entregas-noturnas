@@ -9,6 +9,11 @@ export interface WeatherState {
   lightningCooldown: number; // seconds until next lightning check/strike
   nearLightningCooldown: number; // enforces spacing between close strikes
   wasMountedAtNight: boolean;
+  lastPeriod?: 'day' | 'night' | null;
+  periodRolled?: boolean;
+  postRainCooldown?: number;
+  consecutiveRainyNights?: number;
+  consecutiveRainyDays?: number;
 }
 
 export interface WeatherStepInput {
@@ -29,6 +34,11 @@ export interface WeatherStepResult {
   transitionedTo: WeatherKind | null;
 }
 
+export const DAY_RAIN_PROBABILITY = 0.16;
+export const NIGHT_RAIN_PROBABILITY = 0.4;
+export const NIGHT_CONSECUTIVE_RAIN_PROBABILITY = 0.2;
+export const NORMAL_RAIN_SHARE = 0.78;
+
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 export function createInitialWeatherState(): WeatherState {
@@ -36,11 +46,50 @@ export function createInitialWeatherState(): WeatherState {
     kind: 'clear',
     targetKind: 'clear',
     rainIntensity: 0,
-    phaseTimer: 8,
+    phaseTimer: 32,
     lightningCooldown: 6,
     nearLightningCooldown: 10,
     wasMountedAtNight: false,
+    lastPeriod: null,
+    periodRolled: false,
+    postRainCooldown: 0,
+    consecutiveRainyNights: 0,
+    consecutiveRainyDays: 0,
   };
+}
+
+/**
+ * Resets active weather for a brand-new morning while preserving multi-day rain streak history
+ * so dry/clear days and nights naturally interleave between rainstorms.
+ */
+export function resetWeatherForNewDay(
+  prev?: WeatherState | null,
+  rng: () => number = Math.random
+): WeatherState {
+  const next = createInitialWeatherState();
+  next.phaseTimer = 30 + rng() * 35;
+  if (prev) {
+    next.consecutiveRainyNights = prev.consecutiveRainyNights ?? 0;
+    next.consecutiveRainyDays = prev.consecutiveRainyDays ?? 0;
+  }
+  return next;
+}
+
+/**
+ * Transitions weather cleanly when the player rests in bed from daytime until dusk.
+ */
+export function prepareWeatherForBedToNight(
+  state: WeatherState,
+  rng: () => number = Math.random
+): void {
+  state.kind = 'clear';
+  state.targetKind = 'clear';
+  state.rainIntensity = 0;
+  state.lastPeriod = 'night';
+  state.periodRolled = false;
+  state.postRainCooldown = 0;
+  state.phaseTimer = 10 + rng() * 18;
+  state.wasMountedAtNight = false;
 }
 
 export function getTargetRainIntensity(kind: WeatherKind): number {
@@ -447,34 +496,31 @@ export function loadPersistedRaincoatState(
   }
 }
 
-function rollNextNightFlightWeather(
-  current: WeatherKind,
-  rng: () => number
-): { nextKind: WeatherKind; duration: number } {
-  const r = rng();
-  if (current === 'clear') {
-    if (r < 0.55) {
-      return { nextKind: 'light_rain', duration: 15 + rng() * 11 };
-    }
-    return { nextKind: 'heavy_rain', duration: 16 + rng() * 12 };
+export function rollRainWeatherKind(rng: () => number = Math.random): 'light_rain' | 'heavy_rain' {
+  return rng() < NORMAL_RAIN_SHARE ? 'light_rain' : 'heavy_rain';
+}
+
+function getEffectivePeriodRainProbability(
+  period: 'day' | 'night',
+  state: WeatherState
+): number {
+  if (period === 'day') {
+    const streak = state.consecutiveRainyDays ?? 0;
+    return streak >= 1 ? 0 : DAY_RAIN_PROBABILITY;
   }
-  if (current === 'light_rain') {
-    if (r < 0.52) {
-      return { nextKind: 'heavy_rain', duration: 16 + rng() * 12 };
-    }
-    return { nextKind: 'clear', duration: 9 + rng() * 9 };
-  }
-  // heavy_rain
-  if (r < 0.65) {
-    return { nextKind: 'light_rain', duration: 14 + rng() * 10 };
-  }
-  return { nextKind: 'clear', duration: 10 + rng() * 10 };
+  const streak = state.consecutiveRainyNights ?? 0;
+  if (streak >= 2) return 0;
+  if (streak === 1) return NIGHT_CONSECUTIVE_RAIN_PROBABILITY;
+  return NIGHT_RAIN_PROBABILITY;
 }
 
 /**
- * Steps the dynamic rain & lightning director.
- * Light rain and heavy storms with distant/near lightning trigger dynamically
- * during night dragonfly flights, while gracefully clearing during day or after landing.
+ * Steps the balanced day/night weather & lightning director:
+ * - Night rain occurs with moderate regularity (~30-40% of nights), keeping dry nights between rains.
+ * - Daytime rain can also occur at a noticeably lower probability than night.
+ * - When rain happens, normal rain ('light_rain') is much more common than heavy storm ('heavy_rain')
+ *   with lightning and thunder.
+ * - Prevents rain from immediately restarting or re-triggering within the same day/night period.
  */
 export function stepWeatherDirector(
   state: WeatherState,
@@ -487,48 +533,84 @@ export function stepWeatherDirector(
   const safeDt = Math.max(0, Math.min(dt, 0.25));
 
   state.nearLightningCooldown = Math.max(0, state.nearLightningCooldown - safeDt);
+  state.postRainCooldown = Math.max(0, (state.postRainCooldown ?? 0) - safeDt);
 
-  const flyingAtNight = input.isNight && input.isMounted;
+  const currentPeriod: 'day' | 'night' = input.isNight ? 'night' : 'day';
+  const prevPeriod = state.lastPeriod ?? null;
+  const periodChanged = prevPeriod !== null && prevPeriod !== currentPeriod;
 
-  if (!input.isNight) {
-    // Daytime clears any lingering storm smoothly
+  if (prevPeriod === null) {
+    state.lastPeriod = currentPeriod;
+    state.periodRolled = state.periodRolled ?? false;
+    if (currentPeriod === 'night') {
+      state.phaseTimer = Math.min(state.phaseTimer, 10 + rng() * 16);
+    }
+  } else if (periodChanged) {
+    state.lastPeriod = currentPeriod;
+    if (currentPeriod === 'day') {
+      // Transitioning from night to dawn: clear any lingering night storm smoothly
+      state.periodRolled = false;
+      if (state.targetKind !== 'clear') {
+        state.targetKind = 'clear';
+        transitionedTo = 'clear';
+        state.postRainCooldown = Math.max(state.postRainCooldown, 45 + rng() * 35);
+      }
+      state.phaseTimer = Math.max(35 + rng() * 45, state.postRainCooldown);
+    } else {
+      // Transitioning from day to dusk/night
+      if (state.targetKind !== 'clear') {
+        // Let active late-afternoon rain finish smoothly without immediately starting a second episode
+        state.periodRolled = true;
+      } else {
+        state.periodRolled = false;
+        state.postRainCooldown = Math.min(state.postRainCooldown, 24);
+        state.phaseTimer = Math.max(10 + rng() * 18, state.postRainCooldown);
+      }
+    }
+  }
+
+  state.wasMountedAtNight = input.isNight && input.isMounted;
+
+  state.phaseTimer -= safeDt;
+  if (state.phaseTimer <= 0) {
     if (state.targetKind !== 'clear') {
+      // Rain episode finished -> return smoothly to clear sky and lock out same-period restarts
       state.targetKind = 'clear';
-      state.kind = 'clear';
       transitionedTo = 'clear';
-    }
-    state.wasMountedAtNight = false;
-  } else {
-    if (flyingAtNight && !state.wasMountedAtNight) {
-      state.wasMountedAtNight = true;
-      // Taking off at night: if clear, ensure weather rolls in soon during the flight
-      if (state.targetKind === 'clear') {
-        state.phaseTimer = Math.min(state.phaseTimer, 4.5 + rng() * 5.5);
+      state.periodRolled = true;
+      state.postRainCooldown = 140 + rng() * 60;
+      state.phaseTimer = 240;
+    } else if (!state.periodRolled && (state.postRainCooldown ?? 0) <= 0) {
+      state.periodRolled = true;
+      const rainProb = getEffectivePeriodRainProbability(currentPeriod, state);
+      if (rng() < rainProb) {
+        const nextRain = rollRainWeatherKind(rng);
+        state.targetKind = nextRain;
+        transitionedTo = nextRain;
+        if (currentPeriod === 'night') {
+          state.consecutiveRainyNights = (state.consecutiveRainyNights ?? 0) + 1;
+          state.phaseTimer =
+            nextRain === 'heavy_rain' ? 28 + rng() * 16 : 34 + rng() * 20;
+        } else {
+          state.consecutiveRainyDays = (state.consecutiveRainyDays ?? 0) + 1;
+          state.phaseTimer =
+            nextRain === 'heavy_rain' ? 22 + rng() * 14 : 26 + rng() * 16;
+        }
+        if (nextRain === 'heavy_rain') {
+          state.lightningCooldown = 0.9 + rng() * 2.1;
+        }
+      } else {
+        // Stay clear for this period and reset consecutive rain streak
+        if (currentPeriod === 'night') {
+          state.consecutiveRainyNights = 0;
+        } else {
+          state.consecutiveRainyDays = 0;
+        }
+        state.phaseTimer = 240;
       }
-      state.lightningCooldown = Math.min(state.lightningCooldown, 2.5 + rng() * 3.0);
-    } else if (!flyingAtNight) {
-      state.wasMountedAtNight = false;
-    }
-
-    state.phaseTimer -= safeDt;
-    if (state.phaseTimer <= 0) {
-      const rolled = rollNextNightFlightWeather(state.targetKind, rng);
-      if (rolled.nextKind !== state.targetKind) {
-        transitionedTo = rolled.nextKind;
-      }
-      state.targetKind = rolled.nextKind;
-      state.kind = rolled.nextKind;
-      // Slightly longer calm gaps when exploring on foot, crisp transitions in flight
-      state.phaseTimer =
-        !flyingAtNight && rolled.nextKind === 'clear'
-          ? rolled.duration * 1.35
-          : rolled.duration;
-
-      if (rolled.nextKind === 'heavy_rain') {
-        state.lightningCooldown = 0.9 + rng() * 2.3;
-      } else if (rolled.nextKind === 'light_rain') {
-        state.lightningCooldown = 4.5 + rng() * 5.0;
-      }
+    } else {
+      // Already rolled for this period (or still cooling down): stay clear
+      state.phaseTimer = 240;
     }
   }
 
@@ -552,46 +634,33 @@ export function stepWeatherDirector(
     state.kind = 'light_rain';
   }
 
-  // Dynamic lightning & 3D thunder whenever weather is rainy or stormy (flying, on foot, or indoors)
-  if (state.rainIntensity >= 0.2) {
+  // Dynamic lightning & 3D thunder trigger during heavy rainstorms (flying, on foot, or indoors)
+  if (state.targetKind === 'heavy_rain' && state.rainIntensity >= 0.45) {
     state.lightningCooldown -= safeDt;
     if (state.lightningCooldown <= 0) {
-      if (state.targetKind === 'heavy_rain' && state.rainIntensity >= 0.55) {
-        const allowNear = state.nearLightningCooldown <= 0;
-        const isNear = allowNear && rng() < 0.34;
-        if (isNear) {
-          state.nearLightningCooldown = 9.5 + rng() * 6.5;
-          const distance = 19 + rng() * 15; // 19..34m (close strike!)
-          lightningEvents.push({
-            kind: 'near',
-            azimuthRad: rng() * Math.PI * 2,
-            distance,
-            thunderDelay: 0.08 + rng() * 0.18,
-            peakIntensity: 0.88 + rng() * 0.12,
-          });
-        } else {
-          const distance = 68 + rng() * 42; // 68..110m (distant horizon flash)
-          lightningEvents.push({
-            kind: 'distant',
-            azimuthRad: rng() * Math.PI * 2,
-            distance,
-            thunderDelay: 0.95 + rng() * 1.25,
-            peakIntensity: 0.44 + rng() * 0.24,
-          });
-        }
-        state.lightningCooldown = 2.8 + rng() * 4.2;
+      const allowNear = state.nearLightningCooldown <= 0;
+      const isNear = allowNear && rng() < 0.36;
+      if (isNear) {
+        state.nearLightningCooldown = 9.5 + rng() * 6.5;
+        const distance = 19 + rng() * 15; // 19..34m (close strike!)
+        lightningEvents.push({
+          kind: 'near',
+          azimuthRad: rng() * Math.PI * 2,
+          distance,
+          thunderDelay: 0.08 + rng() * 0.18,
+          peakIntensity: 0.88 + rng() * 0.12,
+        });
       } else {
-        // Light rain: distant horizon lightning & low rolling thunder
-        const distance = 76 + rng() * 38;
+        const distance = 68 + rng() * 42; // 68..110m (distant horizon flash)
         lightningEvents.push({
           kind: 'distant',
           azimuthRad: rng() * Math.PI * 2,
           distance,
-          thunderDelay: 1.15 + rng() * 1.35,
-          peakIntensity: 0.34 + rng() * 0.18,
+          thunderDelay: 0.95 + rng() * 1.25,
+          peakIntensity: 0.44 + rng() * 0.24,
         });
-        state.lightningCooldown = 8.0 + rng() * 7.5;
       }
+      state.lightningCooldown = 2.8 + rng() * 4.2;
     }
   }
 

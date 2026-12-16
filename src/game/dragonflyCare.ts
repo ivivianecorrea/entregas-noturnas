@@ -481,11 +481,11 @@ export function getDragonflyInteractionPrompt(
       label,
       hint: touchMode
         ? en
-          ? 'Bucket empty — return to well\nPET'
-          : 'Balde vazio — devolva ao poço\nAFAGAR'
+          ? 'Bucket empty\nPET'
+          : 'Balde vazio\nAFAGAR'
         : en
-        ? 'Bucket empty — return to well\n[F] PET'
-        : 'Balde vazio — devolva ao poço\n[F] AFAGAR',
+        ? 'Bucket empty\n[F] PET'
+        : 'Balde vazio\n[F] AFAGAR',
       available: false,
     };
   }

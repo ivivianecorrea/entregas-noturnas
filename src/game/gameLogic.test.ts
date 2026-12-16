@@ -178,6 +178,9 @@ import {
   createCabinDoorAndKeychainPhysics,
   createCabinLampPullPhysics,
   createDragonflyPlushSquishState,
+  DESK_PICKUP_ANIM_DURATION,
+  evaluateDeskPickupCameraSway,
+  evaluateDeskPickupMotion,
   evaluateDragonflyPlushPose,
   impulseCabinLampPull,
   isDirectInteractableHitValid,
@@ -431,8 +434,14 @@ import {
   interactRaincoatRack,
   loadPersistedColdState,
   loadPersistedRaincoatState,
+  DAY_RAIN_PROBABILITY,
+  NIGHT_RAIN_PROBABILITY,
+  NORMAL_RAIN_SHARE,
+  prepareWeatherForBedToNight,
+  resetWeatherForNewDay,
   resolveDayTransitionCold,
   rollNextSneezeDelay,
+  rollRainWeatherKind,
   savePersistedColdState,
   savePersistedRaincoatState,
   SNEEZE_MAX_INTERVAL_SEC,
@@ -570,6 +579,7 @@ import {
   resolveRecipeIndexCategoryClick,
   resolveTwoStepBookToggle,
 } from './recipeBook';
+import { getOrderBoardEmptyPrompt } from './orderBoardLogic';
 
 test('time cycle transitions across all 4 phases (Tarde, Anoitecer, Noite, Madrugada)', () => {
   assert.equal(getTimePhase(13.5), 'Tarde');
@@ -2301,45 +2311,128 @@ test('positional dragonfly wing-buzz and flight wind audio scale dynamically wit
   assert.ok(nearIndoors.rumblePeakGain < nearRight.rumblePeakGain);
 });
 
-test('dynamic night dragonfly weather cycles light rain, heavy rain, distant and near lightning, and clears by day', () => {
+test('balanced day/night weather gives moderate night rain with dry gaps, rarer daytime rain, mostly normal rain over storms, and no same-period re-triggers', () => {
   let seed = 424242;
   const rng = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  const state = createInitialWeatherState();
-  const seenKinds = new Set<string>();
+  assert.ok(DAY_RAIN_PROBABILITY < NIGHT_RAIN_PROBABILITY);
+  assert.ok(NORMAL_RAIN_SHARE > 0.65);
+
+  // 1. Direct rain type distribution: light_rain (normal rain) is much more frequent than heavy_rain
+  let sampledLight = 0;
+  let sampledHeavy = 0;
+  for (let i = 0; i < 400; i++) {
+    if (rollRainWeatherKind(rng) === 'light_rain') sampledLight += 1;
+    else sampledHeavy += 1;
+  }
+  assert.ok(sampledLight > sampledHeavy * 2, `Expected light_rain (${sampledLight}) >> heavy_rain (${sampledHeavy})`);
+
+  // 2. Simulate 45 full day/night cycles (150s day + 180s night per cycle)
+  let state = createInitialWeatherState();
+  let rainyDays = 0;
+  let rainyNights = 0;
+  let maxRainyNightStreak = 0;
+  let curRainyNightStreak = 0;
+  let normalRainEpisodes = 0;
+  let heavyStormEpisodes = 0;
   let distantStrikes = 0;
   let nearStrikes = 0;
+  let lightningDuringLightRain = 0;
 
-  // Simulate 5 minutes of night dragonfly flight in 0.2s steps
-  for (let i = 0; i < 1500; i++) {
-    const res = stepWeatherDirector(state, { isNight: true, isMounted: true }, 0.2, rng);
-    seenKinds.add(state.kind);
-    for (const ev of res.lightningEvents) {
-      if (ev.kind === 'distant') {
-        distantStrikes += 1;
-        assert.ok(ev.distance >= 65 && ev.thunderDelay >= 0.9);
-      } else {
-        nearStrikes += 1;
-        assert.ok(ev.distance <= 36 && ev.thunderDelay <= 0.3);
+  for (let cycle = 0; cycle < 45; cycle++) {
+    let dayRained = false;
+    let nightRained = false;
+    let dayTransitionsToRain = 0;
+    let nightTransitionsToRain = 0;
+
+    for (let i = 0; i < 750; i++) {
+      const res = stepWeatherDirector(state, { isNight: false, isMounted: false }, 0.2, rng);
+      if (res.transitionedTo === 'light_rain' || res.transitionedTo === 'heavy_rain') {
+        dayRained = true;
+        dayTransitionsToRain += 1;
+        if (res.transitionedTo === 'light_rain') normalRainEpisodes += 1;
+        else heavyStormEpisodes += 1;
+      }
+      if (state.targetKind === 'light_rain') {
+        lightningDuringLightRain += res.lightningEvents.length;
+      }
+      for (const ev of res.lightningEvents) {
+        if (ev.kind === 'distant') distantStrikes += 1;
+        else nearStrikes += 1;
       }
     }
+    assert.ok(dayTransitionsToRain <= 1, 'Rain must not restart repeatedly within the same day');
+    if (dayRained) rainyDays += 1;
+
+    for (let i = 0; i < 900; i++) {
+      // Mount/dismount periodically to verify mounting does not force rain or re-trigger in same night
+      const mounted = i >= 60 && i <= 420;
+      const res = stepWeatherDirector(state, { isNight: true, isMounted: mounted }, 0.2, rng);
+      if (res.transitionedTo === 'light_rain' || res.transitionedTo === 'heavy_rain') {
+        nightRained = true;
+        nightTransitionsToRain += 1;
+        if (res.transitionedTo === 'light_rain') normalRainEpisodes += 1;
+        else heavyStormEpisodes += 1;
+      }
+      if (state.targetKind === 'light_rain') {
+        lightningDuringLightRain += res.lightningEvents.length;
+      }
+      for (const ev of res.lightningEvents) {
+        if (ev.kind === 'distant') {
+          distantStrikes += 1;
+          assert.ok(ev.distance >= 65 && ev.thunderDelay >= 0.9);
+        } else {
+          nearStrikes += 1;
+          assert.ok(ev.distance <= 36 && ev.thunderDelay <= 0.3);
+        }
+      }
+    }
+    assert.ok(nightTransitionsToRain <= 1, 'Rain must not restart repeatedly within the same night');
+
+    if (nightRained) {
+      rainyNights += 1;
+      curRainyNightStreak += 1;
+      maxRainyNightStreak = Math.max(maxRainyNightStreak, curRainyNightStreak);
+    } else {
+      curRainyNightStreak = 0;
+    }
+
+    // Also validate dawn clears any lingering storm smoothly when transitioning to day
+    if (cycle === 0) {
+      state.targetKind = 'heavy_rain';
+      state.rainIntensity = 0.9;
+      for (let i = 0; i < 60; i++) {
+        stepWeatherDirector(state, { isNight: false, isMounted: false }, 0.2, rng);
+      }
+      assert.equal(state.kind, 'clear');
+      assert.equal(state.rainIntensity, 0);
+    }
+
+    // Carry streak history across day boundaries just like resetForNewDay
+    state = resetWeatherForNewDay(state, rng);
   }
 
-  assert.ok(seenKinds.has('clear'));
-  assert.ok(seenKinds.has('light_rain'));
-  assert.ok(seenKinds.has('heavy_rain'));
-  assert.ok(distantStrikes > 0, 'Expected distant lightning strikes during night dragonfly flights');
-  assert.ok(nearStrikes > 0, 'Expected occasional near lightning strikes during heavy storms');
+  assert.ok(rainyNights >= 8 && rainyNights <= 24, `Expected moderate rainy nights (8..24 of 45), got ${rainyNights}`);
+  assert.ok(rainyDays >= 2 && rainyDays < rainyNights, `Expected occasional daytime rain (${rainyDays}) less frequent than night (${rainyNights})`);
+  assert.ok(maxRainyNightStreak <= 2, `Expected dry nights between rains (streak <= 2), got ${maxRainyNightStreak}`);
+  assert.ok(normalRainEpisodes > heavyStormEpisodes, `Expected normal rain (${normalRainEpisodes}) > heavy storms (${heavyStormEpisodes})`);
+  assert.ok(heavyStormEpisodes > 0, 'Expected occasional heavy rainstorms with lightning');
+  assert.equal(lightningDuringLightRain, 0, 'Normal light rain must not spawn lightning strikes');
+  assert.ok(distantStrikes > 0 && nearStrikes > 0, 'Expected distant and near lightning during heavy storms');
 
-  // Daytime clears rain smoothly back to 0
-  for (let i = 0; i < 60; i++) {
-    stepWeatherDirector(state, { isNight: false, isMounted: false }, 0.2, rng);
-  }
-  assert.equal(state.kind, 'clear');
-  assert.equal(state.rainIntensity, 0);
+  // Bed rest resets active day weather cleanly into evening roll
+  const bedState = createInitialWeatherState();
+  bedState.targetKind = 'light_rain';
+  bedState.kind = 'light_rain';
+  bedState.rainIntensity = 0.42;
+  prepareWeatherForBedToNight(bedState, rng);
+  assert.equal(bedState.kind, 'clear');
+  assert.equal(bedState.rainIntensity, 0);
+  assert.equal(bedState.lastPeriod, 'night');
+  assert.equal(bedState.periodRolled, false);
 
   // Lightning envelope & jagged 3D bolt generation
   const flashPeak = computeLightningFlashEnvelope(0.04, 0.5, 1.0);
@@ -6107,29 +6200,33 @@ test('Polaroid camera detects towns and residents into Cidades and Moradores Bes
   assert.ok(spy.texts.some((t) => t.includes('MORADOR DESCONHECIDO')));
 });
 
-test('dynamic lightning and thunder trigger during rainy and stormy weather even on foot', () => {
+test('dynamic lightning and thunder trigger during heavy stormy weather even on foot', () => {
   let seed = 987654;
   const rng = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  const state = createInitialWeatherState();
+  let state = createInitialWeatherState();
   let thunderStrikesOnFoot = 0;
   let seenStormOnFoot = false;
 
-  for (let i = 0; i < 1500; i++) {
-    const res = stepWeatherDirector(state, { isNight: true, isMounted: false }, 0.2, rng);
-    if (state.kind === 'light_rain' || state.kind === 'heavy_rain') {
-      seenStormOnFoot = true;
+  // Simulate multiple nights on foot until a heavy storm occurs
+  for (let night = 0; night < 25; night++) {
+    for (let i = 0; i < 600; i++) {
+      const res = stepWeatherDirector(state, { isNight: true, isMounted: false }, 0.2, rng);
+      if (state.kind === 'heavy_rain') {
+        seenStormOnFoot = true;
+      }
+      thunderStrikesOnFoot += res.lightningEvents.length;
     }
-    thunderStrikesOnFoot += res.lightningEvents.length;
+    state = resetWeatherForNewDay(state, rng);
   }
 
-  assert.equal(seenStormOnFoot, true, 'Expected rain/storm phases on foot at night');
+  assert.equal(seenStormOnFoot, true, 'Expected heavy rainstorms on foot across nights');
   assert.ok(
     thunderStrikesOnFoot > 0,
-    'Expected dynamic lightning & thunder events during rainy/stormy weather on foot'
+    'Expected dynamic lightning & thunder events during heavy storms on foot'
   );
 });
 
@@ -9735,7 +9832,7 @@ test('recipe book desk pickup gating, backpack bestiary exclusion, and key [6] u
       id: 'cabin_recipe_book',
       kind: 'recipe_book',
       label: 'Livro de Receitas',
-      hint: '[E] Pegar Livro de Receitas',
+      hint: '[E] LIVRO DE RECEITAS',
       x: 2.85,
       y: 1.0,
       z: -0.64,
@@ -9743,13 +9840,13 @@ test('recipe book desk pickup gating, backpack bestiary exclusion, and key [6] u
     },
     'pt-BR'
   );
-  assert.ok(ptPrompt.hint.includes('[E]'));
+  assert.equal(ptPrompt.hint, '[E] LIVRO DE RECEITAS');
   const enPrompt = getLocalizedInteractablePrompt(
     {
       id: 'cabin_recipe_book',
       kind: 'recipe_book',
       label: 'Livro de Receitas',
-      hint: '[E] Pegar Livro de Receitas',
+      hint: '[E] LIVRO DE RECEITAS',
       x: 2.85,
       y: 1.0,
       z: -0.64,
@@ -9758,7 +9855,7 @@ test('recipe book desk pickup gating, backpack bestiary exclusion, and key [6] u
     'en'
   );
   assert.equal(enPrompt.label, 'Recipe Book');
-  assert.ok(enPrompt.hint.includes('[E]'));
+  assert.equal(enPrompt.hint, '[E] Recipe Book');
   assert.equal(canDirectTapCabinProp('cabin_recipe_book'), false);
 
   // 3. Bestiary never appears inside backpack inventory slots after pickup on study desk
@@ -10294,7 +10391,7 @@ test('window curtain hitbox stays clear of study desk, raycast prioritizes 3 ind
       id: 'cabin_polaroid_camera',
       kind: 'polaroid_camera',
       label: 'Câmera Polaroid',
-      hint: '[E] Pegar Câmera Polaroid',
+      hint: '[E] CÂMERA POLAROID',
       x: 2.62,
       y: 1.04,
       z: -0.49,
@@ -10303,14 +10400,14 @@ test('window curtain hitbox stays clear of study desk, raycast prioritizes 3 ind
     'en'
   );
   assert.equal(camEn.label, 'Polaroid Camera');
-  assert.ok(camEn.hint.includes('Polaroid Camera'));
+  assert.equal(camEn.hint, '[E] Polaroid Camera');
 
   const bestEn = getLocalizedInteractablePrompt(
     {
       id: 'cabin_study_desk',
       kind: 'study_desk',
       label: 'Bestiário',
-      hint: '[E] Pegar Bestiário',
+      hint: '[E] BESTIÁRIO',
       x: 2.62,
       y: 1.01,
       z: -0.79,
@@ -10319,7 +10416,7 @@ test('window curtain hitbox stays clear of study desk, raycast prioritizes 3 ind
     'en'
   );
   assert.equal(bestEn.label, 'Bestiary');
-  assert.ok(bestEn.hint.includes('Bestiary'));
+  assert.equal(bestEn.hint, '[E] Bestiary');
 
   // 4. Save sanitization preserves independent cameraUnlocked vs bestiary.unlocked & migrates legacy saves
   const camOnlySave = sanitizeSerializableProgress({
@@ -11802,7 +11899,18 @@ test('7-day structured tutorial covers all game mechanics concisely with per-day
     };
 
     // Day 1 (13 single-action steps with exact ingredient -> order #1 -> potion flow)
-    checkStep(evaluateDailyTutorialState(makeBase(), lang), 'd1_study_kit');
+    const d1StudyKit = checkStep(evaluateDailyTutorialState(makeBase(), lang), 'd1_study_kit');
+    if (lang === 'pt-BR') {
+      assert.equal(
+        d1StudyKit.body,
+        'Pegue a câmera, o bestiário e o livro de receitas na mesa da cabana.'
+      );
+    } else {
+      assert.equal(
+        d1StudyKit.body,
+        'Pick up the camera, bestiary, and recipe book on the cabin desk.'
+      );
+    }
 
     const d1ForageFull = checkStep(
       evaluateDailyTutorialState(
@@ -12702,10 +12810,42 @@ test('crystals are [E]-only, water well has real open shaft depth, dismounted dr
   assert.equal(parkedY, 1.42 + DRAGONFLY_GROUND_REST_HEIGHT);
   assert.equal(engineSrc.includes('Math.sin(this.elapsed * 2.4) * 0.14'), false);
 
-  // 4. Water bucket interaction text is exact '[E] PEGAR BALDE COM ÁGUA' without dragonfly suffix
-  assert.ok(engineSrc.includes("'[E] PEGAR BALDE COM ÁGUA'"));
+  // 4. Water bucket interaction text is exact '[E] BALDE COM ÁGUA' without dragonfly suffix or Pegar verb
+  assert.ok(engineSrc.includes("'[E] BALDE COM ÁGUA'"));
   assert.equal(engineSrc.includes('(para a libélula)'), false);
   assert.equal(engineSrc.includes('(for dragonfly)'), false);
+});
+
+test('collectible item aim prompts use [E] <ITEM> format without Pegar verb', () => {
+  const cabinSrc = fs.readFileSync(
+    fileURLToPath(new URL('./cabinDecorBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+
+  assert.ok(cabinSrc.includes("hint: '[E] CÂMERA POLAROID'"));
+  assert.ok(cabinSrc.includes("hint: '[E] BESTIÁRIO'"));
+  assert.ok(cabinSrc.includes("hint: '[E] LIVRO DE RECEITAS'"));
+  assert.ok(worldSrc.includes("hint: '[E] FRASCO VAZIO'"));
+  assert.ok(worldSrc.includes("hint: '[E] CAPA DE CHUVA AMARELA'"));
+  assert.ok(worldSrc.includes("hint: '[E] REGADOR'"));
+  assert.ok(worldSrc.includes("hint: '[E] GRAVETO'"));
+  assert.ok(worldSrc.includes("hint: '[E] FRUTA SILVESTRE'"));
+  assert.ok(worldSrc.includes("hint: '[E] ASA DE MORCEGO'"));
+  assert.ok(worldSrc.includes("hint: '[E] CAIXA EMBALADA'"));
+  assert.ok(engineSrc.includes("'[E] FILME POLAROID'"));
+  assert.ok(engineSrc.includes("'[E] BALDE COM ÁGUA'"));
+
+  assert.equal(/\[E\]\s*Pegar\b/i.test(cabinSrc), false);
+  assert.equal(/\[E\]\s*Pegar\b/i.test(worldSrc), false);
+  assert.equal(/\[E\]\s*Pegar\b/i.test(engineSrc), false);
 });
 
 test('looking directly at the dragonfly shows stacked [E] MONTAR / [F] AFAGAR prompt and separates [E] mount from [F] pet', () => {
@@ -12745,13 +12885,377 @@ test('looking directly at the dragonfly shows stacked [E] MONTAR / [F] AFAGAR pr
   );
 });
 
+test('aim and interaction prompts show clean object/station names and direct actions without tutorial explanations', () => {
+  for (const lang of ['pt-BR', 'en'] as const) {
+    const cauldronPrompt = getLocalizedInteractablePrompt(
+      {
+        id: 'cauldron',
+        kind: 'cauldron',
+        label: 'CALDEIRÃO',
+        hint: 'CALDEIRÃO',
+        x: 0,
+        y: 0,
+        z: 0,
+        radius: 2.4,
+      },
+      lang
+    );
+    assert.equal(cauldronPrompt.hint, lang === 'en' ? 'CAULDRON' : 'CALDEIRÃO');
+    assert.equal(cauldronPrompt.label, lang === 'en' ? 'CAULDRON' : 'CALDEIRÃO');
 
+    const benchPrompt = getLocalizedInteractablePrompt(
+      {
+        id: 'packing_station',
+        kind: 'packing_station',
+        label: 'MESA DE EMBALAGEM',
+        hint: 'MESA DE EMBALAGEM',
+        x: 0,
+        y: 0,
+        z: 0,
+        radius: 2.4,
+      },
+      lang
+    );
+    assert.equal(benchPrompt.hint, lang === 'en' ? 'PACKING BENCH' : 'MESA DE EMBALAGEM');
+    assert.equal(benchPrompt.label, lang === 'en' ? 'PACKING BENCH' : 'MESA DE EMBALAGEM');
 
+    const emptyBoardDay = getOrderBoardEmptyPrompt(false, true, lang);
+    assert.ok(!/aguarde o anoitecer|volte ao anoitecer|awaits dusk|return at dusk/i.test(emptyBoardDay.hint));
 
+    const emptyBoardNight = getOrderBoardEmptyPrompt(true, false, lang);
+    assert.ok(!/descanse na cama|rest in bed/i.test(emptyBoardNight.hint));
 
+    const emptyBucketDf = getDragonflyInteractionPrompt(
+      { dryDays: 0, wellBucketState: 'in_hand_empty' },
+      lang,
+      false
+    );
+    assert.ok(!/devolva ao poço|return to well/i.test(emptyBucketDf.hint));
+  }
 
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  const gazeStart = engineSrc.indexOf('private updateGazeInteractables()');
+  const gazeEnd = engineSrc.indexOf('private getSignpostHintForCurrentViewer(');
+  assert.ok(gazeStart >= 0 && gazeEnd > gazeStart);
+  const gazeSrc = engineSrc.slice(gazeStart, gazeEnd);
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const i18nSrc = fs.readFileSync(
+    fileURLToPath(new URL('./i18n.ts', import.meta.url)),
+    'utf8'
+  );
 
+  const forbiddenPromptPhrases = [
+    'Segure uma poção [1]',
+    'Hold a potion [1]',
+    'Equipe um ingrediente na Mochila [1]',
+    'Equip an ingredient in Backpack [1]',
+    'Equipe um ingrediente [1]',
+    'Pegue o Regador na porta',
+    'Grab Watering Can at door',
+    'Encha no balde do poço',
+    'Refill at well bucket',
+    'Colete flores ou ervas na floresta',
+    'Gather wild flowers or herbs in the woods',
+    'Colete gravetos na floresta',
+    'Gather sticks in the forest',
+    'Guarde no Armazém de Madeira',
+    'Store in Wood Shed',
+    'Alimente com gravetos para aquecer',
+    'Feed sticks to heat the cauldron',
+    'Leve ao Caldeirão',
+    'Take it to the Cauldron',
+    'compre óleo nas cidades',
+    'buy oil at village shops',
+    'Aceite um contrato no Mural para lacrar',
+    'Accept an order on Board to seal',
+    'fotografe com [X]',
+    'snap with [X]',
+    'Aponte para uma folha pregada',
+    'Aim at a pinned parchment',
+  ];
 
+  for (const phrase of forbiddenPromptPhrases) {
+    assert.equal(gazeSrc.includes(phrase), false, `updateGazeInteractables must not contain prompt phrase: ${phrase}`);
+    assert.equal(worldSrc.includes(phrase), false, `worldBuilder.ts must not contain prompt phrase: ${phrase}`);
+    assert.equal(i18nSrc.includes(phrase), false, `i18n.ts must not contain prompt phrase: ${phrase}`);
+  }
+});
 
+test('well and handheld buckets are open-top hollow vessels without lids, sync water surface, and suppress bucket action toasts', () => {
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const viewmodelSrc = fs.readFileSync(
+    fileURLToPath(new URL('./viewmodel.ts', import.meta.url)),
+    'utf8'
+  );
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+
+  // 1. Open-top hollow LatheGeometry + open-ended hoops (no lid/cap) in both world well & handheld viewmodel
+  assert.ok(worldSrc.includes('new THREE.LatheGeometry(wbProfilePoints, 8)'));
+  assert.ok(worldSrc.includes('new THREE.CylinderGeometry(0.212, 0.207, 0.036, 8, 1, true)'));
+  assert.ok(worldSrc.includes('new THREE.CylinderGeometry(0.182, 0.176, 0.036, 8, 1, true)'));
+  assert.ok(worldSrc.includes('wellBucketWaterMesh.visible ='));
+
+  assert.ok(viewmodelSrc.includes('new THREE.LatheGeometry(bucketProfilePoints, 8)'));
+  assert.equal(viewmodelSrc.includes('bucketRim'), false);
+  assert.ok(viewmodelSrc.includes('new THREE.CylinderGeometry(0.093, 0.0905, 0.018, 8, 1, true)'));
+  assert.ok(viewmodelSrc.includes('new THREE.CylinderGeometry(0.08, 0.077, 0.018, 8, 1, true)'));
+  assert.ok(viewmodelSrc.includes('bucketWaterSurface.visible = waterBucketHasWater;'));
+
+  // 2. Bucket/well success paths never emit action-confirmation toasts while requested warnings stay intact
+  const wellStart = engineSrc.indexOf("case 'water_well':");
+  const wellEnd = engineSrc.indexOf("case 'bat':");
+  assert.ok(wellStart >= 0 && wellEnd > wellStart);
+  const wellSrc = engineSrc.slice(wellStart, wellEnd);
+  assert.equal(wellSrc.includes('lowerWellBucket(this.dragonflyCare'), true);
+  assert.equal(wellSrc.includes('takeFilledWellBucket(this.dragonflyCare'), true);
+  assert.equal(wellSrc.includes('returnBucketToWell(this.dragonflyCare'), true);
+
+  // Check none of the bucket success branches call showToast(res.message)
+  const takeIdx = wellSrc.indexOf('takeFilledWellBucket(this.dragonflyCare');
+  const returnIdx = wellSrc.indexOf('returnBucketToWell(this.dragonflyCare');
+  assert.equal(wellSrc.slice(takeIdx, returnIdx).includes('this.showToast(res.message)'), false);
+  assert.equal(wellSrc.slice(returnIdx).includes('this.showToast(res.message)'), false);
+
+  // Specific requested warnings remain intact
+  assert.ok(engineSrc.includes('this.showToast(raincoatCheck.message)'));
+  assert.ok(engineSrc.includes('O animal se assustou! Agache usando [Ctrl]'));
+  assert.ok(engineSrc.includes('O morcego se assustou! Agache com [Ctrl]'));
+});
+
+test('night-arrival top-of-screen banners are removed and resting on bed immediately advances wait_dusk tutorial steps', () => {
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+
+  // 1. Night/dusk/late-night arrival banners are no longer shown at top of screen
+  const forbiddenNightToasts = [
+    'Anoitecer chegou!',
+    'Dusk has arrived!',
+    'Noite densa na floresta.',
+    'Deep night falls over the woods.',
+    'Madrugada: volte à cabana',
+    'Late night: return to the cabin',
+  ];
+  for (const phrase of forbiddenNightToasts) {
+    assert.equal(engineSrc.includes(phrase), false, `engine.ts must not emit night-arrival toast: ${phrase}`);
+  }
+
+  // Specific requested warnings still remain intact
+  assert.ok(engineSrc.includes('this.showToast(raincoatCheck.message)'));
+  assert.ok(engineSrc.includes('this.animalStealthHintText'));
+
+  // 2. Bed transition block updates HUD immediately with force=true
+  const bedIdx = engineSrc.indexOf('const transition = computeBedTransition(this.hourFloat);');
+  assert.ok(bedIdx >= 0);
+  const bedSlice = engineSrc.slice(bedIdx, bedIdx + 3500);
+  assert.ok(bedSlice.includes('this.emitHud(true);'));
+
+  // 3. Resting on bed (computeBedTransition -> REST_TO_DUSK_HOUR = 17.75) immediately advances wait_dusk across all 7 days
+  const bedRest = computeBedTransition(16.0);
+  assert.equal(bedRest.kind, 'to_night');
+  assert.equal(bedRest.nextHourFloat, REST_TO_DUSK_HOUR);
+  assert.equal(isNightPeriod(bedRest.nextHourFloat), true);
+
+  const dayOrders = {
+    1: createOrdersForDay(1, 1),
+    2: createOrdersForDay(2, 4),
+    3: createOrdersForDay(3, 8),
+    4: createOrdersForDay(4, 12),
+    5: createOrdersForDay(5, 16),
+    6: createOrdersForDay(6, 20),
+    7: createOrdersForDay(7, 24),
+  } as const;
+
+  const baseInput = (day: 1 | 2 | 3 | 4 | 5 | 6 | 7, hourFloat: number): DailyTutorialEvalInput => ({
+    day,
+    hourFloat,
+    tutorialCompleted: day > 1,
+    tutorialProgress: {
+      completedDays: Array.from({ length: day - 1 }, (_, i) => i + 1),
+      flags: {
+        ...createInitialTutorialProgress().flags,
+        tendedHearthOrWood: true,
+        plantedOrWateredBed: true,
+        usedWellOrHydrated: true,
+        usedPolaroidCamera: true,
+        inspectedTownCrystals: true,
+      },
+      lastRewardDay: day > 1 ? day - 1 : null,
+    },
+    hasPolaroidCamera: true,
+    hasBestiaryKit: true,
+    hasRecipeBook: true,
+    hasWateringCan: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    cabinHearthLit: true,
+    sticksCarried: 0,
+    shedSticks: 0,
+    ingredients: { ...createEmptyIngredients(), flor_orvalho: 2, cogumelo_vidro: 2 },
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    packedBoxes: createEmptyPackedBoxes(),
+    gardenBeds: createInitialGardenBeds(),
+    cauldronIngredients: [],
+    packingBenchPotionId: null,
+    activeContractOrderId: null,
+    deliveries: dayOrders[day].map((o) => ({ ...o })),
+    equippedIngredientId: null,
+    equippedPotionId: null,
+    holdingEmptyFlask: false,
+    isCarryingBox: false,
+    isMounted: false,
+    dragonflyHydratedToday: true,
+    polaroidShotsCount: 1,
+    playerX: 0,
+    playerZ: 0,
+  });
+
+  const expectedByDay: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, [string, string]> = {
+    1: ['d1_wait_dusk', 'd1_order_board'],
+    2: ['d2_wait_dusk', 'd2_accept_urgent'],
+    3: ['d3_wait_dusk', 'd3_accept_order'],
+    4: ['d4_wait_dusk', 'd4_accept_order'],
+    5: ['d5_wait_dusk', 'd5_accept_order'],
+    6: ['d6_wait_dusk', 'd6_accept_order'],
+    7: ['d7_wait_dusk', 'd7_accept_order'],
+  };
+
+  for (const day of [1, 2, 3, 4, 5, 6, 7] as const) {
+    const [beforeId, afterId] = expectedByDay[day];
+    assert.equal(evaluateDailyTutorialState(baseInput(day, 16.0), 'pt-BR')?.stepId, beforeId);
+    assert.equal(evaluateDailyTutorialState(baseInput(day, bedRest.nextHourFloat), 'pt-BR')?.stepId, afterId);
+    assert.equal(evaluateDailyTutorialState(baseInput(day, 1.0), 'en')?.stepId, afterId);
+  }
+});
+
+test('Tutorial Day 1 step 3 uses armazém de madeira instead of barracão', () => {
+  const step = evaluateDailyTutorialState(
+    {
+      day: 1,
+      hourFloat: 12.0,
+      tutorialCompleted: false,
+      tutorialProgress: createInitialTutorialProgress(),
+      hasPolaroidCamera: true,
+      hasBestiaryKit: true,
+      hasRecipeBook: true,
+      hasWateringCan: false,
+      hasRaincoat: false,
+      wearingRaincoat: false,
+      cabinHearthLit: false,
+      sticksCarried: 0,
+      shedSticks: 0,
+      ingredients: { ...createEmptyIngredients(), flor_orvalho: 1, cogumelo_vidro: 1 },
+      craftedPotions: createEmptyPotions(),
+      shelfPotions: createEmptyPotions(),
+      packedBoxes: createEmptyPackedBoxes(),
+      gardenBeds: createInitialGardenBeds(),
+      cauldronIngredients: [],
+      packingBenchPotionId: null,
+      activeContractOrderId: null,
+      deliveries: createOrdersForDay(1, 1),
+      equippedIngredientId: null,
+      equippedPotionId: null,
+      holdingEmptyFlask: false,
+      isCarryingBox: false,
+      isMounted: false,
+      dragonflyHydratedToday: false,
+      polaroidShotsCount: 0,
+      playerX: 0,
+      playerZ: 0,
+    },
+    'pt-BR'
+  );
+  assert.ok(step);
+  assert.equal(step.stepId, 'd1_hearth');
+  assert.match(step.body, /armazém de madeira/);
+  assert.doesNotMatch(step.body, /barracão/i);
+
+  const tutorialSrc = fs.readFileSync(
+    fileURLToPath(new URL('./tutorialSystem.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.doesNotMatch(tutorialSrc, /barracão/i);
+});
+
+test('Desk pickup animation (0.3s-0.4s), camera micro-sway, non-locking wiring, and SFX', () => {
+  // 1. Duration is fast (0.3s - 0.4s)
+  assert.ok(DESK_PICKUP_ANIM_DURATION >= 0.3 && DESK_PICKUP_ANIM_DURATION <= 0.4);
+
+  // 2. Motion curve lifts item upward off desk, turns smoothly toward player, glides down, and scales down slightly
+  const start = evaluateDeskPickupMotion(0);
+  const early = evaluateDeskPickupMotion(0.22);
+  const mid = evaluateDeskPickupMotion(0.55);
+  const end = evaluateDeskPickupMotion(1);
+
+  assert.equal(start.upLiftMeters, 0);
+  assert.equal(start.glideT, 0);
+  assert.equal(start.turnT, 0);
+  assert.equal(start.scale, 1);
+
+  assert.ok(early.upLiftMeters > 0.08);
+  assert.ok(early.turnT > 0 && early.turnT < 1);
+  assert.ok(mid.glideT > early.glideT && mid.glideT < 1);
+  assert.ok(mid.turnT > early.turnT);
+
+  assert.equal(end.upLiftMeters, 0);
+  assert.equal(end.glideT, 1);
+  assert.equal(end.turnT, 1);
+  assert.ok(end.scale < 0.7 && end.scale > 0.45);
+
+  // 3. Camera micro-tilt/sway is subtle mid-animation and strictly 0 at boundaries
+  const swayStart = evaluateDeskPickupCameraSway(0);
+  const swayMid = evaluateDeskPickupCameraSway(0.45);
+  const swayEnd = evaluateDeskPickupCameraSway(1);
+  assert.deepEqual(swayStart, { pitchOffset: 0, rollOffset: 0, yawOffset: 0 });
+  assert.deepEqual(swayEnd, { pitchOffset: 0, rollOffset: 0, yawOffset: 0 });
+  assert.ok(Math.abs(swayMid.pitchOffset) > 0 && Math.abs(swayMid.pitchOffset) < 0.05);
+  assert.ok(Math.abs(swayMid.rollOffset) > 0 && Math.abs(swayMid.rollOffset) < 0.05);
+  assert.ok(Math.abs(swayMid.yawOffset) > 0 && Math.abs(swayMid.yawOffset) < 0.05);
+
+  // 4. Engine wiring triggers 3D desk pickup + camera sway + dedicated SFX without locking movement
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  const camIdx = engineSrc.indexOf('private collectPolaroidCamera()');
+  const camSlice = engineSrc.slice(camIdx, camIdx + 550);
+  assert.ok(camSlice.includes("this.world.triggerDeskItemPickup('polaroid_camera')"));
+  assert.ok(camSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
+  assert.ok(camSlice.includes('this.audio.playDeskCameraPickup()'));
+  assert.ok(!camSlice.includes('this.studyPickupAnimTimer ='));
+
+  const bestIdx = engineSrc.indexOf('private collectBestiaryBook()');
+  const bestSlice = engineSrc.slice(bestIdx, bestIdx + 450);
+  assert.ok(bestSlice.includes("this.world.triggerDeskItemPickup('bestiary')"));
+  assert.ok(bestSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
+  assert.ok(bestSlice.includes('this.audio.playDeskBookPickup()'));
+
+  const recIdx = engineSrc.indexOf('private collectRecipeBook()');
+  const recSlice = engineSrc.slice(recIdx, recIdx + 450);
+  assert.ok(recSlice.includes("this.world.triggerDeskItemPickup('recipe_book')"));
+  assert.ok(recSlice.includes('this.deskPickupCamTimer = DESK_PICKUP_ANIM_DURATION'));
+  assert.ok(recSlice.includes('this.audio.playDeskBookPickup()'));
+
+  assert.ok(engineSrc.includes('this.world.updateDeskItemPickups(dt, this.camera)'));
+
+  // 5. Audio pickup SFX safely no-op when uninitialized
+  const audio = new GameAudio();
+  audio.playDeskCameraPickup();
+  audio.playDeskBookPickup();
+});
 
 

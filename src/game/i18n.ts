@@ -1508,32 +1508,32 @@ export function getLocalizedInteractablePrompt(
     case 'bat':
       return {
         label: 'Nocturnal Bat',
-        hint: '[E] Collect Bat Wing gently',
+        hint: '[E] Bat Wing',
       };
     case 'watering_can':
       return {
-        label: 'Cabin Watering Can',
-        hint: '[E] Pick Up Watering Can to water garden beds',
+        label: 'Watering Can',
+        hint: '[E] Watering Can',
       };
     case 'coat_rack':
       return {
         label: 'Cabin Coat Rack',
-        hint: '[E] Put On / Hang Yellow Raincoat',
+        hint: '[E] Yellow Raincoat',
       };
     case 'polaroid_camera':
       return {
         label: 'Polaroid Camera',
-        hint: '[E] Pick Up Polaroid Camera',
+        hint: '[E] Polaroid Camera',
       };
     case 'study_desk':
       return {
         label: 'Bestiary',
-        hint: '[E] Pick Up Bestiary',
+        hint: '[E] Bestiary',
       };
     case 'recipe_book':
       return {
         label: 'Recipe Book',
-        hint: '[E] Pick Up Recipe Book',
+        hint: '[E] Recipe Book',
       };
     case 'dragonfly_plush':
       return {
@@ -1548,37 +1548,37 @@ export function getLocalizedInteractablePrompt(
     case 'water_well':
       return {
         label: 'Water Well',
-        hint: '[E] Lower Bucket into Well',
+        hint: '[E] Lower Bucket',
       };
     case 'wood_shed':
       return {
         label: 'Wood Shed',
-        hint: '[E] Store or Take Firewood Sticks',
+        hint: '[E] Wood Shed',
       };
     case 'forest_stick':
       return {
         label: 'Firewood Stick',
-        hint: '[E] Gather Stick for Cabin Hearth',
+        hint: '[E] Firewood Stick',
       };
     case 'cabin_hearth':
       return {
         label: 'Cabin Hearth',
-        hint: '[E] Feed Hearth with Stick',
+        hint: '[E] Feed Hearth',
       };
     case 'dropped_parcel':
       return {
-        label: 'Dropped Packed Parcel',
-        hint: '[E] Recover Box from Ground',
+        label: 'Dropped Parcel',
+        hint: '[E] Dropped Parcel',
       };
     case 'campfire':
       return {
         label: 'Forest Campfire',
-        hint: '[E] Warm Hands (Cold Immunity)',
+        hint: '[E] Warm Hands',
       };
     case 'empty_flask_basket':
       return {
         label: 'Empty Flask Basket',
-        hint: '[E] Take Empty Flask',
+        hint: '[E] Empty Flask',
       };
     case 'bed':
       return {
@@ -1588,7 +1588,7 @@ export function getLocalizedInteractablePrompt(
     case 'photo_gallery':
       return {
         label: 'Polaroid Photo Board',
-        hint: '[E] Open Photo Board (Memos & Dates)',
+        hint: '[E] Open Photo Board',
       };
     case 'window_curtain':
       return {
@@ -1598,27 +1598,27 @@ export function getLocalizedInteractablePrompt(
     case 'cabin_door':
       return {
         label: 'Cabin Door',
-        hint: '[E] Open / Close Cabin Door',
+        hint: '[E] Open / Close Door',
       };
     case 'lamp_cord':
       return {
         label: 'Lamp Pull Cord',
-        hint: '[E] Pull Cord (Toggle Ceiling Light)',
+        hint: '[E] Toggle Light',
       };
     case 'cauldron':
       return {
-        label: "Alchemist's Cauldron",
-        hint: 'Equip an ingredient [1] and press [E] to mix',
+        label: 'CAULDRON',
+        hint: 'CAULDRON',
       };
     case 'packing_station':
       return {
-        label: 'Packing Bench',
-        hint: 'Hold a potion [1] and press [E] to pack into box',
+        label: 'PACKING BENCH',
+        hint: 'PACKING BENCH',
       };
     case 'oil_barrel':
       return {
         label: 'Solar Oil Barrel',
-        hint: '[E] Refill Lantern / Take Oil',
+        hint: '[E] Refill Lantern',
       };
     case 'shop_counter': {
       const shopName = item.shopId
@@ -1630,7 +1630,7 @@ export function getLocalizedInteractablePrompt(
         : item.label;
       return {
         label: shopName,
-        hint: `[E] Talk & Browse ${shopName}`,
+        hint: `[E] ${shopName}`,
       };
     }
     case 'signpost':
@@ -1645,35 +1645,35 @@ export function getLocalizedInteractablePrompt(
       if (lower.includes('veloz')) {
         return {
           label: 'Swift Berry Bush',
-          hint: '[E] Eat Berry (+Speed Boost)',
+          hint: '[E] Eat Berry',
         };
       }
       if (lower.includes('revig') || lower.includes('vital')) {
         return {
           label: 'Vitality Berry Bush',
-          hint: '[E] Eat Berry (+HP & Stamina Regen)',
+          hint: '[E] Eat Berry',
         };
       }
       if (lower.includes('salto') || lower.includes('pulo')) {
         return {
           label: 'Spring Berry Bush',
-          hint: '[E] Eat Berry (+Leap Boost)',
+          hint: '[E] Eat Berry',
         };
       }
       return {
         label: 'Wild Berry Bush',
-        hint: '[E] Eat Berry (Speed / Regen / Leap Buff)',
+        hint: '[E] Eat Berry',
       };
     }
     case 'fruit_tree':
       return {
         label: 'Fruit Tree',
-        hint: '[E] Shake Canopy to Drop Fruits',
+        hint: '[E] Shake Tree',
       };
     case 'fallen_fruit':
       return {
         label: 'Wild Forest Fruit',
-        hint: '[E] Gather Fruit (+HP & Stamina)',
+        hint: '[E] Wild Forest Fruit',
       };
     default:
       return { label: item.label, hint: item.hint };

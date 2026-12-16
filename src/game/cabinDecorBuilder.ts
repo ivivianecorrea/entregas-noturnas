@@ -324,6 +324,57 @@ export function isDirectInteractableHitValid(
   return true;
 }
 
+export const DESK_PICKUP_ANIM_DURATION = 0.36;
+
+export type DeskPickupItemKind = 'polaroid_camera' | 'bestiary' | 'recipe_book';
+
+export interface DeskPickupMotionSample {
+  upLiftMeters: number;
+  glideT: number;
+  turnT: number;
+  scale: number;
+}
+
+export interface DeskPickupCameraSwaySample {
+  pitchOffset: number;
+  rollOffset: number;
+  yawOffset: number;
+}
+
+export function evaluateDeskPickupMotion(t: number): DeskPickupMotionSample {
+  const u = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+  const popArc = Math.sin(Math.min(1, u / 0.48) * Math.PI) * 0.085;
+  const carryArc = Math.sin(u * Math.PI) * 0.08 * (1 - u * 0.35);
+  const upLiftMeters = u <= 0 || u >= 1 ? 0 : popArc + carryArc;
+  const glideRaw = Math.max(0, (u - 0.08) / 0.92);
+  const glideT = glideRaw * glideRaw * (3 - 2 * glideRaw);
+  const turnRaw = Math.min(1, u / 0.72);
+  const turnT = turnRaw * turnRaw * (3 - 2 * turnRaw);
+  const scale =
+    u < 0.22
+      ? 1 + Math.sin((u / 0.22) * (Math.PI * 0.5)) * 0.05
+      : 1.05 - Math.pow((u - 0.22) / 0.78, 1.35) * 0.47;
+  return {
+    upLiftMeters,
+    glideT,
+    turnT,
+    scale,
+  };
+}
+
+export function evaluateDeskPickupCameraSway(t: number): DeskPickupCameraSwaySample {
+  const u = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+  if (u <= 0 || u >= 1) {
+    return { pitchOffset: 0, rollOffset: 0, yawOffset: 0 };
+  }
+  const env = Math.sin(u * Math.PI);
+  return {
+    pitchOffset: (-0.022 * Math.sin(u * Math.PI) + 0.011 * Math.sin(u * Math.PI * 2)) * env,
+    rollOffset: 0.02 * Math.sin(u * Math.PI * 1.35) * env,
+    yawOffset: -0.012 * Math.sin(u * Math.PI) * env,
+  };
+}
+
 export interface CabinDecorRefs {
   interiorDetailGroup: THREE.Group;
   cabinLights: THREE.PointLight[];
@@ -339,6 +390,8 @@ export interface CabinDecorRefs {
   syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
+  triggerDeskItemPickup: (kind: DeskPickupItemKind) => void;
+  updateDeskItemPickups: (dt: number, camera: THREE.Camera) => void;
   syncPhotoGalleryBoard: (
     discoveredIds: ReadonlyArray<string>,
     photoImages: Partial<Record<BestiaryEntryId, CanvasImageSource>>,
@@ -1375,7 +1428,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'cabin_polaroid_camera',
     kind: 'polaroid_camera',
     label: 'Câmera Polaroid',
-    hint: '[E] Pegar Câmera Polaroid',
+    hint: '[E] CÂMERA POLAROID',
     x: 2.62,
     y: baseY + 1.04,
     z: -0.49,
@@ -1416,7 +1469,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'cabin_study_desk',
     kind: 'study_desk',
     label: 'Bestiário',
-    hint: '[E] Pegar Bestiário',
+    hint: '[E] BESTIÁRIO',
     x: 2.62,
     y: baseY + 1.01,
     z: -0.79,
@@ -1479,7 +1532,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'cabin_recipe_book',
     kind: 'recipe_book',
     label: 'Livro de Receitas',
-    hint: '[E] Pegar Livro de Receitas',
+    hint: '[E] LIVRO DE RECEITAS',
     x: 2.62,
     y: baseY + 1.07,
     z: -0.79,
@@ -1487,16 +1540,166 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   };
   interactables.push(recipeBookInteractable);
 
+  let bestiaryVisibleOnDesk = true;
+  const activeDeskPickups = new Map<
+    DeskPickupItemKind,
+    {
+      elapsed: number;
+      startWorldPos: THREE.Vector3;
+      startWorldQuat: THREE.Quaternion;
+    }
+  >();
+
+  const restoreDeskItemRestPose = (kind: DeskPickupItemKind) => {
+    if (kind === 'polaroid_camera') {
+      deskCamGroup.position.set(0.16, 0.832, 0.12);
+      deskCamGroup.rotation.set(0, -0.34, 0);
+      deskCamGroup.scale.setScalar(1);
+    } else if (kind === 'bestiary') {
+      deskBookGroup.position.set(
+        STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskX,
+        STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskY,
+        STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryDeskZ
+      );
+      deskBookGroup.rotation.set(0, STUDY_DESK_BOOK_STACK_LAYOUT.bestiaryRotationY, 0);
+      deskBookGroup.scale.setScalar(1);
+    } else {
+      deskRecipeBookGroup.position.set(
+        STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskX,
+        bestiaryVisibleOnDesk ? RECIPE_BOOK_STACKED_Y : RECIPE_BOOK_DESK_Y,
+        STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookDeskZ
+      );
+      deskRecipeBookGroup.rotation.set(0, STUDY_DESK_BOOK_STACK_LAYOUT.recipeBookRotationY, 0);
+      deskRecipeBookGroup.scale.setScalar(1);
+    }
+  };
+
+  const getDeskPickupGroup = (kind: DeskPickupItemKind): THREE.Group => {
+    if (kind === 'polaroid_camera') return deskCamGroup;
+    if (kind === 'bestiary') return deskBookGroup;
+    return deskRecipeBookGroup;
+  };
+
+  const triggerDeskItemPickup = (kind: DeskPickupItemKind) => {
+    const group = getDeskPickupGroup(kind);
+    restoreDeskItemRestPose(kind);
+    group.visible = true;
+    studyDeskGroup.updateMatrixWorld(true);
+    const startWorldPos = new THREE.Vector3();
+    const startWorldQuat = new THREE.Quaternion();
+    group.getWorldPosition(startWorldPos);
+    group.getWorldQuaternion(startWorldQuat);
+    activeDeskPickups.set(kind, {
+      elapsed: 0,
+      startWorldPos,
+      startWorldQuat,
+    });
+  };
+
+  const _pickupCamPos = new THREE.Vector3();
+  const _pickupCamForward = new THREE.Vector3();
+  const _pickupCamUp = new THREE.Vector3();
+  const _pickupCamRight = new THREE.Vector3();
+  const _pickupTargetPos = new THREE.Vector3();
+  const _pickupCurPos = new THREE.Vector3();
+  const _pickupTargetQuat = new THREE.Quaternion();
+  const _pickupCurQuat = new THREE.Quaternion();
+  const _pickupTiltQuat = new THREE.Quaternion();
+  const _pickupEuler = new THREE.Euler();
+  const _pickupLookMat = new THREE.Matrix4();
+  const _pickupInvDeskMat = new THREE.Matrix4();
+  const _pickupDeskQuat = new THREE.Quaternion();
+  const _pickupDeskInvQuat = new THREE.Quaternion();
+
+  const updateDeskItemPickups = (dt: number, camera: THREE.Camera) => {
+    if (activeDeskPickups.size === 0) return;
+    camera.updateMatrixWorld();
+    studyDeskGroup.updateMatrixWorld(true);
+    _pickupInvDeskMat.copy(studyDeskGroup.matrixWorld).invert();
+    studyDeskGroup.getWorldQuaternion(_pickupDeskQuat);
+    _pickupDeskInvQuat.copy(_pickupDeskQuat).invert();
+
+    camera.getWorldPosition(_pickupCamPos);
+    camera.getWorldDirection(_pickupCamForward);
+    _pickupCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+    _pickupCamRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
+
+    const safeDt = Math.max(0, Math.min(0.08, dt));
+    for (const [kind, entry] of Array.from(activeDeskPickups.entries())) {
+      entry.elapsed += safeDt;
+      const t = entry.elapsed / DESK_PICKUP_ANIM_DURATION;
+      const group = getDeskPickupGroup(kind);
+      if (t >= 1) {
+        activeDeskPickups.delete(kind);
+        group.visible = false;
+        restoreDeskItemRestPose(kind);
+        continue;
+      }
+
+      const motion = evaluateDeskPickupMotion(t);
+      const sideOffset = kind === 'polaroid_camera' ? 0.08 : -0.05;
+      _pickupTargetPos
+        .copy(_pickupCamPos)
+        .addScaledVector(_pickupCamForward, 0.4)
+        .addScaledVector(_pickupCamUp, -0.37)
+        .addScaledVector(_pickupCamRight, sideOffset);
+
+      _pickupCurPos.lerpVectors(entry.startWorldPos, _pickupTargetPos, motion.glideT);
+      _pickupCurPos.y += motion.upLiftMeters;
+
+      _pickupLookMat.lookAt(_pickupCamPos, _pickupCurPos, _pickupCamUp);
+      _pickupTargetQuat.setFromRotationMatrix(_pickupLookMat);
+      if (kind === 'polaroid_camera') {
+        _pickupEuler.set(-0.22, 0.14, 0.18, 'YXZ');
+      } else {
+        _pickupEuler.set(-0.92, -0.1, -0.22, 'YXZ');
+      }
+      _pickupTiltQuat.setFromEuler(_pickupEuler);
+      _pickupTargetQuat.multiply(_pickupTiltQuat);
+
+      _pickupCurQuat.copy(entry.startWorldQuat).slerp(_pickupTargetQuat, motion.turnT);
+
+      group.position.copy(_pickupCurPos).applyMatrix4(_pickupInvDeskMat);
+      group.quaternion.copy(_pickupDeskInvQuat).multiply(_pickupCurQuat);
+      group.scale.setScalar(motion.scale);
+      group.visible = true;
+    }
+  };
+
   const syncPolaroidCameraDeskProp = (visible: boolean) => {
-    deskCamGroup.visible = visible;
+    if (visible) {
+      activeDeskPickups.delete('polaroid_camera');
+      restoreDeskItemRestPose('polaroid_camera');
+      deskCamGroup.visible = true;
+    } else if (!activeDeskPickups.has('polaroid_camera')) {
+      restoreDeskItemRestPose('polaroid_camera');
+      deskCamGroup.visible = false;
+    }
   };
   const syncStudyDeskKit = (visible: boolean) => {
-    deskBookGroup.visible = visible;
-    deskRecipeBookGroup.position.y = visible ? RECIPE_BOOK_STACKED_Y : RECIPE_BOOK_DESK_Y;
+    bestiaryVisibleOnDesk = visible;
+    if (visible) {
+      activeDeskPickups.delete('bestiary');
+      restoreDeskItemRestPose('bestiary');
+      deskBookGroup.visible = true;
+    } else if (!activeDeskPickups.has('bestiary')) {
+      restoreDeskItemRestPose('bestiary');
+      deskBookGroup.visible = false;
+    }
+    if (!activeDeskPickups.has('recipe_book')) {
+      deskRecipeBookGroup.position.y = visible ? RECIPE_BOOK_STACKED_Y : RECIPE_BOOK_DESK_Y;
+    }
     recipeBookInteractable.y = baseY + (visible ? 1.07 : 1.01);
   };
   const syncRecipeBookDeskProp = (visible: boolean) => {
-    deskRecipeBookGroup.visible = visible;
+    if (visible) {
+      activeDeskPickups.delete('recipe_book');
+      restoreDeskItemRestPose('recipe_book');
+      deskRecipeBookGroup.visible = true;
+    } else if (!activeDeskPickups.has('recipe_book')) {
+      restoreDeskItemRestPose('recipe_book');
+      deskRecipeBookGroup.visible = false;
+    }
   };
 
   // B. Ceiling Cross-Beams & Hanging Dried Herb Bundles near Workbench
@@ -1768,8 +1971,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   interactables.push({
     id: 'cabin_hearth',
     kind: 'cabin_hearth',
-    label: 'Fogueira da Cabana',
-    hint: '[E] Alimentar Fogueira com Graveto',
+    label: 'Lareira da Cabana',
+    hint: '[E] Alimentar Lareira',
     x: -2.62,
     y: baseY + 0.52,
     z: -1.64,
@@ -2068,7 +2271,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'cabin_lamp_cord',
     kind: 'lamp_cord',
     label: 'Cordão da Luminária',
-    hint: '[E] Puxar Cordão (Apagar Luz Central)',
+    hint: '[E] Apagar Luminária',
     x: 0.18,
     y: baseY + 1.9,
     z: 0.1,
@@ -2428,7 +2631,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'cabin_door',
     kind: 'cabin_door',
     label: 'Porta da Cabana',
-    hint: '[E] Abrir Porta da Cabana',
+    hint: '[E] Abrir Porta',
     x: 0,
     y: baseY + 1.25,
     z: 3.45,
@@ -2899,7 +3102,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     id: 'photo_gallery_board',
     kind: 'photo_gallery',
     label: 'Mural de Fotos Polaroid',
-    hint: '[E] Ver Mural de Fotos',
+    hint: '[E] Abrir Mural de Fotos',
     x: -3.05,
     y: baseY + 2.25,
     z: 2.06,
@@ -3347,6 +3550,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     syncPolaroidCameraDeskProp,
     syncStudyDeskKit,
     syncRecipeBookDeskProp,
+    triggerDeskItemPickup,
+    updateDeskItemPickups,
     syncPhotoGalleryBoard,
     getPhotoGalleryCanvasPointFromWorld,
     updateCabinAtmosphere,

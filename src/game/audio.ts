@@ -6380,6 +6380,103 @@ export class GameAudio {
     this.playTone(opening ? 620 : 410, 0.05, 'sine', 0.056, 'sfx');
   }
 
+  public playDeskCameraPickup() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+
+    // 1. Crisp mechanical shutter/latch click when grabbing camera
+    const clickOsc = ctx.createOscillator();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(840, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(260, now + 0.036);
+    const clickGain = ctx.createGain();
+    clickGain.gain.setValueAtTime(0.001, now);
+    clickGain.gain.linearRampToValueAtTime(0.13, now + 0.003);
+    clickGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.042);
+    clickOsc.connect(clickGain);
+    clickGain.connect(this.getBus(ctx, 'sfx'));
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.048);
+
+    const snapSrc = ctx.createBufferSource();
+    snapSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.06);
+    const snapHp = ctx.createBiquadFilter();
+    snapHp.type = 'highpass';
+    snapHp.frequency.value = 1800;
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.001, now);
+    snapGain.gain.linearRampToValueAtTime(0.14, now + 0.003);
+    snapGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.045);
+    snapSrc.connect(snapHp);
+    snapHp.connect(snapGain);
+    snapGain.connect(this.getBus(ctx, 'sfx'));
+    snapSrc.start(now);
+    snapSrc.stop(now + 0.052);
+    this.scheduleDisconnect(snapGain, 120);
+
+    // 2. Quick bag/strap tuck rustle (0.06s..0.28s)
+    const tuckT = now + 0.06;
+    const tuckSrc = ctx.createBufferSource();
+    tuckSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.24);
+    const tuckBp = ctx.createBiquadFilter();
+    tuckBp.type = 'bandpass';
+    tuckBp.frequency.setValueAtTime(760, tuckT);
+    tuckBp.frequency.exponentialRampToValueAtTime(480, tuckT + 0.2);
+    tuckBp.Q.value = 1.4;
+    const tuckGain = ctx.createGain();
+    tuckGain.gain.setValueAtTime(0.0006, tuckT);
+    tuckGain.gain.linearRampToValueAtTime(0.095, tuckT + 0.04);
+    tuckGain.gain.exponentialRampToValueAtTime(0.0006, tuckT + 0.21);
+    tuckSrc.connect(tuckBp);
+    tuckBp.connect(tuckGain);
+    tuckGain.connect(this.getBus(ctx, 'sfx'));
+    tuckSrc.start(tuckT);
+    tuckSrc.stop(tuckT + 0.23);
+    this.scheduleDisconnect(tuckGain, 320);
+  }
+
+  public playDeskBookPickup() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+
+    // 1. Soft leather cover tap
+    const thumpOsc = ctx.createOscillator();
+    thumpOsc.type = 'triangle';
+    thumpOsc.frequency.setValueAtTime(160, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(92, now + 0.075);
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.11, now + 0.006);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.085);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(this.getBus(ctx, 'sfx'));
+    thumpOsc.start(now);
+    thumpOsc.stop(now + 0.092);
+
+    // 2. Crisp paper/parchment flutter into backpack (0.03s..0.24s)
+    const paperT = now + 0.03;
+    const paperSrc = ctx.createBufferSource();
+    paperSrc.buffer = this.createPinkNoiseBuffer(ctx, 0.24);
+    const paperBp = ctx.createBiquadFilter();
+    paperBp.type = 'bandpass';
+    paperBp.frequency.setValueAtTime(980, paperT);
+    paperBp.frequency.exponentialRampToValueAtTime(1950, paperT + 0.11);
+    paperBp.frequency.exponentialRampToValueAtTime(840, paperT + 0.2);
+    paperBp.Q.value = 1.25;
+    const paperGain = ctx.createGain();
+    paperGain.gain.setValueAtTime(0.0006, paperT);
+    paperGain.gain.linearRampToValueAtTime(0.105, paperT + 0.035);
+    paperGain.gain.exponentialRampToValueAtTime(0.0006, paperT + 0.21);
+    paperSrc.connect(paperBp);
+    paperBp.connect(paperGain);
+    paperGain.connect(this.getBus(ctx, 'sfx'));
+    paperSrc.start(paperT);
+    paperSrc.stop(paperT + 0.23);
+    this.scheduleDisconnect(paperGain, 320);
+  }
+
   public playBestiaryPageFlip() {
     const ctx = this.ensureContext();
     if (!ctx || this.muted) return;

@@ -86,37 +86,33 @@ export function getOrderBoardSlipPrompt(
 
 export function getOrderBoardEmptyPrompt(
   isNight: boolean,
-  hasActiveContract: boolean,
+  _hasActiveContract: boolean,
   lang: GameLanguage = 'pt-BR'
 ): { label: string; hint: string; available: boolean } {
   if (lang === 'en') {
     if (!isNight) {
       return {
         label: 'Order Board',
-        hint: hasActiveContract
-          ? 'Order Board · No new orders by day (contract awaits dusk)'
-          : 'Order Board · No orders by day (return at dusk)',
+        hint: 'Order Board · No orders by day',
         available: false,
       };
     }
     return {
       label: 'Order Board',
-      hint: 'Order Board · All orders done (rest in bed until tomorrow)',
+      hint: 'Order Board · All orders done',
       available: false,
     };
   }
   if (!isNight) {
     return {
       label: 'Mural de Pedidos',
-      hint: hasActiveContract
-        ? 'Mural de Pedidos · Sem novos pedidos de dia (aguarde o anoitecer)'
-        : 'Mural de Pedidos · Sem pedidos de dia (volte ao anoitecer)',
+      hint: 'Mural de Pedidos · Sem pedidos de dia',
       available: false,
     };
   }
   return {
     label: 'Mural de Pedidos',
-    hint: 'Mural de Pedidos · Pedidos concluídos (descanse na cama até amanhã)',
+    hint: 'Mural de Pedidos · Pedidos concluídos',
     available: false,
   };
 }
