@@ -35,6 +35,12 @@ import {
   WELL_POS,
   WORLD_RADIUS,
 } from './physics';
+import {
+  generateForestStickSpawns,
+  INITIAL_WOOD_SHED_STICKS,
+  MAX_WOOD_SHED_STICKS,
+  WOOD_SHED_POS,
+} from './cabinFireCold';
 import type { WellBucketState } from './dragonflyCare';
 import {
   FOREST_LAKES,
@@ -286,6 +292,7 @@ export interface WorldRefs {
   interactables: InteractableInfo[];
   interactableTargets: THREE.Object3D[];
   groundSurfaceTargets: THREE.Object3D[];
+  cabinOccluderTargets: THREE.Object3D[];
   plantBeds: Map<string, PlantBedVisual>;
   wildPlants: Map<string, WildPlantNode>;
   wateringCanProp: THREE.Group;
@@ -368,14 +375,18 @@ export interface WorldRefs {
     brewHex: number,
     emissiveHex: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
-    count: number
+    count: number,
+    hearthLit?: boolean
   ) => void;
   spawnCauldronSplash: (colorHex: number, isReady: boolean) => void;
   updateCauldronParticles: (
     dt: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
-    glowHex?: number
+    glowHex?: number,
+    hearthLit?: boolean
   ) => void;
+  syncWoodShed: (shedSticks: number) => void;
+  syncForestSticks: (harvestedIds: ReadonlyArray<string> | ReadonlySet<string>) => void;
   syncPackingCrate: (
     potions: PotionId | ReadonlyArray<PotionId> | null,
     sealedVisual: boolean,
@@ -1180,8 +1191,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   cauldronBrew.scale.set(0.92, 0.65, 0.92);
   cauldronGroup.add(cauldronBrew);
 
-  const cauldronProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 1.72, 1.28)), hitProxyMat);
-  cauldronProxy.position.set(-2.62, 1.0, -2.35);
+  const cauldronProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 1.38, 0.92)), hitProxyMat);
+  cauldronProxy.position.set(-2.62, 0.88, -2.35);
   cauldronGroup.add(cauldronProxy);
 
   // Cauldron particle system (splash + bubbles + magical sparks)
@@ -1274,9 +1285,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const updateCauldronParticles = (
     dt: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
-    glowHex = 0x7df5b0
+    glowHex = 0x7df5b0,
+    hearthLit = true
   ) => {
-    if (state !== 'empty') {
+    if (state !== 'empty' && hearthLit) {
       ambientParticleTimer += dt;
       const interval = state === 'ready' ? 0.1 : 0.24;
       if (ambientParticleTimer >= interval) {
@@ -1330,12 +1342,20 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     brewHex: number,
     emissiveHex: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
-    count: number
+    count: number,
+    hearthLit = true
   ) => {
-    brewMat.color.setHex(brewHex);
-    brewMat.emissive.setHex(emissiveHex);
-    brewMat.emissiveIntensity =
-      state === 'ready' ? 1.75 : state === 'brewing' ? 0.95 : state === 'spoiled' ? 0.4 : 0.2;
+    brewMat.color.setHex(hearthLit ? brewHex : 0x262930);
+    brewMat.emissive.setHex(hearthLit ? emissiveHex : 0x0b0d12);
+    brewMat.emissiveIntensity = !hearthLit
+      ? 0.08
+      : state === 'ready'
+      ? 1.75
+      : state === 'brewing'
+      ? 0.95
+      : state === 'spoiled'
+      ? 0.4
+      : 0.2;
     const fillScale = state === 'empty' ? 0.72 : 0.92 + Math.min(3, count) * 0.04;
     cauldronBrew.scale.set(fillScale, state === 'empty' ? 0.5 : 1.0, fillScale);
     cauldronBrew.position.y = state === 'empty' ? 1.44 : 1.52 + Math.min(3, count) * 0.015;
@@ -1352,7 +1372,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: -2.62,
     y: baseY + 1.2,
     z: -2.35,
-    radius: 3.2,
+    radius: 2.45,
   });
 
   // Interior Prop B3: Cesto de Frascos Vazios 3D (Infinitos)
@@ -1398,8 +1418,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     basketGroup.add(flask);
   }
 
-  const basketProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.65, 0.64)), hitProxyMat);
-  basketProxy.position.y = 0.24;
+  const basketProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.42, 0.54)), hitProxyMat);
+  basketProxy.position.y = 0.18;
   basketGroup.add(basketProxy);
 
   tagInteractable(basketGroup, 'empty_flask_basket');
@@ -1413,7 +1433,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: -1.74,
     y: baseY + 1.2,
     z: -2.26,
-    radius: 3.1,
+    radius: 2.35,
   });
 
   // Interior Prop C: Barril de Óleo Solar (10 cargas)
@@ -1436,8 +1456,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   oilLevelMesh.position.set(1.85, 1.08, -2.0);
   oilGroup.add(oilLevelMesh);
 
-  const oilProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.7, 1.6, 1.4)), hitProxyMat);
-  oilProxy.position.set(2.35, 0.9, -2.35);
+  const oilProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.36, 1.32, 1.06)), hitProxyMat);
+  oilProxy.position.set(2.35, 0.85, -2.35);
   oilGroup.add(oilProxy);
 
   tagInteractable(oilGroup, 'oil_barrel');
@@ -1451,7 +1471,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: 2.35,
     y: baseY + 1.0,
     z: -2.35,
-    radius: 3.2,
+    radius: 2.45,
   });
 
   // Interior Prop D: Cama (base frame & proxy here; cozy pillow/quilted blanket added by cabinDecorBuilder)
@@ -1462,7 +1482,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   bedFrame.position.set(-2.4, 0.4, 1.45);
   bedGroup.add(bedFrame);
 
-  const bedProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 0.62, 2.22)), hitProxyMat);
+  const bedProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.28, 0.56, 2.08)), hitProxyMat);
   bedProxy.position.set(-2.4, 0.5, 1.45);
   bedGroup.add(bedProxy);
 
@@ -1477,7 +1497,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: -2.4,
     y: baseY + 0.65,
     z: 2.23,
-    radius: 3.0,
+    radius: 2.45,
   });
 
   // Interior Prop E: Mesa de Embalagem 3D (caixa aberta interativa com palha, frasco interno e tampa/lacre)
@@ -1573,8 +1593,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   waxBlock.position.set(2.58, 1.08, 1.78);
   packGroup.add(waxBlock);
 
-  const packProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.55, 1.65, 1.9)), hitProxyMat);
-  packProxy.position.set(2.45, 1.0, 1.3);
+  const packProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 1.16, 1.8)), hitProxyMat);
+  packProxy.position.set(2.45, 0.78, 1.3);
   packGroup.add(packProxy);
 
   tagInteractable(packGroup, 'packing_station');
@@ -1588,7 +1608,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: 2.45,
     y: baseY + 1.1,
     z: 1.3,
-    radius: 3.3,
+    radius: 2.45,
   });
 
   // Interior Prop F: Estante de Poções (diegetic 3D bookcase with 15 individual slot colliders & distinct bottle models)
@@ -1956,7 +1976,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   }
   coatRackGroup.add(hangingRaincoatGroup);
 
-  const coatRackProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 1.85, 0.75)), hitProxyMat);
+  const coatRackProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 1.76, 0.58)), hitProxyMat);
   coatRackProxy.position.set(0, 0.92, 0.04);
   coatRackGroup.add(coatRackProxy);
 
@@ -1975,7 +1995,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: 1.78,
     y: baseY + 1.25,
     z: 2.98,
-    radius: 3.1,
+    radius: 2.35,
   });
 
   // Cozy Cabin Interior Upgrades: rugs, bedding, bookcase, herbs, kettles, 3 dynamic windows+curtains, secondary lights, lamp pull cord
@@ -2004,8 +2024,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const standBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.06, 0.62)), mats.cabinWallMat);
   const standRim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.5, 0.03, 0.5)), mats.barkMat);
   standRim.position.y = 0.035;
-  const canProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.05, 1.05, 1.05)), hitProxyMat);
-  canProxy.position.y = 0.42;
+  const canProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.62, 0.68)), hitProxyMat);
+  canProxy.position.y = 0.26;
   wateringCanStand.add(standBase, standRim, canProxy);
   tagInteractable(wateringCanStand, 'watering_can');
   cabinGroup.add(wateringCanStand);
@@ -2039,7 +2059,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: 1.68,
     y: baseY + 0.45,
     z: 3.88,
-    radius: 3.2,
+    radius: 2.45,
   });
 
   root.add(cabinGroup);
@@ -2063,6 +2083,21 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     groundSurfaceSet: cabinGroundSet,
     groundSurfaceTargets,
   });
+  const cabinOccluderTargets: THREE.Object3D[] = [];
+  for (const child of cabinGroup.children) {
+    if (!cabinSkipSet.has(child)) {
+      cabinOccluderTargets.push(child);
+    }
+  }
+  for (const child of cabinDecor.interiorDetailGroup.children) {
+    if (
+      child instanceof THREE.Mesh &&
+      !child.userData.interactableId &&
+      !(child.material instanceof THREE.Material && child.material.transparent)
+    ) {
+      cabinOccluderTargets.push(child);
+    }
+  }
 
   // 3B. Exterior PS1 Stone & Timber Water Well beside the cabin (West side)
   const wellBaseY = groundHeightAt(WELL_POS.x, WELL_POS.z);
@@ -2206,10 +2241,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   waterWellGroup.add(wellBucketGroup);
 
   const wellProxy = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.75, 2.6, 1.75)),
+    trackGeo(new THREE.BoxGeometry(1.48, 2.35, 1.48)),
     hitProxyMat
   );
-  wellProxy.position.y = 1.25;
+  wellProxy.position.y = 1.18;
   waterWellGroup.add(wellProxy);
 
   tagInteractable(waterWellGroup, 'water_well');
@@ -2223,7 +2258,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: WELL_POS.x,
     y: wellBaseY + 1.05,
     z: WELL_POS.z,
-    radius: 3.4,
+    radius: 2.75,
   });
 
   const syncWaterWell = (
@@ -2263,6 +2298,123 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     wellRopeMesh.position.y = ropeEndY + ropeLen * 0.5;
   };
   syncWaterWell('top_empty');
+
+  // 3C. Exterior PS1 Small Wooden Firewood Shed (East side of cabin)
+  const woodShedBaseY = groundHeightAt(WOOD_SHED_POS.x, WOOD_SHED_POS.z);
+  const woodShedGroup = new THREE.Group();
+  woodShedGroup.position.set(WOOD_SHED_POS.x, woodShedBaseY, WOOD_SHED_POS.z);
+
+  const shedFrameWoodMat = mats.makeMat({ color: 0x6f4726, map: mats.cabinWallMat.map });
+  const shedDeck = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.32, 0.1, 1.9)),
+    mats.cabinWallMat
+  );
+  shedDeck.position.y = 0.05;
+  shedDeck.receiveShadow = true;
+  woodShedGroup.add(shedDeck);
+
+  // Corner support posts (taller along cabin wall -X, sloped down toward +X)
+  for (const [px, pz, h] of [
+    [-0.56, -0.84, 1.88],
+    [-0.56, 0.84, 1.88],
+    [0.56, -0.84, 1.46],
+    [0.56, 0.84, 1.46],
+  ] as const) {
+    const post = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.11, h, 0.11)),
+      shedFrameWoodMat
+    );
+    post.position.set(px, 0.08 + h * 0.5, pz);
+    post.castShadow = true;
+    woodShedGroup.add(post);
+  }
+
+  // Horizontal side rails & slatted back wall
+  for (const sz of [-0.84, 0.84]) {
+    const sideRailLow = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.16, 0.08, 0.07)),
+      shedFrameWoodMat
+    );
+    sideRailLow.position.set(0, 0.58, sz);
+    const sideRailMid = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.16, 0.08, 0.07)),
+      shedFrameWoodMat
+    );
+    sideRailMid.position.set(0, 1.12, sz);
+    woodShedGroup.add(sideRailLow, sideRailMid);
+  }
+  for (const by of [0.42, 0.78, 1.14, 1.48]) {
+    const backSlat = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.06, 0.14, 1.72)),
+      mats.cabinWallMat
+    );
+    backSlat.position.set(-0.56, by, 0);
+    woodShedGroup.add(backSlat);
+  }
+
+  // Angled lean-to shingled roof
+  const shedRoof = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.56, 0.11, 2.08)),
+    mats.roofMat
+  );
+  shedRoof.position.set(0.02, 1.77, 0);
+  shedRoof.rotation.z = -0.34;
+  shedRoof.castShadow = true;
+  woodShedGroup.add(shedRoof);
+
+  // Stacked firewood log slots (16 logs visible proportionally to stored sticks)
+  const shedLogGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.082, 0.92, 6));
+  const shedLogEndGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.062, 0.93, 6));
+  const shedLogCoreMat = mats.makeMat({ color: 0xc99c62, map: mats.cabinWallMat.map });
+  const shedLogSlots: THREE.Group[] = [];
+  for (let i = 0; i < MAX_WOOD_SHED_STICKS; i++) {
+    const row = Math.floor(i / 4);
+    const col = i % 4;
+    const logGroup = new THREE.Group();
+    const barkMesh = new THREE.Mesh(shedLogGeo, mats.barkMat);
+    barkMesh.rotation.z = Math.PI / 2;
+    const cutEnds = new THREE.Mesh(shedLogEndGeo, shedLogCoreMat);
+    cutEnds.rotation.z = Math.PI / 2;
+    logGroup.add(barkMesh, cutEnds);
+    const rowJitter = ((i * 37) % 5 - 2) * 0.014;
+    logGroup.position.set(
+      rowJitter,
+      0.19 + row * 0.165,
+      -0.54 + col * 0.36 + (row % 2) * 0.04
+    );
+    logGroup.rotation.y = ((i % 3) - 1) * 0.045;
+    woodShedGroup.add(logGroup);
+    shedLogSlots.push(logGroup);
+  }
+
+  const woodShedProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.38, 1.72, 1.92)),
+    hitProxyMat
+  );
+  woodShedProxy.position.y = 0.9;
+  woodShedGroup.add(woodShedProxy);
+
+  tagInteractable(woodShedGroup, 'wood_shed');
+  root.add(woodShedGroup);
+  interactableTargets.push(woodShedGroup);
+  interactables.push({
+    id: 'wood_shed',
+    kind: 'wood_shed',
+    label: 'Armazém de Madeira',
+    hint: '[E] Guardar ou Pegar Gravetos',
+    x: WOOD_SHED_POS.x,
+    y: woodShedBaseY + 0.95,
+    z: WOOD_SHED_POS.z,
+    radius: 2.75,
+  });
+
+  const syncWoodShed = (shedSticks: number) => {
+    const clamped = Math.max(0, Math.min(MAX_WOOD_SHED_STICKS, Math.floor(shedSticks)));
+    for (let i = 0; i < shedLogSlots.length; i++) {
+      shedLogSlots[i].visible = i < clamped;
+    }
+  };
+  syncWoodShed(INITIAL_WOOD_SHED_STICKS);
 
   // 4. QUINTAL: Até 6 Canteiros de Plantas & Flores (2 iniciais + 4 desbloqueáveis progressivamente)
   const stemMatShared = mats.makeMat({ color: 0x3b7d54 });
@@ -2491,8 +2643,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
 
     bedGroup.add(plantsRoot);
-    const bedHitProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 1.2, 1.6)), hitProxyMat);
-    bedHitProxy.position.y = 0.6;
+    const bedHitProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.05, 0.92, 1.45)), hitProxyMat);
+    bedHitProxy.position.y = 0.46;
     bedGroup.add(bedHitProxy);
     tagInteractable(bedGroup, id);
     root.add(bedGroup);
@@ -2551,7 +2703,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x,
       y: gy + 0.5,
       z,
-      radius: 3.3,
+      radius: 2.75,
     });
   };
 
@@ -2609,7 +2761,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: wc.x,
       y: gy + 0.45,
       z: wc.z,
-      radius: 3.3,
+      radius: 2.75,
       ingredientId: wc.species,
     });
   }
@@ -2754,7 +2906,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: fc.x,
       y: gy + 0.42,
       z: fc.z,
-      radius: 3.3,
+      radius: 2.75,
       ingredientId: fc.species,
     });
   }
@@ -2797,11 +2949,83 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         x: fx,
         y: lake.waterLevel + 0.35,
         z: fz,
-        radius: 3.5,
+        radius: 3.0,
         ingredientId: 'flor_agua',
       });
     }
   });
+
+  // 4D. GRAVETOS COLETÁVEIS NA FLORESTA (Estoque finito para o Armazém de Madeira e Fogueira)
+  const forestStickSpawns = generateForestStickSpawns(5150);
+  const forestStickBarkMat = mats.makeMat({ color: 0x734b2b, map: mats.cabinWallMat.map });
+  const forestStickHighlightMat = mats.makeMat({
+    color: 0xb68a58,
+    emissive: 0x3b240f,
+    emissiveIntensity: 0.35,
+    map: mats.cabinWallMat.map,
+  });
+  const forestStickMainGeo = trackGeo(new THREE.CylinderGeometry(0.042, 0.056, 0.78, 5));
+  const forestStickForkGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.038, 0.42, 5));
+  const forestStickHitGeo = trackGeo(new THREE.BoxGeometry(1.15, 0.85, 1.15));
+  const forestStickEntries = new Map<
+    string,
+    { id: string; group: THREE.Group; interactable: InteractableInfo }
+  >();
+
+  for (const sp of forestStickSpawns) {
+    const gy = groundHeightAt(sp.x, sp.z);
+    const sg = new THREE.Group();
+    sg.position.set(sp.x, gy + 0.04, sp.z);
+    sg.rotation.y = sp.rotY;
+
+    const mainTwig = new THREE.Mesh(forestStickMainGeo, forestStickBarkMat);
+    mainTwig.rotation.z = Math.PI / 2 - 0.08;
+    mainTwig.position.set(0, 0.03, 0);
+    const forkTwig = new THREE.Mesh(forestStickForkGeo, forestStickHighlightMat);
+    forkTwig.rotation.z = Math.PI / 2 + 0.24;
+    forkTwig.rotation.y = 0.68;
+    forkTwig.position.set(0.08, 0.06, 0.08);
+    sg.add(mainTwig, forkTwig);
+
+    if (sp.variant !== 0) {
+      const extraTwig = new THREE.Mesh(forestStickForkGeo, forestStickBarkMat);
+      extraTwig.rotation.z = Math.PI / 2 - 0.16;
+      extraTwig.rotation.y = -0.82;
+      extraTwig.position.set(-0.1, 0.05, -0.09);
+      sg.add(extraTwig);
+    }
+
+    const sProxy = new THREE.Mesh(forestStickHitGeo, hitProxyMat);
+    sProxy.position.y = 0.32;
+    sg.add(sProxy);
+
+    tagInteractable(sg, sp.id);
+    root.add(sg);
+    interactableTargets.push(sg);
+
+    const stickInfo: InteractableInfo = {
+      id: sp.id,
+      kind: 'forest_stick',
+      label: 'Graveto da Floresta',
+      hint: '[E] Coletar Graveto',
+      x: sp.x,
+      y: gy + 0.3,
+      z: sp.z,
+      radius: 2.75,
+    };
+    interactables.push(stickInfo);
+    forestStickEntries.set(sp.id, { id: sp.id, group: sg, interactable: stickInfo });
+  }
+
+  const syncForestSticks = (harvestedIds: ReadonlyArray<string> | ReadonlySet<string>) => {
+    const harvestedSet =
+      harvestedIds instanceof Set ? harvestedIds : new Set(harvestedIds);
+    forestStickEntries.forEach((entry) => {
+      const hidden = harvestedSet.has(entry.id);
+      entry.group.visible = !hidden;
+      entry.interactable.y = hidden ? -90 : groundHeightAt(entry.interactable.x, entry.interactable.z) + 0.3;
+    });
+  };
 
   // 5. Daytime forest wildlife is spawned after tree placement (step 7C) so animals stay strictly in safe forest clearings away from cabin walls and trunks.
 
@@ -3053,7 +3277,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   // Giant Dragonfly Mount waiting at the pier near the cabin
   const dragonflyGroup = new THREE.Group();
-  const dragonflyRestPos = new THREE.Vector3(PIER_CENTER.x, pierY + 1.35, PIER_CENTER.z + 0.4);
+  const dragonflyRestPos = new THREE.Vector3(PIER_CENTER.x, pierY + 1.5, PIER_CENTER.z + 0.4);
   dragonflyGroup.position.copy(dragonflyRestPos);
 
   const thorax = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.65, 0)), mats.dragonflyBodyMat);
@@ -3705,8 +3929,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   };
 
-  const dragonflyProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 2.0, 3.8)), hitProxyMat);
-  dragonflyProxy.position.set(0, 0.25, -0.3);
+  const dragonflyProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.6, 1.2, 2.8)), hitProxyMat);
+  dragonflyProxy.position.set(0, 0.1, -0.35);
   dragonflyGroup.add(dragonflyProxy);
 
   tagInteractable(dragonflyGroup, 'dragonfly');
@@ -3721,7 +3945,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: dragonflyRestPos.x,
     y: dragonflyRestPos.y,
     z: dragonflyRestPos.z,
-    radius: 4.5,
+    radius: 3.4,
   });
 
   // 7. Instanced Pine Forest + Tall Twisted Low-Poly PS1 Trunks + Outer Cliffs + Fireflies
@@ -4099,7 +4323,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: bb.x,
       y: gy + 0.55,
       z: bb.z,
-      radius: 3.1,
+      radius: 2.75,
     });
   });
   berryBushFoliage.computeBoundingSphere();
@@ -4171,7 +4395,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: ft.x,
       y: baseY + 1.5,
       z: ft.z,
-      radius: 4.1,
+      radius: 3.1,
     });
   });
   hangingFruitsInstanced.computeBoundingSphere();
@@ -4233,7 +4457,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: 0,
       y: -80,
       z: 0,
-      radius: 3.1,
+      radius: 2.75,
     };
     interactables.push(info);
     fallenFruitPool.push({
@@ -4584,7 +4808,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: spot.x,
       y: homeY,
       z: spot.z,
-      radius: 3.7,
+      radius: 3.0,
       ingredientId: 'asa_morcego',
     };
     interactables.push(info);
@@ -4822,7 +5046,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: cfg.x,
       y: sy + CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
       z: cfg.z,
-      radius: 4.0,
+      radius: 3.2,
     };
     interactables.push(info);
 
@@ -4988,7 +5212,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     x: 0,
     y: -50,
     z: 0,
-    radius: 3.4,
+    radius: 2.8,
   };
   interactables.push(droppedParcelInteractable);
 
@@ -5129,7 +5353,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       x: 0,
       y: 0,
       z: 0,
-      radius: 4.5,
+      radius: 3.1,
     };
     interactables.push(cfInfo);
 
@@ -5898,6 +6122,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     root,
     interactables,
     interactableTargets,
+    cabinOccluderTargets,
     groundSurfaceTargets,
     plantBeds,
     wildPlants,
@@ -5943,6 +6168,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     syncCauldronVisual,
     spawnCauldronSplash,
     updateCauldronParticles,
+    syncWoodShed,
+    syncForestSticks,
     syncPackingCrate,
     updateRecipePoster,
     oilLevelMesh,

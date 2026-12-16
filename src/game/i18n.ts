@@ -1550,6 +1550,21 @@ export function getLocalizedInteractablePrompt(
         label: 'Water Well',
         hint: '[E] Lower Bucket into Well',
       };
+    case 'wood_shed':
+      return {
+        label: 'Wood Shed',
+        hint: '[E] Store or Take Firewood Sticks',
+      };
+    case 'forest_stick':
+      return {
+        label: 'Firewood Stick',
+        hint: '[E] Gather Stick for Cabin Hearth',
+      };
+    case 'cabin_hearth':
+      return {
+        label: 'Cabin Hearth',
+        hint: '[E] Feed Hearth with Stick',
+      };
     case 'dropped_parcel':
       return {
         label: 'Dropped Packed Parcel',

@@ -486,6 +486,7 @@ export interface CabinHearthAudioInput {
   listenerFwdZ?: number;
   inCabin: boolean;
   cauldronActive?: boolean;
+  hearthLit?: boolean;
   nightFactor?: number;
 }
 
@@ -517,7 +518,7 @@ export function computeCabinHearthAudioProfile(
   const horizLen = Math.hypot(dx, dz) || 1;
   const stereoPan = clamp((dx * rightX + dz * rightZ) / horizLen, -1, 1);
 
-  if (!input.inCabin) {
+  if (!input.inCabin || input.hearthLit === false) {
     return {
       distance,
       proximity: 0,
@@ -2399,7 +2400,8 @@ export class GameAudio {
     nightFactor: number,
     outdoors: boolean,
     inCabin = false,
-    cauldronActive = false
+    cauldronActive = false,
+    hearthLit = true
   ) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -2413,6 +2415,7 @@ export class GameAudio {
       listenerFwdZ: this.lastListenerFwd.z,
       inCabin,
       cauldronActive,
+      hearthLit,
       nightFactor: nf,
     });
 
@@ -2439,7 +2442,7 @@ export class GameAudio {
       this.hearthGain.gain.setTargetAtTime(targetHearth, now, 0.22);
     }
 
-    if (!this.muted && inCabin) {
+    if (!this.muted && inCabin && hearthLit) {
       this.hearthCrackleTimer -= dt;
       if (this.hearthCrackleTimer <= 0) {
         this.hearthCrackleTimer = 0.38 + Math.random() * 1.15;
@@ -6741,6 +6744,51 @@ export class GameAudio {
     crackGain.connect(sfxOut);
     crack.start(now);
     crack.stop(now + 0.36);
+  }
+
+  public playStickPickup() {
+    if (this.muted) return;
+    this.playTone(290, 0.045, 'triangle', 0.07, 'sfx');
+    this.scheduleTimeout(() => this.playTone(540, 0.038, 'square', 0.032, 'sfx'), 35);
+  }
+
+  public playWoodShedStore() {
+    if (this.muted) return;
+    this.playTone(175, 0.075, 'triangle', 0.09, 'sfx');
+    this.scheduleTimeout(() => this.playTone(235, 0.065, 'triangle', 0.075, 'sfx'), 55);
+  }
+
+  public playHearthStoke(relit: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    this.playTone(150, 0.08, 'triangle', 0.09, 'sfx');
+    if (relit) {
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = this.createPinkNoiseBuffer(ctx, 0.38);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(320, now + 0.03);
+      bp.frequency.exponentialRampToValueAtTime(860, now + 0.28);
+      bp.Q.value = 1.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + 0.03);
+      g.gain.linearRampToValueAtTime(0.11, now + 0.11);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      whoosh.connect(bp);
+      bp.connect(g);
+      g.connect(this.getBus(ctx, 'sfx'));
+      whoosh.start(now + 0.03);
+      whoosh.stop(now + 0.38);
+      this.scheduleDisconnect(g, 420);
+      this.scheduleTimeout(() => this.playTone(440, 0.09, 'sine', 0.055, 'sfx'), 100);
+    }
+  }
+
+  public playColdCauldronClank() {
+    if (this.muted) return;
+    this.playTone(210, 0.09, 'square', 0.05, 'sfx');
+    this.scheduleTimeout(() => this.playTone(145, 0.12, 'triangle', 0.06, 'sfx'), 45);
   }
 
   private stopAndDisconnect(node: { stop?: () => void; disconnect: () => void } | null) {

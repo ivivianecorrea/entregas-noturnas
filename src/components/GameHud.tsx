@@ -98,18 +98,37 @@ const PixelStatBar: React.FC<{
   percent: number;
   tone: StatBarTone;
   widthClass: string;
-}> = React.memo(({ label, percent, tone, widthClass }) => {
-  const clamped = Math.max(0, Math.min(100, percent));
+  capPercent?: number;
+  coldLocked?: boolean;
+  capBadgeText?: string;
+}> = React.memo(({ label, percent, tone, widthClass, capPercent = 100, coldLocked = false, capBadgeText }) => {
+  const clampedCap = Math.max(10, Math.min(100, capPercent));
+  const clamped = Math.max(0, Math.min(clampedCap, percent));
   const fillUnits = clamped <= 0 ? 0 : Math.max(2, (clamped / 100) * 120);
+  const capUnits = (clampedCap / 100) * 120;
+  const isCapped = coldLocked || clampedCap < 99.5;
   const palette = BAR_PALETTE[tone];
+  const frostStripes: number[] = [];
+  if (isCapped) {
+    for (let x = Math.ceil(capUnits) + 2; x < 119; x += 6) {
+      frostStripes.push(x);
+    }
+  }
 
   return (
     <div className={widthClass}>
-      <div className="ps1-hud-text mb-1 text-base leading-none">
+      <div className="ps1-hud-text mb-1 flex items-baseline justify-between gap-2 text-base leading-none">
         <span>{label}</span>
+        {isCapped && capBadgeText && (
+          <span className="text-xs font-bold tracking-tight text-[#8fe0ff]">
+            {capBadgeText}
+          </span>
+        )}
       </div>
       <div
-        className={`h-5 w-full border-2 border-white p-[2px] shadow-[2px_2px_0px_#000000] sm:h-6 ${palette.trackClass}`}
+        className={`h-5 w-full border-2 p-[2px] shadow-[2px_2px_0px_#000000] sm:h-6 ${
+          isCapped ? 'border-[#9fe3ff]' : 'border-white'
+        } ${palette.trackClass}`}
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
@@ -125,8 +144,44 @@ const PixelStatBar: React.FC<{
         >
           {fillUnits > 0 && (
             <>
-              <rect x="0" y="0" width={fillUnits} height="12" fill={palette.fill} />
-              <rect x="0" y="0" width={fillUnits} height="3" fill={palette.highlight} />
+              <rect
+                x="0"
+                y="0"
+                width={fillUnits}
+                height="12"
+                fill={isCapped ? '#d9f2ff' : palette.fill}
+              />
+              <rect
+                x="0"
+                y="0"
+                width={fillUnits}
+                height="3"
+                fill={isCapped ? '#ffffff' : palette.highlight}
+              />
+            </>
+          )}
+          {isCapped && capUnits < 120 && (
+            <>
+              <rect
+                x={capUnits}
+                y="0"
+                width={120 - capUnits}
+                height="12"
+                fill="#193852"
+              />
+              {frostStripes.map((sx) => (
+                <g key={sx}>
+                  <rect x={sx} y="1" width="2" height="4" fill="#5eb8eb" opacity="0.75" />
+                  <rect x={sx + 2} y="6" width="2" height="5" fill="#8be0ff" opacity="0.6" />
+                </g>
+              ))}
+              <rect
+                x={Math.max(0, capUnits - 1.5)}
+                y="0"
+                width="2.5"
+                height="12"
+                fill="#7cd4fc"
+              />
             </>
           )}
         </svg>
@@ -297,9 +352,11 @@ const GameHudInner: React.FC<GameHudProps> = ({
     hud.activeOverlay !== 'none' ||
     hud.backpackOpen;
 
-  const rawHealthPct = (hud.health / Math.max(1, hud.maxHealth)) * 100;
+  const baseMaxHealth = Math.max(1, hud.baseMaxHealth || hud.maxHealth || 100);
+  const healthCapPct = Math.max(10, Math.min(100, (hud.maxHealth / baseMaxHealth) * 100));
+  const rawHealthPct = (hud.health / baseMaxHealth) * 100;
   const healthPct = Number.isFinite(rawHealthPct)
-    ? Math.max(0, Math.min(100, rawHealthPct))
+    ? Math.max(0, Math.min(healthCapPct, rawHealthPct))
     : 0;
   const [displayedHealthPct, setDisplayedHealthPct] = useState(healthPct);
   const displayedHealthRef = useRef(healthPct);
@@ -335,7 +392,14 @@ const GameHudInner: React.FC<GameHudProps> = ({
     };
   }, [healthPct]);
 
-  const staminaPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
+  const baseMaxStamina = Math.max(1, hud.baseMaxStamina || hud.maxStamina || 100);
+  const staminaCapPct = Math.max(10, Math.min(100, (hud.maxStamina / baseMaxStamina) * 100));
+  const staminaPct = Math.max(
+    0,
+    Math.min(staminaCapPct, (hud.stamina / baseMaxStamina) * 100)
+  );
+  const coldHealthPenaltyPct = Math.max(0, Math.round(100 - healthCapPct));
+  const coldStaminaPenaltyPct = Math.max(0, Math.round(100 - staminaCapPct));
   const oilRatio = Math.max(0, Math.min(1, hud.lanternOil / Math.max(1, hud.maxLanternOil)));
   const oilPct = Math.round(oilRatio * 100);
 
@@ -1034,7 +1098,8 @@ const GameHudInner: React.FC<GameHudProps> = ({
           )}
           {hud.hasCold ? (
             <div className="text-sm font-bold leading-snug text-[#bfe6ff]">
-              {en ? 'Cold' : 'Resfriado'} ·{' '}
+              {en ? 'Cold' : 'Resfriado'} (
+              {hud.coldNightsRemaining || 1}/3 {en ? 'nights' : 'noites'} · -{coldHealthPenaltyPct}%) ·{' '}
               {hud.consumables.hotTeas > 0
                 ? adaptControlPromptText(
                     en ? 'Press [H] to drink Hot Tea' : 'Tome Chá Quente [H]',
@@ -1042,8 +1107,8 @@ const GameHudInner: React.FC<GameHudProps> = ({
                     lang
                   )
                 : en
-                ? 'Find Hot Tea in shops or sleep'
-                : 'Procure Chá Quente nas lojas ou durma'}
+                ? 'Drink Hot Tea or rest 3 nights'
+                : 'Tome Chá Quente ou aguarde curar'}
             </div>
           ) : hud.pendingCold ? (
             <div className="text-sm font-bold leading-snug text-[#ffe885]">
@@ -1051,11 +1116,26 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 ? 'Chill built up · Risk of cold tomorrow'
                 : 'Friagem acumulada · Risco de resfriado amanhã'}
             </div>
-          ) : hud.coldImmunityTimer <= 0 && hud.rainExposure >= 35 && hud.rainIntensity >= 0.15 ? (
+          ) : hud.coldImmunityTimer <= 0 &&
+            (hud.rainExposure >= 35 && hud.rainIntensity >= 0.15 || (!hud.cabinHearthLit && hud.rainExposure >= 15)) ? (
             <div className="text-sm font-bold leading-snug text-[#d4ecff]">
-              {en ? 'Rain chill' : 'Frio da chuva'}: {hud.rainExposure}%
+              {!hud.cabinHearthLit
+                ? en
+                  ? 'Cabin chill'
+                  : 'Frio da cabana'
+                : en
+                ? 'Rain chill'
+                : 'Frio da chuva'}
+              : {hud.rainExposure}%
             </div>
           ) : null}
+          {!hud.cabinHearthLit && (
+            <div className="text-sm font-bold leading-snug text-[#ffd27d]">
+              {en
+                ? `Hearth out · Cauldron cold · Sticks ${hud.sticksCarried}/${hud.maxCarriedSticks}`
+                : `Fogueira apagada · Caldeirão frio · Gravetos ${hud.sticksCarried}/${hud.maxCarriedSticks}`}
+            </div>
+          )}
         </div>
 
         {/* Top-Right: Achievements + Pause Button + Bark Coins */}
@@ -1491,6 +1571,13 @@ const GameHudInner: React.FC<GameHudProps> = ({
           <PixelStatBar
             label={en ? 'Health' : 'Vida'}
             percent={displayedHealthPct}
+            capPercent={healthCapPct}
+            coldLocked={hud.hasCold && healthCapPct < 99.5}
+            capBadgeText={
+              hud.hasCold && healthCapPct < 99.5
+                ? `${hud.maxHealth}/${Math.round(baseMaxHealth)} (-${coldHealthPenaltyPct}%)`
+                : undefined
+            }
             tone="health"
             widthClass="w-48 sm:w-56"
           />
@@ -1499,6 +1586,13 @@ const GameHudInner: React.FC<GameHudProps> = ({
           <PixelStatBar
             label={en ? 'Stamina' : 'Energia'}
             percent={staminaPct}
+            capPercent={staminaCapPct}
+            coldLocked={hud.hasCold && staminaCapPct < 99.5}
+            capBadgeText={
+              hud.hasCold && staminaCapPct < 99.5
+                ? `${hud.maxStamina}/${Math.round(baseMaxStamina)} (-${coldStaminaPenaltyPct}%)`
+                : undefined
+            }
             tone="stamina"
             widthClass="w-36 sm:w-40"
           />

@@ -1970,7 +1970,7 @@ export function buildForestFauna(
       x: p.x,
       y: gy + (p.species === 'owl' ? owlPerchLocalY + 0.28 : 0.55),
       z: p.z,
-      radius: p.species === 'owl' || p.species === 'squirrel' ? 4.8 : 3.8,
+      radius: p.species === 'owl' || p.species === 'squirrel' ? 3.8 : 2.9,
       ingredientId: meta.ingredientId,
     };
     interactables.push(info);

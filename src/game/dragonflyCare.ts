@@ -335,3 +335,95 @@ export function computeDragonflyGroundRunBlend(
   const t = (altitudeOverGround - 0.98) / (1.24 - 0.98);
   return 1 - t * t * (3 - 2 * t);
 }
+
+export interface DragonflyWingPose {
+  rotZ: number;
+  rotY: number;
+  amp: number;
+}
+
+export function computeDragonflyWingPose(
+  isMounted: boolean,
+  groundRunMix: number,
+  elapsed: number,
+  wingIndex: number
+): DragonflyWingPose {
+  const sign = wingIndex % 2 === 0 ? 1 : -1;
+  const isHind = wingIndex >= 2;
+  const airSweep = isHind ? -0.18 : 0.15;
+
+  if (!isMounted) {
+    const amp = 0.08;
+    return {
+      rotZ: Math.sin(elapsed * 11 + wingIndex * 0.4) * amp * sign,
+      rotY: sign * (isHind ? -0.22 : 0.15),
+      amp,
+    };
+  }
+
+  const mix = Math.max(0, Math.min(1, Number.isFinite(groundRunMix) ? groundRunMix : 0));
+  const airWeight = 1 - mix;
+  const amp = 0.34 * airWeight;
+  const bias = 0.16 * airWeight + 0.06 * mix;
+  const restSweep = isHind ? 0.22 : 0.36;
+
+  return {
+    rotZ: (bias + Math.sin(elapsed * 38 + wingIndex * 0.4) * amp) * sign,
+    rotY: sign * (airSweep * airWeight + restSweep * mix),
+    amp,
+  };
+}
+
+export interface DragonflyLegPose {
+  hipRotX: number;
+  hipRotZ: number;
+  kneeRotX: number;
+}
+
+export function computeDragonflyLegPose(
+  isMounted: boolean,
+  groundRunMix: number,
+  walkDistance: number,
+  moveSpeed: number,
+  legIndex: 0 | 1 | 2,
+  side: -1 | 1
+): DragonflyLegPose {
+  if (!isMounted) {
+    return {
+      hipRotX: 0.22,
+      hipRotZ: side * 0.16,
+      kneeRotX: -0.52,
+    };
+  }
+
+  const mix = Math.max(0, Math.min(1, Number.isFinite(groundRunMix) ? groundRunMix : 0));
+  if (mix <= 0.04) {
+    return {
+      hipRotX: 0.28,
+      hipRotZ: side * 0.22,
+      kneeRotX: -0.65,
+    };
+  }
+
+  const airHipX = 0.28;
+  const airHipZ = side * 0.22;
+  const airKneeX = -0.65;
+
+  const tripodParity = (legIndex + (side > 0 ? 1 : 0)) % 2 === 0 ? 0 : Math.PI;
+  const legPhaseBase = walkDistance * 5.8;
+  const strideBlend = Math.max(0, Math.min(1, (moveSpeed - 0.15) / 0.85));
+  const stride = Math.sin(legPhaseBase + tripodParity) * strideBlend;
+  const lift = Math.max(0, Math.cos(legPhaseBase + tripodParity)) * strideBlend;
+  const activeAmp = mix * (0.28 + Math.min(0.45, Math.max(0, moveSpeed) / 22));
+
+  const groundHipX = stride * activeAmp;
+  const groundHipZ = side * (-0.06 + lift * 0.16 * mix);
+  const groundKneeX = -0.18 + Math.max(0, -stride) * 0.35 * mix;
+
+  return {
+    hipRotX: airHipX + (groundHipX - airHipX) * mix,
+    hipRotZ: airHipZ + (groundHipZ - airHipZ) * mix,
+    kneeRotX: airKneeX + (groundKneeX - airKneeX) * mix,
+  };
+}
+

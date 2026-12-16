@@ -7,6 +7,7 @@ import {
   abandonActiveOrder,
   abandonOrderContract,
   ALL_POTION_IDS,
+  cancelUndeliveredOrdersOnSleep,
   canStartHealPotion,
   CAULDRON_RECIPE_BOOK,
   COMPLEX_POTION_IDS,
@@ -166,6 +167,7 @@ import {
   createDragonflyPlushSquishState,
   evaluateDragonflyPlushPose,
   impulseCabinLampPull,
+  isDirectInteractableHitValid,
   PLUSH_SQUISH_DURATION,
   resolveDeskAndCurtainRaycastPriority,
   stepCabinDoorAndKeychainPhysics,
@@ -218,6 +220,7 @@ import {
   CROUCH_WALK_SPEED_MULT,
   DRAGONFLY_MAX_FLY_HEIGHT,
   DRAGONFLY_MOUNT_FORWARD_OFFSET,
+  DRAGONFLY_MOUNT_MIN_ALTITUDE,
   DRAGONFLY_MOUNT_SCALE,
   DRAGONFLY_MOUNT_Y_OFFSET,
   EXHAUSTED_WALK_SPEED,
@@ -239,8 +242,43 @@ import {
   syncCabinDoorCollider,
   WALK_SPEED,
   type PlayerBodyState,
+  WELL_POS,
   WORLD_RADIUS,
 } from './physics';
+import {
+  advanceDragonflyHydrationNight,
+  canDragonflySprint,
+  computeDragonflyGroundRunBlend,
+  computeDragonflyLegPose,
+  computeDragonflyWingPose,
+  createInitialDragonflyCareState,
+  DRAGONFLY_DEHYDRATION_DAYS,
+  hydrateDragonflyWithBucket,
+  lowerWellBucket,
+  MAX_WATERING_CAN_WATER,
+  raiseWellBucket,
+  refillWateringCanAtWell,
+  resetWellBucketForNewDay,
+  returnBucketToWell,
+  takeFilledWellBucket,
+} from './dragonflyCare';
+import {
+  advanceCabinFireNight,
+  canCauldronHeat,
+  collectForestStick,
+  createInitialCabinFireState,
+  depositSticksToShed,
+  feedCabinHearth,
+  FOREST_STICK_COUNT,
+  FOREST_STICK_DAILY_REPLENISH_COUNT,
+  generateForestStickSpawns,
+  isCabinHearthLit,
+  MAX_CARRIED_STICKS,
+  MAX_WOOD_SHED_STICKS,
+  stepCabinHearthFuel,
+  withdrawStickFromShed,
+  WOOD_SHED_POS,
+} from './cabinFireCold';
 import {
   BOARD_SCROLL_CLOSE_MS,
   BOARD_SCROLL_OPEN_MS,
@@ -363,6 +401,7 @@ import {
   resolveBackpackSurfaceY,
 } from './backpack3d';
 import {
+  COLD_DURATION_NIGHTS,
   COLD_EXPOSURE_THRESHOLD,
   COLD_STAMINA_REGEN_MULT,
   COLD_WALK_SPEED_MULT,
@@ -371,6 +410,8 @@ import {
   computeRainExposureModifiers,
   createInitialColdExposureState,
   createInitialWeatherState,
+  getEffectiveColdMaxHealth,
+  getEffectiveColdMaxStamina,
   interactRaincoatRack,
   loadPersistedColdState,
   loadPersistedRaincoatState,
@@ -3715,7 +3756,7 @@ test('rain cold exposure builds fast unprotected, slows drastically with yellow 
   assert.equal(protectedAbuse.exposure, COLD_EXPOSURE_THRESHOLD);
 });
 
-test('day transition activates cold from pendingCold, clears cold on healthy sleep, and rolls valid sneeze delays', () => {
+test('day transition activates cold from pendingCold, self-cures after 3 nights, and rolls valid sneeze delays', () => {
   const state = createInitialColdExposureState();
   state.exposure = 100;
   state.pendingCold = true;
@@ -3724,17 +3765,29 @@ test('day transition activates cold from pendingCold, clears cold on healthy sle
   assert.equal(morningSick.becameCold, true);
   assert.equal(morningSick.hasCold, true);
   assert.equal(morningSick.recovered, false);
+  assert.equal(morningSick.coldNightsRemaining, COLD_DURATION_NIGHTS);
   assert.equal(state.hasCold, true);
   assert.equal(state.pendingCold, false);
   assert.equal(state.exposure, 0);
   assert.ok(COLD_WAKEUP_TOAST.includes('resfriado'));
-  assert.ok(COLD_WAKEUP_TOAST.includes('chá quente'));
+  assert.ok(COLD_WAKEUP_TOAST.toLowerCase().includes('chá quente'));
 
-  // Sleeping without pendingCold recovers cleanly
-  const morningCured = resolveDayTransitionCold(state);
-  assert.equal(morningCured.becameCold, false);
-  assert.equal(morningCured.hasCold, false);
-  assert.equal(morningCured.recovered, true);
+  // Untreated cold persists across nights 1 -> 2 -> 3 and cures cleanly after 3 nights
+  const night1 = resolveDayTransitionCold(state);
+  assert.equal(night1.hasCold, true);
+  assert.equal(night1.recovered, false);
+  assert.equal(night1.coldNightsRemaining, 2);
+
+  const night2 = resolveDayTransitionCold(state);
+  assert.equal(night2.hasCold, true);
+  assert.equal(night2.recovered, false);
+  assert.equal(night2.coldNightsRemaining, 1);
+
+  const night3Cured = resolveDayTransitionCold(state);
+  assert.equal(night3Cured.becameCold, false);
+  assert.equal(night3Cured.hasCold, false);
+  assert.equal(night3Cured.recovered, true);
+  assert.equal(night3Cured.coldNightsRemaining, 0);
   assert.equal(state.hasCold, false);
 
   // Sneeze interval bounds
@@ -3913,6 +3966,7 @@ test('persisted cold state saves and reloads exposure, pendingCold, hasCold, and
     exposure: 42.5,
     pendingCold: true,
     hasCold: true,
+    coldNightsRemaining: COLD_DURATION_NIGHTS,
     sneezeCooldown: 31.25,
   });
 });
@@ -10763,6 +10817,650 @@ test('roads remain clear of procedural roadside mirror puddles and wet-stone rim
   assert.equal(worldBuilderSrc.includes('puddlesGroup'), false);
   assert.equal(worldBuilderSrc.includes('MIRROR_PUDDLES'), false);
 });
+
+test('dragonfly hydration blocks [Shift] sprint after 2 dry days, well bucket restores sprint & leg-running keeps full speed', () => {
+  // 1. Hydration state transitions: 2 consecutive days without water disables [Shift] sprint
+  let care = createInitialDragonflyCareState();
+  assert.equal(care.dryDays, 0);
+  assert.equal(care.wateringCanWater, MAX_WATERING_CAN_WATER);
+  assert.equal(canDragonflySprint(care), true);
+
+  const night1 = advanceDragonflyHydrationNight(care);
+  care = night1.nextState;
+  assert.equal(care.dryDays, 1);
+  assert.equal(night1.becameDehydrated, false);
+  assert.equal(canDragonflySprint(care), true);
+
+  const night2 = advanceDragonflyHydrationNight(care);
+  care = night2.nextState;
+  assert.equal(care.dryDays, DRAGONFLY_DEHYDRATION_DAYS);
+  assert.equal(night2.becameDehydrated, true);
+  assert.equal(canDragonflySprint(care), false);
+
+  // Physics gates [Shift] sprint when dragonflyCanSprint is false, then restores 16.5 speed when recovered
+  const makeMountedFlyer = (yOffset: number): PlayerBodyState => ({
+    x: 0,
+    y: floorHeightAt(0, 35) + yOffset,
+    z: 35,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    isCrouching: false,
+    isMounted: true,
+    staminaExhausted: false,
+    walkDistance: 0,
+  });
+
+  const dehydratedFlyer = makeMountedFlyer(3.0);
+  for (let i = 0; i < 60; i++) {
+    stepPlayerMovement(
+      dehydratedFlyer,
+      {
+        forward: 1,
+        strafe: 0,
+        sprint: true,
+        crouching: false,
+        jumpJustPressed: false,
+        jumpHeld: false,
+        ascend: 0,
+        dragonflyCanSprint: canDragonflySprint(care),
+      },
+      0.05,
+      [],
+      100
+    );
+  }
+  const dehydratedSpeed = Math.hypot(dehydratedFlyer.vx, dehydratedFlyer.vz);
+  assert.ok(
+    Math.abs(dehydratedSpeed - 11.2) < 0.35,
+    `Dehydrated dragonfly must stay capped at cruise speed (~11.2), got ${dehydratedSpeed.toFixed(2)}`
+  );
+
+  // 2. Full cabin well bucket workflow: lower -> raise -> refill watering can -> take bucket -> hydrate dragonfly -> return empty bucket
+  const lowerRes = lowerWellBucket(care, 'pt-BR');
+  assert.equal(lowerRes.ok, true);
+  assert.equal(lowerRes.nextState.wellBucketState, 'bottom_water');
+
+  const raiseRes = raiseWellBucket(lowerRes.nextState, 'en');
+  assert.equal(raiseRes.ok, true);
+  assert.equal(raiseRes.nextState.wellBucketState, 'top_full');
+
+  // Cannot refill watering can unless player holds the watering can
+  const failRefillNoCan = refillWateringCanAtWell(
+    { ...raiseRes.nextState, wateringCanWater: 0 },
+    true,
+    false,
+    'en'
+  );
+  assert.equal(failRefillNoCan.ok, false);
+
+  // Refilling watering can while holding it fills 0 -> MAX_WATERING_CAN_WATER without emptying the well bucket
+  const okRefill = refillWateringCanAtWell(
+    { ...raiseRes.nextState, wateringCanWater: 0 },
+    true,
+    true,
+    'en'
+  );
+  assert.equal(okRefill.ok, true);
+  assert.equal(okRefill.nextState.wateringCanWater, MAX_WATERING_CAN_WATER);
+  assert.equal(okRefill.nextState.wellBucketState, 'top_full');
+
+  // Watering garden beds enforces water count > 0
+  const beds = createInitialGardenBeds();
+  beds[0].stage = 'planted_dry';
+  beds[0].ingredientId = 'flor_orvalho';
+  const emptyCanWater = waterGardenBed(beds[0], true, 'en', 0);
+  assert.equal(emptyCanWater.ok, false);
+  const filledCanWater = waterGardenBed(beds[0], true, 'en', okRefill.nextState.wateringCanWater);
+  assert.equal(filledCanWater.ok, true);
+
+  // Pick up filled bucket, hydrate dragonfly (recovering missed days & restoring [Shift] sprint), then return empty bucket
+  const takeRes = takeFilledWellBucket(okRefill.nextState, 'pt-BR');
+  assert.equal(takeRes.ok, true);
+  assert.equal(takeRes.nextState.wellBucketState, 'in_hand_full');
+
+  const hydrateRes = hydrateDragonflyWithBucket(takeRes.nextState, 'pt-BR');
+  assert.equal(hydrateRes.ok, true);
+  assert.equal(hydrateRes.restoredSprint, true);
+  assert.equal(hydrateRes.recoveredNight, true);
+  assert.equal(hydrateRes.nextState.dryDays, 0);
+  assert.equal(hydrateRes.nextState.hydratedToday, true);
+  assert.equal(hydrateRes.nextState.wellBucketState, 'in_hand_empty');
+  assert.equal(canDragonflySprint(hydrateRes.nextState), true);
+
+  const returnRes = returnBucketToWell(hydrateRes.nextState, 'pt-BR');
+  assert.equal(returnRes.ok, true);
+  assert.equal(returnRes.nextState.wellBucketState, 'top_empty');
+
+  const recoveredFlyer = makeMountedFlyer(3.0);
+  for (let i = 0; i < 60; i++) {
+    stepPlayerMovement(
+      recoveredFlyer,
+      {
+        forward: 1,
+        strafe: 0,
+        sprint: true,
+        crouching: false,
+        jumpJustPressed: false,
+        jumpHeld: false,
+        ascend: 0,
+        dragonflyCanSprint: canDragonflySprint(hydrateRes.nextState),
+      },
+      0.05,
+      [],
+      100
+    );
+  }
+  const recoveredSpeed = Math.hypot(recoveredFlyer.vx, recoveredFlyer.vz);
+  assert.ok(
+    Math.abs(recoveredSpeed - 16.5) < 0.35,
+    `Hydrated dragonfly must restore [Shift] sprint speed (~16.5), got ${recoveredSpeed.toFixed(2)}`
+  );
+
+  // Sleeping resets any held bucket cleanly back onto the well
+  assert.equal(
+    resetWellBucketForNewDay(takeRes.nextState).wellBucketState,
+    'top_full'
+  );
+  assert.equal(
+    resetWellBucketForNewDay(hydrateRes.nextState).wellBucketState,
+    'top_empty'
+  );
+
+  // 3. Low-altitude leg-running blend activates at minFlyY over dry land, suppresses over water, and matches flight velocity
+  assert.equal(computeDragonflyGroundRunBlend(0.9, false), 1);
+  assert.equal(computeDragonflyGroundRunBlend(0.9, true), 0);
+  assert.equal(computeDragonflyGroundRunBlend(2.0, false), 0);
+
+  const groundFlyer = makeMountedFlyer(0.9);
+  for (let i = 0; i < 60; i++) {
+    stepPlayerMovement(
+      groundFlyer,
+      {
+        forward: 1,
+        strafe: 0,
+        sprint: true,
+        crouching: false,
+        jumpJustPressed: false,
+        jumpHeld: false,
+        ascend: -1,
+        dragonflyCanSprint: true,
+      },
+      0.05,
+      [],
+      100
+    );
+  }
+  const groundRunSpeed = Math.hypot(groundFlyer.vx, groundFlyer.vz);
+  assert.ok(
+    Math.abs(groundRunSpeed - recoveredSpeed) < 0.25,
+    `Leg-running speed (${groundRunSpeed.toFixed(2)}) must match airborne flight speed (${recoveredSpeed.toFixed(2)})`
+  );
+
+  const airAudio = computeDragonflyFlightAudioParams({
+    active: true,
+    mounted: true,
+    speed3d: 14,
+    verticalSpeed: 0,
+    bankAngle: 0,
+    boostActive: false,
+    altitude: 2.5,
+    groundRunFactor: 0,
+    dfX: 0,
+    dfY: 2.5,
+    dfZ: 0,
+    listenerX: 0,
+    listenerY: 2.5,
+    listenerZ: 0,
+  });
+  const legAudio = computeDragonflyFlightAudioParams({
+    active: true,
+    mounted: true,
+    speed3d: 14,
+    verticalSpeed: 0,
+    bankAngle: 0,
+    boostActive: false,
+    altitude: 0.9,
+    groundRunFactor: 1,
+    dfX: 0,
+    dfY: 0.9,
+    dfZ: 0,
+    listenerX: 0,
+    listenerY: 0.9,
+    listenerZ: 0,
+  });
+  assert.ok(
+    legAudio.wingGain === 0 &&
+      legAudio.wingNoiseGain === 0 &&
+      airAudio.wingGain > 0.08 &&
+      airAudio.wingNoiseGain > 0.05,
+    'Wing buzz mutes when running on legs'
+  );
+
+  // 4. Static well collider, persistence under <= 40 snapshot keys, localized prompts, and HUD compliance
+  const colliders = createStaticColliders();
+  const hasWellCollider = colliders.some(
+    (c) =>
+      Math.abs((c.minX + c.maxX) * 0.5 - WELL_POS.x) < 0.3 &&
+      Math.abs((c.minZ + c.maxZ) * 0.5 - WELL_POS.z) < 0.3
+  );
+  assert.equal(hasWellCollider, true, 'Water well must have static collision beside cabin');
+
+  const saved = sanitizeSerializableProgress({
+    day: 4,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: [],
+      lastPage: 0,
+      dragonflyCare: hydrateRes.nextState,
+    },
+  });
+  assert.ok(saved);
+  assert.equal(saved.bestiary?.dragonflyCare?.hydratedToday, true);
+  const fsPayload = buildFirestoreSavePayload('uid_df_care', saved);
+  assert.ok(Object.keys(fsPayload.snapshot).length <= 40);
+  assert.equal(fsPayload.snapshot.bestiary?.dragonflyCare?.dryDays, 0);
+
+  const wellEn = getLocalizedInteractablePrompt(
+    {
+      id: 'cabin_water_well',
+      kind: 'water_well',
+      label: 'Poço de Água',
+      hint: '[E] Descer o balde no poço',
+      x: WELL_POS.x,
+      y: 1,
+      z: WELL_POS.z,
+      radius: 3.4,
+    },
+    'en'
+  );
+  assert.equal(wellEn.label, 'Water Well');
+
+  const worldSrc = fs.readFileSync(
+    fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(worldSrc.includes('dragonflyLegs'));
+  assert.ok(worldSrc.includes('water_well'));
+
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(hudSrc.includes('Em mãos:'), false);
+  assert.equal(hudSrc.includes('Holding:'), false);
+  assert.ok(hudSrc.includes('wateringCanWater'));
+});
+
+test('cabin wood shed, finite forest sticks, hearth heating, and cold cap mechanics work end-to-end', () => {
+  // 1. Finite forest stick spawns avoid cabin, roads, lakes, and towns
+  const stickSpawns = generateForestStickSpawns(5150);
+  assert.equal(stickSpawns.length, FOREST_STICK_COUNT);
+  for (const s of stickSpawns) {
+    assert.ok(Math.hypot(s.x, s.z) >= 18.0, `Stick ${s.id} too close to cabin`);
+    assert.ok(distanceToAnyRoad(s.x, s.z) >= 3.5, `Stick ${s.id} overlaps a road`);
+    assert.equal(sampleLakeStateAt(s.x, s.z).inLake, false, `Stick ${s.id} inside lake`);
+  }
+
+  // 2. Collecting sticks, storing in wood shed, and withdrawing obey finite caps
+  let fire = createInitialCabinFireState();
+  assert.equal(isCabinHearthLit(fire), true);
+  assert.equal(canCauldronHeat(fire), true);
+
+  for (let i = 0; i < MAX_CARRIED_STICKS; i++) {
+    const pick = collectForestStick(fire, stickSpawns[i].id, 'pt-BR');
+    assert.equal(pick.ok, true);
+    fire = pick.nextState;
+  }
+  assert.equal(fire.sticksCarried, MAX_CARRIED_STICKS);
+  const overCap = collectForestStick(fire, stickSpawns[MAX_CARRIED_STICKS].id, 'pt-BR');
+  assert.equal(overCap.ok, false);
+
+  const dupPick = collectForestStick({ ...fire, sticksCarried: 0 }, stickSpawns[0].id, 'pt-BR');
+  assert.equal(dupPick.ok, false);
+
+  const deposit = depositSticksToShed(fire, 'pt-BR');
+  assert.equal(deposit.ok, true);
+  assert.equal(deposit.deposited, MAX_CARRIED_STICKS);
+  fire = deposit.nextState;
+  assert.equal(fire.sticksCarried, 0);
+  assert.equal(fire.shedSticks, Math.min(MAX_WOOD_SHED_STICKS, 3 + MAX_CARRIED_STICKS));
+
+  const withdraw = withdrawStickFromShed(fire, 1, 'en');
+  assert.equal(withdraw.ok, true);
+  fire = withdraw.nextState;
+  assert.equal(fire.sticksCarried, 1);
+
+  // 3. Burning fuel auto-consumes from wood shed until exhausted, extinguishing hearth & freezing cauldron
+  let emptyShedFire = {
+    ...fire,
+    sticksCarried: 0,
+    shedSticks: 1,
+    hearthFuel: 0.4,
+    hearthLit: true,
+  };
+  const stepAutoPull = stepCabinHearthFuel(emptyShedFire, 6.0); // 6h * 0.085 = 0.51 > 0.4 -> pulls 1 stick from shed
+  assert.equal(stepAutoPull.autoConsumedFromShed, 1);
+  assert.equal(stepAutoPull.extinguishedNow, false);
+  assert.equal(stepAutoPull.nextState.shedSticks, 0);
+  assert.equal(isCabinHearthLit(stepAutoPull.nextState), true);
+
+  const stepBurnOut = stepCabinHearthFuel(stepAutoPull.nextState, 20.0);
+  assert.equal(stepBurnOut.extinguishedNow, true);
+  assert.equal(isCabinHearthLit(stepBurnOut.nextState), false);
+  assert.equal(canCauldronHeat(stepBurnOut.nextState), false);
+
+  // Relighting from carried stick restores hearth & cauldron heat
+  const relit = feedCabinHearth({ ...stepBurnOut.nextState, sticksCarried: 1 }, 'pt-BR');
+  assert.equal(relit.ok, true);
+  assert.equal(relit.relit, true);
+  assert.equal(isCabinHearthLit(relit.nextState), true);
+  assert.equal(canCauldronHeat(relit.nextState), true);
+
+  // Overnight hearth burn extinguishes when out of sticks and replenishes a finite batch of forest sticks
+  const nightOut = advanceCabinFireNight({
+    ...stepBurnOut.nextState,
+    harvestedStickIds: stickSpawns.slice(0, 8).map((s) => s.id),
+  });
+  assert.equal(nightOut.extinguished, true);
+  assert.equal(nightOut.replenishedCount, FOREST_STICK_DAILY_REPLENISH_COUNT);
+  assert.equal(nightOut.nextState.harvestedStickIds.length, 8 - FOREST_STICK_DAILY_REPLENISH_COUNT);
+
+  // 4. Unheated cabin causes chill -> pendingCold -> 3-night cold with 75% HP & Stamina caps
+  const indoorCold = createInitialColdExposureState();
+  for (let i = 0; i < 320; i++) {
+    stepRainColdExposure(
+      indoorCold,
+      {
+        rainIntensity: 0,
+        isInsideCabin: true,
+        wearingRaincoat: false,
+        cabinHearthLit: false,
+        isNight: true,
+      },
+      0.25
+    );
+  }
+  assert.equal(indoorCold.pendingCold, true);
+  resolveDayTransitionCold(indoorCold);
+  assert.equal(indoorCold.hasCold, true);
+  assert.equal(indoorCold.coldNightsRemaining, 3);
+
+  const sickHp = getEffectiveColdMaxHealth(120, true);
+  const sickStam = getEffectiveColdMaxStamina(100, true);
+  assert.equal(sickHp, 90);
+  assert.equal(sickStam, 75);
+  assert.equal(getEffectiveColdMaxHealth(120, false), 120);
+  assert.equal(getEffectiveColdMaxStamina(100, false), 100);
+
+  // Physics stamina clamp obeys maxStamina when player has a cold
+  const coldBody: PlayerBodyState = {
+    x: 0,
+    y: 0,
+    z: 8,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: true,
+    coyoteTimer: 0.1,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  };
+  const colliders = createStaticColliders();
+  let curStamina = 74;
+  for (let i = 0; i < 10; i++) {
+    const moveCold = stepPlayerMovement(
+      coldBody,
+      {
+        forward: 0,
+        strafe: 0,
+        sprint: false,
+        jumpJustPressed: false,
+        jumpHeld: false,
+        ascend: 0,
+        maxStamina: sickStam,
+      },
+      0.05,
+      colliders,
+      curStamina
+    );
+    curStamina = moveCold.stamina;
+  }
+  assert.equal(curStamina, 75);
+
+  // Static wood shed collider exists on the East side of cabin
+  const hasShedCollider = colliders.some(
+    (c) =>
+      Math.abs((c.minX + c.maxX) * 0.5 - WOOD_SHED_POS.x) < 0.2 &&
+      Math.abs((c.minZ + c.maxZ) * 0.5 - WOOD_SHED_POS.z) < 0.2
+  );
+  assert.equal(hasShedCollider, true);
+
+  // Audio hearth profile silences when hearthLit is false
+  const silentHearth = computeCabinHearthAudioProfile({
+    inCabin: true,
+    listenerX: CABIN_HEARTH_POS.x,
+    listenerY: CABIN_HEARTH_POS.y,
+    listenerZ: CABIN_HEARTH_POS.z,
+    hearthLit: false,
+  });
+  assert.equal(silentHearth.bedGain, 0);
+  assert.equal(silentHearth.crackleGainScale, 0);
+
+  // Firestore payload preserves cabinFireState + coldNightsRemaining within <= 40 snapshot keys
+  const saved = sanitizeSerializableProgress({
+    day: 5,
+    coldState: indoorCold,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: [],
+      lastPage: 0,
+      cabinFireState: relit.nextState,
+    },
+  });
+  assert.ok(saved);
+  assert.equal(saved.coldState.coldNightsRemaining, 3);
+  assert.equal(saved.bestiary?.cabinFireState?.hearthLit, true);
+  const fsPayload = buildFirestoreSavePayload('uid_cabin_fire', saved);
+  assert.ok(Object.keys(fsPayload.snapshot).length <= 40);
+
+  // English localization + HUD cap bar visualization checks
+  const shedEn = getLocalizedInteractablePrompt(
+    {
+      id: 'wood_shed',
+      kind: 'wood_shed',
+      label: 'Armazém de Madeira',
+      hint: '[E] Guardar',
+      x: WOOD_SHED_POS.x,
+      y: 1,
+      z: WOOD_SHED_POS.z,
+      radius: 3.4,
+    },
+    'en'
+  );
+  assert.equal(shedEn.label, 'Wood Shed');
+
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(hudSrc.includes('capPercent'));
+  assert.ok(hudSrc.includes('coldNightsRemaining'));
+  assert.equal(hudSrc.includes('Em mãos:'), false);
+  assert.equal(hudSrc.includes('Holding:'), false);
+});
+
+test('mounted dragonfly touches ground cleanly without sinking and keeps wings completely still on ground', () => {
+  const ground = groundHeightAt(0, 24);
+  const body: PlayerBodyState = {
+    x: 0,
+    y: ground + DRAGONFLY_MOUNT_MIN_ALTITUDE,
+    z: 24,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    grounded: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: true,
+  };
+
+  const colliders = createStaticColliders();
+  sanitizeMountedTakeoffState(body, colliders);
+  assert.ok(body.y >= ground + DRAGONFLY_MOUNT_MIN_ALTITUDE - 1e-6);
+
+  // At rest or moving at minimum ground altitude, hoverBob is suppressed and foot sole (~1.007m below dragonflyGroup) does not sink
+  body.y = ground + DRAGONFLY_MOUNT_MIN_ALTITUDE;
+  const groundPoseA = computeMountedDragonflyPose(body, 0.2, 0.1, false);
+  const groundPoseB = computeMountedDragonflyPose(body, 1.9, 0.1, false);
+  assert.equal(groundPoseA.y, groundPoseB.y);
+  assert.ok(groundPoseA.y - ground >= 1.007, `Expected >= 1.007m clearance above ground, got ${groundPoseA.y - ground}`);
+
+  // Wing animation stops completely while on ground (groundRunMix === 1) across any elapsed time
+  for (let i = 0; i < 4; i++) {
+    const w0 = computeDragonflyWingPose(true, 1, 0.0, i);
+    const w1 = computeDragonflyWingPose(true, 1, 1.37, i);
+    const w2 = computeDragonflyWingPose(true, 1, 8.91, i);
+    assert.equal(w0.rotZ, w1.rotZ);
+    assert.equal(w1.rotZ, w2.rotZ);
+    assert.equal(w0.rotY, w1.rotY);
+    assert.ok(Math.abs(w0.rotY) > 0.2);
+  }
+
+  // Lifting into flight (groundRunMix === 0) resumes wing flapping smoothly
+  const flySampleA = computeDragonflyWingPose(true, 0, 0.0, 0);
+  const flySampleB = computeDragonflyWingPose(true, 0, 0.04, 0);
+  assert.notEqual(flySampleA.rotZ, flySampleB.rotZ);
+
+  // Stationary legs on ground remain symmetrically planted even if walkDistance is non-zero
+  const idleLegL = computeDragonflyLegPose(true, 1, 5.4, 0, 1, -1);
+  const idleLegR = computeDragonflyLegPose(true, 1, 5.4, 0, 1, 1);
+  assert.equal(idleLegL.hipRotX, 0);
+  assert.equal(idleLegR.hipRotX, 0);
+  assert.equal(idleLegL.hipRotZ, -idleLegR.hipRotZ);
+  assert.equal(idleLegL.kneeRotX, idleLegR.kneeRotX);
+
+  // Moving legs on ground animate alternating stride
+  const runLegA = computeDragonflyLegPose(true, 1, 0.3, 8.5, 0, 1);
+  const runLegB = computeDragonflyLegPose(true, 1, 0.7, 8.5, 0, 1);
+  assert.notEqual(runLegA.hipRotX, runLegB.hipRotX);
+});
+
+test('strict direct raycast interaction requires valid distance, unobstructed sightline, and zero side-cone fallback', () => {
+  assert.equal(isDirectInteractableHitValid(2.1, 2.4, Infinity), true);
+  assert.equal(isDirectInteractableHitValid(2.4, 2.4, 2.4), true);
+  assert.equal(isDirectInteractableHitValid(2.55, 2.4, Infinity), false);
+  assert.equal(isDirectInteractableHitValid(2.1, 2.4, 1.4), false);
+  assert.equal(isDirectInteractableHitValid(-0.2, 2.4, Infinity), false);
+
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(engineSrc.includes('Gentle gaze-cone fallback'), false);
+  assert.equal(engineSrc.includes('hitReachBonus'), false);
+  assert.ok(engineSrc.includes('isDirectInteractableHitValid('));
+
+  const decorSrc = fs.readFileSync(
+    fileURLToPath(new URL('./cabinDecorBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(decorSrc.includes('beamMesh.raycast = () => {}'));
+  assert.ok(decorSrc.includes('poolMesh.raycast = () => {}'));
+});
+
+test('sleeping and automatic dawn cancel all undelivered orders cleanly without phantom leftovers', () => {
+  const day1Orders = createOrdersForDay(1, 1);
+  const orderHand = day1Orders[0];
+  const orderDropped = day1Orders[1];
+  const orderBenchOnly = day1Orders[2];
+
+  const potionsBeforeSleep = {
+    ...createEmptyPotions(),
+    [orderHand.potionId]: 0,
+    [orderDropped.potionId]: 1,
+  };
+
+  const carriedHand: CarriedParcel = {
+    orderId: orderHand.id,
+    townId: orderHand.townId,
+    townName: orderHand.townName,
+    recipient: orderHand.recipient,
+    potionId: orderHand.potionId,
+    potionName: orderHand.potionName,
+    reinforced: false,
+    potionCount: 2,
+    slot: 'hand',
+  };
+  const dropped: CarriedParcel = {
+    orderId: orderDropped.id,
+    townId: orderDropped.townId,
+    townName: orderDropped.townName,
+    recipient: orderDropped.recipient,
+    potionId: orderDropped.potionId,
+    potionName: orderDropped.potionName,
+    reinforced: true,
+    potionCount: 1,
+    slot: 'rack',
+  };
+
+  const result = cancelUndeliveredOrdersOnSleep({
+    day: 2,
+    completedDeliveriesCount: 3,
+    nextOrderSequence: 4,
+    previousDeliveries: day1Orders,
+    activeContractOrderIds: [orderHand.id, orderDropped.id, orderBenchOnly.id],
+    carriedParcels: [carriedHand],
+    craftedPotions: potionsBeforeSleep,
+    packingBenchPotions: [orderBenchOnly.potionId],
+    droppedParcel: dropped,
+    stolenParcel: null,
+  });
+
+  assert.deepEqual(result.activeContractOrderIds, []);
+  assert.equal(result.activeContractOrderId, null);
+  assert.deepEqual(result.carriedParcels, []);
+  assert.deepEqual(result.packedBoxes, createEmptyPackedBoxes());
+  assert.deepEqual(result.packingBenchPotions, []);
+  assert.equal(result.droppedParcel, null);
+  assert.equal(result.stolenParcel, null);
+  assert.equal(result.droppedBoxTownId, null);
+  assert.equal(result.thiefStolenTownId, null);
+  assert.equal(result.canceledOrderCount, 3);
+  assert.equal(result.refundedPotionCount, 4);
+  assert.equal(result.craftedPotions[orderHand.potionId], 2);
+  assert.equal(
+    result.craftedPotions[orderDropped.potionId],
+    1 + 1 + (orderBenchOnly.potionId === orderDropped.potionId ? 1 : 0)
+  );
+  if (orderBenchOnly.potionId !== orderHand.potionId && orderBenchOnly.potionId !== orderDropped.potionId) {
+    assert.equal(result.craftedPotions[orderBenchOnly.potionId], 1);
+  }
+  assert.equal(result.deliveries.length, 3);
+  assert.ok(result.deliveries.every((d) => d.orderNumber >= 4 && !d.delivered));
+  assert.ok(result.nextOrderSequence >= 7);
+
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('this.resetForNewDay(true, false);'));
+  assert.ok(engineSrc.includes('const dawnCanceled = cancelUndeliveredOrdersOnSleep('));
+});
+
+
+
 
 
 

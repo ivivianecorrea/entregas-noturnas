@@ -91,21 +91,35 @@ export function computeRainExposureModifiers(
 export const COLD_EXPOSURE_THRESHOLD = 100;
 export const COLD_WALK_SPEED_MULT = 0.9;
 export const COLD_STAMINA_REGEN_MULT = 0.85;
+export const COLD_DURATION_NIGHTS = 3;
+export const COLD_MAX_HEALTH_MULT = 0.75;
+export const COLD_MAX_STAMINA_MULT = 0.75;
 export const SNEEZE_MIN_INTERVAL_SEC = 25;
 export const SNEEZE_MAX_INTERVAL_SEC = 45;
 export const COLD_WAKEUP_TOAST =
-  'Você pegou um resfriado por ficar tempo demais na chuva! Talvez seja bom tomar um chá quente...';
+  'Você pegou um resfriado! Vida e energia reduzidas por 3 noites até curar ou tomar Chá Quente [H].';
 
 export function getColdWakeupToast(lang: GameLanguage = 'pt-BR'): string {
   return lang === 'en'
-    ? 'You caught a cold from staying out in the rain too long! Maybe some hot tea would help...'
+    ? 'You caught a cold! Max health and stamina are reduced for 3 nights until cured or healed with Hot Tea [H].'
     : COLD_WAKEUP_TOAST;
+}
+
+export function getEffectiveColdMaxHealth(baseMaxHealth: number, hasCold: boolean): number {
+  const safeBase = Math.max(1, Math.round(baseMaxHealth));
+  return hasCold ? Math.max(1, Math.round(safeBase * COLD_MAX_HEALTH_MULT)) : safeBase;
+}
+
+export function getEffectiveColdMaxStamina(baseMaxStamina: number, hasCold: boolean): number {
+  const safeBase = Math.max(1, Math.round(baseMaxStamina));
+  return hasCold ? Math.max(1, Math.round(safeBase * COLD_MAX_STAMINA_MULT)) : safeBase;
 }
 
 export interface ColdExposureState {
   exposure: number; // 0..100 accumulated dampness & chill
   pendingCold: boolean; // threshold crossed; cold activates next day / dawn
-  hasCold: boolean; // active cold on the following day
+  hasCold: boolean; // active cold on the following days
+  coldNightsRemaining?: number; // nights remaining until untreated cold heals itself (starts at 3)
 }
 
 export interface ColdExposureStepInput {
@@ -113,6 +127,8 @@ export interface ColdExposureStepInput {
   isInsideCabin: boolean;
   wearingRaincoat: boolean;
   coldImmune?: boolean;
+  cabinHearthLit?: boolean;
+  isNight?: boolean;
 }
 
 export interface ColdExposureStepResult {
@@ -125,6 +141,7 @@ export function createInitialColdExposureState(): ColdExposureState {
     exposure: 0,
     pendingCold: false,
     hasCold: false,
+    coldNightsRemaining: 0,
   };
 }
 
@@ -134,11 +151,12 @@ export function rollNextSneezeDelay(rng: () => number = Math.random): number {
 }
 
 /**
- * Updates cold & dampness exposure from rain:
+ * Updates cold & dampness exposure from rain and unheated cabin:
  * - Unprotected outdoors in rain: accumulates quickly (~37–48s to reach threshold).
  * - With yellow raincoat outdoors in rain: slows buildup ~10x to protect normal outings,
  *   yet prolonged/all-night exposure still reaches the threshold.
- * - Inside cabin or after rain stops: gradually decays if threshold has not been crossed yet.
+ * - Inside cabin with hearth extinguished (`cabinHearthLit === false`): player feels cold indoors and chill builds.
+ * - Inside warm cabin or after rain stops: gradually decays if threshold has not been crossed yet.
  */
 export function stepRainColdExposure(
   state: ColdExposureState,
@@ -148,6 +166,7 @@ export function stepRainColdExposure(
   const safeDt = Math.max(0, Math.min(dt, 0.25));
   const intensity = clamp(input.rainIntensity, 0, 1);
   const rainingOutdoors = !input.isInsideCabin && intensity >= 0.15;
+  const coldUnheatedCabin = input.isInsideCabin && input.cabinHearthLit === false;
 
   if (input.coldImmune) {
     if (state.pendingCold) {
@@ -170,6 +189,19 @@ export function stepRainColdExposure(
     const rate = input.wearingRaincoat
       ? 0.16 + 0.12 * intensity
       : 1.6 + 1.1 * intensity;
+    const prevPending = state.pendingCold;
+    state.exposure = clamp(state.exposure + rate * safeDt, 0, COLD_EXPOSURE_THRESHOLD);
+    if (state.exposure >= COLD_EXPOSURE_THRESHOLD) {
+      state.pendingCold = true;
+    }
+    return {
+      justCrossedThreshold: !prevPending && state.pendingCold,
+      ratePerSec: rate,
+    };
+  }
+
+  if (coldUnheatedCabin) {
+    const rate = input.isNight ? 1.45 : 0.95;
     const prevPending = state.pendingCold;
     state.exposure = clamp(state.exposure + rate * safeDt, 0, COLD_EXPOSURE_THRESHOLD);
     if (state.exposure >= COLD_EXPOSURE_THRESHOLD) {
@@ -206,20 +238,54 @@ export function resolveDayTransitionCold(state: ColdExposureState): {
   hasCold: boolean;
   becameCold: boolean;
   recovered: boolean;
+  coldNightsRemaining: number;
 } {
   if (state.pendingCold) {
     state.hasCold = true;
     state.pendingCold = false;
     state.exposure = 0;
-    return { hasCold: true, becameCold: true, recovered: false };
+    state.coldNightsRemaining = COLD_DURATION_NIGHTS;
+    return {
+      hasCold: true,
+      becameCold: true,
+      recovered: false,
+      coldNightsRemaining: COLD_DURATION_NIGHTS,
+    };
   }
-  const hadCold = state.hasCold;
+  if (state.hasCold) {
+    const prevNights =
+      typeof state.coldNightsRemaining === 'number' && Number.isFinite(state.coldNightsRemaining) && state.coldNightsRemaining > 0
+        ? Math.floor(state.coldNightsRemaining)
+        : 1;
+    const remaining = Math.max(0, prevNights - 1);
+    state.exposure = 0;
+    if (remaining > 0) {
+      state.hasCold = true;
+      state.coldNightsRemaining = remaining;
+      return {
+        hasCold: true,
+        becameCold: false,
+        recovered: false,
+        coldNightsRemaining: remaining,
+      };
+    }
+    state.hasCold = false;
+    state.coldNightsRemaining = 0;
+    return {
+      hasCold: false,
+      becameCold: false,
+      recovered: true,
+      coldNightsRemaining: 0,
+    };
+  }
   state.hasCold = false;
+  state.coldNightsRemaining = 0;
   state.exposure = 0;
   return {
     hasCold: false,
     becameCold: false,
-    recovered: hadCold,
+    recovered: false,
+    coldNightsRemaining: 0,
   };
 }
 
@@ -229,6 +295,7 @@ export interface PersistedColdState {
   exposure: number;
   pendingCold: boolean;
   hasCold: boolean;
+  coldNightsRemaining?: number;
   sneezeCooldown: number;
 }
 
@@ -249,6 +316,9 @@ export function savePersistedColdState(
       exposure: Number(clamp(state.exposure, 0, COLD_EXPOSURE_THRESHOLD).toFixed(2)),
       pendingCold: Boolean(state.pendingCold),
       hasCold: Boolean(state.hasCold),
+      coldNightsRemaining: state.hasCold
+        ? Math.max(1, Math.min(COLD_DURATION_NIGHTS, Math.floor(state.coldNightsRemaining ?? COLD_DURATION_NIGHTS)))
+        : 0,
       sneezeCooldown: Number(Math.max(0, sneezeCooldown).toFixed(2)),
     };
     target.setItem(COLD_STATE_KEY, JSON.stringify(payload));
@@ -265,13 +335,20 @@ export function loadPersistedColdState(storage?: StorageLike | null): PersistedC
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedColdState>;
     if (typeof parsed !== 'object' || parsed === null) return null;
+    const hasCold = Boolean(parsed.hasCold);
+    const coldNightsRemaining = hasCold
+      ? typeof parsed.coldNightsRemaining === 'number' && Number.isFinite(parsed.coldNightsRemaining) && parsed.coldNightsRemaining > 0
+        ? Math.min(COLD_DURATION_NIGHTS, Math.floor(parsed.coldNightsRemaining))
+        : COLD_DURATION_NIGHTS
+      : 0;
     return {
       exposure:
         typeof parsed.exposure === 'number' && Number.isFinite(parsed.exposure)
           ? clamp(parsed.exposure, 0, COLD_EXPOSURE_THRESHOLD)
           : 0,
       pendingCold: Boolean(parsed.pendingCold),
-      hasCold: Boolean(parsed.hasCold),
+      hasCold,
+      coldNightsRemaining,
       sneezeCooldown:
         typeof parsed.sneezeCooldown === 'number' && Number.isFinite(parsed.sneezeCooldown)
           ? Math.max(0, parsed.sneezeCooldown)

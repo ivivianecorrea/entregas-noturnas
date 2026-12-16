@@ -258,7 +258,10 @@ export type InteractableKind =
   | 'fruit_tree'
   | 'fallen_fruit'
   | 'bat'
-  | 'water_well';
+  | 'water_well'
+  | 'wood_shed'
+  | 'forest_stick'
+  | 'cabin_hearth';
 
 export interface InteractableInfo {
   id: string;
@@ -362,8 +365,10 @@ export interface HudSnapshot {
   phase: TimePhase;
   health: number;
   maxHealth: number;
+  baseMaxHealth: number;
   stamina: number;
   maxStamina: number;
+  baseMaxStamina: number;
   lanternOil: number;
   maxLanternOil: number;
   lanternMode: LanternMode;
@@ -395,10 +400,18 @@ export interface HudSnapshot {
   hasRaincoat: boolean;
   wearingRaincoat: boolean;
   hasCold: boolean;
+  coldNightsRemaining: number;
   pendingCold: boolean;
   rainExposure: number;
   coldImmunityTimer: number;
   nearCampfire: boolean;
+  sticksCarried: number;
+  maxCarriedSticks: number;
+  shedSticks: number;
+  maxShedSticks: number;
+  cabinHearthLit: boolean;
+  cabinHearthFuel: number;
+  cabinHearthMaxFuel: number;
   sneezeAnimActive: boolean;
   sneezeAnimId: number;
   gardenBeds: GardenBedStatus[];

@@ -2978,6 +2978,105 @@ export function createOrdersPreservingActiveContracts(
   };
 }
 
+export function cancelUndeliveredOrdersOnSleep(input: {
+  day: number;
+  completedDeliveriesCount: number;
+  nextOrderSequence: number;
+  previousDeliveries: ReadonlyArray<DeliveryOrder>;
+  activeContractOrderIds: ReadonlyArray<string>;
+  carriedParcels: ReadonlyArray<CarriedParcel>;
+  craftedPotions: PotionInventory;
+  packingBenchPotions: ReadonlyArray<PotionId>;
+  droppedParcel: CarriedParcel | null;
+  stolenParcel: CarriedParcel | null;
+}): {
+  deliveries: DeliveryOrder[];
+  activeContractOrderIds: string[];
+  activeContractOrderId: null;
+  carriedParcels: CarriedParcel[];
+  packedBoxes: PackedBoxInventory;
+  craftedPotions: PotionInventory;
+  packingBenchPotions: PotionId[];
+  droppedParcel: null;
+  stolenParcel: null;
+  droppedBoxTownId: null;
+  thiefStolenTownId: null;
+  nextOrderSequence: number;
+  canceledOrderCount: number;
+  refundedPotionCount: number;
+} {
+  const canceledOrderIds = new Set<string>();
+  for (const id of input.activeContractOrderIds) {
+    const order = input.previousDeliveries.find((d) => d.id === id);
+    if (!order || !order.delivered) {
+      canceledOrderIds.add(id);
+    }
+  }
+  for (const parcel of input.carriedParcels) {
+    canceledOrderIds.add(parcel.orderId);
+  }
+  if (input.droppedParcel) {
+    canceledOrderIds.add(input.droppedParcel.orderId);
+  }
+  if (input.stolenParcel) {
+    canceledOrderIds.add(input.stolenParcel.orderId);
+  }
+
+  const nextPotions: PotionInventory = { ...input.craftedPotions };
+  let refundedPotionCount = 0;
+
+  const refundParcel = (parcel: CarriedParcel | null) => {
+    if (!parcel) return;
+    const count = Math.max(1, parcel.potionCount ?? 1);
+    nextPotions[parcel.potionId] = (nextPotions[parcel.potionId] ?? 0) + count;
+    refundedPotionCount += count;
+  };
+
+  for (const parcel of input.carriedParcels) {
+    refundParcel(parcel);
+  }
+  refundParcel(input.droppedParcel);
+  refundParcel(input.stolenParcel);
+
+  for (const pid of input.packingBenchPotions) {
+    nextPotions[pid] = (nextPotions[pid] ?? 0) + 1;
+    refundedPotionCount += 1;
+  }
+
+  const maxPrevOrderNum = input.previousDeliveries.reduce(
+    (maxNum, order) => Math.max(maxNum, order.orderNumber),
+    0
+  );
+  const baseSeq = Math.max(
+    1,
+    input.completedDeliveriesCount + 1,
+    input.nextOrderSequence,
+    maxPrevOrderNum + 1
+  );
+  const deliveries = createOrdersForDay(input.day, baseSeq);
+  const nextSeq = Math.max(
+    baseSeq + deliveries.length,
+    deliveries.reduce((maxNum, order) => Math.max(maxNum, order.orderNumber), 0) + 1
+  );
+
+  return {
+    deliveries,
+    activeContractOrderIds: [],
+    activeContractOrderId: null,
+    carriedParcels: [],
+    packedBoxes: createEmptyPackedBoxes(),
+    craftedPotions: nextPotions,
+    packingBenchPotions: [],
+    droppedParcel: null,
+    stolenParcel: null,
+    droppedBoxTownId: null,
+    thiefStolenTownId: null,
+    nextOrderSequence: nextSeq,
+    canceledOrderCount: canceledOrderIds.size,
+    refundedPotionCount,
+  };
+}
+
 export function createOrdersForDay(day: number, startingOrderNumber?: number): DeliveryOrder[] {
   const idx = Math.max(0, day - 1);
   const baseOrder = startingOrderNumber ?? idx * 3 + 1;

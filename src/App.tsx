@@ -42,6 +42,13 @@ import {
   type AuthAccountSummary,
 } from './game/cloudSave';
 import { MAX_WATERING_CAN_WATER } from './game/dragonflyCare';
+import {
+  INITIAL_HEARTH_FUEL,
+  INITIAL_WOOD_SHED_STICKS,
+  MAX_CARRIED_STICKS,
+  MAX_HEARTH_FUEL,
+  MAX_WOOD_SHED_STICKS,
+} from './game/cabinFireCold';
 import { VesperaEngine } from './game/engine';
 import { createInitialGardenBeds } from './game/garden';
 import { loadStoredLanguage } from './game/i18n';
@@ -82,8 +89,10 @@ const INITIAL_HUD: HudSnapshot = {
   phase: 'Tarde',
   health: 100,
   maxHealth: 100,
+  baseMaxHealth: 100,
   stamina: 100,
   maxStamina: 100,
+  baseMaxStamina: 100,
   lanternOil: 100,
   maxLanternOil: 100,
   lanternMode: 'off',
@@ -115,10 +124,18 @@ const INITIAL_HUD: HudSnapshot = {
   hasRaincoat: false,
   wearingRaincoat: false,
   hasCold: false,
+  coldNightsRemaining: 0,
   pendingCold: false,
   rainExposure: 0,
   coldImmunityTimer: 0,
   nearCampfire: false,
+  sticksCarried: 0,
+  maxCarriedSticks: MAX_CARRIED_STICKS,
+  shedSticks: INITIAL_WOOD_SHED_STICKS,
+  maxShedSticks: MAX_WOOD_SHED_STICKS,
+  cabinHearthLit: true,
+  cabinHearthFuel: INITIAL_HEARTH_FUEL,
+  cabinHearthMaxFuel: MAX_HEARTH_FUEL,
   sneezeAnimActive: false,
   sneezeAnimId: 0,
   gardenBeds: createInitialGardenBeds(),

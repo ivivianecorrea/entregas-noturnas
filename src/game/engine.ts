@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   abandonOrderContract,
+  cancelUndeliveredOrdersOnSleep,
   canStartHealPotion,
   countShelfPotions,
   createEmptyIngredients,
@@ -138,6 +139,8 @@ import {
   advanceDragonflyHydrationNight,
   canDragonflySprint,
   computeDragonflyGroundRunBlend,
+  computeDragonflyLegPose,
+  computeDragonflyWingPose,
   createInitialDragonflyCareState,
   doesHeldBucketHaveWater,
   hydrateDragonflyWithBucket,
@@ -152,6 +155,23 @@ import {
   takeFilledWellBucket,
   type DragonflyCareState,
 } from './dragonflyCare';
+import {
+  advanceCabinFireNight,
+  canCauldronHeat,
+  collectForestStick,
+  createInitialCabinFireState,
+  depositSticksToShed,
+  feedCabinHearth,
+  HEARTH_REST_DUSK_FUEL_COST,
+  isCabinHearthLit,
+  MAX_CARRIED_STICKS,
+  MAX_HEARTH_FUEL,
+  MAX_WOOD_SHED_STICKS,
+  sanitizeCabinFireState,
+  stepCabinHearthFuel,
+  withdrawStickFromShed,
+  type CabinFireState,
+} from './cabinFireCold';
 import { sampleLakeStateAt, waterSurfaceHeightAt } from './lakes';
 import {
   CABIN_CENTER,
@@ -240,6 +260,7 @@ import {
   TOWN_METADATA,
 } from './townCatalog';
 import {
+  isDirectInteractableHitValid,
   resolveDeskAndCurtainRaycastPriority,
   type CabinRaycastCandidateHit,
 } from './cabinDecorBuilder';
@@ -303,7 +324,10 @@ import {
 } from './backpack3d';
 import { createViewmodelRig } from './viewmodel';
 import {
+  COLD_DURATION_NIGHTS,
   getColdWakeupToast,
+  getEffectiveColdMaxHealth,
+  getEffectiveColdMaxStamina,
   COLD_STAMINA_REGEN_MULT,
   COLD_WAKEUP_TOAST,
   COLD_WALK_SPEED_MULT,
@@ -693,6 +717,8 @@ export class VesperaEngine {
   private wearingRaincoat = false;
   private soakedIntensity = 0;
   private coldState: ColdExposureState = createInitialColdExposureState();
+  private cabinFireState: CabinFireState = createInitialCabinFireState();
+  private cabinColdToastCooldown = 0;
   private sneezeCooldown = 0;
   private sneezeAnimTimer = 0;
   private sneezeAnimId = 0;
@@ -729,6 +755,8 @@ export class VesperaEngine {
   private activeContractOrderIds: string[] = [];
   private carriedParcels: CarriedParcel[] = [];
   private nextOrderSequence = 4;
+  private lastSleepCanceledOrderCount = 0;
+  private lastSleepRefundedPotionCount = 0;
   private recentlyDeliveredSpots = new Set<string>();
   private recentlyDeliveredScale = new Map<string, number>();
   private deliveries: DeliveryOrder[] = createOrdersForDay(1, 1);
@@ -776,6 +804,7 @@ export class VesperaEngine {
     cabinOilCharges: number;
     carryingPurchasedOilBarrel: boolean;
     dragonflyCare?: DragonflyCareState;
+    cabinFireState?: CabinFireState;
   } | null = null;
 
   private raincoatReminderCooldown = 0;
@@ -923,6 +952,8 @@ export class VesperaEngine {
           exposure: savedCold.exposure,
           pendingCold: savedCold.pendingCold,
           hasCold: savedCold.hasCold,
+          coldNightsRemaining:
+            savedCold.coldNightsRemaining ?? (savedCold.hasCold ? COLD_DURATION_NIGHTS : 0),
         };
         this.sneezeCooldown =
           savedCold.hasCold && savedCold.sneezeCooldown <= 0
@@ -1015,6 +1046,8 @@ export class VesperaEngine {
       sp.refreshSign(sp.inFogZone, 0, sp.revealProgress, this.settings.language);
     });
     this.syncPhotoGalleryBoard();
+    this.syncCabinFireVisuals();
+    this.syncEffectiveColdCaps(true);
 
     this.scene = new THREE.Scene();
     this.fog = new THREE.Fog(0x735b46, 15, 62);
@@ -1269,6 +1302,8 @@ export class VesperaEngine {
     this.wearingRaincoat = false;
     this.soakedIntensity = 0;
     this.coldState = createInitialColdExposureState();
+    this.cabinFireState = createInitialCabinFireState();
+    this.cabinColdToastCooldown = 0;
     this.sneezeCooldown = 0;
     this.sneezeAnimTimer = 0;
     this.coldPersistTimer = 0;
@@ -1300,6 +1335,11 @@ export class VesperaEngine {
     this.tutorialRewardGranted = false;
     this.day += 1;
     syncTownRecipientsForDay(this.world.townResidents, this.day);
+    const fireNight = advanceCabinFireNight(this.cabinFireState);
+    this.cabinFireState = fireNight.nextState;
+    if (fireNight.extinguished && this.coldImmunityTimer <= 0 && !this.coldState.hasCold) {
+      this.coldState.pendingCold = true;
+    }
     const coldTransition = resolveDayTransitionCold(this.coldState);
     this.sneezeCooldown = coldTransition.hasCold ? rollNextSneezeDelay() : 0;
     this.sneezeAnimTimer = 0;
@@ -1308,11 +1348,13 @@ export class VesperaEngine {
     this.persistRaincoatState();
     const hydrationTransition = advanceDragonflyHydrationNight(this.dragonflyCare);
     this.dragonflyCare = hydrationTransition.nextState;
-    this.resetForNewDay(true, true);
+    this.resetForNewDay(true, false);
     this.placeBodyBesideBed();
     this.captureDayStartSnapshot();
 
     const matured = this.maturedBedsToastCount;
+    const canceledOnSleep = this.lastSleepCanceledOrderCount;
+    const refundedOnSleep = this.lastSleepRefundedPotionCount;
     const coldWakeupToast = getColdWakeupToast(this.settings.language);
     let wakeToast: string;
     if (coldTransition.becameCold) {
@@ -1344,17 +1386,6 @@ export class VesperaEngine {
               `Dia ${this.day}: uma boa noite de sono curou seu resfriado!`,
               `Day ${this.day}: a good night's sleep cured your cold!`
             );
-    } else if (this.activeContractOrderIds.length > 0) {
-      wakeToast =
-        matured > 0
-          ? this.t(
-              `Dia ${this.day}: ${matured} canteiro(s) cresceu(ram)! Seus contratos ativos aguardam o anoitecer.`,
-              `Day ${this.day}: ${matured} garden bed(s) grew! Your active contracts await dusk.`
-            )
-          : this.t(
-              `Dia ${this.day}: seus contratos ativos continuam salvos e aguardam o anoitecer para entrega.`,
-              `Day ${this.day}: your active contracts remain saved and await dusk for delivery.`
-            );
     } else {
       wakeToast =
         matured > 0
@@ -1366,6 +1397,32 @@ export class VesperaEngine {
               `Dia ${this.day}: tarde tranquila na cabana — colete ingredientes até o anoitecer!`,
               `Day ${this.day}: quiet afternoon at the cabin — gather ingredients until dusk!`
             );
+    }
+
+    if (canceledOnSleep > 0) {
+      wakeToast +=
+        refundedOnSleep > 0
+          ? this.t(
+              ` ${canceledOnSleep} pedido(s) não entregue(s) foram cancelados ao dormir e ${refundedOnSleep} poção(ões) voltaram para a bolsa.`,
+              ` ${canceledOnSleep} undelivered order(s) were canceled on sleep and ${refundedOnSleep} potion(s) returned to your bag.`
+            )
+          : this.t(
+              ` ${canceledOnSleep} pedido(s) não entregue(s) foram cancelados ao dormir.`,
+              ` ${canceledOnSleep} undelivered order(s) were canceled on sleep.`
+            );
+    }
+
+    if (!coldTransition.becameCold && coldTransition.hasCold) {
+      wakeToast += this.t(
+        ` Resfriado ativo (${coldTransition.coldNightsRemaining}/${COLD_DURATION_NIGHTS} noites restantes — tome Chá Quente [H] ou aguarde curar).`,
+        ` Cold active (${coldTransition.coldNightsRemaining}/${COLD_DURATION_NIGHTS} night(s) left — drink Hot Tea [H] or rest to recover).`
+      );
+    }
+    if (fireNight.extinguished) {
+      wakeToast += this.t(
+        ' A fogueira da cabana apagou! Colete gravetos na floresta para reacender o caldeirão.',
+        ' The cabin hearth went out! Gather sticks in the forest to relight the cauldron.'
+      );
     }
 
     if (hydrationTransition.becameDehydrated) {
@@ -1466,6 +1523,10 @@ export class VesperaEngine {
     this.dragonflyCare = snap.dragonflyCare
       ? sanitizeDragonflyCareState(snap.dragonflyCare)
       : createInitialDragonflyCareState();
+    this.cabinFireState = snap.cabinFireState
+      ? sanitizeCabinFireState(snap.cabinFireState)
+      : createInitialCabinFireState();
+    this.cabinColdToastCooldown = 0;
     this.resetForNewDay(false, this.activeContractOrderIds.length > 0);
 
     const playCutscene = Boolean(
@@ -1562,10 +1623,38 @@ export class VesperaEngine {
       cabinOilCharges: this.cabinOilCharges,
       carryingPurchasedOilBarrel: this.carryingPurchasedOilBarrel,
       dragonflyCare: { ...this.dragonflyCare },
+      cabinFireState: {
+        ...this.cabinFireState,
+        harvestedStickIds: [...this.cabinFireState.harvestedStickIds],
+      },
     };
   }
 
   private maturedBedsToastCount = 0;
+
+  private getBaseMaxHealth(): number {
+    return getMaxHealthForUpgrade(this.upgrades);
+  }
+
+  private getBaseMaxStamina(): number {
+    return 100;
+  }
+
+  private syncEffectiveColdCaps(clampCurrent = true) {
+    const hasCold = this.coldState.hasCold;
+    this.maxHealth = getEffectiveColdMaxHealth(this.getBaseMaxHealth(), hasCold);
+    this.maxStamina = getEffectiveColdMaxStamina(this.getBaseMaxStamina(), hasCold);
+    if (clampCurrent) {
+      this.health = Math.min(this.health, this.maxHealth);
+      this.stamina = Math.min(this.stamina, this.maxStamina);
+    }
+  }
+
+  private syncCabinFireVisuals() {
+    this.world.syncWoodShed(this.cabinFireState.shedSticks);
+    this.world.syncForestSticks(this.cabinFireState.harvestedStickIds);
+    this.syncCauldronVisuals();
+  }
 
   private resetForNewDay(advanceNightGrowth: boolean, preserveActiveContract = false) {
     this.outcome = 'none';
@@ -1594,9 +1683,10 @@ export class VesperaEngine {
     this.syncBackpackContents();
     this.hourFloat = START_HOUR;
     this._fogInitialized = false;
-    this.maxHealth = getMaxHealthForUpgrade(this.upgrades);
+    this.syncEffectiveColdCaps(false);
     this.health = this.maxHealth;
     this.stamina = this.maxStamina;
+    this.cabinColdToastCooldown = 0;
     this.body.staminaExhausted = false;
     this.sprintBoostTimer = 0;
     this.coldImmunityTimer = 0;
@@ -1660,7 +1750,7 @@ export class VesperaEngine {
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
     this.packingSealedFlashTimer = 0;
-    this.syncCauldronVisuals();
+    this.syncCabinFireVisuals();
     this.syncRecipePoster();
     this.refreshBestiaryView();
     this.refreshRecipeBookView();
@@ -1678,6 +1768,8 @@ export class VesperaEngine {
     this.dragIntensity = 0;
     this.activeDragStruggle = 0;
     this.activeDragMonsterName = null;
+    const prevDroppedParcel = this.droppedParcel;
+    const prevStolenParcel = this.stolenParcel;
     this.droppedBoxTownId = null;
     this.droppedParcel = null;
     this.thiefStolenTownId = null;
@@ -1690,6 +1782,10 @@ export class VesperaEngine {
     this.resetRoadGiantEncounter(!advanceNightGrowth);
     this.audio.stopJumpscareScreamCry();
     this.world.droppedParcelGroup.visible = false;
+    this.activeOrderBoardTarget = null;
+    this.highlightedOrderBoardSlot = null;
+    this.lastSleepCanceledOrderCount = 0;
+    this.lastSleepRefundedPotionCount = 0;
     if (preserveActiveContract) {
       const legacyIds =
         this.activeContractOrderIds.length > 0
@@ -1713,10 +1809,36 @@ export class VesperaEngine {
       );
       this.deliveries = filled.deliveries;
       this.nextOrderSequence = filled.nextOrderSequence;
+    } else if (advanceNightGrowth) {
+      const canceled = cancelUndeliveredOrdersOnSleep({
+        day: this.day,
+        completedDeliveriesCount: this.completedDeliveriesCount,
+        nextOrderSequence: this.nextOrderSequence,
+        previousDeliveries: this.deliveries,
+        activeContractOrderIds: this.activeContractOrderIds,
+        carriedParcels: this.carriedParcels,
+        craftedPotions: this.craftedPotions,
+        packingBenchPotions: this.packingBenchPotions,
+        droppedParcel: prevDroppedParcel,
+        stolenParcel: prevStolenParcel,
+      });
+      this.deliveries = canceled.deliveries;
+      this.activeContractOrderIds = canceled.activeContractOrderIds;
+      this.activeContractOrderId = canceled.activeContractOrderId;
+      this.carriedParcels = canceled.carriedParcels;
+      this.packedBoxes = canceled.packedBoxes;
+      this.craftedPotions = canceled.craftedPotions;
+      this.packingBenchPotions = canceled.packingBenchPotions;
+      this.packingBenchPotionId = null;
+      this.nextOrderSequence = canceled.nextOrderSequence;
+      this.lastSleepCanceledOrderCount = canceled.canceledOrderCount;
+      this.lastSleepRefundedPotionCount = canceled.refundedPotionCount;
+      this.syncPackingCrateVisual(false);
     } else {
       this.activeContractOrderIds = [];
       this.activeContractOrderId = null;
       this.carriedParcels = [];
+      this.packedBoxes = createEmptyPackedBoxes();
       this.deliveries = createOrdersForDay(this.day, this.completedDeliveriesCount + 1);
       this.nextOrderSequence =
         Math.max(4, this.deliveries.reduce((m, d) => Math.max(m, d.orderNumber), 0) + 1);
@@ -1732,6 +1854,7 @@ export class VesperaEngine {
     this.syncOrderBoardVisual();
     this.world.shortcutMarkersGroup.visible = this.upgrades.mapShortcutsUnlocked;
     this.syncActiveParcelVisual();
+    this.syncBackpackContents();
     this.weatherState = createInitialWeatherState();
     this.pendingThunder = [];
     this.lightningTimer = 0;
@@ -2324,7 +2447,7 @@ export class VesperaEngine {
       this.upgrades.cameraWideAngleLevel
     );
     this.consumables = res.consumables;
-    this.maxHealth = getMaxHealthForUpgrade(this.upgrades);
+    this.syncEffectiveColdCaps(true);
     if (res.healthGain > 0) {
       this.health = Math.min(this.maxHealth, this.health + res.healthGain);
     }
@@ -3519,9 +3642,11 @@ export class VesperaEngine {
     const hadCold = this.coldState.hasCold || this.coldState.pendingCold;
     this.coldState.hasCold = false;
     this.coldState.pendingCold = false;
+    this.coldState.coldNightsRemaining = 0;
     this.coldState.exposure = Math.max(0, this.coldState.exposure - 50);
     this.sneezeCooldown = 0;
     this.sneezeAnimTimer = 0;
+    this.syncEffectiveColdCaps(true);
     this.stamina = Math.min(this.maxStamina, this.stamina + 30);
     this.body.staminaExhausted = false;
     this.persistColdState();
@@ -3628,12 +3753,24 @@ export class VesperaEngine {
       evalMix.brewHex,
       evalMix.emissiveHex,
       evalMix.state,
-      this.cauldronIngredients.length
+      this.cauldronIngredients.length,
+      isCabinHearthLit(this.cabinFireState)
     );
   }
 
   private addIngredientToCauldron(id: IngredientId) {
     const lang = this.settings.language;
+    if (!canCauldronHeat(this.cabinFireState)) {
+      this.audio.playColdCauldronClank();
+      this.showToast(
+        this.t(
+          'O caldeirão está frio! A fogueira da cabana apagou — reacenda com gravetos antes de fazer poções.',
+          'The cauldron is cold! The cabin hearth is out — relight it with sticks before brewing.'
+        )
+      );
+      this.emitHud();
+      return;
+    }
     const ingDisp = getIngredientName(id, lang, INGREDIENT_NAMES[id]);
     if (this.ingredients[id] <= 0) {
       this.syncEquippedPotion();
@@ -4212,6 +4349,10 @@ export class VesperaEngine {
         filmHintShown: this.polaroidFilmHintShown,
         photoMemos: sanitizePolaroidMemosMap(this.polaroidMemos),
         dragonflyCare: { ...this.dragonflyCare },
+        cabinFireState: {
+          ...this.cabinFireState,
+          harvestedStickIds: [...this.cabinFireState.harvestedStickIds],
+        },
       },
     };
   }
@@ -4264,12 +4405,18 @@ export class VesperaEngine {
       sanitizeDragonflyCareState(snap.bestiary?.dragonflyCare)
     );
     this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
+    this.cabinFireState = snap.bestiary?.cabinFireState
+      ? sanitizeCabinFireState(snap.bestiary.cabinFireState)
+      : createInitialCabinFireState();
+    this.cabinColdToastCooldown = 0;
     this.activeGalleryPinId = null;
     this.hydrateBestiaryPhotoImages();
     this.hasRaincoat = snap.hasRaincoat;
     this.wearingRaincoat = snap.hasRaincoat && snap.wearingRaincoat;
     this.soakedIntensity = 0;
     this.coldState = { ...snap.coldState };
+    this.syncEffectiveColdCaps(true);
+    this.syncCabinFireVisuals();
     this.sneezeCooldown =
       this.coldState.hasCold && snap.sneezeCooldown <= 0
         ? rollNextSneezeDelay()
@@ -4729,6 +4876,20 @@ export class VesperaEngine {
     }
     if (!this.body.isMounted && this.activeInteractable?.kind === 'dragonfly') {
       this.petDragonfly();
+      return;
+    }
+    if (!this.body.isMounted && this.activeInteractable?.kind === 'wood_shed') {
+      const res = withdrawStickFromShed(this.cabinFireState, 1, this.settings.language);
+      if (res.ok) {
+        this.cabinFireState = res.nextState;
+        this.world.syncWoodShed(this.cabinFireState.shedSticks);
+        this.audio.playStickPickup();
+        this.notifyProgressChanged(false);
+      } else {
+        this.audio.playHurt();
+      }
+      this.showToast(res.message);
+      this.emitHud();
       return;
     }
     if (
@@ -6638,6 +6799,23 @@ export class VesperaEngine {
         return;
       }
     }
+    if (
+      e.button === 0 &&
+      canTriggerWithLeftClick('dragonfly') &&
+      !this.body.isMounted &&
+      this.activeInteractable?.kind === 'dragonfly' &&
+      this.jumpscareTimer <= 0 &&
+      this.roadGiantState.phase === 'idle' &&
+      !this.polaroidViewfinderActive &&
+      this.polaroidEquipPhase === 'stored'
+    ) {
+      e.preventDefault();
+      this.petDragonfly();
+      if (this.getActiveControlMode() === 'pc' && !this.isPointerLocked) {
+        this.requestPointerLock();
+      }
+      return;
+    }
     this.isDraggingLook = true;
     if (this.getActiveControlMode() === 'pc') {
       this.requestPointerLock();
@@ -6825,6 +7003,7 @@ export class VesperaEngine {
             this.isHoldingEmptyFlask() ||
             this.isHoldingIngredient() ||
             this.isHoldingWateringCan() ||
+            this.isHoldingWaterBucket() ||
             this.isHoldingPolaroidFilm() ||
             this.leftHandItem === 'bestiary' ||
             this.leftHandItem === 'recipe_book')));
@@ -7007,6 +7186,7 @@ export class VesperaEngine {
       animateProps: insideCabin || cabinDistSq < 38 * 38,
       lampBrightness: this.cabinLampBrightness,
       cauldronActive: this.cauldronIngredients.length > 0,
+      hearthLit: isCabinHearthLit(this.cabinFireState),
     });
     syncCabinDoorCollider(
       this.cabinDoorCollider,
@@ -7120,18 +7300,61 @@ export class VesperaEngine {
   }
 
   private updateWorldAnimations(dt: number) {
-    const wingSpeed = this.body.isMounted ? 38 : 11;
-    const wingAmp = this.body.isMounted ? 0.34 : 0.08;
-    const wingBias = this.body.isMounted ? 0.16 : 0;
+    if (this.wellCrankAnimTimer > 0) {
+      this.wellCrankAnimTimer = Math.max(0, this.wellCrankAnimTimer - dt);
+      const progress = 1 - this.wellCrankAnimTimer / this.wellCrankAnimDuration;
+      this.world.syncWaterWell(
+        this.dragonflyCare.wellBucketState,
+        this.wellCrankAnimKind,
+        progress
+      );
+      if (this.wellCrankAnimTimer <= 0) {
+        this.wellCrankAnimKind = 'none';
+        this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
+      }
+    }
+
+    const groundRunMix = this.body.isMounted ? this.dragonflyGroundRunBlend : 0;
     this.world.dragonflyWings.forEach((wing, i) => {
-      const sign = i % 2 === 0 ? 1 : -1;
-      wing.rotation.z = (wingBias + Math.sin(this.elapsed * wingSpeed + i * 0.4) * wingAmp) * sign;
+      const wp = computeDragonflyWingPose(this.body.isMounted, groundRunMix, this.elapsed, i);
+      wing.rotation.z = wp.rotZ;
+      wing.rotation.y = wp.rotY;
     });
 
-    if (!this.body.isMounted) {
-      this.world.dragonflyGroup.position.y =
-        this.dragonflyParkBaseY + Math.sin(this.elapsed * 2.4) * 0.14;
+    const moveSpeed = Math.hypot(this.body.vx, this.body.vz);
+    for (const leg of this.world.dragonflyLegs) {
+      const lp = computeDragonflyLegPose(
+        this.body.isMounted,
+        groundRunMix,
+        this.body.walkDistance,
+        moveSpeed,
+        leg.index,
+        leg.side
+      );
+      leg.hipPivot.rotation.x = lp.hipRotX;
+      leg.hipPivot.rotation.z = lp.hipRotZ;
+      leg.kneePivot.rotation.x = lp.kneeRotX;
     }
+
+    if (this.dragonflyPetAnimTimer > 0) {
+      this.dragonflyPetAnimTimer = Math.max(0, this.dragonflyPetAnimTimer - dt);
+    }
+
+    if (!this.body.isMounted) {
+      const petT = this.dragonflyPetAnimTimer > 0 ? 1 - this.dragonflyPetAnimTimer / 0.75 : 0;
+      const petBounce = this.dragonflyPetAnimTimer > 0 ? Math.sin(petT * Math.PI * 2) * 0.09 : 0;
+      const petSquish =
+        this.dragonflyPetAnimTimer > 0 ? 1 + Math.sin(petT * Math.PI * 2) * 0.065 : 1;
+      this.world.dragonflyGroup.position.y =
+        this.dragonflyParkBaseY + Math.sin(this.elapsed * 2.4) * 0.14 + petBounce;
+      this.world.dragonflyGroup.scale.set(
+        petSquish,
+        1 / Math.sqrt(petSquish),
+        petSquish
+      );
+    }
+
+    this.world.updateDragonflyEffects(dt);
 
     const qualityPreset = GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'];
 
@@ -7163,9 +7386,12 @@ export class VesperaEngine {
       this.body.z
     );
     const cauldronEval = this.getCachedCauldronEval(this.settings.language);
+    const hearthLit = isCabinHearthLit(this.cabinFireState);
     const baseBrewY = this.cauldronIngredients.length === 0 ? 1.44 : 1.54;
-    this.world.cauldronBrew.position.y = baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015;
-    this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex);
+    this.world.cauldronBrew.position.y = hearthLit
+      ? baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015
+      : baseBrewY;
+    this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex, hearthLit);
     const atmoForCampfires = computeAtmosphere(this.hourFloat);
     this.world.updateCampfiresAnimation(
       dt,
@@ -7242,15 +7468,26 @@ export class VesperaEngine {
     if (!GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'].secondaryParticles) {
       return;
     }
+    const hearthLit = isCabinHearthLit(this.cabinFireState);
     for (let i = 0; i < this.particleCount; i++) {
-      this.particleAges[i] += dt;
       const idx = i * 3;
+      if (this.particlePositions[idx + 1] < -100) {
+        if (hearthLit) {
+          this.respawnParticle(i, true);
+        }
+        continue;
+      }
+      this.particleAges[i] += dt;
       this.particlePositions[idx] += this.particleVelocities[idx] * dt;
       this.particlePositions[idx + 1] += this.particleVelocities[idx + 1] * dt;
       this.particlePositions[idx + 2] += this.particleVelocities[idx + 2] * dt;
 
       if (this.particleAges[i] > 5.0) {
-        this.respawnParticle(i, false);
+        if (hearthLit) {
+          this.respawnParticle(i, false);
+        } else {
+          this.particlePositions[idx + 1] = -999;
+        }
       }
     }
     this.particleGeo.attributes.position.needsUpdate = true;
@@ -7948,6 +8185,20 @@ export class VesperaEngine {
     const prevPhase = computeAtmosphere(this.hourFloat).phase;
     const cycleRate =
       GAME_HOURS_PER_SECOND * DIFFICULTY_PROFILES[this.settings.difficulty].cycleSpeedMult;
+    const hearthStep = stepCabinHearthFuel(this.cabinFireState, dt * cycleRate);
+    this.cabinFireState = hearthStep.nextState;
+    if (hearthStep.extinguishedNow) {
+      this.syncCauldronVisuals();
+      this.showToast(
+        this.t(
+          'A fogueira da cabana apagou! O caldeirão esfriou — pegue gravetos na floresta para reacender.',
+          'The cabin hearth went out! The cauldron cooled — gather sticks in the forest to relight it.'
+        )
+      );
+    } else if (hearthStep.autoConsumedFromShed > 0) {
+      this.world.syncWoodShed(this.cabinFireState.shedSticks);
+    }
+    const hearthLitNow = isCabinHearthLit(this.cabinFireState);
     const stepped = advanceGameHour(this.hourFloat, dt, cycleRate);
     this.hourFloat = stepped.hourFloat;
     const nextAtmo = computeAtmosphere(this.hourFloat);
@@ -7985,10 +8236,20 @@ export class VesperaEngine {
           s.daysCompleted += 1;
           return true;
         }, true);
+        const fireNight = advanceCabinFireNight(this.cabinFireState);
+        this.cabinFireState = fireNight.nextState;
+        if (fireNight.extinguished && this.coldImmunityTimer <= 0 && !this.coldState.hasCold) {
+          this.coldState.pendingCold = true;
+        }
         const coldTransition = resolveDayTransitionCold(this.coldState);
         this.sneezeCooldown = coldTransition.hasCold ? rollNextSneezeDelay() : 0;
         this.sneezeAnimTimer = 0;
+        this.syncEffectiveColdCaps(true);
+        this.syncCabinFireVisuals();
         this.persistColdState();
+        const hydrationTransition = advanceDragonflyHydrationNight(this.dragonflyCare);
+        this.dragonflyCare = hydrationTransition.nextState;
+        this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
         for (const bed of this.gardenBeds) {
           advanceGardenBedNight(bed);
         }
@@ -8002,39 +8263,83 @@ export class VesperaEngine {
           wp.harvested = false;
           wp.group.visible = true;
         });
-        const rolled = createOrdersPreservingActiveContracts(
-          this.day,
-          this.completedDeliveriesCount,
-          this.deliveries,
-          this.activeContractOrderIds
-        );
-        this.activeContractOrderIds = rolled.activeContractOrderIds;
-        this.activeContractOrderId = this.activeContractOrderIds[0] ?? null;
-        this.deliveries = rolled.deliveries;
-        this.nextOrderSequence = Math.max(this.nextOrderSequence, rolled.nextOrderSequence);
+        const dawnCanceled = cancelUndeliveredOrdersOnSleep({
+          day: this.day,
+          completedDeliveriesCount: this.completedDeliveriesCount,
+          nextOrderSequence: this.nextOrderSequence,
+          previousDeliveries: this.deliveries,
+          activeContractOrderIds: this.activeContractOrderIds,
+          carriedParcels: this.carriedParcels,
+          craftedPotions: this.craftedPotions,
+          packingBenchPotions: this.packingBenchPotions,
+          droppedParcel: this.droppedParcel,
+          stolenParcel: this.stolenParcel,
+        });
+        this.deliveries = dawnCanceled.deliveries;
+        this.activeContractOrderIds = dawnCanceled.activeContractOrderIds;
+        this.activeContractOrderId = dawnCanceled.activeContractOrderId;
+        this.carriedParcels = dawnCanceled.carriedParcels;
+        this.packedBoxes = dawnCanceled.packedBoxes;
+        this.craftedPotions = dawnCanceled.craftedPotions;
+        this.packingBenchPotions = dawnCanceled.packingBenchPotions;
+        this.packingBenchPotionId = null;
+        this.droppedParcel = dawnCanceled.droppedParcel;
+        this.stolenParcel = dawnCanceled.stolenParcel;
+        this.droppedBoxTownId = dawnCanceled.droppedBoxTownId;
+        this.thiefStolenTownId = dawnCanceled.thiefStolenTownId;
+        this.nextOrderSequence = dawnCanceled.nextOrderSequence;
+        this.activeOrderBoardTarget = null;
+        this.highlightedOrderBoardSlot = null;
+        this.world.droppedParcelGroup.visible = false;
         this.recentlyDeliveredSpots.clear();
         this.recentlyDeliveredScale.clear();
+        this.syncPackingCrateVisual(false);
+        this.syncActiveParcelVisual();
         this.syncDeliveryVisuals();
         syncTownVillagerOrders(this.world.townResidents, this.deliveries);
         this.syncOrderBoardVisual();
-        this.showToast(
-          coldTransition.becameCold
-            ? getColdWakeupToast(this.settings.language)
-            : coldTransition.recovered
-            ? this.t(
-                `Dia ${this.day} amanheceu! Seu resfriado passou com o amanhecer.`,
-                `Day ${this.day} has dawned! Your cold cleared up with the morning sun.`
-              )
-            : this.activeContractOrderIds.length > 0
-            ? this.t(
-                `Dia ${this.day} amanheceu! Seus contratos ativos aguardam o próximo anoitecer.`,
-                `Day ${this.day} has dawned! Your active contracts await next dusk.`
-              )
-            : this.t(
-                `Dia ${this.day} amanheceu! Aproveite o dia para coletar ingredientes na floresta.`,
-                `Day ${this.day} has dawned! Spend the daylight foraging ingredients in the woods.`
-              )
-        );
+        this.syncBackpackContents();
+        let dawnToast = hydrationTransition.becameDehydrated
+          ? this.t(
+              `Dia ${this.day} amanheceu! A libélula ficou 2 dias sem água e perdeu o voo rápido [Shift] — hidrate-a no poço.`,
+              `Day ${this.day} dawned! The dragonfly went 2 days without water and lost [Shift] fast flight — hydrate it from the well.`
+            )
+          : coldTransition.becameCold
+          ? getColdWakeupToast(this.settings.language)
+          : coldTransition.recovered
+          ? this.t(
+              `Dia ${this.day} amanheceu! Seu resfriado passou com o amanhecer.`,
+              `Day ${this.day} has dawned! Your cold cleared up with the morning sun.`
+            )
+          : this.t(
+              `Dia ${this.day} amanheceu! Aproveite o dia para coletar ingredientes na floresta.`,
+              `Day ${this.day} has dawned! Spend the daylight foraging ingredients in the woods.`
+            );
+        if (dawnCanceled.canceledOrderCount > 0) {
+          dawnToast +=
+            dawnCanceled.refundedPotionCount > 0
+              ? this.t(
+                  ` ${dawnCanceled.canceledOrderCount} pedido(s) não entregue(s) foram cancelados e ${dawnCanceled.refundedPotionCount} poção(ões) voltaram para a bolsa.`,
+                  ` ${dawnCanceled.canceledOrderCount} undelivered order(s) were canceled and ${dawnCanceled.refundedPotionCount} potion(s) returned to your bag.`
+                )
+              : this.t(
+                  ` ${dawnCanceled.canceledOrderCount} pedido(s) não entregue(s) foram cancelados.`,
+                  ` ${dawnCanceled.canceledOrderCount} undelivered order(s) were canceled.`
+                );
+        }
+        if (!coldTransition.becameCold && coldTransition.hasCold) {
+          dawnToast += this.t(
+            ` Resfriado (${coldTransition.coldNightsRemaining}/${COLD_DURATION_NIGHTS} noites restantes).`,
+            ` Cold (${coldTransition.coldNightsRemaining}/${COLD_DURATION_NIGHTS} night(s) remaining).`
+          );
+        }
+        if (fireNight.extinguished) {
+          dawnToast += this.t(
+            ' A fogueira da cabana apagou!',
+            ' The cabin hearth went out!'
+          );
+        }
+        this.showToast(dawnToast);
         this.persistRaincoatState();
         this.notifyProgressChanged(true);
       }
@@ -8138,7 +8443,10 @@ export class VesperaEngine {
     this.takeoffGraceTimer = Math.max(0, this.takeoffGraceTimer - dt);
     this.fragileBreakCooldown = Math.max(0, this.fragileBreakCooldown - dt);
     this.ceilingToastCooldown = Math.max(0, this.ceilingToastCooldown - dt);
+    this.dehydratedSprintToastCooldown = Math.max(0, this.dehydratedSprintToastCooldown - dt);
+    this.bucketPourAnimTimer = Math.max(0, this.bucketPourAnimTimer - dt);
     const flightMods = getDragonflyFlightModifiers(this.upgrades);
+    const dragonflySprintReady = canDragonflySprint(this.dragonflyCare);
 
     const struggleInput = this.struggleJustPressed || this.jumpJustPressed;
     this.struggleJustPressed = false;
@@ -8179,6 +8487,7 @@ export class VesperaEngine {
         dragonflySpeedMult: flightMods.speedMult,
         dragonflyAgilityMult: flightMods.agilityMult,
         dragonflyMaxAltitude: flightMods.maxAltitude,
+        dragonflyCanSprint: dragonflySprintReady,
         walkSpeedMult:
           rainExposurePre.walkSpeedMult *
           (this.coldState.hasCold ? COLD_WALK_SPEED_MULT : 1) *
@@ -8187,6 +8496,7 @@ export class VesperaEngine {
         staminaRegenMult:
           (this.coldState.hasCold ? COLD_STAMINA_REGEN_MULT : 1) *
           (this.nearCampfireWarmth ? 1.35 : 1),
+        maxStamina: this.maxStamina,
       },
       dt,
       this.colliders,
@@ -8207,6 +8517,47 @@ export class VesperaEngine {
     }
     this.updateNatureCooldownsAndWalkCollect(dt);
     this.jumpJustPressed = false;
+
+    if (
+      this.body.isMounted &&
+      sprint &&
+      !dragonflySprintReady &&
+      Math.hypot(forward, strafe) > 0.08 &&
+      this.dehydratedSprintToastCooldown <= 0
+    ) {
+      this.dehydratedSprintToastCooldown = 6.5;
+      this.showToast(
+        this.t(
+          'A libélula está com sede (2 dias sem água)! Dê água a ela com o balde do poço para restaurar o voo rápido [Shift].',
+          'The dragonfly is thirsty (2 days without water)! Give it water with the well bucket to restore [Shift] fast flight.'
+        )
+      );
+    }
+
+    const groundAtDf = floorHeightAt(this.body.x, this.body.z);
+    const waterAtDf = waterSurfaceHeightAt(this.body.x, this.body.z);
+    const overLakeWaterForDf =
+      waterAtDf > groundAtDf - 0.05 && sampleLakeStateAt(this.body.x, this.body.z).inLake;
+    this.dragonflyGroundRunBlend = this.body.isMounted
+      ? computeDragonflyGroundRunBlend(this.body.y - groundAtDf, overLakeWaterForDf)
+      : 0;
+
+    if (this.body.walkDistance < this.lastDragonflyStepDist) {
+      this.lastDragonflyStepDist = this.body.walkDistance;
+    }
+    if (
+      this.body.isMounted &&
+      this.dragonflyGroundRunBlend > 0.55 &&
+      Math.hypot(this.body.vx, this.body.vz) > 1.0 &&
+      this.body.walkDistance - this.lastDragonflyStepDist > 0.72
+    ) {
+      this.lastDragonflyStepDist = this.body.walkDistance;
+      this.audio.playDragonflyLegStep(
+        this.world.dragonflyGroup.position.x,
+        this.world.dragonflyGroup.position.y - 0.65,
+        this.world.dragonflyGroup.position.z
+      );
+    }
 
     if (moveRes.hitCeiling) {
       const ceilingMsg = this.t(
@@ -8270,7 +8621,8 @@ export class VesperaEngine {
       nightFactor,
       !inCabin && !inTownSanctuary,
       inCabin,
-      this.cauldronIngredients.length > 0
+      this.cauldronIngredients.length > 0,
+      hearthLitNow
     );
 
     this.updateWeather(dt, isDragonflyFlightWindow(this.hourFloat), !inCabin);
@@ -8324,6 +8676,7 @@ export class VesperaEngine {
       );
     }
 
+    this.cabinColdToastCooldown = Math.max(0, this.cabinColdToastCooldown - dt);
     const coldStep = stepRainColdExposure(
       this.coldState,
       {
@@ -8331,13 +8684,20 @@ export class VesperaEngine {
         isInsideCabin: inCabin,
         wearingRaincoat: this.wearingRaincoat,
         coldImmune: this.coldImmunityTimer > 0,
+        cabinHearthLit: hearthLitNow,
+        isNight: isNightNow,
       },
       dt
     );
     if (coldStep.justCrossedThreshold) {
       this.persistColdState();
       this.showToast(
-        this.wearingRaincoat
+        inCabin && !hearthLitNow
+          ? this.t(
+              'A cabana esfriou sem fogueira e você pegou friagem! Reacenda com gravetos.',
+              'The cabin froze without a hearth fire and you caught a chill! Relight with sticks.'
+            )
+          : this.wearingRaincoat
           ? this.t(
               'Mesmo com a capa, você pegou frio e umidade demais na chuva...',
               'Even with the raincoat, you absorbed too much chill and dampness in the storm...'
@@ -8347,11 +8707,29 @@ export class VesperaEngine {
               'You stayed out in the rain too long unprotected and caught a chill...'
             )
       );
-    } else if (Math.abs(coldStep.ratePerSec) > 0) {
-      this.coldPersistTimer += dt;
-      if (this.coldPersistTimer >= 2.0) {
-        this.coldPersistTimer = 0;
-        this.persistColdState();
+    } else {
+      if (
+        inCabin &&
+        !hearthLitNow &&
+        this.coldImmunityTimer <= 0 &&
+        !this.coldState.hasCold &&
+        !this.coldState.pendingCold &&
+        this.cabinColdToastCooldown <= 0
+      ) {
+        this.cabinColdToastCooldown = 14;
+        this.showToast(
+          this.t(
+            'Você está sentindo frio na cabana! Reacenda a fogueira com gravetos para não pegar resfriado.',
+            'You feel cold inside the cabin! Relight the hearth with sticks to avoid catching a cold.'
+          )
+        );
+      }
+      if (Math.abs(coldStep.ratePerSec) > 0) {
+        this.coldPersistTimer += dt;
+        if (this.coldPersistTimer >= 2.0) {
+          this.coldPersistTimer = 0;
+          this.persistColdState();
+        }
       }
     }
 
@@ -8688,6 +9066,7 @@ export class VesperaEngine {
       bankAngle: this.dragonflyBankAngle,
       boostActive: this.sprintBoostTimer > 0,
       altitude,
+      groundRunFactor: this.dragonflyGroundRunBlend,
       dfX: this.world.dragonflyGroup.position.x,
       dfY: this.world.dragonflyGroup.position.y,
       dfZ: this.world.dragonflyGroup.position.z,
@@ -8816,7 +9195,13 @@ export class VesperaEngine {
         ? this.polaroidRaiseProgress
         : 0,
       this.isHoldingPolaroidFilm(),
-      polaroidReloadProgress
+      polaroidReloadProgress,
+      this.isHoldingWaterBucket(),
+      doesHeldBucketHaveWater(this.dragonflyCare),
+      this.dragonflyCare.wateringCanWater,
+      this.bucketPourAnimTimer > 0
+        ? Math.min(1, Math.max(0, 1 - this.bucketPourAnimTimer / 0.7))
+        : 0
     );
     this.syncBookPageBounds(true);
 
@@ -9211,7 +9596,16 @@ export class VesperaEngine {
     } else {
       this.dragonflyBankAngle = targetBank;
     }
-    const pose = computeMountedDragonflyPose(this.body, this.elapsed, this.dragonflyBankAngle);
+    const groundAtDf = floorHeightAt(this.body.x, this.body.z);
+    const waterAtDf = waterSurfaceHeightAt(this.body.x, this.body.z);
+    const overLakeWaterForDf =
+      waterAtDf > groundAtDf - 0.05 && sampleLakeStateAt(this.body.x, this.body.z).inLake;
+    const pose = computeMountedDragonflyPose(
+      this.body,
+      this.elapsed,
+      this.dragonflyBankAngle,
+      overLakeWaterForDf
+    );
     this.world.dragonflyGroup.visible = true;
     this.world.dragonflyGroup.scale.setScalar(pose.scale);
     this.world.dragonflyGroup.position.set(pose.x, pose.y, pose.z);
@@ -9237,7 +9631,8 @@ export class VesperaEngine {
         .applyMatrix4(this.camera.matrixWorld);
 
       const sagAmp = Math.max(0.02, 0.055 - steerPull * 0.5);
-      const wingFlutter = Math.sin(this.elapsed * 38 + side * 0.7) * 0.008;
+      const wingFlutter =
+        Math.sin(this.elapsed * 38 + side * 0.7) * 0.008 * (1 - this.dragonflyGroundRunBlend);
       const turnSway = -this.dragonflyBankAngle * 0.24;
       const segCount = segments.length;
 
@@ -10177,13 +10572,41 @@ export class VesperaEngine {
     }
   }
 
+  private isFacingMonster(mx: number, my: number, mz: number, minDot = 0.72): boolean {
+    this.camera.getWorldDirection(this._forward);
+    this._v1.set(
+      mx - this.camera.position.x,
+      my - this.camera.position.y,
+      mz - this.camera.position.z
+    );
+    const len = this._v1.length();
+    if (len < 0.05) return true;
+    this._v1.divideScalar(len);
+    return this._forward.dot(this._v1) >= minDot;
+  }
+
+  private getCurrentRayOccluderDistance(camX: number, camZ: number): number {
+    let nearestOccluderDist = Infinity;
+    const groundHits = this.raycaster.intersectObjects(this.world.groundSurfaceTargets, true);
+    if (groundHits.length > 0 && groundHits[0].distance < nearestOccluderDist) {
+      nearestOccluderDist = groundHits[0].distance;
+    }
+    if (camX * camX + camZ * camZ < 225 && this.world.cabinOccluderTargets.length > 0) {
+      const cabinHits = this.raycaster.intersectObjects(this.world.cabinOccluderTargets, true);
+      if (cabinHits.length > 0 && cabinHits[0].distance < nearestOccluderDist) {
+        nearestOccluderDist = cabinHits[0].distance;
+      }
+    }
+    return nearestOccluderDist;
+  }
+
   private updateGazeInteractables() {
     const lang = this.settings.language;
     if (this.thiefStolenTownId !== null && this.activeEncounter) {
       const m = this.world.monsters[this.activeEncounter.monsterIdx];
       if (m && m.sim.archetype === 'parcel_thief' && m.sim.state === 'fleeing') {
         const dist = Math.hypot(m.sim.x - this.body.x, m.sim.z - this.body.z);
-        if (dist <= 4.3) {
+        if (dist <= 3.6 && this.isFacingMonster(m.sim.x, m.group.position.y + 0.9, m.sim.z, 0.72)) {
           this.activeInteractable = null;
           this.activeShelfTarget = null;
           this.activePrompt = {
@@ -10196,9 +10619,9 @@ export class VesperaEngine {
       }
     }
 
-    // 1. Direct center-crosshair raycast against nearby tagged interactable meshes (pre-filtered by distance)
+    // 1. Strict direct center-crosshair raycast (must aim directly at target, within radius, and unobstructed)
     this.raycaster.setFromCamera(this._ndcCenter, this.camera);
-    this.raycaster.far = 5.5;
+    this.raycaster.far = 4.2;
     const nearbyTargets = this._nearbyRaycastTargets;
     nearbyTargets.length = 0;
     const camX = this.camera.position.x;
@@ -10211,12 +10634,14 @@ export class VesperaEngine {
       const dx = this._rayWorldPos.x - camX;
       const dy = this._rayWorldPos.y - camY;
       const dz = this._rayWorldPos.z - camZ;
-      if (dx * dx + dy * dy + dz * dz <= 144) {
+      if (dx * dx + dy * dy + dz * dz <= 100) {
         nearbyTargets.push(target);
       }
     }
     const hits =
       nearbyTargets.length > 0 ? this.raycaster.intersectObjects(nearbyTargets, true) : [];
+    const nearestOccluderDist =
+      hits.length > 0 ? this.getCurrentRayOccluderDistance(camX, camZ) : Infinity;
 
     this.activeShelfTarget = null;
     this.activeOrderBoardTarget = null;
@@ -10228,11 +10653,16 @@ export class VesperaEngine {
     matchedHits.length = 0;
 
     for (const hit of hits) {
+      if (hit.distance > nearestOccluderDist + 0.02) {
+        break;
+      }
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
 
       if (id.startsWith('order_board_slip_') || id === 'order_board_frame') {
-        if (hit.distance > 3.8 || this.body.isMounted) continue;
+        if (this.body.isMounted || !isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) {
+          break;
+        }
         const slotIdx = hit.object.userData.orderBoardSlotIndex as number | undefined;
         if (id.startsWith('order_board_slip_') && slotIdx !== undefined) {
           const order = this.getVisibleOrderForBoardSlot(slotIdx);
@@ -10248,7 +10678,9 @@ export class VesperaEngine {
       }
 
       if (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') {
-        if (hit.distance > 3.6 || this.body.isMounted) continue;
+        if (this.body.isMounted || !isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) {
+          break;
+        }
 
         if ((this.isHoldingPotion() && this.equippedPotionId) || this.isHoldingPolaroidFilm()) {
           const placeItem: ShelfSlotItem = this.isHoldingPolaroidFilm()
@@ -10304,20 +10736,16 @@ export class VesperaEngine {
       const candidate = this.getInteractableById(id);
       if (!candidate) continue;
       if (this.isInteractableSkipped(candidate)) continue;
-      const hitReachBonus =
-        candidate.kind === 'lamp_cord'
-          ? 0.1
-          : candidate.kind === 'dragonfly_plush'
-          ? 0.3
-          : 1.4;
-      if (hit.distance <= candidate.radius + hitReachBonus) {
-        matchedHits.push({ candidate, hit });
-        if (
-          candidate.kind !== 'window_curtain' &&
-          !(candidate.kind === 'study_desk' && !this.hasRecipeBook)
-        ) {
-          break;
-        }
+      if (!isDirectInteractableHitValid(hit.distance, candidate.radius, nearestOccluderDist)) {
+        // Stop raycast on opaque out-of-range objects so targets behind stations/furniture cannot be hit through them
+        break;
+      }
+      matchedHits.push({ candidate, hit });
+      if (
+        candidate.kind !== 'window_curtain' &&
+        !(candidate.kind === 'study_desk' && !this.hasRecipeBook)
+      ) {
+        break;
       }
     }
 
@@ -10435,44 +10863,6 @@ export class VesperaEngine {
       }
     }
 
-    // 2. Gentle gaze-cone fallback for low floor objects (plants/critters/dragonfly/posts)
-    if (!best) {
-      this.camera.getWorldDirection(this._forward);
-      let bestScore = -1;
-      for (const item of this.world.interactables) {
-        if (item.kind === 'dragonfly_plush' || item.kind === 'window_curtain') continue;
-        if (item.kind === 'study_desk' && !this.hasRecipeBook) continue;
-        if (this.isInteractableSkipped(item)) continue;
-        this._v1.set(
-          item.x - this.camera.position.x,
-          item.y - this.camera.position.y,
-          item.z - this.camera.position.z
-        );
-        const dist = this._v1.length();
-        const horizDist = Math.hypot(this._v1.x, this._v1.z);
-        const maxConeDist = item.kind === 'lamp_cord' ? item.radius : item.radius + 0.5;
-        if (dist > maxConeDist || dist < 0.15) continue;
-        this._v1.divideScalar(dist);
-        const dot3d = this._forward.dot(this._v1);
-        let effectiveDot = dot3d;
-        if (horizDist > 0.15 && Math.abs(item.y - this.camera.position.y) < 1.8) {
-          const fHorizLen = Math.hypot(this._forward.x, this._forward.z);
-          if (fHorizLen > 0.01) {
-            const dot2d =
-              ((this._forward.x / fHorizLen) * (item.x - this.camera.position.x) +
-                (this._forward.z / fHorizLen) * (item.z - this.camera.position.z)) /
-              horizDist;
-            effectiveDot = Math.max(dot3d, dot2d * 0.94);
-          }
-        }
-        const minDot = item.kind === 'lamp_cord' ? 0.84 : 0.74;
-        if (effectiveDot > minDot && effectiveDot > bestScore) {
-          bestScore = effectiveDot;
-          best = item;
-        }
-      }
-    }
-
     if (this.body.isMounted && !best) {
       this.activeInteractable = null;
       this.activePrompt = null;
@@ -10543,21 +10933,27 @@ export class VesperaEngine {
               lang,
               INGREDIENT_NAMES[bed.ingredientId]
             );
+            const hasCanWater = this.dragonflyCare.wateringCanWater > 0;
             this.activePrompt = {
               label: this.t(
                 `Muda de ${ingDisp} (Seca · ${bed.nightsRemaining}d)`,
                 `${ingDisp} Seedling (Dry · ${bed.nightsRemaining}d)`
               ),
-              hint: this.hasWateringCan
+              hint: !this.hasWateringCan
                 ? this.t(
-                    `[E] Regar ${ingDisp} (${bed.nightsRemaining}d → 2d)`,
-                    `[E] Water ${ingDisp} (${bed.nightsRemaining}d → 2d)`
-                  )
-                : this.t(
                     `Muda de ${ingDisp} (${bed.nightsRemaining}d) · Pegue o Regador na porta`,
                     `${ingDisp} Seedling (${bed.nightsRemaining}d) · Grab Watering Can at door`
+                  )
+                : hasCanWater
+                ? this.t(
+                    `[E] Regar ${ingDisp} (${this.dragonflyCare.wateringCanWater}/${MAX_WATERING_CAN_WATER})`,
+                    `[E] Water ${ingDisp} (${this.dragonflyCare.wateringCanWater}/${MAX_WATERING_CAN_WATER})`
+                  )
+                : this.t(
+                    `Regador vazio (0/${MAX_WATERING_CAN_WATER}) · Encha no balde do poço [E]`,
+                    `Watering Can empty (0/${MAX_WATERING_CAN_WATER}) · Refill at well bucket [E]`
                   ),
-              available: this.hasWateringCan,
+              available: this.hasWateringCan && hasCanWater,
             };
             return;
           }
@@ -10747,6 +11143,7 @@ export class VesperaEngine {
       if (best.kind === 'cauldron') {
         const evalMix = this.getCachedCauldronEval(lang);
         const count = this.cauldronIngredients.length;
+        const hearthLit = canCauldronHeat(this.cabinFireState);
         if (evalMix.state === 'spoiled') {
           this.activePrompt = {
             label: this.t('Caldeirão · Mistura Estragada', 'Cauldron · Spoiled Brew'),
@@ -10768,6 +11165,7 @@ export class VesperaEngine {
             return;
           }
           if (
+            hearthLit &&
             this.isHoldingIngredient() &&
             this.equippedIngredientId &&
             count < MAX_CAULDRON_INGREDIENTS
@@ -10795,6 +11193,17 @@ export class VesperaEngine {
             hint: this.t(
               `${evalMix.craftResult.title} pronto · Pegue Frasco Vazio [E] · [F] Esvaziar`,
               `${evalMix.craftResult.title} ready · Grab Empty Flask [E] · [F] Empty`
+            ),
+            available: false,
+          };
+          return;
+        }
+        if (!hearthLit) {
+          this.activePrompt = {
+            label: this.t('Caldeirão Frio (Fogueira Apagada)', 'Cold Cauldron (Hearth Out)'),
+            hint: this.t(
+              `Fogueira apagada! Alimente com gravetos para aquecer o caldeirão${count > 0 ? ' · [F] Esvaziar' : ''}`,
+              `Hearth is out! Feed sticks to heat the cauldron${count > 0 ? ' · [F] Empty' : ''}`
             ),
             available: false,
           };
@@ -11073,6 +11482,172 @@ export class VesperaEngine {
         };
         return;
       }
+      if (best.kind === 'water_well') {
+        const bState = this.dragonflyCare.wellBucketState;
+        let hint = locPrompt.hint;
+        let available = true;
+        if (bState === 'top_empty') {
+          hint = this.t('[E] Descer balde no poço', '[E] Lower bucket into well');
+        } else if (bState === 'bottom_water') {
+          hint = this.t('[E] Subir balde cheio de água', '[E] Wind up filled water bucket');
+        } else if (bState === 'top_full') {
+          if (this.isHoldingWateringCan()) {
+            const canFull = this.dragonflyCare.wateringCanWater >= MAX_WATERING_CAN_WATER;
+            hint = canFull
+              ? this.t(
+                  `Regador já cheio (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER})`,
+                  `Watering Can already full (${MAX_WATERING_CAN_WATER}/${MAX_WATERING_CAN_WATER})`
+                )
+              : this.t(
+                  `[E] Encher Regador (${this.dragonflyCare.wateringCanWater}/${MAX_WATERING_CAN_WATER})`,
+                  `[E] Refill Watering Can (${this.dragonflyCare.wateringCanWater}/${MAX_WATERING_CAN_WATER})`
+                );
+            available = !canFull;
+          } else {
+            hint = this.t(
+              '[E] Pegar balde com água (para a libélula)',
+              '[E] Take filled water bucket (for dragonfly)'
+            );
+          }
+        } else if (bState === 'in_hand_full') {
+          hint = this.t(
+            '[E] Colocar balde cheio de volta no poço',
+            '[E] Place full bucket back on well'
+          );
+        } else {
+          hint = this.t(
+            '[E] Devolver balde vazio ao poço',
+            '[E] Return empty bucket to well'
+          );
+        }
+        this.activePrompt = {
+          label: locPrompt.label,
+          hint,
+          available,
+        };
+        return;
+      }
+      if (best.kind === 'dragonfly') {
+        const touchMode = this.getActiveControlMode() === 'touch';
+        const thirsty = !canDragonflySprint(this.dragonflyCare);
+        const holdingFullBucket = this.dragonflyCare.wellBucketState === 'in_hand_full';
+        const holdingEmptyBucket = this.dragonflyCare.wellBucketState === 'in_hand_empty';
+        let label = locPrompt.label;
+        let hint = locPrompt.hint;
+        if (holdingFullBucket) {
+          hint = touchMode
+            ? this.t('Dar água do balde · Fazer carinho', 'Give bucket water · Pet')
+            : this.t(
+                '[E] Dar água à Libélula · [F / Clique] Carinho',
+                '[E] Give water to Dragonfly · [F / Click] Pet'
+              );
+        } else if (holdingEmptyBucket) {
+          hint = this.t(
+            'Balde vazio — devolva ao poço primeiro · [F / Clique] Carinho',
+            'Bucket empty — return to well first · [F / Click] Pet'
+          );
+        } else if (thirsty) {
+          label = this.t('Libélula Gigante (Com sede)', 'Giant Dragonfly (Thirsty)');
+          hint = touchMode
+            ? this.t(
+                'Montar (sem [Shift] — dê água do poço!) · Carinho',
+                'Mount (no [Shift] — give well water!) · Pet'
+              )
+            : this.t(
+                '[E] Montar (sem voo rápido — dê água do poço) · [F / Clique] Carinho',
+                '[E] Mount (no fast flight — give well water) · [F / Click] Pet'
+              );
+        } else if (touchMode) {
+          hint = this.t('Montar na Libélula · Carinho', 'Ride Dragonfly · Pet');
+        }
+        this.activePrompt = {
+          label,
+          hint,
+          available: !holdingEmptyBucket,
+        };
+        return;
+      }
+      if (best.kind === 'forest_stick') {
+        const carried = this.cabinFireState.sticksCarried;
+        this.activePrompt = {
+          label: locPrompt.label,
+          hint:
+            carried < MAX_CARRIED_STICKS
+              ? this.t(
+                  `[E] Coletar Graveto (${carried}/${MAX_CARRIED_STICKS})`,
+                  `[E] Gather Stick (${carried}/${MAX_CARRIED_STICKS})`
+                )
+              : this.t(
+                  `Feixe cheio (${carried}/${MAX_CARRIED_STICKS}) · Guarde no Armazém de Madeira`,
+                  `Bundle full (${carried}/${MAX_CARRIED_STICKS}) · Store in Wood Shed`
+                ),
+          available: carried < MAX_CARRIED_STICKS,
+        };
+        return;
+      }
+      if (best.kind === 'wood_shed') {
+        const { sticksCarried, shedSticks } = this.cabinFireState;
+        const label = this.t(
+          `Armazém de Madeira (${shedSticks}/${MAX_WOOD_SHED_STICKS})`,
+          `Wood Shed (${shedSticks}/${MAX_WOOD_SHED_STICKS})`
+        );
+        if (sticksCarried > 0) {
+          this.activePrompt = {
+            label,
+            hint:
+              shedSticks < MAX_WOOD_SHED_STICKS
+                ? this.t(
+                    `[E] Guardar gravetos (${sticksCarried} com você)${shedSticks > 0 ? ' · [F] Pegar 1' : ''}`,
+                    `[E] Store sticks (${sticksCarried} carried)${shedSticks > 0 ? ' · [F] Take 1' : ''}`
+                  )
+                : this.t(
+                    `Armazém cheio (${shedSticks}/${MAX_WOOD_SHED_STICKS}) · [F] Pegar 1 graveto`,
+                    `Wood shed full (${shedSticks}/${MAX_WOOD_SHED_STICKS}) · [F] Take 1 stick`
+                  ),
+            available: shedSticks < MAX_WOOD_SHED_STICKS,
+          };
+        } else {
+          this.activePrompt = {
+            label,
+            hint:
+              shedSticks > 0
+                ? this.t('[E] Pegar 1 graveto do Armazém', '[E] Take 1 stick from Wood Shed')
+                : this.t(
+                    'Armazém vazio · Colete gravetos na floresta',
+                    'Wood shed empty · Gather sticks in the forest'
+                  ),
+            available: shedSticks > 0,
+          };
+        }
+        return;
+      }
+      if (best.kind === 'cabin_hearth') {
+        const lit = isCabinHearthLit(this.cabinFireState);
+        const hasSticks =
+          this.cabinFireState.sticksCarried > 0 || this.cabinFireState.shedSticks > 0;
+        const label = lit
+          ? this.t(
+              `Fogueira da Cabana (${Math.ceil(this.cabinFireState.hearthFuel)}/${MAX_HEARTH_FUEL})`,
+              `Cabin Hearth (${Math.ceil(this.cabinFireState.hearthFuel)}/${MAX_HEARTH_FUEL})`
+            )
+          : this.t('Fogueira da Cabana (Apagada)', 'Cabin Hearth (Out)');
+        const canFeed = hasSticks && (!lit || this.cabinFireState.hearthFuel < MAX_HEARTH_FUEL - 0.05);
+        this.activePrompt = {
+          label,
+          hint: !hasSticks
+            ? this.t(
+                'Sem gravetos! Colete gravetos na floresta para manter o fogo',
+                'Out of sticks! Gather sticks in the forest to keep the fire burning'
+              )
+            : !lit
+            ? this.t('[E] Reacender fogueira com graveto', '[E] Relight hearth with stick')
+            : this.cabinFireState.hearthFuel >= MAX_HEARTH_FUEL - 0.05
+            ? this.t('Fogueira no máximo!', 'Hearth at full capacity!')
+            : this.t('[E] Alimentar fogueira (+1 graveto)', '[E] Feed hearth (+1 stick)'),
+          available: canFeed,
+        };
+        return;
+      }
       if (best.kind === 'signpost') {
         this.activePrompt = {
           label: locPrompt.label,
@@ -11107,6 +11682,7 @@ export class VesperaEngine {
   }
 
   private toggleWateringCanAtSpot() {
+    if (!this.hasWateringCan && this.blockIfCarryingWellBucket()) return;
     const res = interactWateringCanSpot(this.hasWateringCan, this.settings.language);
     this.hasWateringCan = res.hasWateringCan;
     if (this.hasWateringCan) {
@@ -11319,6 +11895,14 @@ export class VesperaEngine {
       const slot = this.world.fallenFruitSlots.find((s) => s.id === item.id);
       if (!slot || !slot.active) return true;
     }
+    if (item.kind === 'forest_stick') {
+      if (this.body.isMounted || this.cabinFireState.harvestedStickIds.includes(item.id)) {
+        return true;
+      }
+    }
+    if ((item.kind === 'wood_shed' || item.kind === 'cabin_hearth') && this.body.isMounted) {
+      return true;
+    }
     if (item.kind === 'dragonfly' && this.body.isMounted) return true;
     if (item.kind === 'dragonfly_plush' && this.body.isMounted) return true;
     if (item.kind === 'cabin_door' && this.body.isMounted) return true;
@@ -11365,6 +11949,31 @@ export class VesperaEngine {
     this.audio.playPlushSqueeze(count, px, py, pz);
   }
 
+  private petDragonfly() {
+    if (this.body.isMounted) return;
+    this.dragonflyPetAnimTimer = 0.75;
+    this.dragonflyPetCount += 1;
+    this.world.triggerDragonflyPetVisual();
+    this.audio.playDragonflyPet(
+      this.dragonflyPetCount,
+      this.world.dragonflyGroup.position.x,
+      this.world.dragonflyGroup.position.y,
+      this.world.dragonflyGroup.position.z
+    );
+    const thirsty = !canDragonflySprint(this.dragonflyCare);
+    this.showToast(
+      thirsty
+        ? this.t(
+            'Você fez carinho na libélula — ela está com sede e precisa de água do poço!',
+            'You petted the dragonfly — she is thirsty and needs fresh well water!'
+          )
+        : this.t(
+            'Você fez carinho na libélula! As asas dela zumbiram contentes.',
+            'You petted the dragonfly! Her wings hummed happily.'
+          )
+    );
+  }
+
   private tryDirectTapOnCabinProp(clientX: number, clientY: number) {
     if (this.body.isMounted) return;
     const insideCabin = this.isCameraInsideCabin();
@@ -11375,20 +11984,32 @@ export class VesperaEngine {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 3.9;
+    this.raycaster.far = 3.6;
     const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
+    const nearestOccluderDist =
+      hits.length > 0
+        ? this.getCurrentRayOccluderDistance(this.camera.position.x, this.camera.position.z)
+        : Infinity;
     for (const hit of hits) {
+      if (hit.distance > nearestOccluderDist + 0.02) break;
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
       if (!canDirectTapCabinProp(id)) {
         break;
       }
-      if (id === 'cabin_door' && hit.distance <= 3.1) {
+      if (id === 'dragonfly') {
+        if (!isDirectInteractableHitValid(hit.distance, 3.4, nearestOccluderDist)) break;
+        this.petDragonfly();
+        return;
+      }
+      if (id === 'cabin_door') {
+        if (!isDirectInteractableHitValid(hit.distance, 2.45, nearestOccluderDist)) break;
         this.toggleCabinDoor();
         return;
       }
       if (!insideCabin) break;
-      if (id.startsWith('order_board_slip_') && hit.distance <= 3.8) {
+      if (id.startsWith('order_board_slip_')) {
+        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
         const slotIdx = hit.object.userData.orderBoardSlotIndex as number | undefined;
         if (slotIdx !== undefined && this.getVisibleOrderForBoardSlot(slotIdx)) {
           this.openOrderBoardSlip(slotIdx);
@@ -11396,30 +12017,33 @@ export class VesperaEngine {
         }
         continue;
       }
-      if (id === 'order_board_frame' && hit.distance <= 3.8) {
+      if (id === 'order_board_frame') {
         return;
       }
-      if (id === 'cabin_polaroid_camera' && !this.hasPolaroidCamera && hit.distance <= 3.1) {
+      if (id === 'cabin_polaroid_camera' && !this.hasPolaroidCamera) {
+        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
         this.collectPolaroidCamera();
         return;
       }
-      if (id === 'cabin_study_desk' && !this.hasBestiaryKit && hit.distance <= 3.1) {
+      if (id === 'cabin_study_desk' && !this.hasBestiaryKit) {
+        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
         if (!this.hasRecipeBook) {
           return;
         }
         this.collectBestiaryBook();
         return;
       }
-      if (id === 'photo_gallery_board' && hit.distance <= 3.1) {
+      if (id === 'photo_gallery_board') {
+        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
         const targetPinId = this.resolveGalleryPinIdAtWorldPoint(hit.point);
         this.inspectPhotoGalleryBoard(targetPinId);
         return;
       }
       if (
         (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') &&
-        hit.distance <= 3.6 &&
         this.isHoldingPolaroidFilm()
       ) {
+        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
         const slotIdx = hit.object.userData.shelfSlotIndex as number | undefined;
         if (id.startsWith('potion_shelf_slot_') && slotIdx !== undefined) {
           if (this.shelfSlots[slotIdx] === null) {
@@ -11436,7 +12060,8 @@ export class VesperaEngine {
         this.placeHeldPolaroidFilmOnShelf(freeSlot !== null ? freeSlot : -1);
         return;
       }
-      if (id === 'dragonfly_plush' && hit.distance <= 3.1) {
+      if (id === 'dragonfly_plush') {
+        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
         this.squeezeDragonflyPlush();
         return;
       }
@@ -11455,9 +12080,14 @@ export class VesperaEngine {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 3.6;
+    this.raycaster.far = 2.6;
     const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
+    const nearestOccluderDist =
+      hits.length > 0
+        ? this.getCurrentRayOccluderDistance(this.camera.position.x, this.camera.position.z)
+        : Infinity;
     for (const hit of hits) {
+      if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) return null;
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
       if (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') {
@@ -11534,7 +12164,7 @@ export class VesperaEngine {
       const m = this.world.monsters[this.activeEncounter.monsterIdx];
       if (m && m.sim.archetype === 'parcel_thief' && m.sim.state === 'fleeing') {
         const dist = Math.hypot(m.sim.x - this.body.x, m.sim.z - this.body.z);
-        if (dist <= 4.3) {
+        if (dist <= 3.6 && this.isFacingMonster(m.sim.x, m.group.position.y + 0.9, m.sim.z, 0.72)) {
           this.completeThiefParcelRecovery(m);
           this.notifyProgressChanged(false);
           return;
@@ -11922,17 +12552,115 @@ export class VesperaEngine {
             return;
           }
         } else if (bed.stage === 'planted_dry') {
-          const res = waterGardenBed(bed, this.hasWateringCan, lang);
+          const res = waterGardenBed(
+            bed,
+            this.hasWateringCan,
+            lang,
+            this.dragonflyCare.wateringCanWater
+          );
           if (res.ok) {
+            this.dragonflyCare = {
+              ...this.dragonflyCare,
+              wateringCanWater: Math.max(0, this.dragonflyCare.wateringCanWater - 1),
+            };
             this.leftHandItem = 'watering_can';
             this.equippedPotionId = null;
             this.equippedIngredientId = null;
             this.wateringAnimTimer = WATERING_ANIM_DURATION;
             this.syncAllGardenVisuals();
             this.audio.playWateringPour();
+            this.notifyProgressChanged(false);
             this.emitHud();
           } else {
             this.audio.playHurt();
+            this.showToast(res.message);
+          }
+        }
+        break;
+      }
+      case 'water_well': {
+        const bState = this.dragonflyCare.wellBucketState;
+        if (bState === 'top_empty') {
+          const res = lowerWellBucket(this.dragonflyCare, lang);
+          if (res.ok) {
+            this.dragonflyCare = res.nextState;
+            this.wellCrankAnimKind = 'lowering';
+            this.wellCrankAnimTimer = this.wellCrankAnimDuration;
+            this.world.syncWaterWell(this.dragonflyCare.wellBucketState, 'lowering', 0);
+            this.audio.playWellCrank('down', item.x, item.y, item.z);
+            this.audio.playWellWaterSplash(item.x, item.y - 0.5, item.z);
+            this.showToast(res.message);
+            this.notifyProgressChanged(false);
+            this.emitHud();
+          }
+        } else if (bState === 'bottom_water') {
+          const res = raiseWellBucket(this.dragonflyCare, lang);
+          if (res.ok) {
+            this.dragonflyCare = res.nextState;
+            this.wellCrankAnimKind = 'raising';
+            this.wellCrankAnimTimer = this.wellCrankAnimDuration;
+            this.world.syncWaterWell(this.dragonflyCare.wellBucketState, 'raising', 0);
+            this.audio.playWellCrank('up', item.x, item.y, item.z);
+            this.showToast(res.message);
+            this.notifyProgressChanged(false);
+            this.emitHud();
+          }
+        } else if (bState === 'top_full' && this.isHoldingWateringCan()) {
+          const res = refillWateringCanAtWell(
+            this.dragonflyCare,
+            this.hasWateringCan,
+            true,
+            lang
+          );
+          if (res.ok) {
+            this.dragonflyCare = res.nextState;
+            this.wateringAnimTimer = WATERING_ANIM_DURATION * 0.65;
+            this.audio.playWellWaterSplash(item.x, item.y, item.z);
+            this.showToast(res.message);
+            this.notifyProgressChanged(false);
+            this.emitHud();
+          } else {
+            this.audio.playHurt();
+            this.showToast(res.message);
+          }
+        } else if (bState === 'top_full') {
+          if (this.isCarryingBox()) {
+            this.audio.playHurt();
+            this.showToast(
+              this.t(
+                'Guarde ou entregue a caixa antes de pegar o balde do poço!',
+                'Put away or deliver the parcel box before picking up the well bucket!'
+              )
+            );
+            break;
+          }
+          const res = takeFilledWellBucket(this.dragonflyCare, lang);
+          if (res.ok) {
+            this.dragonflyCare = res.nextState;
+            this.leftHandItem = 'water_bucket';
+            this.equippedPotionId = null;
+            this.equippedIngredientId = null;
+            this.wateringAnimTimer = 0;
+            this.resetBestiaryBookState();
+            this.resetRecipeBookState();
+            this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
+            this.audio.playItemCollect('tool');
+            this.showToast(res.message);
+            this.notifyProgressChanged(false);
+            this.emitHud();
+          }
+        } else if (isHoldingWellBucket(this.dragonflyCare)) {
+          const res = returnBucketToWell(this.dragonflyCare, lang);
+          if (res.ok) {
+            this.dragonflyCare = res.nextState;
+            if (this.leftHandItem === 'water_bucket') {
+              this.leftHandItem = 'none';
+            }
+            this.world.syncWaterWell(this.dragonflyCare.wellBucketState);
+            this.audio.playInteract();
+            this.showToast(res.message);
+            this.notifyProgressChanged(false);
+            this.emitHud();
           }
         }
         break;
@@ -12070,6 +12798,55 @@ export class VesperaEngine {
         this.equipEmptyFlaskInHand();
         return;
       }
+      case 'forest_stick': {
+        const res = collectForestStick(this.cabinFireState, item.id, lang);
+        if (res.ok) {
+          this.cabinFireState = res.nextState;
+          this.world.syncForestSticks(this.cabinFireState.harvestedStickIds);
+          this.audio.playStickPickup();
+        } else {
+          this.audio.playHurt();
+        }
+        this.showToast(res.message);
+        break;
+      }
+      case 'wood_shed': {
+        if (this.cabinFireState.sticksCarried > 0) {
+          const res = depositSticksToShed(this.cabinFireState, lang);
+          if (res.ok) {
+            this.cabinFireState = res.nextState;
+            this.world.syncWoodShed(this.cabinFireState.shedSticks);
+            this.audio.playWoodShedStore();
+          } else {
+            this.audio.playHurt();
+          }
+          this.showToast(res.message);
+        } else {
+          const res = withdrawStickFromShed(this.cabinFireState, 1, lang);
+          if (res.ok) {
+            this.cabinFireState = res.nextState;
+            this.world.syncWoodShed(this.cabinFireState.shedSticks);
+            this.audio.playStickPickup();
+          } else {
+            this.audio.playHurt();
+          }
+          this.showToast(res.message);
+        }
+        break;
+      }
+      case 'cabin_hearth': {
+        const res = feedCabinHearth(this.cabinFireState, lang);
+        if (res.ok) {
+          this.cabinFireState = res.nextState;
+          this.world.syncWoodShed(this.cabinFireState.shedSticks);
+          this.syncCauldronVisuals();
+          this.audio.playHearthStoke(res.relit);
+        } else {
+          this.audio.playHurt();
+        }
+        this.showToast(res.message);
+        break;
+      }
       case 'cauldron': {
         const evalMix = evaluateCauldronMix(this.cauldronIngredients, lang);
         if (evalMix.state === 'spoiled') {
@@ -12079,6 +12856,16 @@ export class VesperaEngine {
         if (evalMix.state === 'ready' && this.isHoldingEmptyFlask()) {
           this.bottleReadyCauldron();
           return;
+        }
+        if (!canCauldronHeat(this.cabinFireState)) {
+          this.audio.playColdCauldronClank();
+          this.showToast(
+            this.t(
+              'O caldeirão está frio porque a fogueira apagou! Alimente a fogueira com gravetos para cozinhar poções.',
+              'The cauldron is cold because the hearth is out! Feed sticks to the hearth to brew potions.'
+            )
+          );
+          break;
         }
         if (
           this.isHoldingIngredient() &&
@@ -12154,6 +12941,37 @@ export class VesperaEngine {
         break;
       }
       case 'dragonfly': {
+        if (isHoldingWellBucket(this.dragonflyCare)) {
+          if (this.dragonflyCare.wellBucketState === 'in_hand_full') {
+            const res = hydrateDragonflyWithBucket(this.dragonflyCare, lang);
+            if (res.ok) {
+              this.dragonflyCare = res.nextState;
+              this.bucketPourAnimTimer = 0.7;
+              this.dragonflyPetAnimTimer = 0.75;
+              this.world.triggerDragonflyDrinkVisual();
+              this.audio.playDragonflyDrink(
+                this.world.dragonflyGroup.position.x,
+                this.world.dragonflyGroup.position.y,
+                this.world.dragonflyGroup.position.z
+              );
+              this.showToast(res.message);
+              this.notifyProgressChanged(false);
+              this.emitHud();
+            } else {
+              this.audio.playHurt();
+              this.showToast(res.message);
+            }
+          } else {
+            this.audio.playHurt();
+            this.showToast(
+              this.t(
+                'O balde está vazio — devolva-o ao poço antes de montar!',
+                'The bucket is empty — return it to the well before mounting!'
+              )
+            );
+          }
+          break;
+        }
         this.crouchToggled = false;
         this.ctrlHeldToCrouch = false;
         this.ctrlConsumedUntoggle = false;
@@ -12205,6 +13023,9 @@ export class VesperaEngine {
         this.stamina = this.maxStamina;
         this.body.staminaExhausted = false;
         if (transition.kind === 'to_night') {
+          const restFire = advanceCabinFireNight(this.cabinFireState, HEARTH_REST_DUSK_FUEL_COST, 0);
+          this.cabinFireState = restFire.nextState;
+          this.syncCabinFireVisuals();
           this.hourFloat = transition.nextHourFloat;
           this.placeBodyBesideBed();
           this.camera.position.set(
@@ -12467,8 +13288,15 @@ export class VesperaEngine {
       this.roadGiantState.showWarning ? 1 : 0,
       this.roadGiantState.blackoutScreen ? 1 : 0,
       this.coldState.hasCold ? 1 : 0,
+      this.coldState.coldNightsRemaining ?? 0,
       this.coldState.pendingCold ? 1 : 0,
       Math.round(this.coldState.exposure),
+      this.cabinFireState.sticksCarried,
+      this.cabinFireState.shedSticks,
+      isCabinHearthLit(this.cabinFireState) ? 1 : 0,
+      Math.round(this.cabinFireState.hearthFuel * 10),
+      this.getBaseMaxHealth(),
+      this.getBaseMaxStamina(),
       this.cabinOilCharges,
       this.carryingPurchasedOilBarrel ? 1 : 0,
       this.activeGalleryPinId ?? '',
@@ -12523,8 +13351,10 @@ export class VesperaEngine {
       phase: atmo.phase,
       health: roundedHealth,
       maxHealth: this.maxHealth,
+      baseMaxHealth: this.getBaseMaxHealth(),
       stamina: Math.round(this.stamina),
       maxStamina: this.maxStamina,
+      baseMaxStamina: this.getBaseMaxStamina(),
       lanternOil: Math.round(this.lanternOil),
       maxLanternOil: this.maxLanternOil,
       lanternMode: this.lanternMode,
@@ -12556,10 +13386,20 @@ export class VesperaEngine {
       hasRaincoat: this.hasRaincoat,
       wearingRaincoat: this.wearingRaincoat,
       hasCold: this.coldState.hasCold,
+      coldNightsRemaining: this.coldState.hasCold
+        ? Math.max(1, this.coldState.coldNightsRemaining ?? COLD_DURATION_NIGHTS)
+        : 0,
       pendingCold: this.coldState.pendingCold,
       rainExposure: Math.round(this.coldState.exposure),
       coldImmunityTimer: Math.ceil(this.coldImmunityTimer),
       nearCampfire: this.nearCampfireWarmth,
+      sticksCarried: this.cabinFireState.sticksCarried,
+      maxCarriedSticks: MAX_CARRIED_STICKS,
+      shedSticks: this.cabinFireState.shedSticks,
+      maxShedSticks: MAX_WOOD_SHED_STICKS,
+      cabinHearthLit: isCabinHearthLit(this.cabinFireState),
+      cabinHearthFuel: Number(this.cabinFireState.hearthFuel.toFixed(2)),
+      cabinHearthMaxFuel: MAX_HEARTH_FUEL,
       sneezeAnimActive: this.sneezeAnimTimer > 0,
       sneezeAnimId: this.sneezeAnimId,
       gardenBeds: this.gardenBeds.map((b) => ({ ...b })),
@@ -12568,6 +13408,11 @@ export class VesperaEngine {
       equippedIngredientId: this.isHoldingIngredient() ? this.equippedIngredientId : null,
       holdingEmptyFlask: this.isHoldingEmptyFlask(),
       holdingWateringCan: this.isHoldingWateringCan(),
+      holdingWaterBucket: this.isHoldingWaterBucket(),
+      waterBucketHasWater: doesHeldBucketHaveWater(this.dragonflyCare),
+      wateringCanWater: this.dragonflyCare.wateringCanWater,
+      maxWateringCanWater: MAX_WATERING_CAN_WATER,
+      wellBucketState: this.dragonflyCare.wellBucketState,
       holdingBestiary: this.hasBestiaryKit && this.leftHandItem === 'bestiary',
       holdingRecipeBook: this.hasRecipeBook && this.leftHandItem === 'recipe_book',
       holdingPolaroidFilm: this.isHoldingPolaroidFilm(),
@@ -12630,6 +13475,10 @@ export class VesperaEngine {
       polaroidFilmHintText: this.polaroidFilmHintText,
       isMounted: this.body.isMounted,
       isRidingDragonfly: this.body.isMounted,
+      dragonflyDryDays: this.dragonflyCare.dryDays,
+      dragonflyHydratedToday: this.dragonflyCare.hydratedToday,
+      dragonflyCanSprint: canDragonflySprint(this.dragonflyCare),
+      dragonflyGroundRunning: this.body.isMounted && this.dragonflyGroundRunBlend > 0.65,
       isPointerLocked: this.isPointerLocked,
       isBeingDragged: this.isBeingDragged,
       dragIntensity: this.dragIntensity,

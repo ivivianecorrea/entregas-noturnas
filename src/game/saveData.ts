@@ -21,6 +21,10 @@ import {
   sanitizeDragonflyCareState,
   type DragonflyCareState,
 } from './dragonflyCare';
+import {
+  sanitizeCabinFireState,
+  type CabinFireState,
+} from './cabinFireCold';
 import { createInitialGardenBeds } from './garden';
 import { isValidGameLanguage, loadStoredLanguage } from './i18n';
 import { INPUT_MODE_ORDER, loadStoredBottomHudHints } from './inputMode';
@@ -50,6 +54,7 @@ import type {
   SpecialConsumables,
 } from './types';
 import {
+  COLD_DURATION_NIGHTS,
   COLD_EXPOSURE_THRESHOLD,
   createInitialColdExposureState,
   type ColdExposureState,
@@ -80,6 +85,7 @@ export interface SerializableBestiaryProgress {
   filmRemaining?: number;
   filmHintShown?: boolean;
   dragonflyCare?: DragonflyCareState;
+  cabinFireState?: CabinFireState;
 }
 
 export interface SerializableGameProgress {
@@ -245,13 +251,21 @@ export function sanitizeSerializableProgress(
 
   const defaultCold = createInitialColdExposureState();
   const rawCold = (src.coldState ?? {}) as Partial<ColdExposureState>;
+  const hasCold = Boolean(rawCold.hasCold);
   const coldState: ColdExposureState = {
     exposure: Math.min(
       COLD_EXPOSURE_THRESHOLD,
       finiteNonNeg(rawCold.exposure, defaultCold.exposure)
     ),
     pendingCold: Boolean(rawCold.pendingCold),
-    hasCold: Boolean(rawCold.hasCold),
+    hasCold,
+    coldNightsRemaining: hasCold
+      ? typeof rawCold.coldNightsRemaining === 'number' &&
+        Number.isFinite(rawCold.coldNightsRemaining) &&
+        rawCold.coldNightsRemaining > 0
+        ? Math.min(COLD_DURATION_NIGHTS, Math.floor(rawCold.coldNightsRemaining))
+        : COLD_DURATION_NIGHTS
+      : 0,
   };
 
   const rawDeliveries = Array.isArray(src.deliveries) ? src.deliveries : [];
@@ -510,6 +524,7 @@ export function sanitizeSerializableProgress(
           : POLAROID_FILM_CAPACITY,
       filmHintShown: Boolean(src.bestiary?.filmHintShown),
       dragonflyCare: sanitizeDragonflyCareState(src.bestiary?.dragonflyCare),
+      cabinFireState: sanitizeCabinFireState(src.bestiary?.cabinFireState),
     },
   };
 }

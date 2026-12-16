@@ -310,6 +310,20 @@ export function resolveDeskAndCurtainRaycastPriority(
   return hits[0];
 }
 
+export function isDirectInteractableHitValid(
+  hitDistance: number,
+  maxRadius: number,
+  occluderDistance: number = Infinity
+): boolean {
+  if (!Number.isFinite(hitDistance) || hitDistance < 0) return false;
+  if (!Number.isFinite(maxRadius) || maxRadius <= 0) return false;
+  if (hitDistance > maxRadius) return false;
+  if (Number.isFinite(occluderDistance) && hitDistance > occluderDistance + 0.02) {
+    return false;
+  }
+  return true;
+}
+
 export interface CabinDecorRefs {
   interiorDetailGroup: THREE.Group;
   cabinLights: THREE.PointLight[];
@@ -342,6 +356,7 @@ export interface CabinDecorRefs {
     isInCabin: boolean;
     lampBrightness: number;
     cauldronActive: boolean;
+    hearthLit?: boolean;
     animateProps?: boolean;
   }) => void;
 }
@@ -1024,9 +1039,6 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       lintel,
       stileL,
       stileR,
-      sillGlowMesh,
-      beamMesh,
-      poolMesh,
       rod,
       finialL,
       finialR,
@@ -1036,6 +1048,11 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     );
 
     tagObj(winGroup, spec.id);
+    // Light beams/glows/pools must never intercept crosshair raycasts as curtain surfaces
+    sillGlowMesh.raycast = () => {};
+    beamMesh.raycast = () => {};
+    poolMesh.raycast = () => {};
+    winGroup.add(sillGlowMesh, beamMesh, poolMesh);
     cabinGroup.add(winGroup);
     interactableTargets.push(winGroup);
 
@@ -1068,7 +1085,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       x: spec.x - Math.sin(spec.rotY) * 0.24,
       y: baseY + spec.y,
       z: spec.z - Math.cos(spec.rotY) * 0.24,
-      radius: 3.05,
+      radius: 2.35,
     });
   }
 
@@ -1362,7 +1379,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: 2.62,
     y: baseY + 1.04,
     z: -0.49,
-    radius: 3.0,
+    radius: 2.35,
   });
 
   // 2) Bestiary Book resting beneath the Recipe Book on left/center of blotter
@@ -1403,7 +1420,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: 2.62,
     y: baseY + 1.01,
     z: -0.79,
-    radius: 3.0,
+    radius: 2.35,
   });
 
   // 3) Collectible Recipe Book stacked cleanly on top of the Bestiary book (same orientation, flush without clipping)
@@ -1466,7 +1483,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: 2.62,
     y: baseY + 1.07,
     z: -0.79,
-    radius: 3.0,
+    radius: 2.35,
   };
   interactables.push(recipeBookInteractable);
 
@@ -1740,7 +1757,27 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   const hearthFloorPool = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.75, 1.45)), hearthFloorPoolMat);
   hearthFloorPool.rotation.x = -Math.PI / 2;
   hearthFloorPool.position.set(-2.54, 0.207, -1.26);
+  const hearthProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.68, 0.56, 0.34)),
+    hitProxyMat
+  );
+  hearthProxy.position.set(0, 0.28, 0.2);
+  hearthGroup.add(hearthProxy);
+  tagObj(hearthGroup, 'cabin_hearth');
+  interactableTargets.push(hearthGroup);
+  interactables.push({
+    id: 'cabin_hearth',
+    kind: 'cabin_hearth',
+    label: 'Fogueira da Cabana',
+    hint: '[E] Alimentar Fogueira com Graveto',
+    x: -2.62,
+    y: baseY + 0.52,
+    z: -1.64,
+    radius: 2.45,
+  });
+
   decorSkipObjects.add(hearthFloorPool);
+  decorSkipObjects.add(hearthGroup);
   decorSkipObjects.add(emberBed);
   interiorDetailGroup.add(hearthFloorPool);
   interiorDetailGroup.add(hearthGroup);
@@ -2395,7 +2432,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: 0,
     y: baseY + 1.25,
     z: 3.45,
-    radius: 2.75,
+    radius: 2.45,
   });
 
   const doorPhys = createCabinDoorAndKeychainPhysics(false);
@@ -2570,7 +2607,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: plushWorldLocalX,
     y: baseY + plushWorldLocalY + 0.16,
     z: plushWorldLocalZ,
-    radius: 2.8,
+    radius: 2.35,
   });
 
   // Pooled tiny pixel-art heart & warm sparkle sprites rising softly on squeeze
@@ -2866,7 +2903,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     x: -3.05,
     y: baseY + 2.25,
     z: 2.06,
-    radius: 3.1,
+    radius: 2.55,
   });
 
   let lastGalleryDiscovered: ReadonlyArray<string> = [];
@@ -3010,6 +3047,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     isInCabin: boolean;
     lampBrightness: number;
     cauldronActive: boolean;
+    hearthLit?: boolean;
     animateProps?: boolean;
   }) => {
     const {
@@ -3021,6 +3059,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       isInCabin,
       lampBrightness,
       cauldronActive,
+      hearthLit = true,
       animateProps,
     } = params;
 
@@ -3100,28 +3139,43 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
       }
 
       // 3. Fogão / Lareira + 4 Velas com oscilação quente ajustada ao ciclo dia/noite
-      const hearthPulse = 0.86 + Math.sin(elapsed * 8.6) * 0.08 + Math.sin(elapsed * 14.3) * 0.06;
-      const hearthStrength =
-        (cauldronActive ? 1.85 : 1.48) * dayNightBalance.artificialWarmBoost * hearthPulse;
-      hearthLight.intensity = hearthStrength;
-      emberGlowMat.emissiveIntensity = (1.15 + hearthPulse * 0.62) * (cauldronActive ? 1.15 : 1.0);
-      hearthHaloMat.opacity =
-        (0.38 + dayNightBalance.nightFactor * 0.22 + (cauldronActive ? 0.14 : 0)) * hearthPulse;
-      const hHaloS = 0.92 + (cauldronActive ? 0.18 : 0) + (hearthPulse - 0.86) * 0.55;
-      hearthHaloSprite.scale.set(hHaloS, hHaloS * 0.74, 1);
-      hearthFloorPoolMat.opacity =
-        (0.14 + dayNightBalance.nightFactor * 0.14 + (cauldronActive ? 0.06 : 0)) * hearthPulse;
+      if (!hearthLit) {
+        hearthLight.intensity = 0;
+        emberGlowMat.color.setHex(0x28282c);
+        emberGlowMat.emissiveIntensity = 0.03;
+        hearthHaloSprite.visible = false;
+        hearthFloorPool.visible = false;
+        for (let i = 0; i < hearthFlames.length; i++) {
+          hearthFlames[i].mesh.visible = false;
+        }
+      } else {
+        emberGlowMat.color.setHex(0xff7b29);
+        hearthHaloSprite.visible = true;
+        hearthFloorPool.visible = true;
+        const hearthPulse = 0.86 + Math.sin(elapsed * 8.6) * 0.08 + Math.sin(elapsed * 14.3) * 0.06;
+        const hearthStrength =
+          (cauldronActive ? 1.85 : 1.48) * dayNightBalance.artificialWarmBoost * hearthPulse;
+        hearthLight.intensity = hearthStrength;
+        emberGlowMat.emissiveIntensity = (1.15 + hearthPulse * 0.62) * (cauldronActive ? 1.15 : 1.0);
+        hearthHaloMat.opacity =
+          (0.38 + dayNightBalance.nightFactor * 0.22 + (cauldronActive ? 0.14 : 0)) * hearthPulse;
+        const hHaloS = 0.92 + (cauldronActive ? 0.18 : 0) + (hearthPulse - 0.86) * 0.55;
+        hearthHaloSprite.scale.set(hHaloS, hHaloS * 0.74, 1);
+        hearthFloorPoolMat.opacity =
+          (0.14 + dayNightBalance.nightFactor * 0.14 + (cauldronActive ? 0.06 : 0)) * hearthPulse;
 
-      for (let i = 0; i < hearthFlames.length; i++) {
-        const hf = hearthFlames[i];
-        const fWave = Math.sin(elapsed * 10.5 + hf.phase * 2.3) * 0.14 + Math.cos(elapsed * 16.2 + hf.phase) * 0.08;
-        const activeBoost = cauldronActive ? 1.24 : 1.0;
-        hf.mesh.scale.set(0.88 - fWave * 0.25, (1.35 + fWave * 1.1) * activeBoost, 0.65);
-        hf.mesh.position.set(
-          hf.baseX + Math.sin(elapsed * 6.5 + hf.phase) * 0.012,
-          hf.baseY + fWave * 0.04,
-          hf.mesh.position.z
-        );
+        for (let i = 0; i < hearthFlames.length; i++) {
+          const hf = hearthFlames[i];
+          hf.mesh.visible = true;
+          const fWave = Math.sin(elapsed * 10.5 + hf.phase * 2.3) * 0.14 + Math.cos(elapsed * 16.2 + hf.phase) * 0.08;
+          const activeBoost = cauldronActive ? 1.24 : 1.0;
+          hf.mesh.scale.set(0.88 - fWave * 0.25, (1.35 + fWave * 1.1) * activeBoost, 0.65);
+          hf.mesh.position.set(
+            hf.baseX + Math.sin(elapsed * 6.5 + hf.phase) * 0.012,
+            hf.baseY + fWave * 0.04,
+            hf.mesh.position.z
+          );
+        }
       }
 
       // Oscilação orgânica das 4 velas (chama externa, núcleo, halo aditivo e PointLight)
@@ -3225,8 +3279,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
 
     // 5. Interior dust motes, hearth embers & kettle steam (animated when inside/near cabin)
     dustPoints.visible = isInCabin;
-    emberPoints.visible = isInCabin;
-    steamPoints.visible = isInCabin;
+    emberPoints.visible = isInCabin && hearthLit;
+    steamPoints.visible = isInCabin && hearthLit;
     if (!isInCabin) return;
 
     dustMat.opacity = 0.22 + lb * 0.44;

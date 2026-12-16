@@ -13,6 +13,8 @@ import {
   bridgeRavineOffsetAt,
 } from './routes';
 import { addTownStaticColliders } from './townLayout';
+import { WOOD_SHED_POS } from './cabinFireCold';
+import { computeDragonflyGroundRunBlend } from './dragonflyCare';
 import type { AabbCollider, DeliveryOrder } from './types';
 
 export const LAKE_AQUATIC_FLORA = generateLakeAquaticFlora(2026);
@@ -41,6 +43,7 @@ export const CAMERA_NEAR_PLANE = 0.05;
 export const PLAYER_MOUNT_EYE_HEIGHT = 1.42;
 export const DRAGONFLY_MOUNT_FORWARD_OFFSET = 0.24;
 export const DRAGONFLY_MOUNT_Y_OFFSET = 0.08;
+export const DRAGONFLY_MOUNT_MIN_ALTITUDE = 0.93;
 export const DRAGONFLY_MOUNT_SCALE = 1.0;
 
 export interface MountedDragonflyPose {
@@ -129,6 +132,7 @@ export interface MoveInput {
   walkSpeedMult?: number;
   staminaRegenMult?: number;
   jumpVelocityMult?: number;
+  maxStamina?: number;
 }
 
 /**
@@ -260,6 +264,14 @@ export function createStaticColliders(): AabbCollider[] {
       minZ: WELL_POS.z - 0.8,
       maxZ: WELL_POS.z + 0.8,
       maxY: 2.8,
+    },
+    // Exterior small wooden firewood shed on the east side of the cabin
+    {
+      minX: WOOD_SHED_POS.x - 0.72,
+      maxX: WOOD_SHED_POS.x + 0.72,
+      minZ: WOOD_SHED_POS.z - 0.98,
+      maxZ: WOOD_SHED_POS.z + 0.98,
+      maxY: 2.4,
     },
   ];
 
@@ -506,7 +518,10 @@ export function sanitizeMountedTakeoffState(
   const safeCurY = Number.isFinite(body.y) ? body.y : safeGroundY;
   const minTakeoffY = safeGroundY + 2.4 * safeBoost;
   const targetY = Math.max(safeCurY + 1.8 * safeBoost, minTakeoffY);
-  body.y = Math.min(safeGroundY + safeMaxAlt, Math.max(safeGroundY + 0.9, targetY));
+  body.y = Math.min(
+    safeGroundY + safeMaxAlt,
+    Math.max(safeGroundY + DRAGONFLY_MOUNT_MIN_ALTITUDE, targetY)
+  );
 
   body.vx = Number.isFinite(body.vx) ? body.vx : 0;
   body.vz = Number.isFinite(body.vz) ? body.vz : 0;
@@ -520,24 +535,30 @@ export function sanitizeMountedTakeoffState(
 export function computeMountedDragonflyPose(
   body: Pick<PlayerBodyState, 'x' | 'y' | 'z' | 'vy' | 'yaw'>,
   elapsed: number,
-  bankAngle = 0
+  bankAngle = 0,
+  overWater = false
 ): MountedDragonflyPose {
   const safeX = Number.isFinite(body.x) ? body.x : PIER_CENTER.x;
   const safeZ = Number.isFinite(body.z) ? body.z : PIER_CENTER.z;
   const safeGround = floorHeightAt(safeX, safeZ);
-  const safeY = Number.isFinite(body.y) ? Math.max(safeGround + 0.9, body.y) : safeGround + 2.0;
+  const safeY = Number.isFinite(body.y)
+    ? Math.max(safeGround + DRAGONFLY_MOUNT_MIN_ALTITUDE, body.y)
+    : safeGround + 2.0;
   const safeYaw = Number.isFinite(body.yaw) ? body.yaw : 0;
   const safeVy = Number.isFinite(body.vy) ? body.vy : 0;
   const safeTime = Number.isFinite(elapsed) ? elapsed : 0;
   const safeBank = Number.isFinite(bankAngle) ? Math.max(-0.22, Math.min(0.22, bankAngle)) : 0;
 
+  const groundRunMix = computeDragonflyGroundRunBlend(safeY - safeGround, overWater);
   const sinY = Math.sin(safeYaw);
   const cosY = Math.cos(safeYaw);
-  const hoverBob = Math.sin(safeTime * 5.2) * 0.03;
+  const hoverBob = Math.sin(safeTime * 5.2) * 0.03 * (1 - groundRunMix);
 
   // Local +Z of dragonflyGroup is its head; yaw + Math.PI aligns +Z with camera forward (-sinYaw, -cosYaw).
   // Negative rotX lifts the head upward when climbing (+vy).
-  const rotX = Math.max(-0.14, Math.min(0.14, -safeVy * 0.02));
+  const rotX =
+    Math.max(-0.14, Math.min(0.14, -safeVy * 0.02)) * (1 - 0.85 * groundRunMix);
+  const rotZ = safeBank * (1 - 0.72 * groundRunMix);
 
   return {
     x: safeX - sinY * DRAGONFLY_MOUNT_FORWARD_OFFSET,
@@ -545,7 +566,7 @@ export function computeMountedDragonflyPose(
     z: safeZ - cosY * DRAGONFLY_MOUNT_FORWARD_OFFSET,
     rotX,
     rotY: safeYaw + Math.PI,
-    rotZ: safeBank,
+    rotZ,
     scale: DRAGONFLY_MOUNT_SCALE,
   };
 }
@@ -637,7 +658,7 @@ export function stepPlayerMovement(
     body.z = resolved.z;
 
     const ground = Math.max(floorHeightAt(body.x, body.z), waterSurfaceHeightAt(body.x, body.z));
-    const minFlyY = ground + 0.9;
+    const minFlyY = ground + DRAGONFLY_MOUNT_MIN_ALTITUDE;
     const maxFlyY = ground + maxFlyHeight;
     const rawY = body.y + body.vy * clampedDt;
     if (rawY <= minFlyY) {
@@ -663,8 +684,12 @@ export function stepPlayerMovement(
     body.isCrouching = false;
     body.walkDistance += Math.hypot(body.vx, body.vz) * clampedDt;
     // Dragonfly flight never consumes player stamina; allow calm recovery while flying
+    const maxStaminaCap = Math.max(10, input.maxStamina ?? 100);
     const regenMult = Math.max(0.25, Math.min(2, input.staminaRegenMult ?? 1));
-    const flightStamina = Math.min(100, stamina + STAMINA_REGEN_PER_SEC * regenMult * clampedDt);
+    const flightStamina = Math.min(
+      maxStaminaCap,
+      stamina + STAMINA_REGEN_PER_SEC * regenMult * clampedDt
+    );
     if (body.staminaExhausted && flightStamina >= STAMINA_RECOVERY_THRESHOLD) {
       body.staminaExhausted = false;
     }
@@ -728,19 +753,20 @@ export function stepPlayerMovement(
     crouchSpeedScale;
   const jumpMult = Math.max(0.75, Math.min(1.5, input.jumpVelocityMult ?? 1));
 
-  let nextStamina = stamina;
+  const maxStaminaCap = Math.max(10, input.maxStamina ?? 100);
+  let nextStamina = Math.min(maxStaminaCap, stamina);
   if (boostActive) {
-    nextStamina = 100;
+    nextStamina = maxStaminaCap;
     exhausted = false;
   } else if (canSprint) {
-    nextStamina = Math.max(0, stamina - STAMINA_SPRINT_DRAIN_PER_SEC * clampedDt);
+    nextStamina = Math.max(0, Math.min(maxStaminaCap, stamina) - STAMINA_SPRINT_DRAIN_PER_SEC * clampedDt);
     if (nextStamina <= 0) {
       nextStamina = 0;
       exhausted = true;
     }
   } else {
     const regenMult = Math.max(0.25, Math.min(2.2, input.staminaRegenMult ?? 1));
-    nextStamina = Math.min(100, stamina + STAMINA_REGEN_PER_SEC * regenMult * clampedDt);
+    nextStamina = Math.min(maxStaminaCap, stamina + STAMINA_REGEN_PER_SEC * regenMult * clampedDt);
     if (exhausted && nextStamina >= STAMINA_RECOVERY_THRESHOLD) {
       exhausted = false;
     }

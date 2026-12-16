@@ -1295,7 +1295,7 @@ export function buildThreeTowns(
       x: townCenter.x + counterX,
       y: ty + 1.25,
       z: townCenter.z + counterZ,
-      radius: 4.1,
+      radius: 3.0,
     });
   };
 
@@ -1509,7 +1509,7 @@ export function buildThreeTowns(
       x: cx - 3.1,
       y: ty + entSign.boardCenterY,
       z: cz - 30.5,
-      radius: 4.6,
+      radius: 3.2,
     });
 
     const alleyLines =
@@ -1561,7 +1561,7 @@ export function buildThreeTowns(
       x: cx + 3.1,
       y: ty + alSign.boardCenterY,
       z: cz - 3.5,
-      radius: 4.4,
+      radius: 3.2,
     });
 
     // 5. Distributed House Delivery Spots (6 houses across the city blocks per town)
@@ -1676,8 +1676,8 @@ export function buildThreeTowns(
       parcelGroup.visible = false;
       postGroup.add(parcelGroup);
 
-      const postProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 2.6, 2.8)), hitProxyMat);
-      postProxy.position.y = 1.2;
+      const postProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 2.2, 1.9)), hitProxyMat);
+      postProxy.position.y = 1.1;
       postGroup.add(postProxy);
 
       const interactId = `delivery-${spot.spotId}`;
@@ -1695,7 +1695,7 @@ export function buildThreeTowns(
         x: cx + spot.standX,
         y: ty + 1.3,
         z: cz + spot.standZ,
-        radius: 5.2,
+        radius: 3.3,
       });
     });
 

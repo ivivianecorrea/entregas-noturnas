@@ -349,7 +349,11 @@ export interface ViewmodelRig {
     studyPickupProgress?: number,
     polaroidRaiseProgress?: number,
     holdingPolaroidFilm?: boolean,
-    polaroidReloadProgress?: number
+    polaroidReloadProgress?: number,
+    holdingWaterBucket?: boolean,
+    waterBucketHasWater?: boolean,
+    wateringCanWater?: number,
+    bucketPourProgress?: number
   ) => void;
   dispose: () => void;
 }
