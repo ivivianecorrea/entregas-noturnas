@@ -1,8 +1,10 @@
 import {
   INGREDIENT_NAMES,
+  PLANT_IDS,
   evaluateCauldronMix,
   getPotionIngredients,
 } from './alchemy';
+import type { WellBucketState } from './dragonflyCare';
 import { getIngredientName, getPotionName, getTownName, type GameLanguage } from './i18n';
 import { isNightPeriod } from './timeCycle';
 import { TOWN_CENTER_BY_ID } from './townLayout';
@@ -13,6 +15,7 @@ import type {
   IngredientInventory,
   OrderHistoryEntry,
   PackedBoxInventory,
+  PlantSeedInventory,
   PotionId,
   PotionInventory,
   SpecialConsumables,
@@ -136,6 +139,9 @@ export interface DailyTutorialEvalInput {
   isCarryingBox: boolean;
   isMounted: boolean;
   dragonflyHydratedToday: boolean;
+  wellBucketState?: WellBucketState;
+  wateringCanWater?: number;
+  seeds?: PlantSeedInventory;
   polaroidShotsCount: number;
   playerX: number;
   playerZ: number;
@@ -909,9 +915,10 @@ function evaluateDay2(
   restriction: TutorialOrderRestriction
 ): DailyTutorialHudView {
   const en = lang === 'en';
-  const TOTAL = 7;
+  const TOTAL = 13;
   const dayLabel = formatDayLabel(2, lang);
   const rewardText = formatTutorialDayRewardText(2, lang);
+  const flags = input.tutorialProgress.flags;
 
   const deliveredToday = getDeliveredTodayCount(input);
   if (deliveredToday > 0) {
@@ -920,7 +927,7 @@ function evaluateDay2(
       return {
         tutorialDay: 2,
         totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 6,
+        stepNumber: 12,
         totalSteps: TOTAL,
         stepId: 'd2_buy_lantern_upgrade',
         dayLabel,
@@ -938,7 +945,7 @@ function evaluateDay2(
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 7,
+      stepNumber: 13,
       totalSteps: TOTAL,
       stepId: 'd2_sleep_finish',
       dayLabel,
@@ -959,10 +966,252 @@ function evaluateDay2(
   const isEveningOrLater = isNightPeriod(input.hourFloat);
 
   if (!isEveningOrLater && !activeOrder && !hasAnyBox) {
+    const unlockedBeds = input.gardenBeds.filter((b) => b.unlocked !== false);
+    const hasWateredGrowingBed = unlockedBeds.some((b) => b.stage === 'growing');
+    const hasPlantedDryBed = unlockedBeds.some((b) => b.stage === 'planted_dry');
+    const hasEmptyBed = unlockedBeds.some((b) => b.stage === 'empty');
+    const hasReadyBed = unlockedBeds.some((b) => b.stage === 'ready');
+    const hasPlantableItem = PLANT_IDS.some(
+      (id) => (input.seeds?.[id] ?? 0) > 0 || (input.ingredients[id] ?? 0) > 0
+    );
+
+    if (
+      !flags.plantedOrWateredBed &&
+      !hasWateredGrowingBed &&
+      (hasReadyBed || hasEmptyBed || hasPlantedDryBed)
+    ) {
+      if (hasPlantedDryBed) {
+        if (!input.hasWateringCan) {
+          return {
+            tutorialDay: 2,
+            totalDays: TUTORIAL_MAX_DAYS,
+            stepNumber: 3,
+            totalSteps: TOTAL,
+            stepId: 'd2_grab_watering_can',
+            dayLabel,
+            heading: en ? 'Pick Up Watering Can' : 'Pegar o Regador',
+            body: en
+              ? 'Pick up the Watering Can [E] beside the cabin front door.'
+              : 'Pegue o Regador [E] ao lado da porta da cabana.',
+            rewardHint: null,
+            readyToSleep: false,
+            targetOrderId: restriction.targetOrderId,
+            orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+          };
+        }
+
+        if ((input.wateringCanWater ?? 1) <= 0) {
+          return {
+            tutorialDay: 2,
+            totalDays: TUTORIAL_MAX_DAYS,
+            stepNumber: 3,
+            totalSteps: TOTAL,
+            stepId: 'd2_refill_watering_can',
+            dayLabel,
+            heading: en ? 'Refill Watering Can' : 'Encher o Regador',
+            body:
+              input.wellBucketState === 'top_full'
+                ? en
+                  ? 'Use the full Well bucket [E] with the Watering Can in hand to refill it.'
+                  : 'Use o balde cheio no Poço [E] com o Regador na mão para enchê-lo.'
+                : en
+                ? 'Draw water at the Well [E] to refill your empty Watering Can.'
+                : 'Puxe água no Poço [E] para encher o Regador vazio.',
+            rewardHint: null,
+            readyToSleep: false,
+            targetOrderId: restriction.targetOrderId,
+            orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+          };
+        }
+
+        return {
+          tutorialDay: 2,
+          totalDays: TUTORIAL_MAX_DAYS,
+          stepNumber: 4,
+          totalSteps: TOTAL,
+          stepId: 'd2_water_plant',
+          dayLabel,
+          heading: en ? 'Water the Plant' : 'Regar a Planta',
+          body: en
+            ? 'Water the planted bed [E]. Without watering, the plant takes 1 extra day to grow.'
+            : 'Regue o canteiro plantado [E]. Se não regar, a planta demora 1 dia a mais para crescer.',
+          rewardHint: null,
+          readyToSleep: false,
+          targetOrderId: restriction.targetOrderId,
+          orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+        };
+      }
+
+      if (hasEmptyBed) {
+        if (hasPlantableItem) {
+          return {
+            tutorialDay: 2,
+            totalDays: TUTORIAL_MAX_DAYS,
+            stepNumber: 2,
+            totalSteps: TOTAL,
+            stepId: 'd2_plant_seed',
+            dayLabel,
+            heading: en ? 'Plant in Garden Bed' : 'Plantar no Canteiro',
+            body: en
+              ? 'Interact with the empty bed [E] and plant a seedling.'
+              : 'Interaja com o canteiro vazio [E] e plante uma muda.',
+            rewardHint: null,
+            readyToSleep: false,
+            targetOrderId: restriction.targetOrderId,
+            orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+          };
+        }
+
+        if (hasReadyBed) {
+          return {
+            tutorialDay: 2,
+            totalDays: TUTORIAL_MAX_DAYS,
+            stepNumber: 1,
+            totalSteps: TOTAL,
+            stepId: 'd2_harvest_bed',
+            dayLabel,
+            heading: en ? 'Harvest Garden Bed' : 'Colher Canteiro',
+            body: en
+              ? 'Harvest a ripe bed [E] beside the cabin to get seedlings for planting.'
+              : 'Colha um canteiro maduro [E] perto da cabana para conseguir mudas.',
+            rewardHint: null,
+            readyToSleep: false,
+            targetOrderId: restriction.targetOrderId,
+            orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+          };
+        }
+
+        return {
+          tutorialDay: 2,
+          totalDays: TUTORIAL_MAX_DAYS,
+          stepNumber: 2,
+          totalSteps: TOTAL,
+          stepId: 'd2_gather_seedling',
+          dayLabel,
+          heading: en ? 'Gather a Seedling' : 'Colher uma Muda',
+          body: en
+            ? 'Pick a flower or herb in the woods [E] to plant in the empty bed.'
+            : 'Colha uma flor ou erva na mata [E] para plantar no canteiro.',
+          rewardHint: null,
+          readyToSleep: false,
+          targetOrderId: restriction.targetOrderId,
+          orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+        };
+      }
+
+      if (hasReadyBed) {
+        return {
+          tutorialDay: 2,
+          totalDays: TUTORIAL_MAX_DAYS,
+          stepNumber: 1,
+          totalSteps: TOTAL,
+          stepId: 'd2_harvest_bed',
+          dayLabel,
+          heading: en ? 'Harvest Garden Bed' : 'Colher Canteiro',
+          body: en
+            ? 'Harvest a ripe bed [E] beside the cabin to free space for planting.'
+            : 'Colha um canteiro maduro [E] perto da cabana para liberar espaço de plantio.',
+          rewardHint: null,
+          readyToSleep: false,
+          targetOrderId: restriction.targetOrderId,
+          orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+        };
+      }
+    }
+
+    if (!input.dragonflyHydratedToday) {
+      if (input.wellBucketState === 'in_hand_full' || input.wellBucketState === undefined) {
+        return {
+          tutorialDay: 2,
+          totalDays: TUTORIAL_MAX_DAYS,
+          stepNumber: 6,
+          totalSteps: TOTAL,
+          stepId: 'd2_hydrate_dragonfly',
+          dayLabel,
+          heading: en ? 'Give Water to Dragonfly' : 'Dar Água à Libélula',
+          body: en
+            ? 'Give the water bucket to the dragonfly at the pier [E]. Without water, she cannot run or fly faster.'
+            : 'Dê o balde de água à libélula no cais [E]. Sem água, ela não consegue correr ou voar mais rápido.',
+          rewardHint: null,
+          readyToSleep: false,
+          targetOrderId: restriction.targetOrderId,
+          orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+        };
+      }
+
+      const wellHeading =
+        input.wellBucketState === 'bottom_water'
+          ? en
+            ? 'Pull Up Water Bucket'
+            : 'Puxar Balde do Poço'
+          : input.wellBucketState === 'top_full'
+          ? en
+            ? 'Take Water Bucket'
+            : 'Pegar Balde com Água'
+          : input.wellBucketState === 'in_hand_empty'
+          ? en
+            ? 'Refill Bucket at Well'
+            : 'Encher Balde no Poço'
+          : en
+          ? 'Draw Well Water'
+          : 'Tirar Água do Poço';
+
+      const wellBody =
+        input.wellBucketState === 'bottom_water'
+          ? en
+            ? 'Crank the Well [E] to pull up the full water bucket for your dragonfly.'
+            : 'Puxe a manivela do Poço [E] para subir o balde cheio para a libélula.'
+          : input.wellBucketState === 'top_full'
+          ? en
+            ? 'Pick up the full water bucket at the Well [E] for your dragonfly.'
+            : 'Pegue o balde cheio no Poço [E] para levar até a libélula.'
+          : input.wellBucketState === 'in_hand_empty'
+          ? en
+            ? 'Place the empty bucket on the Well [E] to draw fresh water.'
+            : 'Devolva o balde vazio ao Poço [E] para tirar água fresca.'
+          : en
+          ? 'Lower the bucket in the Well [E] beside the cabin to draw water for your dragonfly.'
+          : 'Use o Poço [E] ao lado da cabana para tirar água para a libélula.';
+
+      return {
+        tutorialDay: 2,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 5,
+        totalSteps: TOTAL,
+        stepId: 'd2_draw_well_water',
+        dayLabel,
+        heading: wellHeading,
+        body: wellBody,
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
+    if (input.wellBucketState === 'in_hand_empty') {
+      return {
+        tutorialDay: 2,
+        totalDays: TUTORIAL_MAX_DAYS,
+        stepNumber: 6,
+        totalSteps: TOTAL,
+        stepId: 'd2_return_bucket',
+        dayLabel,
+        heading: en ? 'Return Bucket to Well' : 'Devolver Balde ao Poço',
+        body: en
+          ? 'Return the empty bucket to the Well [E] to free your hands.'
+          : 'Devolva o balde vazio ao Poço [E] para liberar suas mãos.',
+        rewardHint: null,
+        readyToSleep: false,
+        targetOrderId: restriction.targetOrderId,
+        orderRestrictionReason: en ? restriction.reasonEn : restriction.reasonPt,
+      };
+    }
+
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 1,
+      stepNumber: 7,
       totalSteps: TOTAL,
       stepId: 'd2_wait_dusk',
       dayLabel,
@@ -983,7 +1232,7 @@ function evaluateDay2(
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 2,
+      stepNumber: 8,
       totalSteps: TOTAL,
       stepId: 'd2_accept_urgent',
       dayLabel,
@@ -1007,7 +1256,7 @@ function evaluateDay2(
       return {
         tutorialDay: 2,
         totalDays: TUTORIAL_MAX_DAYS,
-        stepNumber: 4,
+        stepNumber: 10,
         totalSteps: TOTAL,
         stepId: 'd2_pack_order',
         dayLabel,
@@ -1025,7 +1274,7 @@ function evaluateDay2(
     return {
       tutorialDay: 2,
       totalDays: TUTORIAL_MAX_DAYS,
-      stepNumber: 3,
+      stepNumber: 9,
       totalSteps: TOTAL,
       stepId: 'd2_brew_order',
       dayLabel,
@@ -1044,7 +1293,7 @@ function evaluateDay2(
   return {
     tutorialDay: 2,
     totalDays: TUTORIAL_MAX_DAYS,
-    stepNumber: 5,
+    stepNumber: 11,
     totalSteps: TOTAL,
     stepId: 'd2_deliver_urgent',
     dayLabel,
@@ -1243,8 +1492,8 @@ function evaluateDay3(
     dayLabel,
     heading: en ? `Deliver in ${townName}` : `Entregar em ${townName}`,
     body: en
-      ? `Fly to ${townName} and deliver box [4]. Crouch [Ctrl] or retreat to the cabin if a monster spots you.`
-      : `Voe para ${townName} e entregue a caixa [4]. Agache [Ctrl] ou recue à cabana se um monstro avistar você.`,
+      ? `Fly to ${townName} and deliver box [4].`
+      : `Voe para ${townName} e entregue a caixa [4].`,
     rewardHint: null,
     readyToSleep: false,
     targetOrderId: restriction.targetOrderId,

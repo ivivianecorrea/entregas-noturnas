@@ -402,7 +402,9 @@ export const TownDialogueModal: React.FC<TownDialogueModalProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-base font-bold">
                 <span className="text-lg">{packedLabel}</span>
-                <span>{getOrderTagLabel(order.tag, lang)}</span>
+                {order.tag === 'entrega urgente' && (
+                  <span>{getOrderTagLabel(order.tag, lang)}</span>
+                )}
               </div>
               <div className="mt-1 text-base font-bold">
                 {en ? 'Contents' : 'Conteúdo'}: {reqCount >= 2 ? `${reqCount}x ` : ''}

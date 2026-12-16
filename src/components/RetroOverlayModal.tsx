@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   formatOrderAcceptedTime,
   formatOrderTagWithDeadline,
+  formatOrderUrgentDeadlineClock,
   formatOrderUrgentDeadlineText,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
@@ -24,7 +25,6 @@ import {
 import { isNightPeriod } from '../game/timeCycle';
 import {
   computeDeliveryReward,
-  getDragonflyCargoLevel,
   getMaxActiveParcels,
 } from '../game/townCatalog';
 import {
@@ -217,7 +217,6 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
     .map((id) => hud.deliveries.find((d) => d.id === id && !d.delivered) ?? null)
     .filter((d): d is DeliveryOrder => d !== null);
   const maxContracts = getMaxActiveParcels(hud.upgrades);
-  const cargoLevel = getDragonflyCargoLevel(hud.upgrades);
   const openOrders = hud.deliveries.filter((d) => !d.delivered);
   const historyOrders = hud.orderHistory ?? [];
 
@@ -238,12 +237,9 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
     const potionDisplay = getPotionName(inspectedOrder.potionId, lang);
     const tagDisplay = formatOrderTagWithDeadline(inspectedOrder, lang);
     const acceptedTime = formatOrderAcceptedTime(inspectedOrder);
+    const deadlineClock = formatOrderUrgentDeadlineClock(inspectedOrder);
     const remainingHours = computeUrgentRemainingHours(inspectedOrder, hud.hourFloat);
     const urgentHours = getOrderUrgentDeadlineHours(inspectedOrder);
-    const carriedForThisOrder =
-      hud.carriedParcels?.find((p) => p.orderId === inspectedOrder.id) ?? null;
-    const packedCount = hud.packedBoxes[inspectedOrder.townId];
-    const looseCount = hud.craftedPotions[inspectedOrder.potionId];
     const orderIngredientNames = getPotionIngredients(inspectedOrder.potionId).map((ingId) =>
       getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
     );
@@ -296,16 +292,23 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
               >
                 <div className="px-6 text-xs font-bold uppercase tracking-wider text-[#1f1208]">
                   {en ? 'Order' : 'Pedido'} #{inspectedOrder.orderNumber}
-                  {en ? ' · Active Contract' : ' · Contrato Ativo'}
                 </div>
-                {(acceptedTime || remainingHours !== null) && (
+                {(acceptedTime || deadlineClock || remainingHours !== null) && (
                   <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 text-[11px] font-bold text-[#4a2b14]">
                     {acceptedTime && (
                       <span>
                         {en ? `Order accepted at ${acceptedTime}` : `Pedido aceito às ${acceptedTime}`}
                       </span>
                     )}
-                    {acceptedTime && remainingHours !== null && <span aria-hidden="true">·</span>}
+                    {acceptedTime && (deadlineClock || remainingHours !== null) && (
+                      <span aria-hidden="true">·</span>
+                    )}
+                    {deadlineClock && (
+                      <span className="text-[#8f1815]">
+                        {en ? `Due ${deadlineClock}` : `Limite ${deadlineClock}`}
+                      </span>
+                    )}
+                    {deadlineClock && remainingHours !== null && <span aria-hidden="true">·</span>}
                     {remainingHours !== null && (
                       <span className="text-[#8f1815]">
                         {formatUrgentRemainingShort(remainingHours, lang)}
@@ -313,14 +316,6 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                     )}
                   </div>
                 )}
-                <div className="mt-0.5 text-[11px] font-bold text-[#4a2b14]">
-                  {en ? 'Cargo' : 'Carga'}: {activeIds.length}/{maxContracts}{' '}
-                  {cargoLevel >= 1
-                    ? en
-                      ? `(Dragonfly Rack Lv.${cargoLevel})`
-                      : `(Bagageiro Nv.${cargoLevel})`
-                    : ''}
-                </div>
                 <h2
                   id="retro-full-order-title"
                   className="mt-1 text-xl font-bold leading-snug text-[#1f1208]"
@@ -374,36 +369,16 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                   <div className="text-base font-bold text-[#1f1208]">
                     {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
                   </div>
-                  <div
-                    className={`text-xs uppercase ${
-                      urgentHours !== null ? 'font-bold text-[#7a1612]' : 'text-[#1f1208]'
-                    }`}
-                  >
-                    ({tagDisplay})
-                  </div>
+                  {inspectedOrder.tag === 'entrega urgente' && (
+                    <div className="text-xs font-bold uppercase text-[#7a1612]">
+                      ({tagDisplay})
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
 
             <div className="mt-4 border-t border-[#4a2b14]/45 pt-3 text-sm font-bold text-[#1f1208]">
-              {(carriedForThisOrder ||
-                (!hud.carriedParcels?.length && packedCount > 0) ||
-                looseCount > 0) && (
-                <div className="mb-2 text-xs font-bold text-[#1f1208]">
-                  {carriedForThisOrder
-                    ? en
-                      ? `Sealed box (${carriedForThisOrder.slot === 'rack' ? 'Rear Rack' : 'In Hands'})`
-                      : `Caixa lacrada (${carriedForThisOrder.slot === 'rack' ? 'Traseira' : 'Em Mãos'})`
-                    : !hud.carriedParcels?.length && packedCount > 0
-                    ? en
-                      ? `Sealed box (${packedCount}x)`
-                      : `Caixa lacrada (${packedCount}x)`
-                    : en
-                    ? `Potion ready (${looseCount}x)`
-                    : `Poção pronta (${looseCount}x)`}
-                </div>
-              )}
-
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
@@ -497,7 +472,7 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
             id="retro-list-title"
             className="font-map-title border-b-2 border-[#4a2b14]/45 pb-2 text-xl font-bold uppercase tracking-wider text-[#1f1208] sm:text-2xl"
           >
-            {en ? 'Accepted Orders' : 'Pedidos Aceitos'} ({activeOrders.length}/{maxContracts})
+            {en ? 'Accepted Orders' : 'Pedidos Aceitos'}
           </h2>
 
           {/* Prévias resumidas para 1 ou mais pedidos aceitos (clique para abrir o pergaminho completo) */}
@@ -508,6 +483,7 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                   const ordTownDisplay = getTownName(ord.townId, lang, ord.townName);
                   const ordHouseDisplay = getOrderHouseShortLabel(ord, lang);
                   const ordAcceptedTime = formatOrderAcceptedTime(ord);
+                  const ordDeadlineClock = formatOrderUrgentDeadlineClock(ord);
                   const ordUrgentHours = getOrderUrgentDeadlineHours(ord);
                   const ordRemainingHours = computeUrgentRemainingHours(ord, hud.hourFloat);
                   const isUrgent = ordUrgentHours !== null;
@@ -549,7 +525,7 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Horário fixo de aceitação + prazo restante logo ao lado (somente se urgente) */}
+                      {/* Horário fixo de aceitação + horário limite e prazo restante logo ao lado (somente se urgente) */}
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-[#5c3a1d]/30 pt-1.5 text-xs text-[#3b2210] sm:text-sm">
                         {ordAcceptedTime && (
                           <span className="font-bold">
@@ -558,9 +534,19 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                               : `Aceito às ${ordAcceptedTime}`}
                           </span>
                         )}
-                        {isUrgent && ordRemainingHours !== null && (
+                        {isUrgent && ordDeadlineClock && (
                           <>
                             {ordAcceptedTime && <span aria-hidden="true">·</span>}
+                            <span className="font-bold text-[#8f1815]">
+                              {en ? `Due ${ordDeadlineClock}` : `Limite ${ordDeadlineClock}`}
+                            </span>
+                          </>
+                        )}
+                        {isUrgent && ordRemainingHours !== null && (
+                          <>
+                            {(ordAcceptedTime || ordDeadlineClock) && (
+                              <span aria-hidden="true">·</span>
+                            )}
                             <span className="font-bold text-[#8f1815]">
                               {formatUrgentRemainingShort(ordRemainingHours, lang)}
                               {ordUrgentDeadlineLabel ? ` (${ordUrgentDeadlineLabel})` : ''}
@@ -579,10 +565,10 @@ export const RetroOverlayModal: React.FC<RetroOverlayModalProps> = ({
                     return (
                       <div className="font-map-hand border border-dashed border-[#5c3a1d]/55 bg-[#f6ead0]/30 px-3 py-2 text-center text-sm font-bold text-[#4a2b14]">
                         {en
-                          ? `Free slot on Dragonfly Rear Rack (${activeOrders.length}/${maxContracts}): accept up to ${freeSlots} more ${
+                          ? `Free slot on Dragonfly Rear Rack: accept up to ${freeSlots} more ${
                               freeSlots === 1 ? 'order' : 'orders'
                             } at the cabin Order Board!`
-                          : `Espaço livre na Traseira da Libélula (${activeOrders.length}/${maxContracts}): aceite mais ${freeSlots} ${
+                          : `Espaço livre na Traseira da Libélula: aceite mais ${freeSlots} ${
                               freeSlots === 1 ? 'pedido' : 'pedidos'
                             } no Mural da cabana!`}
                       </div>

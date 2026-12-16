@@ -264,6 +264,7 @@ import {
   getMaxLanternOilForUpgrade,
   getMaxOilFlasksForUpgrade,
   getMaxPotionsForUpgrade,
+  getOfferCost,
   getRecipientDialogue,
   hasFragileProtection,
   MAX_CABIN_OIL_CHARGES,
@@ -804,6 +805,7 @@ export class VesperaEngine {
   private cabinOilCharges = MAX_CABIN_OIL_CHARGES;
   private carryingPurchasedOilBarrel = false;
   private completedDeliveriesCount = 0;
+  private dayDeliveriesCount = 0;
   private tutorialCompleted = false;
   private tutorialReturnedToCabin = false;
   private tutorialRewardGranted = false;
@@ -839,6 +841,8 @@ export class VesperaEngine {
     sneezeCooldown?: number;
     emptyFlasks: number;
     completedDeliveriesCount: number;
+    dayDeliveriesCount?: number;
+    orderHistory?: OrderHistoryEntry[];
     tutorialCompleted: boolean;
     tutorialReturnedToCabin: boolean;
     tutorialProgress?: TutorialProgressState;
@@ -1367,6 +1371,7 @@ export class VesperaEngine {
     this.persistRaincoatState();
     this.emptyFlasks = 0;
     this.completedDeliveriesCount = 0;
+    this.dayDeliveriesCount = 0;
     this.townReputation = createInitialTownReputation();
     this.orderHistory = [];
     this.activeOrderStampEvent = null;
@@ -1555,6 +1560,10 @@ export class VesperaEngine {
     this.persistRaincoatState();
     this.emptyFlasks = snap.emptyFlasks;
     this.completedDeliveriesCount = snap.completedDeliveriesCount;
+    this.dayDeliveriesCount = snap.dayDeliveriesCount ?? 0;
+    if (snap.orderHistory) {
+      this.orderHistory = snap.orderHistory.map((h) => ({ ...h }));
+    }
     this.tutorialCompleted = snap.tutorialCompleted;
     this.tutorialReturnedToCabin = snap.tutorialReturnedToCabin;
     this.tutorialRewardGranted = false;
@@ -1674,6 +1683,8 @@ export class VesperaEngine {
       sneezeCooldown: this.sneezeCooldown,
       emptyFlasks: this.emptyFlasks,
       completedDeliveriesCount: this.completedDeliveriesCount,
+      dayDeliveriesCount: this.dayDeliveriesCount,
+      orderHistory: this.orderHistory.map((h) => ({ ...h })),
       tutorialCompleted: this.tutorialCompleted,
       tutorialReturnedToCabin: this.tutorialReturnedToCabin,
       tutorialProgress: {
@@ -1973,6 +1984,7 @@ export class VesperaEngine {
 
     this.maturedBedsToastCount = 0;
     if (advanceNightGrowth) {
+      this.dayDeliveriesCount = 0;
       for (const bed of this.gardenBeds) {
         if (advanceGardenBedNight(bed)) {
           this.maturedBedsToastCount += 1;
@@ -2509,7 +2521,35 @@ export class VesperaEngine {
     this.closeBackpack3D();
   }
 
+  private isDay2LanternTutorialStepActive(): boolean {
+    return (
+      this.day === 2 &&
+      !this.tutorialProgress.completedDays.includes(2) &&
+      this.getDeliveredTodayCountForCurrentDay() > 0 &&
+      this.upgrades.lanternLevel < 1
+    );
+  }
+
   public buyShopOffer(shopId: ShopId, offerId: string) {
+    if (this.isDay2LanternTutorialStepActive()) {
+      if (offerId === 'lantern_capacity' && this.barkCoins < 120) {
+        this.barkCoins = 120;
+      } else if (offerId !== 'lantern_capacity') {
+        const offer = SHOP_CATALOG[shopId]?.offers.find((o) => o.id === offerId);
+        const offerCost = offer ? getOfferCost(offer, this.upgrades) : 0;
+        if (offer && this.barkCoins >= offerCost && this.barkCoins - offerCost < 120) {
+          this.audio.playHurt();
+          this.showToast(
+            this.t(
+              'Reserve 120 moedas para comprar a 1ª melhoria do Lampião no Ateliê de Lanternas!',
+              'Keep at least 120 coins to buy the 1st Lantern upgrade at the Lantern Atelier!'
+            )
+          );
+          this.emitHud();
+          return;
+        }
+      }
+    }
     const res = purchaseShopOffer(
       shopId,
       offerId,
@@ -3224,6 +3264,7 @@ export class VesperaEngine {
 
     order.delivered = true;
     this.completedDeliveriesCount += 1;
+    this.dayDeliveriesCount += 1;
     const rainingNow = this.weatherState.kind !== 'clear';
     this.recordAchievementUpdate((s) => {
       s.totalDeliveries += 1;
@@ -3414,6 +3455,7 @@ export class VesperaEngine {
     return getDeliveredTodayCount({
       day: this.day,
       deliveries: this.deliveries,
+      deliveredTodayCount: this.dayDeliveriesCount,
       orderHistory: this.orderHistory,
     });
   }
@@ -3423,6 +3465,7 @@ export class VesperaEngine {
       day: this.day,
       tutorialProgress: this.tutorialProgress,
       deliveries: this.deliveries,
+      deliveredTodayCount: this.dayDeliveriesCount,
       orderHistory: this.orderHistory,
       lanternLevel: this.upgrades.lanternLevel,
     });
@@ -4578,6 +4621,11 @@ export class VesperaEngine {
     const stocked = ensureOrderBoardSlotsFilled(snap.deliveries, savedSeq, Math.random, this.day);
     this.deliveries = stocked.deliveries;
     this.nextOrderSequence = stocked.nextOrderSequence;
+    this.dayDeliveriesCount = getDeliveredTodayCount({
+      day: this.day,
+      deliveries: this.deliveries,
+      orderHistory: this.orderHistory,
+    });
     this.syncDeliveryVisuals();
     syncTownVillagerOrders(this.world.townResidents, this.deliveries);
     this.syncActiveParcelVisual();
@@ -11435,14 +11483,7 @@ export class VesperaEngine {
         const order = this.getOrderForDeliveryInteractable(best.id);
         if (order) {
           const isNight = isNightPeriod(this.hourFloat);
-          const handParcel = this.getHandParcel();
           const hasMatchingBox = this.carriedParcels.some((p) => p.orderId === order.id);
-          const holdingRightBox =
-            this.leftHandItem === 'parcel_box' &&
-            handParcel !== null &&
-            handParcel.orderId === order.id;
-          const inRack =
-            this.carriedParcels.some((p) => p.slot === 'rack' && p.orderId === order.id);
           const townDisp = getTownName(order.townId, lang, order.townName);
           const recipDisp = getRecipientName(order.recipient, lang);
           const houseDisp = order.houseLabel
@@ -11458,7 +11499,7 @@ export class VesperaEngine {
                   `Entregas apenas à noite · ${recipDisp}`,
                   `Deliveries closed by day · ${recipDisp}`
                 )
-              : holdingRightBox
+              : hasMatchingBox
               ? this.t(
                   `[E] Entregar Caixa · ${recipDisp}`,
                   `[E] Deliver Box · ${recipDisp}`
@@ -12433,11 +12474,8 @@ export class VesperaEngine {
       if (order && !order.delivered) {
         const isNight = isNightPeriod(this.hourFloat);
         const handParcel = this.getHandParcel();
-        const holdingRightBox =
-          this.leftHandItem === 'parcel_box' &&
-          handParcel !== null &&
-          handParcel.orderId === order.id;
-        if (holdingRightBox) {
+        const hasMatchingBox = this.carriedParcels.some((p) => p.orderId === order.id);
+        if (hasMatchingBox) {
           if (!isNight) {
             this.audio.playHurt();
             this.showToast(
@@ -12452,6 +12490,7 @@ export class VesperaEngine {
           return;
         }
         const holdingWrongBox =
+          !hasMatchingBox &&
           this.leftHandItem === 'parcel_box' &&
           handParcel !== null &&
           handParcel.orderId !== order.id;
@@ -12760,7 +12799,6 @@ export class VesperaEngine {
           const res = harvestGardenBed(bed, lang);
           if (res.ok && res.ingredientId) {
             const added = this.addIngredientClamped(res.ingredientId, 2);
-            this.tutorialProgress.flags.plantedOrWateredBed = true;
             this.recordAchievementUpdate((s) => {
               s.gardenHarvests += 1;
               return true;
@@ -13339,6 +13377,14 @@ export class VesperaEngine {
   }
 
   private openDialogue(dialogue: ActiveDialogue) {
+    if (
+      dialogue.kind === 'shop' &&
+      dialogue.shopId === 'lantern_atelier' &&
+      this.isDay2LanternTutorialStepActive() &&
+      this.barkCoins < 120
+    ) {
+      this.barkCoins = 120;
+    }
     this.activeDialogue = dialogue;
     this.keysHeld.clear();
     this.isDraggingLook = false;
@@ -13451,6 +13497,9 @@ export class VesperaEngine {
         isCarryingBox: this.isCarryingBox(),
         isMounted: this.body.isMounted,
         dragonflyHydratedToday: this.dragonflyCare.hydratedToday,
+        wellBucketState: this.dragonflyCare.wellBucketState,
+        wateringCanWater: this.dragonflyCare.wateringCanWater,
+        seeds: this.seeds,
         polaroidShotsCount:
           this.bestiaryDiscoveredIds.length + this.scenicPolaroidPhotos.length,
         playerX: roundedX,
@@ -13560,6 +13609,9 @@ export class VesperaEngine {
       onSafeShortcut ? 1 : 0,
       Math.round(escalation * 100),
       this.completedDeliveriesCount,
+      this.dayDeliveriesCount,
+      this.dragonflyCare.wellBucketState,
+      this.dragonflyCare.wateringCanWater,
       this.tutorialCompleted ? 1 : 0,
       this.tutorialReturnedToCabin ? 1 : 0,
       this.hasRaincoat ? 1 : 0,
@@ -13792,6 +13844,7 @@ export class VesperaEngine {
       dragonflyYaw: this.world.dragonflyGroup.rotation.y,
       altitude: Math.max(0, Math.round(this.body.y - floorHeightAt(this.body.x, this.body.z))),
       completedDeliveriesCount: this.completedDeliveriesCount,
+      dayDeliveriesCount: this.dayDeliveriesCount,
       currentDeliveryNumber: nextOrder?.orderNumber ?? this.completedDeliveriesCount + 1,
       tutorialCompleted: this.tutorialCompleted,
       tutorialReturnedToCabin: this.tutorialReturnedToCabin,

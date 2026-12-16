@@ -7,11 +7,7 @@ import {
   mergeCompatibleGeometries,
 } from './treeBuilder';
 import { mergeStaticGroupMeshes } from './geometryMerge';
-import {
-  FLIGHT_HAZARD_ZONES,
-  isInCrossroadsFog,
-  scrambleSignText,
-} from './nightMonsters';
+import { FLIGHT_HAZARD_ZONES } from './nightMonsters';
 import {
   buildNightMonsters,
   buildRoadGiantVisual,
@@ -72,13 +68,11 @@ import {
   getOrderBoardVisibleSlots,
   getOrderBoxScaleFactor,
 } from './alchemy';
-import { getSignpostLines, type GameLanguage } from './i18n';
+import type { GameLanguage } from './i18n';
 import { createPotionModelKit } from './potionModels';
 import { GARDEN_DRY_GROWTH_DAYS, GARDEN_WATERED_GROWTH_DAYS } from './garden';
 import {
   bridgeDeckHeightAt,
-  NARROW_BRIDGES,
-  ROUTE_CROSSROADS,
   sampleRoutePoint,
   TOWN_ROUTES,
   TRUNK_PATH,
@@ -616,14 +610,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   root.add(terrainMesh);
   groundSurfaceTargets.push(terrainMesh);
 
-  // 2. Long winding cobblestone paths & narrow bridges over ravines
-  const isOverBridgeSpan = (mx: number, mz: number): boolean => {
-    for (const b of NARROW_BRIDGES) {
-      if (Math.hypot(mx - b.x, mz - b.z) < b.length * 0.48) return true;
-    }
-    return false;
-  };
-
+  // 2. Continuous winding cobblestone paths connecting Cabin, Crossroads, and all 3 Towns
   const roadsGroup = new THREE.Group();
   const roadGroundSet = new Set<THREE.Object3D>();
   const addRoadSegment = (x1: number, z1: number, x2: number, z2: number, width: number) => {
@@ -634,7 +621,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       const t1 = (i + 1) / steps;
       const mx = THREE.MathUtils.lerp(x1, x2, (t0 + t1) * 0.5);
       const mz = THREE.MathUtils.lerp(z1, z2, (t0 + t1) * 0.5);
-      if (isOverBridgeSpan(mx, mz)) continue;
       const segLen = len / steps + 0.4;
       const segGeo = trackGeo(new THREE.PlaneGeometry(width, segLen));
       segGeo.rotateX(-Math.PI / 2);
@@ -661,61 +647,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   mergeStaticGroupMeshes(roadsGroup, {
     trackGeo,
     groundSurfaceSet: roadGroundSet,
-    groundSurfaceTargets,
-  });
-
-  // 2B. Wide Open-Top Wooden Plank Bridges over Dark Forest Streams / Ravines
-  const bridgesGroup = new THREE.Group();
-  const bridgeGroundSet = new Set<THREE.Object3D>();
-  for (const b of NARROW_BRIDGES) {
-    const bg = new THREE.Group();
-    bg.position.set(b.x, 0, b.z);
-    bg.rotation.y = b.yaw;
-
-    // Dark glistening forest stream along the ravine floor underneath the bridge
-    const stream = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(38, 5.6, 6, 2)),
-      mats.darkMirrorWaterMat
-    );
-    stream.rotation.x = -Math.PI / 2;
-    stream.position.set(0, -1.65, 0);
-    bg.add(stream);
-
-    // Wide open wooden plank deck (no overhead beams, arches, or narrow curbs)
-    const deck = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(b.width, 0.22, b.length, 3, 1, 6)),
-      mats.cabinWallMat
-    );
-    deck.position.set(0, b.deckY - 0.11, 0);
-    bg.add(deck);
-    bridgeGroundSet.add(deck);
-    groundSurfaceTargets.push(deck);
-
-    // Support pilings & cross-timbers strictly underneath deck
-    for (const pz of [-6.2, 0, 6.2]) {
-      const sleeper = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(b.width * 0.94, 0.18, 0.28)),
-        mats.barkMat
-      );
-      sleeper.position.set(0, b.deckY - 0.3, pz);
-      bg.add(sleeper);
-
-      for (const side of [-1, 1]) {
-        const piling = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 2.4, 6)),
-          mats.barkMat
-        );
-        piling.position.set(side * (b.width * 0.42), -1.02, pz);
-        bg.add(piling);
-      }
-    }
-
-    bridgesGroup.add(bg);
-  }
-  root.add(bridgesGroup);
-  mergeStaticGroupMeshes(bridgesGroup, {
-    trackGeo,
-    groundSurfaceSet: bridgeGroundSet,
     groundSurfaceTargets,
   });
 
@@ -5065,257 +4996,8 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   root.add(canopyArchesGroup);
   mergeStaticGroupMeshes(canopyArchesGroup, { trackGeo });
 
-  // 10. Placas de Direção das Encruzilhadas
-  // (Removido o antigo círculo azul semitransparente no chão em frente à cabana e nos cruzamentos:
-  //  a neblina azulada da floresta agora é aplicada automaticamente na cena durante a noite pelo ciclo dia/noite.)
-
+  // 10. Placas de direção nas estradas removidas para manter o trajeto livre de obstáculos
   const signposts: CrossroadsSignpost[] = [];
-  const mixHex = (a: number, b: number, t: number): string => {
-    const k = Math.max(0, Math.min(1, t));
-    const ar = (a >> 16) & 0xff;
-    const ag = (a >> 8) & 0xff;
-    const ab = a & 0xff;
-    const br = (b >> 16) & 0xff;
-    const bg = (b >> 8) & 0xff;
-    const bb = b & 0xff;
-    const r = Math.round(ar + (br - ar) * k);
-    const g = Math.round(ag + (bg - ag) * k);
-    const bl = Math.round(ab + (bb - ab) * k);
-    return `rgb(${r}, ${g}, ${bl})`;
-  };
-
-  const signpostPostGeo = trackGeo(
-    new THREE.BoxGeometry(
-      CROSSROADS_SIGNPOST_LAYOUT.postWidth,
-      CROSSROADS_SIGNPOST_LAYOUT.postHeight,
-      CROSSROADS_SIGNPOST_LAYOUT.postDepth
-    )
-  );
-  const signpostCleatGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.07, 0.16));
-  const signpostBackingGeo = trackGeo(
-    new THREE.BoxGeometry(
-      CROSSROADS_SIGNPOST_LAYOUT.boardWidth,
-      CROSSROADS_SIGNPOST_LAYOUT.boardHeight,
-      CROSSROADS_SIGNPOST_LAYOUT.boardDepth
-    )
-  );
-  const signpostCapGeo = trackGeo(
-    new THREE.BoxGeometry(
-      CROSSROADS_SIGNPOST_LAYOUT.capWidth,
-      CROSSROADS_SIGNPOST_LAYOUT.capHeight,
-      CROSSROADS_SIGNPOST_LAYOUT.capDepth
-    )
-  );
-  const signpostFaceGeo = trackGeo(
-    new THREE.PlaneGeometry(
-      CROSSROADS_SIGNPOST_LAYOUT.textWidth,
-      CROSSROADS_SIGNPOST_LAYOUT.textHeight
-    )
-  );
-  const signpostProxyGeo = trackGeo(
-    new THREE.BoxGeometry(2.0, CROSSROADS_SIGNPOST_LAYOUT.proxyHeight, 1.0)
-  );
-
-  for (const cfg of ROUTE_CROSSROADS) {
-    const sy = groundHeightAt(cfg.x, cfg.z);
-    const sg = new THREE.Group();
-    sg.position.set(cfg.x, sy, cfg.z);
-    sg.rotation.y = cfg.rotY;
-
-    // Lowered post + support cleat stop cleanly below the backing board so central wood
-    // never protrudes through the double-sided text planes.
-    const post = new THREE.Mesh(signpostPostGeo, mats.barkMat);
-    post.position.y = CROSSROADS_SIGNPOST_LAYOUT.postCenterY;
-    const cleat = new THREE.Mesh(signpostCleatGeo, mats.barkMat);
-    cleat.position.y = 0.87;
-    sg.add(post, cleat);
-
-    // Solid wooden backing board + top cap trim (no face texture stretching on sides/edges)
-    const signBacking = new THREE.Mesh(signpostBackingGeo, mats.cabinWallMat);
-    signBacking.position.y = CROSSROADS_SIGNPOST_LAYOUT.boardCenterY;
-    const signCap = new THREE.Mesh(signpostCapGeo, mats.barkMat);
-    signCap.position.y = CROSSROADS_SIGNPOST_LAYOUT.capY;
-    sg.add(signBacking, signCap);
-
-    const createSignFaceSurface = () => {
-      const signCanvas = document.createElement('canvas');
-      signCanvas.width = 256;
-      signCanvas.height = 144;
-      const sCtx = signCanvas.getContext('2d')!;
-      sCtx.imageSmoothingEnabled = false;
-      const signTex = new THREE.CanvasTexture(signCanvas);
-      signTex.minFilter = THREE.NearestFilter;
-      signTex.magFilter = THREE.NearestFilter;
-      signTex.generateMipmaps = false;
-      signTex.colorSpace = THREE.SRGBColorSpace;
-      textures.push(signTex);
-
-      const signFaceMat = mats.makeMat(
-        {
-          map: signTex,
-          emissive: 0x3c3428,
-          emissiveMap: signTex,
-          emissiveIntensity: 0.42,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        },
-        { affineScale: 0.25 }
-      );
-      return { sCtx, signTex, signFaceMat };
-    };
-
-    // Outbound face (-Z in local space -> faces cabin / pier, read while leaving cabin toward +Z)
-    const outboundFace = createSignFaceSurface();
-    // Return face (+Z in local space -> faces forest / fork, read while returning toward cabin)
-    const returnFace = createSignFaceSurface();
-
-    // Offset text planes 8mm in front of both backing faces with renderOrder=1 so lettering stays crisp and unobstructed
-    const signFrontPlane = new THREE.Mesh(signpostFaceGeo, returnFace.signFaceMat);
-    signFrontPlane.position.set(
-      0,
-      CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
-      CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ
-    );
-    signFrontPlane.renderOrder = 1;
-    const signBackPlane = new THREE.Mesh(signpostFaceGeo, outboundFace.signFaceMat);
-    signBackPlane.position.set(
-      0,
-      CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
-      -CROSSROADS_SIGNPOST_LAYOUT.textOffsetZ
-    );
-    signBackPlane.rotation.y = Math.PI;
-    signBackPlane.renderOrder = 1;
-    sg.add(signFrontPlane, signBackPlane);
-
-    const signProxy = new THREE.Mesh(signpostProxyGeo, hitProxyMat);
-    signProxy.position.y = CROSSROADS_SIGNPOST_LAYOUT.proxyCenterY;
-    sg.add(signProxy);
-
-    tagInteractable(sg, cfg.id);
-    root.add(sg);
-    interactableTargets.push(sg);
-
-    const info: InteractableInfo = {
-      id: cfg.id,
-      kind: 'signpost',
-      label: 'Placa de Direção',
-      hint: cfg.lines.join(' · '),
-      x: cfg.x,
-      y: sy + CROSSROADS_SIGNPOST_LAYOUT.boardCenterY,
-      z: cfg.z,
-      radius: 3.2,
-    };
-    interactables.push(info);
-
-    const paintSignFace = (
-      face: ReturnType<typeof createSignFaceSurface>,
-      displayLines: string[],
-      t: number,
-      effectiveTick: number,
-      seedOffset: number
-    ) => {
-      const { sCtx, signTex, signFaceMat } = face;
-      // High-contrast dark oak plaque when unscrambled vs eerie mist-slate when scrambled
-      sCtx.fillStyle = mixHex(0x222034, 0x2c1b0e, t);
-      sCtx.fillRect(0, 0, 256, 144);
-
-      // Pixelated runic noise speckles while scrambled (fades completely to 0 when revealed)
-      if (t < 0.96) {
-        const noiseCount = Math.round((1 - t) * 58);
-        sCtx.fillStyle = mixHex(0x495484, 0x6b4b2a, t);
-        for (let n = 0; n < noiseCount; n++) {
-          const rx = ((n * 53 + effectiveTick * 19 + cfg.x * 7 + seedOffset) & 63) * 4;
-          const ry = ((n * 37 + effectiveTick * 11 + cfg.z * 5 + seedOffset) & 31) * 4 + 8;
-          sCtx.fillRect(rx, ry, 4, 2);
-        }
-      }
-
-      // Outer & inner high-contrast pixel frame
-      sCtx.strokeStyle = mixHex(0x5f6b9e, 0xd6aa5c, t);
-      sCtx.lineWidth = 4;
-      sCtx.strokeRect(4, 4, 248, 136);
-      sCtx.strokeStyle = mixHex(0x3a4268, 0x6b4725, t);
-      sCtx.lineWidth = 2;
-      sCtx.strokeRect(10, 10, 236, 124);
-
-      // High-contrast crisp centered lettering
-      sCtx.font = 'bold 15px monospace';
-      sCtx.textAlign = 'center';
-      sCtx.textBaseline = 'middle';
-      const shadowColor = mixHex(0x10101e, 0x120904, t);
-      const textColor = mixHex(0xa8beff, 0xfff6dc, t);
-      displayLines.forEach((line, idx) => {
-        const txt = line.trim();
-        const yPos = 38 + idx * 34;
-        sCtx.fillStyle = shadowColor;
-        sCtx.fillText(txt, 129, yPos + 2, 228);
-        sCtx.fillStyle = textColor;
-        sCtx.fillText(txt, 128, yPos, 228);
-      });
-
-      signFaceMat.emissiveIntensity = 0.36 + t * 0.44;
-      signTex.needsUpdate = true;
-    };
-
-    let lastRenderedKey = '';
-    const signpostRecord: CrossroadsSignpost = {
-      id: cfg.id,
-      x: cfg.x,
-      z: cfg.z,
-      rotY: cfg.rotY,
-      lines: cfg.lines,
-      backLines: cfg.backLines,
-      outboundHint: cfg.lines.join(' · '),
-      returnHint: cfg.backLines.join(' · '),
-      inFogZone: isInCrossroadsFog(cfg.x, cfg.z),
-      revealProgress: 0,
-      interactable: info,
-      refreshSign: () => {},
-    };
-
-    const refreshSign = (
-      fogActive: boolean,
-      tick: number,
-      revealProgress = 0,
-      lang: GameLanguage = 'pt-BR'
-    ) => {
-      const outboundBase = getSignpostLines(cfg.id, lang, cfg.lines, 'outbound');
-      const returnBase = getSignpostLines(cfg.id, lang, cfg.backLines, 'return');
-      const reveal = fogActive ? Math.max(0, Math.min(1, revealProgress)) : 1;
-      const quantReveal = Math.round(reveal * 20);
-      const effectiveTick = reveal >= 0.99 ? 0 : tick;
-      const outboundDisplay =
-        reveal >= 0.99
-          ? outboundBase
-          : outboundBase.map((l, idx) => scrambleSignText(l, effectiveTick + idx, reveal));
-      const returnDisplay =
-        reveal >= 0.99
-          ? returnBase
-          : returnBase.map((l, idx) => scrambleSignText(l, effectiveTick + idx + 7, reveal));
-      const key = `${lang}:${quantReveal}:${outboundDisplay.join('|')}::${returnDisplay.join('|')}`;
-      if (key === lastRenderedKey) return;
-      lastRenderedKey = key;
-
-      paintSignFace(outboundFace, outboundDisplay, reveal, effectiveTick, 0);
-      paintSignFace(returnFace, returnDisplay, reveal, effectiveTick, 17);
-
-      if (reveal >= 0.85) {
-        info.label = lang === 'en' ? 'Trail Signpost' : 'Placa de Direção';
-        signpostRecord.outboundHint = outboundBase.join(' · ');
-        signpostRecord.returnHint = returnBase.join(' · ');
-      } else {
-        info.label = lang === 'en' ? 'Mist-Veiled Signpost' : 'Placa na Névoa';
-        signpostRecord.outboundHint = outboundDisplay.join(' · ');
-        signpostRecord.returnHint = returnDisplay.join(' · ');
-      }
-      info.hint = signpostRecord.outboundHint;
-    };
-    signpostRecord.refreshSign = refreshSign;
-    refreshSign(isInCrossroadsFog(cfg.x, cfg.z), 0, 0, 'pt-BR');
-
-    signposts.push(signpostRecord);
-  }
 
   // 11. Nocturnal Encounter Pool (1 reusable rig per archetype, activated by progression & route director)
   const monsters: NightMonsterVisual[] = buildNightMonsters({

@@ -817,16 +817,7 @@ export function generateForestFaunaPlacements(
 
   const sampleFrogCandidate = (hint: number, attempt: number): { x: number; z: number } => {
     const slot = (hint + Math.floor(attempt / 32)) % 9;
-    if (slot <= 1 && FOREST_LAKES.length > 1) {
-      const lake = FOREST_LAKES[1 + ((hint + attempt) % (FOREST_LAKES.length - 1))];
-      const ang = rand() * Math.PI * 2;
-      const dist = lakeShoreRadiusAtAngle(lake, ang) + 1.2 + rand() * 2.1;
-      return {
-        x: lake.x + Math.cos(ang) * dist,
-        z: lake.z + Math.sin(ang) * dist,
-      };
-    }
-    if (slot <= 6 || MIRROR_PUDDLES.length === 0) {
+    if (NARROW_BRIDGES.length > 0 && slot >= 2 && slot <= 6) {
       const b = NARROW_BRIDGES[(slot + Math.floor(attempt / 14)) % NARROW_BRIDGES.length];
       const sinY = Math.sin(b.yaw);
       const cosY = Math.cos(b.yaw);
@@ -839,12 +830,25 @@ export function generateForestFaunaPlacements(
         z: b.z - alongStream * sinY + acrossStream * cosY,
       };
     }
-    const puddle = MIRROR_PUDDLES[(hint + attempt) % MIRROR_PUDDLES.length];
+    if (MIRROR_PUDDLES.length > 0 && slot >= 7) {
+      const puddle = MIRROR_PUDDLES[(hint + attempt) % MIRROR_PUDDLES.length];
+      const ang = rand() * Math.PI * 2;
+      const dist = puddle.radius + 1.4 + rand() * 1.6;
+      return {
+        x: puddle.x + Math.cos(ang) * dist,
+        z: puddle.z + Math.sin(ang) * dist,
+      };
+    }
+    const lakeCount = Math.max(1, FOREST_LAKES.length - 1);
+    const lake =
+      FOREST_LAKES.length > 1
+        ? FOREST_LAKES[1 + ((hint + attempt + slot) % lakeCount)]
+        : FOREST_LAKES[0];
     const ang = rand() * Math.PI * 2;
-    const dist = puddle.radius + 1.4 + rand() * 1.6;
+    const dist = lakeShoreRadiusAtAngle(lake, ang) + 1.2 + rand() * 2.1;
     return {
-      x: puddle.x + Math.cos(ang) * dist,
-      z: puddle.z + Math.sin(ang) * dist,
+      x: lake.x + Math.cos(ang) * dist,
+      z: lake.z + Math.sin(ang) * dist,
     };
   };
 
@@ -1071,7 +1075,8 @@ export function generateForestFaunaPlacements(
         if (species === 'frog') {
           const cand = zone
             ? sampleWaterBankNear(zone.wx, zone.wz, step)
-            : (() => {
+            : NARROW_BRIDGES.length > 0
+            ? (() => {
                 const b = NARROW_BRIDGES[(idx + step) % NARROW_BRIDGES.length];
                 const sinY = Math.sin(b.yaw);
                 const cosY = Math.cos(b.yaw);
@@ -1079,6 +1084,15 @@ export function generateForestFaunaPlacements(
                 return {
                   x: b.x + (8.5 + (step % 4) * 1.6) * cosY + sideSign * 4.3 * sinY,
                   z: b.z - (8.5 + (step % 4) * 1.6) * sinY + sideSign * 4.3 * cosY,
+                };
+              })()
+            : (() => {
+                const lake = FOREST_LAKES[(idx + step) % FOREST_LAKES.length];
+                const ang = ((idx + step) * 1.37) % (Math.PI * 2);
+                const dist = lakeShoreRadiusAtAngle(lake, ang) + 1.25 + (step % 3) * 0.65;
+                return {
+                  x: lake.x + Math.cos(ang) * dist,
+                  z: lake.z + Math.sin(ang) * dist,
                 };
               })();
           fx = cand.x;

@@ -102,82 +102,9 @@ export const TOWN_ROUTES: Record<TownId, RouteWaypoint[]> = {
   ],
 };
 
-function makeBridgeBetween(
-  id: string,
-  townId: TownId,
-  p1: RouteWaypoint,
-  p2: RouteWaypoint,
-  width = 6.6,
-  length = 18
-): NarrowBridgeDef {
-  const x = (p1.x + p2.x) * 0.5;
-  const z = (p1.z + p2.z) * 0.5;
-  const yaw = Math.atan2(p2.x - p1.x, p2.z - p1.z);
-  return {
-    id,
-    townId,
-    x,
-    z,
-    yaw,
-    length,
-    width,
-    deckY: 0.12,
-  };
-}
+export const NARROW_BRIDGES: NarrowBridgeDef[] = [];
 
-export const NARROW_BRIDGES: NarrowBridgeDef[] = [
-  makeBridgeBetween('bridge-a1', 'mushroom_skylight', TOWN_ROUTES.mushroom_skylight[3], TOWN_ROUTES.mushroom_skylight[4]),
-  makeBridgeBetween('bridge-a2', 'mushroom_skylight', TOWN_ROUTES.mushroom_skylight[10], TOWN_ROUTES.mushroom_skylight[11]),
-  makeBridgeBetween('bridge-b1', 'mirror_bridge', TOWN_ROUTES.mirror_bridge[3], TOWN_ROUTES.mirror_bridge[4]),
-  makeBridgeBetween('bridge-b2', 'mirror_bridge', TOWN_ROUTES.mirror_bridge[10], TOWN_ROUTES.mirror_bridge[11]),
-  makeBridgeBetween('bridge-c1', 'willow_root', TOWN_ROUTES.willow_root[2], TOWN_ROUTES.willow_root[3]),
-  makeBridgeBetween('bridge-c2', 'willow_root', TOWN_ROUTES.willow_root[8], TOWN_ROUTES.willow_root[9]),
-];
-
-export const ROUTE_CROSSROADS: CrossroadsDef[] = [
-  {
-    id: 'sign-crossroads',
-    x: -2.4,
-    z: 30.2,
-    fogRadius: 13.5,
-    rotY: 0.28,
-    // Outbound face (seen when exiting cabin toward +Z): +X is left (<-), +Z is ahead (^), -X is right (->)
-    lines: ["<- ESPELHO D'AGUA", '^ RAIZ SALGUEIRO', '-> CLARABOIA COGUM.'],
-    // Return face (seen when walking back toward cabin along -Z): cabin ahead (^), cities behind (v), inverted L/R
-    backLines: ['^ CABANA & CAIS', 'v TRILHA P/ 3 CIDADES', '<- CLARAB. | ESPELHO ->'],
-    inFog: true,
-  },
-  {
-    id: 'sign-west-mid',
-    x: -171,
-    z: 160,
-    fogRadius: 11.5,
-    rotY: -0.45,
-    lines: ['^ CLARABOIA (NOROESTE)', 'v CABANA / ENCRUZ.', 'PONTE DE MADEIRA ADIANTE'],
-    backLines: ['^ CABANA / ENCRUZ.', 'v CLARABOIA COGUM.', 'TRILHA PRINCIPAL SUL'],
-    inFog: true,
-  },
-  {
-    id: 'sign-east-mid',
-    x: 187,
-    z: 162,
-    fogRadius: 11.5,
-    rotY: 0.45,
-    lines: ["^ ESPELHO D'AGUA", 'v CABANA / ENCRUZ.', 'COPA FECHADA ADIANTE'],
-    backLines: ['^ CABANA / ENCRUZ.', "v ESPELHO D'AGUA", 'TRILHA DE RETORNO'],
-    inFog: true,
-  },
-  {
-    id: 'sign-north-mid',
-    x: -55,
-    z: 246,
-    fogRadius: 11.5,
-    rotY: 0.2,
-    lines: ['^ RAIZ DO SALGUEIRO', 'v ENCRUZILHADA SUL', 'CUIDADO: NEVOA DENSA'],
-    backLines: ['^ CABANA / ENCRUZ.', 'v RAIZ DO SALGUEIRO', 'RETORNO PELA TRILHA'],
-    inFog: true,
-  },
-];
+export const ROUTE_CROSSROADS: CrossroadsDef[] = [];
 
 /**
  * Determines which face of a double-sided crossroads signpost a viewer at (viewerX, viewerZ) is looking at.
@@ -421,60 +348,21 @@ export function isPointInMirrorPuddle(x: number, z: number): boolean {
   return false;
 }
 
-export function bridgeApproachFlatnessAt(x: number, z: number): number {
-  let flat = 1;
-  for (const b of NARROW_BRIDGES) {
-    const d = Math.hypot(x - b.x, z - b.z);
-    if (d < 22) {
-      const t = Math.max(0, Math.min(1, (d - 11) / 11));
-      const s = t * t * (3 - 2 * t);
-      if (s < flat) flat = s;
-    }
-  }
-  return flat;
+export function bridgeApproachFlatnessAt(_x: number, _z: number): number {
+  return 1;
 }
 
 /**
- * Computes terrain ravine dip beneath narrow bridges so streams run cleanly underneath.
+ * Road bridges were removed so roads remain continuous with zero ravine dips.
  */
-export function bridgeRavineOffsetAt(x: number, z: number): number {
-  let minOffset = 0;
-  for (const b of NARROW_BRIDGES) {
-    const dx = x - b.x;
-    const dz = z - b.z;
-    if (Math.abs(dx) > 26 || Math.abs(dz) > 26) continue;
-    const sinY = Math.sin(b.yaw);
-    const cosY = Math.cos(b.yaw);
-    // along = distance along bridge span; across = distance perpendicular (along stream)
-    const along = dx * sinY + dz * cosY;
-    const across = Math.abs(dx * cosY - dz * sinY);
-    const halfSpan = b.length * 0.44;
-    if (Math.abs(along) < halfSpan + 1.2 && across < 22) {
-      const spanFactor = 1 - Math.max(0, Math.min(1, (Math.abs(along) - (halfSpan - 2.6)) / 3.8));
-      const streamFactor = 1 - Math.max(0, Math.min(1, (across - 12) / 10));
-      const dip = -2.15 * spanFactor * streamFactor;
-      if (dip < minOffset) minOffset = dip;
-    }
-  }
-  return minOffset;
+export function bridgeRavineOffsetAt(_x: number, _z: number): number {
+  return 0;
 }
 
 /**
- * Returns the bridge deck elevation if (x, z) lies on a wide open bridge plank deck, otherwise -Infinity.
+ * Road bridges were removed; returns -Infinity so movement uses continuous terrain elevation.
  */
-export function bridgeDeckHeightAt(x: number, z: number): number {
-  for (const b of NARROW_BRIDGES) {
-    const dx = x - b.x;
-    const dz = z - b.z;
-    if (Math.abs(dx) > 16 || Math.abs(dz) > 16) continue;
-    const sinY = Math.sin(b.yaw);
-    const cosY = Math.cos(b.yaw);
-    const along = dx * sinY + dz * cosY;
-    const across = Math.abs(dx * cosY - dz * sinY);
-    if (Math.abs(along) <= b.length * 0.5 + 0.9 && across <= b.width * 0.5 + 0.25) {
-      return b.deckY;
-    }
-  }
+export function bridgeDeckHeightAt(_x: number, _z: number): number {
   return -Infinity;
 }
 

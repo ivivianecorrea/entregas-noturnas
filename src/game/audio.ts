@@ -332,12 +332,13 @@ export function computeDragonflyWingBeatParams(
     1.25
   );
 
-  const intervalSec = clamp(0.138 - effort * 0.036, 0.092, 0.145);
-  const freqHz = 128 + effort * 34 + (beatParity % 2 === 0 ? 0 : 14);
-  const endFreqHz = freqHz * 0.68;
-  const durationSec = clamp(0.036 - effort * 0.005, 0.028, 0.038);
-  const volume = clamp(0.022 + effort * 0.014, 0.02, 0.038);
-  const filterHz = clamp(340 + effort * 150, 320, 520);
+  // Natural rapid dragonfly wingbeat cadence with soft low air-thrum + airy bandpass sweep
+  const intervalSec = clamp(0.118 - effort * 0.036, 0.072, 0.125);
+  const freqHz = 82 + effort * 24 + (beatParity % 2 === 0 ? 0 : 7);
+  const endFreqHz = freqHz * 0.62;
+  const durationSec = clamp(0.044 - effort * 0.008, 0.028, 0.046);
+  const volume = clamp(0.024 + effort * 0.016, 0.022, 0.044);
+  const filterHz = clamp(350 + effort * 140, 320, 520);
 
   return {
     intervalSec,
@@ -1764,10 +1765,13 @@ export class GameAudio {
   private activeSuspenseNodes: Array<{ stop?: () => void; disconnect: () => void }> = [];
   private stepParity = 0;
 
-  // Positional dragonfly airy wing-flutter audio nodes (noise-only, no tonal buzzers)
+  // Positional dragonfly airy wing-flutter audio nodes (organic air noise + subtle LFO modulation)
   private wingNoiseSource: AudioBufferSourceNode | null = null;
+  private wingBeatNoiseBuffer: AudioBuffer | null = null;
   private wingNoiseFilter: BiquadFilterNode | null = null;
   private wingNoiseGain: GainNode | null = null;
+  private wingLfoOsc: OscillatorNode | null = null;
+  private wingLfoGain: GainNode | null = null;
   private wingFilter: BiquadFilterNode | null = null;
   private wingGain: GainNode | null = null;
   private wingPanner: PannerNode | null = null;
@@ -2118,6 +2122,9 @@ export class GameAudio {
   }
 
   private ensureFlightAndWingNodes(ctx: AudioContext) {
+    if (!this.wingBeatNoiseBuffer) {
+      this.wingBeatNoiseBuffer = this.createPinkNoiseBuffer(ctx, 1.5);
+    }
     if (!this.wingGain) {
       const wingNoiseSource = ctx.createBufferSource();
       wingNoiseSource.buffer = this.createPinkNoiseBuffer(ctx, 2.5);
@@ -2125,16 +2132,29 @@ export class GameAudio {
 
       const wingNoiseFilter = ctx.createBiquadFilter();
       wingNoiseFilter.type = 'bandpass';
-      wingNoiseFilter.frequency.value = 420;
-      wingNoiseFilter.Q.value = 1.4;
+      wingNoiseFilter.frequency.value = 460;
+      wingNoiseFilter.Q.value = 1.15;
 
       const wingNoiseGain = ctx.createGain();
       wingNoiseGain.gain.value = 0.24;
 
+      if (typeof ctx.createOscillator === 'function') {
+        const wingLfoOsc = ctx.createOscillator();
+        wingLfoOsc.type = 'sine';
+        wingLfoOsc.frequency.value = 18;
+        const wingLfoGain = ctx.createGain();
+        wingLfoGain.gain.value = 0.085;
+        wingLfoOsc.connect(wingLfoGain);
+        wingLfoGain.connect(wingNoiseGain.gain);
+        wingLfoOsc.start();
+        this.wingLfoOsc = wingLfoOsc;
+        this.wingLfoGain = wingLfoGain;
+      }
+
       const wingFilter = ctx.createBiquadFilter();
       wingFilter.type = 'lowpass';
       wingFilter.frequency.value = 540;
-      wingFilter.Q.value = 0.9;
+      wingFilter.Q.value = 0.75;
 
       const wingGain = ctx.createGain();
       wingGain.gain.value = 0;
@@ -2594,12 +2614,19 @@ export class GameAudio {
       }
     }
 
+    if (this.wingNoiseFilter) {
+      this.wingNoiseFilter.frequency.setTargetAtTime(params.wingFilterHz * 1.15, now, 0.08);
+    }
+    if (this.wingLfoOsc) {
+      this.wingLfoOsc.frequency.setTargetAtTime(params.wingFlutterHz, now, 0.08);
+    }
     if (this.wingFilter) {
       this.wingFilter.frequency.setTargetAtTime(params.wingFilterHz, now, 0.08);
     }
+    const aerialMix = 1 - clamp(input.groundRunFactor ?? 0, 0, 1);
     if (this.wingNoiseGain) {
       this.wingNoiseGain.gain.setTargetAtTime(
-        input.mounted ? 0.34 * (1 - clamp(input.groundRunFactor ?? 0, 0, 1)) : 0,
+        input.mounted ? 0.34 * aerialMix : 0,
         now,
         0.08
       );
@@ -2621,7 +2648,7 @@ export class GameAudio {
           input.boostActive,
           this.wingBeatParity++
         );
-        this.playDragonflyWingBeatAt(ctx, beatTime, beatParams);
+        this.playDragonflyWingBeatAt(ctx, beatTime, beatParams, aerialMix);
         this.nextWingBeatTime = beatTime + beatParams.intervalSec;
       }
     } else {
@@ -2642,37 +2669,88 @@ export class GameAudio {
   private playDragonflyWingBeatAt(
     ctx: AudioContext,
     when: number,
-    params: DragonflyWingBeatParams
+    params: DragonflyWingBeatParams,
+    mixScale = 1
   ) {
-    const osc = ctx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(params.freqHz, when);
-    osc.frequency.exponentialRampToValueAtTime(params.endFreqHz, when + params.durationSec);
+    const effectiveVol = Math.max(0.001, params.volume * clamp(mixScale, 0, 1));
+    const destination: AudioNode =
+      this.wingPanner ?? this.wingFallbackDistGain ?? this.getBus(ctx, 'sfx');
 
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(params.filterHz, when);
-    lp.Q.value = 0.75;
+    // 1. Organic airy wingbeat whoosh (filtered pink-noise puff with downward sweep)
+    const buffer =
+      this.wingBeatNoiseBuffer ?? (this.wingBeatNoiseBuffer = this.createPinkNoiseBuffer(ctx, 1.5));
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = buffer;
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0004, when);
-    gain.gain.linearRampToValueAtTime(params.volume, when + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0004, when + params.durationSec);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(120, when);
 
-    osc.connect(lp);
-    lp.connect(gain);
-    gain.connect(this.getBus(ctx, 'sfx'));
-    osc.onended = () => {
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(params.filterHz * 1.35, when);
+    bp.frequency.exponentialRampToValueAtTime(
+      Math.max(160, params.filterHz * 0.72),
+      when + params.durationSec
+    );
+    bp.Q.value = 1.25;
+
+    const airGain = ctx.createGain();
+    airGain.gain.setValueAtTime(0.0002, when);
+    airGain.gain.linearRampToValueAtTime(effectiveVol * 1.18, when + params.durationSec * 0.34);
+    airGain.gain.exponentialRampToValueAtTime(0.0002, when + params.durationSec);
+
+    noiseSrc.connect(hp);
+    hp.connect(bp);
+    bp.connect(airGain);
+    airGain.connect(destination);
+
+    const offset = (this.wingBeatParity * 0.17) % 0.9;
+    noiseSrc.onended = () => {
       try {
-        osc.disconnect();
-        lp.disconnect();
-        gain.disconnect();
+        noiseSrc.disconnect();
+        hp.disconnect();
+        bp.disconnect();
+        airGain.disconnect();
       } catch {
         // ignore
       }
     };
-    osc.start(when);
-    osc.stop(when + params.durationSec + 0.008);
+    noiseSrc.start(when, offset, params.durationSec + 0.012);
+
+    // 2. Subtle soft low-end membrane air-thrum (sine only, heavily lowpassed)
+    const thrumOsc = ctx.createOscillator();
+    thrumOsc.type = 'sine';
+    thrumOsc.frequency.setValueAtTime(params.freqHz, when);
+    thrumOsc.frequency.exponentialRampToValueAtTime(
+      Math.max(40, params.endFreqHz),
+      when + params.durationSec
+    );
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(185, when);
+    lp.Q.value = 0.65;
+
+    const thrumGain = ctx.createGain();
+    thrumGain.gain.setValueAtTime(0.0002, when);
+    thrumGain.gain.linearRampToValueAtTime(effectiveVol * 0.34, when + 0.005);
+    thrumGain.gain.exponentialRampToValueAtTime(0.0002, when + params.durationSec);
+
+    thrumOsc.connect(lp);
+    lp.connect(thrumGain);
+    thrumGain.connect(destination);
+    thrumOsc.onended = () => {
+      try {
+        thrumOsc.disconnect();
+        lp.disconnect();
+        thrumGain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+    thrumOsc.start(when);
+    thrumOsc.stop(when + params.durationSec + 0.008);
   }
 
   public silenceDragonflyFlightAudio() {
@@ -7009,10 +7087,15 @@ export class GameAudio {
 
     this.stopAndDisconnect(this.wingNoiseSource);
     this.wingNoiseSource = null;
+    this.wingBeatNoiseBuffer = null;
     this.stopAndDisconnect(this.wingNoiseFilter);
     this.wingNoiseFilter = null;
     this.stopAndDisconnect(this.wingNoiseGain);
     this.wingNoiseGain = null;
+    this.stopAndDisconnect(this.wingLfoOsc);
+    this.wingLfoOsc = null;
+    this.stopAndDisconnect(this.wingLfoGain);
+    this.wingLfoGain = null;
     this.stopAndDisconnect(this.wingFilter);
     this.wingFilter = null;
     this.stopAndDisconnect(this.wingGain);

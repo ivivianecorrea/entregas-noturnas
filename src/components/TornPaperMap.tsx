@@ -11,7 +11,6 @@ import {
   computeForestMapActorMarkers,
   MAP_CANVAS_H,
   MAP_CANVAS_W,
-  NARROW_BRIDGES,
   PIER_POS,
   toForestMapCoords,
   TOWN_ROUTES,
@@ -165,23 +164,7 @@ function drawTornMapCanvas(
   // Subtle clean top divider line below the map title (no bottom footer divider)
   drawPixelLine(ctx, 16, 30, CANVAS_W - 17, 30, '#b99b66', 1);
 
-  // 2. Soft clean streams beneath bridges & small Cabin pond (no clutter dots on roads)
-  for (const b of NARROW_BRIDGES) {
-    const sx = Math.cos(b.yaw);
-    const sz = -Math.sin(b.yaw);
-    const pts: Array<{ x: number; y: number }> = [];
-    for (let s = -16; s <= 16; s += 4) {
-      const wave = Math.sin(s * 0.25 + b.x * 0.1) * 1.8;
-      const wx = b.x + sx * s - Math.sin(b.yaw) * wave;
-      const wz = b.z + sz * s + Math.cos(b.yaw) * wave;
-      const mp = toMapCoords(wx, wz);
-      pts.push({ x: mp.px, y: mp.py });
-    }
-    for (let i = 0; i < pts.length - 1; i++) {
-      drawPixelLine(ctx, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, '#9cb6ba', 2);
-    }
-  }
-
+  // 2. Small Cabin pond (no streams/bridges interrupting roads)
   const pondCenter = toMapCoords(PIER_POS.x + 12, PIER_POS.z + 6);
   px(pondCenter.px - 4, pondCenter.py - 2, 9, 4, '#9cb6ba');
   px(pondCenter.px - 3, pondCenter.py - 3, 7, 6, '#9cb6ba');

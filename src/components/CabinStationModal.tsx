@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  formatOrderAcceptedTime,
   formatOrderTagWithDeadline,
+  formatOrderUrgentDeadlineClock,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
+  getOrderUrgentDeadlineHours,
   getPotionIngredients,
   INGREDIENT_NAMES,
   PLANT_IDS,
@@ -19,11 +22,12 @@ import {
   LIST_SCROLL_OPEN_MS,
   type ParchmentAnimPhase,
 } from '../game/parchmentAnim';
+import { formatClock } from '../game/timeCycle';
+import { computeDeliveryReward } from '../game/townCatalog';
 import {
-  computeDeliveryReward,
-  getDragonflyCargoLevel,
-  getMaxActiveParcels,
-} from '../game/townCatalog';
+  computeUrgentRemainingHours,
+  formatUrgentRemainingShort,
+} from '../game/townReputation';
 import type {
   DeliveryOrder,
   HudSnapshot,
@@ -228,8 +232,6 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
         : hud.activeContractOrderId
         ? [hud.activeContractOrderId]
         : [];
-    const cargoLevel = getDragonflyCargoLevel(hud.upgrades);
-    const maxContracts = getMaxActiveParcels(hud.upgrades);
     const isSelected = activeIds.includes(displayOrder.id) && !displayOrder.delivered;
     const reward = computeDeliveryReward(displayOrder, hud.upgrades, lang, hud.townReputation);
     const reqCount = getOrderRequiredCount(displayOrder);
@@ -238,10 +240,12 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
     const recipientDisplay = getRecipientName(displayOrder.recipient, lang);
     const potionDisplay = getPotionName(displayOrder.potionId, lang);
     const tagDisplay = formatOrderTagWithDeadline(displayOrder, lang);
-    const carriedForThisOrder =
-      hud.carriedParcels?.find((p) => p.orderId === displayOrder.id) ?? null;
-    const packedCount = hud.packedBoxes[displayOrder.townId];
-    const looseCount = hud.craftedPotions[displayOrder.potionId];
+    const urgentHours = getOrderUrgentDeadlineHours(displayOrder);
+    const acceptedTime = formatOrderAcceptedTime(displayOrder);
+    const deadlineClock = formatOrderUrgentDeadlineClock(displayOrder);
+    const remainingHours = computeUrgentRemainingHours(displayOrder, hud.hourFloat);
+    const projectedDeadlineClock =
+      urgentHours !== null ? formatClock(hud.hourFloat + urgentHours) : null;
     const orderIngredientNames = getPotionIngredients(displayOrder.potionId).map((ingId) =>
       getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
     );
@@ -317,20 +321,38 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
               >
                 <div className="px-6 text-xs font-bold uppercase tracking-wider text-[#1f1208]">
                   {en ? 'Order' : 'Pedido'} #{displayOrder.orderNumber}
-                  {isSelected
-                    ? en
-                      ? ' · Active Contract'
-                      : ' · Contrato Ativo'
-                    : ''}
                 </div>
-                <div className="mt-0.5 text-[11px] font-bold text-[#4a2b14]">
-                  {en ? 'Cargo' : 'Carga'}: {activeIds.length}/{maxContracts}{' '}
-                  {cargoLevel >= 1
-                    ? en
-                      ? `(Dragonfly Rack Lv.${cargoLevel})`
-                      : `(Bagageiro Nv.${cargoLevel})`
-                    : ''}
-                </div>
+                {urgentHours !== null && !displayOrder.delivered && (
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 text-[11px] font-bold text-[#8f1815]">
+                    {acceptedTime ? (
+                      <>
+                        <span className="text-[#4a2b14]">
+                          {en ? `Accepted at ${acceptedTime}` : `Aceito às ${acceptedTime}`}
+                        </span>
+                        {deadlineClock && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{en ? `Due ${deadlineClock}` : `Limite ${deadlineClock}`}</span>
+                          </>
+                        )}
+                        {remainingHours !== null && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatUrgentRemainingShort(remainingHours, lang)}</span>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      projectedDeadlineClock && (
+                        <span>
+                          {en
+                            ? `3h limit (until ${projectedDeadlineClock})`
+                            : `Prazo 3h (até ${projectedDeadlineClock})`}
+                        </span>
+                      )
+                    )}
+                  </div>
+                )}
                 <h2
                   id="order-scroll-title"
                   className={`mt-1 text-xl font-bold leading-snug text-[#1f1208] ${
@@ -390,7 +412,9 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
                   <div className="text-base font-bold text-[#1f1208]">
                     {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
                   </div>
-                  <div className="text-xs uppercase text-[#1f1208]">({tagDisplay})</div>
+                  {displayOrder.tag === 'entrega urgente' && (
+                    <div className="text-xs uppercase text-[#1f1208]">({tagDisplay})</div>
+                  )}
                 </div>
               </div>
 
@@ -405,23 +429,6 @@ export const CabinStationModal: React.FC<CabinStationModalProps> = ({
             </div>
 
             <div className="mt-4 border-t border-[#4a2b14]/45 pt-3 text-sm font-bold text-[#1f1208]">
-              {(carriedForThisOrder || (!hud.carriedParcels?.length && packedCount > 0) || looseCount > 0) &&
-                !displayOrder.delivered && (
-                <div className="mb-2 text-xs font-bold text-[#1f1208]">
-                  {carriedForThisOrder
-                    ? en
-                      ? `Sealed box (${carriedForThisOrder.slot === 'rack' ? 'Rear Rack' : 'In Hands'})`
-                      : `Caixa lacrada (${carriedForThisOrder.slot === 'rack' ? 'Traseira' : 'Em Mãos'})`
-                    : !hud.carriedParcels?.length && packedCount > 0
-                    ? en
-                      ? `Sealed box (${packedCount}x)`
-                      : `Caixa lacrada (${packedCount}x)`
-                    : en
-                    ? `Potion ready (${looseCount}x)`
-                    : `Poção pronta (${looseCount}x)`}
-                </div>
-              )}
-
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {displayOrder.delivered ? (
                   <span className="inline-block border border-[#1f1208]/50 bg-[#1f1208]/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#1f1208]">

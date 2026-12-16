@@ -555,6 +555,7 @@ export interface HudSnapshot {
   dragonflyYaw: number;
   altitude: number;
   completedDeliveriesCount: number;
+  dayDeliveriesCount?: number;
   currentDeliveryNumber: number;
   tutorialCompleted: boolean;
   tutorialReturnedToCabin: boolean;

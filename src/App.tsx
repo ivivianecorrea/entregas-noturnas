@@ -224,6 +224,7 @@ const INITIAL_HUD: HudSnapshot = {
   dragonflyYaw: 0,
   altitude: 0,
   completedDeliveriesCount: 0,
+  dayDeliveriesCount: 0,
   currentDeliveryNumber: 1,
   tutorialCompleted: false,
   tutorialReturnedToCabin: false,

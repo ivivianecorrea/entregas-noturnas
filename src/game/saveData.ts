@@ -312,12 +312,7 @@ export function sanitizeSerializableProgress(
               ? 'receita pura'
               : validTag;
           const urgentDeadlineHours =
-            resolvedTag === 'entrega urgente'
-              ? typeof item.urgentDeadlineHours === 'number' &&
-                Number.isFinite(item.urgentDeadlineHours)
-                ? Math.max(1, Math.min(6, Math.floor(item.urgentDeadlineHours)))
-                : fallback.urgentDeadlineHours ?? DEFAULT_URGENT_DEADLINE_HOURS
-              : undefined;
+            resolvedTag === 'entrega urgente' ? DEFAULT_URGENT_DEADLINE_HOURS : undefined;
           const acceptedAtHour =
             typeof item.acceptedAtHour === 'number' && Number.isFinite(item.acceptedAtHour)
               ? item.acceptedAtHour

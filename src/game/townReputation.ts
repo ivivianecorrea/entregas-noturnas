@@ -204,6 +204,20 @@ export function formatUrgentRemainingShort(
   return lang === 'en' ? `${timePart} left` : `restam ${timePart}`;
 }
 
+export function formatUrgentCountdownClock(
+  remainingHours: number,
+  lang: GameLanguage = 'pt-BR'
+): string {
+  const clamped = Math.max(0, remainingHours);
+  const totalMinutes = Math.max(0, Math.ceil(clamped * 60));
+  if (totalMinutes <= 0) {
+    return lang === 'en' ? 'Expired' : 'Expirado';
+  }
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export interface StampCutsceneTimeline {
   orderCount: number;
   stampStartMs: number[];

@@ -3,6 +3,7 @@ import { BADGE_DEFINITIONS } from '../game/achievements';
 import { type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS } from '../game/inputMode';
 import { getGraphicsQualityLabel } from '../game/ps1Config';
+import { getDeliveredTodayCount } from '../game/tutorialSystem';
 import type { HudSnapshot } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelSpeakerIcon } from './SoundSettingsModal';
@@ -227,7 +228,12 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
   if (hud.mode === 'gameover') {
     const isVictory = hud.outcome === 'day_complete';
-    const deliveredCount = hud.deliveries.filter((d) => d.delivered).length;
+    const deliveredCount = getDeliveredTodayCount({
+      day: hud.day,
+      deliveries: hud.deliveries,
+      deliveredTodayCount: hud.dayDeliveriesCount,
+      orderHistory: hud.orderHistory,
+    });
 
     const panelClass = isVictory ? 'ps1-title-panel' : 'ps1-wood-panel';
     const dividerClass = isVictory ? 'ps1-title-divider' : 'ps1-wood-divider';
@@ -290,9 +296,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           >
             <div className={`${boxClass} p-3`}>
               <div className="text-base text-white">{en ? 'Deliveries' : 'Entregas'}</div>
-              <div className="mt-1 text-xl font-bold text-white">
-                {deliveredCount}/{hud.deliveries.length}
-              </div>
+              <div className="mt-1 text-xl font-bold text-white">{deliveredCount}</div>
             </div>
             <div className={`${boxClass} p-3`}>
               <div className="text-base text-white">{en ? 'Score' : 'Pontuação'}</div>

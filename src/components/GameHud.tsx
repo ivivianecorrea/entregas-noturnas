@@ -1,17 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CAULDRON_RECIPE_BOOK,
-  formatDayDeliveriesHudLine,
-  getDeliveryHudStatus,
-  getOrderHouseShortLabel,
-  getOrderRequiredCount,
-  shouldShowContractHudBlock,
   shouldShowNightRiskHudBlock,
 } from '../game/alchemy';
 import { getCameraZoomBounds } from '../game/bestiary';
 import {
   getCameraLensDisplayName,
-  getPotionName,
   getStalkerJumpscarePhrases,
   getStalkerPrimaryPhrase,
   getTimePhaseLabel,
@@ -19,6 +13,10 @@ import {
 } from '../game/i18n';
 import { adaptControlPromptText } from '../game/inputMode';
 import { getMaxActiveParcels } from '../game/townCatalog';
+import {
+  computeUrgentRemainingHours,
+  formatUrgentCountdownClock,
+} from '../game/townReputation';
 import type { HudSnapshot } from '../game/types';
 import { BestiaryBookOverlay } from './BestiaryBookOverlay';
 import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
@@ -328,7 +326,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
     .map((id) => hud.deliveries.find((d) => d.id === id && !d.delivered) ?? null)
     .filter((d): d is NonNullable<typeof d> => d !== null);
   const maxContracts = getMaxActiveParcels(hud.upgrades);
-  const deliveryHud = getDeliveryHudStatus(hud, lang);
+  const urgentContracts = activeContracts.filter((c) => c.tag === 'entrega urgente');
   const tutorialView = hud.tutorialDayView;
   const [tutorialCollapsed, setTutorialCollapsed] = useState(false);
   const carriedList = hud.carriedParcels ?? [];
@@ -974,69 +972,36 @@ const GameHudInner: React.FC<GameHudProps> = ({
 
       {/* TOP BAR (Totally Transparent, White Text + Hard Black Shadow) */}
       <div className="flex items-start justify-between gap-6">
-        {/* Top-Left: Time Cycle, Day & Active Contract Status */}
-        <div className="ps1-hud-text flex max-w-sm flex-col gap-2.5 lg:max-w-md">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 text-xl font-bold leading-normal">
-              <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
-              <span>
-                {hud.clockText} · {getTimePhaseLabel(hud.phase, lang)}
-              </span>
-            </div>
-            <div className="text-base leading-normal">
-              {formatDayDeliveriesHudLine(hud.day, hud.completedDeliveriesCount, lang)}
-            </div>
+        {/* Top-Left: Time Cycle & Urgent Order Countdown */}
+        <div className="ps1-hud-text flex max-w-sm flex-col gap-2 lg:max-w-md">
+          <div className="flex items-center gap-2 text-xl font-bold leading-normal">
+            <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
+            <span>
+              {en ? `Day ${hud.day}` : `Dia ${hud.day}`} · {hud.clockText} ·{' '}
+              {getTimePhaseLabel(hud.phase, lang)}
+            </span>
           </div>
-          {shouldShowContractHudBlock(hud, activeContracts.length) && (
-            <div className="flex flex-col gap-2">
-              {activeContracts.map((contract) => {
-                const parcel =
-                  (hud.carriedParcels ?? []).find((p) => p.orderId === contract.id) ?? null;
-                const reqCount = getOrderRequiredCount(contract);
-                const houseShort = getOrderHouseShortLabel(contract, lang);
-                const contractTown = getTownName(contract.townId, lang, contract.townName);
-                const contractPotion = getPotionName(contract.potionId, lang);
-                const isLegacySingle =
-                  activeContracts.length === 1 && contract.id === hud.activeContractOrderId;
-                const looseHave = hud.craftedPotions[contract.potionId] ?? 0;
-                let stepText = '';
-                if (parcel) {
-                  const rackIdx =
-                    parcel.slot === 'rack'
-                      ? rackParcels.findIndex((rp) => rp.orderId === parcel.orderId)
-                      : -1;
-                  stepText = `${
-                    parcel.slot === 'rack'
-                      ? rackParcels.length > 1 && rackIdx >= 0
-                        ? en
-                          ? `Dragonfly Rack #${rackIdx + 1}`
-                          : `Traseira #${rackIdx + 1}`
-                        : en
-                        ? 'Dragonfly Rear Rack'
-                        : 'Traseira da Libélula'
-                      : en
-                      ? 'In Hands'
-                      : 'Em Mãos'
-                  } · ${contractTown} · ${houseShort}`;
-                } else if (isLegacySingle && deliveryHud.stepLine) {
-                  stepText = deliveryHud.stepLine;
-                } else if (looseHave >= reqCount) {
-                  stepText = en
-                    ? `Pack on Bench [E] → ${contractTown} · ${houseShort}`
-                    : `Embalar na Bancada [E] → ${contractTown} · ${houseShort}`;
-                } else {
-                  stepText = en
-                    ? `Brew in Cauldron (${looseHave}/${reqCount}) → ${contractTown} · ${houseShort}`
-                    : `Preparar no Caldeirão (${looseHave}/${reqCount}) → ${contractTown} · ${houseShort}`;
-                }
+          {urgentContracts.length > 0 && (
+            <div className="flex flex-col gap-1">
+              {urgentContracts.map((contract) => {
+                const remHours = computeUrgentRemainingHours(contract, hud.hourFloat) ?? 0;
+                const countdown = formatUrgentCountdownClock(remHours, lang);
+                const isCritical = remHours <= 0.75;
                 return (
-                  <div key={contract.id} className="flex flex-col gap-0.5">
-                    <div className="text-base font-bold leading-snug sm:text-lg">
-                      {en ? 'Order' : 'Contrato'} #{contract.orderNumber}:{' '}
-                      {reqCount >= 2 ? `${reqCount}x ` : ''}
-                      {contractPotion}
-                    </div>
-                    <div className="text-sm leading-snug sm:text-base">{stepText}</div>
+                  <div
+                    key={contract.id}
+                    className={`flex items-center gap-2 text-base font-bold leading-snug sm:text-lg ${
+                      isCritical ? 'text-[#ff7878]' : 'text-[#ffd67a]'
+                    }`}
+                  >
+                    <span>
+                      {urgentContracts.length > 1
+                        ? `${en ? 'Urgent' : 'Urgente'} #${contract.orderNumber}`
+                        : en
+                        ? 'Urgent Order'
+                        : 'Pedido Urgente'}
+                    </span>
+                    <span className="tabular-nums">{countdown}</span>
                   </div>
                 );
               })}

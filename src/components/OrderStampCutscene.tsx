@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatOrderAcceptedTime,
   formatOrderTagWithDeadline,
+  formatOrderUrgentDeadlineClock,
   getOrderHouseShortLabel,
   getOrderRequiredCount,
   getPotionIngredients,
@@ -179,6 +180,7 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
     const potionDisplay = getPotionName(ord.potionId, lang);
     const tagDisplay = formatOrderTagWithDeadline(ord, lang);
     const acceptedTime = formatOrderAcceptedTime(ord);
+    const deadlineClock = formatOrderUrgentDeadlineClock(ord);
     const ingredientNames = getPotionIngredients(ord.potionId).map((ingId) =>
       getIngredientName(ingId, lang, INGREDIENT_NAMES[ingId])
     );
@@ -214,9 +216,15 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#1f1208]">
                 {en ? 'Order' : 'Pedido'} #{ord.orderNumber}
               </div>
-              {acceptedTime && (
+              {(acceptedTime || deadlineClock) && (
                 <div className="mt-0.5 text-[11px] text-[#4a2b14]">
-                  {en ? `Accepted at ${acceptedTime}` : `Aceito às ${acceptedTime}`}
+                  {acceptedTime && (en ? `Accepted at ${acceptedTime}` : `Aceito às ${acceptedTime}`)}
+                  {acceptedTime && deadlineClock && ' · '}
+                  {deadlineClock && (
+                    <span className="font-bold text-[#8f1815]">
+                      {en ? `Due ${deadlineClock}` : `Limite ${deadlineClock}`}
+                    </span>
+                  )}
                 </div>
               )}
               <h3 className="mt-1 text-lg font-bold leading-snug text-[#1f1208]">
@@ -256,7 +264,9 @@ export const OrderStampCutscene: React.FC<OrderStampCutsceneProps> = ({
                 <div className="text-sm font-bold text-[#1f1208]">
                   {reward.coins} {en ? 'bark coins' : 'moedas de casca'}
                 </div>
-                <div className="text-[11px] uppercase text-[#4a2b14]">({tagDisplay})</div>
+                {ord.tag === 'entrega urgente' && (
+                  <div className="text-[11px] uppercase text-[#4a2b14]">({tagDisplay})</div>
+                )}
               </div>
             </div>
           </div>

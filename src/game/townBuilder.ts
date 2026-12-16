@@ -518,7 +518,7 @@ export function buildThreeTowns(
     y: number,
     z: number,
     rotY: number
-  ) => {
+  ): THREE.Group => {
     const plaqueGroup = new THREE.Group();
     plaqueGroup.position.set(x, y, z);
     plaqueGroup.rotation.y = rotY;
@@ -547,6 +547,7 @@ export function buildThreeTowns(
 
     plaqueGroup.add(backing, frontFace);
     parent.add(plaqueGroup);
+    return plaqueGroup;
   };
 
   const addNeighborhoodHouseDoorDecor = (
@@ -687,7 +688,9 @@ export function buildThreeTowns(
       rg.add(backWall, westWall, eastWall, frontW, frontE, lintel);
     }
 
-    // Timber doorway trim + front porch awning + visible House Number Plaque
+    const interactId = `delivery-${spot.spotId}`;
+
+    // Timber doorway trim + front porch awning + direct doorway delivery hit proxy
     const frameGroup = new THREE.Group();
     frameGroup.position.set(layout.doorX, 0, layout.doorZ);
     frameGroup.rotation.y =
@@ -704,10 +707,17 @@ export function buildThreeTowns(
     awning.rotation.x = 0.22;
     const porchLamp = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), accentMat);
     porchLamp.position.set(halfDoor + 0.35, 2.2, 0.18);
-    frameGroup.add(header, awning, porchLamp);
+    const doorHitProxy = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(layout.doorWidth + 0.35, layout.doorHeight + 0.2, 0.7)),
+      hitProxyMat
+    );
+    doorHitProxy.position.set(0, layout.doorHeight * 0.5, 0);
+    frameGroup.add(header, awning, porchLamp, doorHitProxy);
+    tagInteractable(frameGroup, interactId);
+    interactableTargets.push(frameGroup);
     rg.add(frameGroup);
 
-    addHouseNumberPlaque(
+    const plaqueGroup = addHouseNumberPlaque(
       rg,
       spot.houseNumber,
       layout.plaqueX,
@@ -715,6 +725,14 @@ export function buildThreeTowns(
       layout.plaqueZ,
       layout.plaqueRotY
     );
+    const plaqueProxy = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.95, 0.78, 0.52)),
+      hitProxyMat
+    );
+    plaqueProxy.position.set(0, 0, 0.04);
+    plaqueGroup.add(plaqueProxy);
+    tagInteractable(plaqueGroup, interactId);
+    interactableTargets.push(plaqueGroup);
 
     parent.add(rg);
   };
@@ -1190,16 +1208,17 @@ export function buildThreeTowns(
 
     // 3. Interior Counter, Shelves, Props & Warm Lamp
     const counterGroup = new THREE.Group();
+    counterGroup.position.set(counterX, 0, counterZ);
     const counterMesh = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(counterWidth, 1.04, counterDepth)),
       mats.cabinWallMat
     );
-    counterMesh.position.set(counterX, 0.52, counterZ);
+    counterMesh.position.set(0, 0.52, 0);
     const counterTop = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(counterWidth + 0.16, 0.1, counterDepth + 0.14)),
       shopWallTrimMat
     );
-    counterTop.position.set(counterX, 1.05, counterZ);
+    counterTop.position.set(0, 1.05, 0);
 
     const propMat = mats.makeMat({
       color: shop.accentHex,
@@ -1207,9 +1226,9 @@ export function buildThreeTowns(
       emissiveIntensity: 1.15,
     });
     const prop1 = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.22, 0)), propMat);
-    prop1.position.set(counterX - 0.85, 1.28, counterZ);
+    prop1.position.set(-0.85, 1.28, 0);
     const prop2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.18, 0.36, 6)), mats.brassMat);
-    prop2.position.set(counterX + 0.85, 1.28, counterZ);
+    prop2.position.set(0.85, 1.28, 0);
 
     // Left & right interior display shelves stocked with colored jars/props
     for (const sx of [layout.interiorMinX + 0.32, layout.interiorMaxX - 0.32]) {
@@ -1276,7 +1295,7 @@ export function buildThreeTowns(
       trackGeo(new THREE.BoxGeometry(counterWidth + 0.5, 2.4, counterDepth + 1.2)),
       hitProxyMat
     );
-    proxy.position.set(counterX, 1.2, counterZ);
+    proxy.position.set(0, 1.2, 0);
     counterGroup.add(counterMesh, counterTop, prop1, prop2, proxy);
 
     const interactId = `shop-${shop.id}`;
@@ -1295,7 +1314,7 @@ export function buildThreeTowns(
       x: townCenter.x + counterX,
       y: ty + 1.25,
       z: townCenter.z + counterZ,
-      radius: 3.0,
+      radius: 3.2,
     });
   };
 
@@ -1671,6 +1690,15 @@ export function buildThreeTowns(
       postGroup.add(postProxy);
 
       const interactId = `delivery-${spot.spotId}`;
+      const villagerHitProxy = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.95, 1.9, 0.95)),
+        hitProxyMat
+      );
+      villagerHitProxy.position.y = 0.95;
+      villager.add(villagerHitProxy);
+      tagInteractable(villager, interactId);
+      interactableTargets.push(villager);
+
       tagInteractable(postGroup, interactId);
       townGroup.add(postGroup);
       interactableTargets.push(postGroup);

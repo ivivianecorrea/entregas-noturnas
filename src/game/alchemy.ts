@@ -235,10 +235,11 @@ export function getOrderBoxScaleFactor(potionCount = 1): number {
   return potionCount >= 2 ? 1.34 : 1.0;
 }
 
-export const DEFAULT_URGENT_DEADLINE_HOURS = 2;
+export const DEFAULT_URGENT_DEADLINE_HOURS = 3;
 
 export function getOrderUrgentDeadlineHours(
-  order?: Pick<DeliveryOrder, 'tag' | 'urgentDeadlineHours' | 'requiredCount' | 'potionId'> | null
+  order?: (Pick<DeliveryOrder, 'tag'> &
+    Partial<Pick<DeliveryOrder, 'urgentDeadlineHours' | 'requiredCount' | 'potionId'>>) | null
 ): number | null {
   if (!order || order.tag !== 'entrega urgente') return null;
   if (
@@ -247,10 +248,7 @@ export function getOrderUrgentDeadlineHours(
   ) {
     return Math.max(1, Math.min(6, Math.floor(order.urgentDeadlineHours)));
   }
-  const req = getOrderRequiredCount(order);
-  return req >= 2 || (order.potionId ? isComplexPotion(order.potionId) : false)
-    ? 3
-    : DEFAULT_URGENT_DEADLINE_HOURS;
+  return DEFAULT_URGENT_DEADLINE_HOURS;
 }
 
 export function formatOrderUrgentDeadlineText(
@@ -265,13 +263,27 @@ export function formatOrderUrgentDeadlineText(
 }
 
 export function formatOrderTagWithDeadline(
-  order: Pick<DeliveryOrder, 'tag' | 'urgentDeadlineHours' | 'requiredCount' | 'potionId'>,
+  order: Pick<DeliveryOrder, 'tag'> &
+    Partial<Pick<DeliveryOrder, 'urgentDeadlineHours' | 'requiredCount' | 'potionId'>>,
   lang: GameLanguage = 'pt-BR'
 ): string {
   const base = getOrderTagLabel(order.tag, lang);
   const hours = getOrderUrgentDeadlineHours(order);
   if (hours === null) return base;
   return `${base} - ${formatOrderUrgentDeadlineText(hours, lang)}`;
+}
+
+export function formatOrderUrgentDeadlineClock(
+  order?: (Pick<DeliveryOrder, 'tag' | 'acceptedAtHour' | 'urgentDeadlineHours'> &
+    Partial<Pick<DeliveryOrder, 'potionId' | 'requiredCount'>>) | null
+): string | null {
+  if (!order || order.tag !== 'entrega urgente') return null;
+  if (typeof order.acceptedAtHour !== 'number' || !Number.isFinite(order.acceptedAtHour)) {
+    return null;
+  }
+  const hours = getOrderUrgentDeadlineHours(order);
+  if (hours === null) return null;
+  return formatClock(order.acceptedAtHour + hours);
 }
 
 export function formatOrderAcceptedTime(
@@ -2822,11 +2834,11 @@ const DAY1_TAG_POOL: OrderTag[] = ['receita pura', 'selo noturno'];
 
 function resolveUrgentDeadlineHoursForOrder(
   tag: OrderTag,
-  potionId: PotionId,
-  requiredCount: number
+  _potionId?: PotionId,
+  _requiredCount?: number
 ): number | undefined {
   if (tag !== 'entrega urgente') return undefined;
-  return requiredCount >= 2 || isComplexPotion(potionId) ? 3 : DEFAULT_URGENT_DEADLINE_HOURS;
+  return DEFAULT_URGENT_DEADLINE_HOURS;
 }
 
 function clampUnitRng(rng: () => number): number {

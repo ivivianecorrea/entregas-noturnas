@@ -28,6 +28,7 @@ import {
   formatDayDeliveriesHudLine,
   formatOrderAcceptedTime,
   formatOrderTagWithDeadline,
+  formatOrderUrgentDeadlineClock,
   formatOrderUrgentDeadlineText,
   generateRandomDeliveryOrder,
   getDeliveryHudStatus,
@@ -1164,24 +1165,43 @@ test('oppressive night darkness enforces near-pitch-black ambient and close dark
   assert.ok(noite.fogNear <= 3.5);
 });
 
-test('long town routes span 600m+ and narrow bridges support foot crossing above ravines', () => {
+test('long town routes span 600m+ with continuous obstacle-free road ground after removing road bridges', () => {
   for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
     const len = getRouteLength(townId);
     assert.ok(len >= 600, `Expected long winding route for ${townId} (>= 600m), got ${len.toFixed(1)}m`);
   }
 
-  assert.equal(NARROW_BRIDGES.length, 6);
-  const bridge = NARROW_BRIDGES[0];
-  const ravineY = groundHeightAt(bridge.x, bridge.z);
-  const deckY = floorHeightAt(bridge.x, bridge.z);
-  assert.ok(ravineY < -0.5, `Expected ravine dip under bridge, got ${ravineY}`);
-  assert.ok(deckY > ravineY + 0.8, `Expected bridge deck (${deckY}) well above ravine (${ravineY})`);
+  assert.equal(NARROW_BRIDGES.length, 0);
+  assert.equal(ROUTE_CROSSROADS.length, 0);
 
+  // Former bridge midpoints along all 3 roads have smooth ground with zero ravine holes
+  const formerBridgePairs: Array<[ { x: number; z: number }, { x: number; z: number } ]> = [
+    [TOWN_ROUTES.mushroom_skylight[3], TOWN_ROUTES.mushroom_skylight[4]],
+    [TOWN_ROUTES.mushroom_skylight[10], TOWN_ROUTES.mushroom_skylight[11]],
+    [TOWN_ROUTES.mirror_bridge[3], TOWN_ROUTES.mirror_bridge[4]],
+    [TOWN_ROUTES.mirror_bridge[10], TOWN_ROUTES.mirror_bridge[11]],
+    [TOWN_ROUTES.willow_root[2], TOWN_ROUTES.willow_root[3]],
+    [TOWN_ROUTES.willow_root[8], TOWN_ROUTES.willow_root[9]],
+  ];
+  for (const [p1, p2] of formerBridgePairs) {
+    const mx = (p1.x + p2.x) * 0.5;
+    const mz = (p1.z + p2.z) * 0.5;
+    const gy = groundHeightAt(mx, mz);
+    const fy = floorHeightAt(mx, mz);
+    assert.ok(gy >= 0, `Expected continuous ground at former bridge (${mx}, ${mz}), got ${gy}`);
+    assert.equal(fy, gy, `Expected floorHeightAt === groundHeightAt at (${mx}, ${mz})`);
+  }
+
+  // Walk straight across former bridge span without falling into a ravine or hitting invisible colliders
+  const [pA, pB] = formerBridgePairs[0];
+  const mx = (pA.x + pB.x) * 0.5;
+  const mz = (pA.z + pB.z) * 0.5;
+  const yaw = Math.atan2(pB.x - pA.x, pB.z - pA.z);
   const colliders = createStaticColliders();
-  const dirX = Math.sin(bridge.yaw);
-  const dirZ = Math.cos(bridge.yaw);
-  const startX = bridge.x - dirX * 7;
-  const startZ = bridge.z - dirZ * 7;
+  const dirX = Math.sin(yaw);
+  const dirZ = Math.cos(yaw);
+  const startX = mx - dirX * 7;
+  const startZ = mz - dirZ * 7;
   const walker: PlayerBodyState = {
     x: startX,
     y: floorHeightAt(startX, startZ),
@@ -1207,8 +1227,8 @@ test('long town routes span 600m+ and narrow bridges support foot crossing above
     );
   }
   const distFromStart = Math.hypot(walker.x - startX, walker.z - startZ);
-  assert.ok(distFromStart > 10, `Expected unobstructed crossing over narrow bridge, moved ${distFromStart.toFixed(2)}m`);
-  assert.ok(walker.y >= -0.2, `Expected walker to stay on bridge deck, got y=${walker.y}`);
+  assert.ok(distFromStart > 10, `Expected unobstructed crossing along continuous road, moved ${distFromStart.toFixed(2)}m`);
+  assert.ok(walker.y >= -0.05, `Expected walker to stay on continuous road ground, got y=${walker.y}`);
 });
 
 test('route encounter director rolls 0 to 3 encounters per trip with silent suspense gaps', () => {
@@ -2898,13 +2918,15 @@ test('enlarged backpack grid spaces slots cleanly without hitbox overlap and ste
   }
 });
 
-test('footstep surface detection distinguishes cabin wood, pier/bridges, paved roads, and forest grass', () => {
+test('footstep surface detection distinguishes cabin wood, pier/canal bridges, paved roads, and forest grass', () => {
   // Cabin interior & front porch
   assert.equal(detectFootstepSurface(0.2, -0.3), 'wood');
   assert.equal(detectFootstepSurface(0, 4.4), 'wood');
-  // Wooden pier & narrow ravine bridges
+  // Wooden pier & continuous cobblestone road where forest bridge used to be
   assert.equal(detectFootstepSurface(PIER_CENTER.x, PIER_CENTER.z), 'wood');
-  assert.equal(detectFootstepSurface(NARROW_BRIDGES[0].x, NARROW_BRIDGES[0].z), 'wood');
+  const midX = (TOWN_ROUTES.mushroom_skylight[3].x + TOWN_ROUTES.mushroom_skylight[4].x) * 0.5;
+  const midZ = (TOWN_ROUTES.mushroom_skylight[3].z + TOWN_ROUTES.mushroom_skylight[4].z) * 0.5;
+  assert.equal(detectFootstepSurface(midX, midZ), 'stone');
   // Forest grass off-road
   assert.equal(detectFootstepSurface(-18, 22), 'grass');
   assert.equal(detectFootstepSurface(45, 72), 'grass');
@@ -8341,66 +8363,33 @@ test('expanded forest shrubs and tall grass greatly enrich forests while keeping
   assert.ok(cabinFerns.length <= 210, `Cabin ferns should remain bounded, got ${cabinFerns.length}`);
 });
 
-test('cabin crossroads signpost matches real 3D town directions, differentiates front vs back faces, and updates PT/EN cleanly', () => {
-  const cabinSign = ROUTE_CROSSROADS.find((s) => s.id === 'sign-crossroads');
-  assert.ok(cabinSign, 'Expected sign-crossroads in ROUTE_CROSSROADS');
+test('road crossroads signposts are removed from roads while signpost face & translation helpers stay consistent', () => {
+  assert.equal(ROUTE_CROSSROADS.length, 0);
 
-  // Player leaving cabin along +Z (pier at 0, 14) reads outbound (-Z local) face;
-  // player returning toward cabin along -Z (fork at 0, 46) reads return (+Z local) face.
-  assert.equal(resolveCrossroadsSignSideForViewer(cabinSign, 0, 14), 'outbound');
-  assert.equal(resolveCrossroadsSignSideForViewer(cabinSign, 0, 46), 'return');
+  // Verify double-sided direction helper & PT/EN signpost translation tables remain consistent
+  const sampleSign = {
+    id: 'sign-crossroads',
+    x: -2.4,
+    z: 30.2,
+    rotY: 0.28,
+    lines: ["<- ESPELHO D'AGUA", '^ RAIZ SALGUEIRO', '-> CLARABOIA COGUM.'],
+    backLines: ['^ CABANA & CAIS', 'v TRILHA P/ 3 CIDADES', '<- CLARAB. | ESPELHO ->'],
+  };
 
-  // Verify 3D basis vectors for viewer reading the outbound face (looking along +sin(rotY), +cos(rotY))
-  const outForward = { x: Math.sin(cabinSign.rotY), z: Math.cos(cabinSign.rotY) };
-  const outRight = { x: -Math.cos(cabinSign.rotY), z: Math.sin(cabinSign.rotY) };
-  const outLeft = { x: Math.cos(cabinSign.rotY), z: -Math.sin(cabinSign.rotY) };
+  assert.equal(resolveCrossroadsSignSideForViewer(sampleSign, 0, 14), 'outbound');
+  assert.equal(resolveCrossroadsSignSideForViewer(sampleSign, 0, 46), 'return');
 
-  const toA = { x: TOWN_A.x - cabinSign.x, z: TOWN_A.z - cabinSign.z }; // Claraboia (-340, 360)
-  const toB = { x: TOWN_B.x - cabinSign.x, z: TOWN_B.z - cabinSign.z }; // Espelho (+355, 375)
-  const toC = { x: TOWN_C.x - cabinSign.x, z: TOWN_C.z - cabinSign.z }; // Salgueiro (+12, 485)
-  const dot = (a: { x: number; z: number }, b: { x: number; z: number }) => a.x * b.x + a.z * b.z;
+  const ptOut = getSignpostLines(sampleSign.id, 'pt-BR', sampleSign.lines, 'outbound');
+  const enOut = getSignpostLines(sampleSign.id, 'en', sampleSign.lines, 'outbound');
+  const ptRet = getSignpostLines(sampleSign.id, 'pt-BR', sampleSign.backLines, 'return');
+  const enRet = getSignpostLines(sampleSign.id, 'en', sampleSign.backLines, 'return');
 
-  assert.ok(dot(toB, outLeft) > 0, 'Mirrorwater Bridge (+X) must lie to the LEFT (<-) when leaving cabin');
-  assert.ok(dot(toA, outRight) > 0, 'Mushroom Skylight (-X) must lie to the RIGHT (->) when leaving cabin');
-  assert.ok(dot(toC, outForward) > 400, 'Willow Root (+Z) must lie AHEAD (^) when leaving cabin');
-
-  const ptOut = getSignpostLines(cabinSign.id, 'pt-BR', cabinSign.lines, 'outbound');
-  const enOut = getSignpostLines(cabinSign.id, 'en', cabinSign.lines, 'outbound');
-  const ptRet = getSignpostLines(cabinSign.id, 'pt-BR', cabinSign.backLines, 'return');
-  const enRet = getSignpostLines(cabinSign.id, 'en', cabinSign.backLines, 'return');
-
-  // Front (leaving cabin) arrows match true 3D town directions in both PT and EN
   assert.ok(ptOut.some((l) => l.startsWith('<-') && l.includes('ESPELHO')));
-  assert.ok(ptOut.some((l) => l.startsWith('^') && l.includes('SALGUEIRO')));
-  assert.ok(ptOut.some((l) => l.startsWith('->') && l.includes('CLARABOIA')));
-
   assert.ok(enOut.some((l) => l.startsWith('<-') && l.includes('MIRROR')));
-  assert.ok(enOut.some((l) => l.startsWith('^') && l.includes('WILLOW')));
-  assert.ok(enOut.some((l) => l.startsWith('->') && l.includes('MUSHROOM')));
-
-  // Back (returning to cabin) points ahead (^) toward Cabin & Pier, references trail behind (v), and does NOT repeat front lines
-  const retForward = { x: -Math.sin(cabinSign.rotY), z: -Math.cos(cabinSign.rotY) };
-  const toCabin = { x: CABIN_CENTER.x - cabinSign.x, z: CABIN_CENTER.z - cabinSign.z };
-  assert.ok(dot(toCabin, retForward) > 20, 'Return face forward axis must point directly toward Cabin');
-
   assert.ok(ptRet[0].startsWith('^') && ptRet[0].includes('CABANA'));
   assert.ok(enRet[0].startsWith('^') && enRet[0].includes('CABIN'));
   assert.notDeepEqual(ptRet, ptOut);
   assert.notDeepEqual(enRet, enOut);
-  assert.notDeepEqual(enOut, ptOut);
-  assert.notDeepEqual(enRet, ptRet);
-
-  // All crossroads signs have distinct front vs back in both PT and EN
-  for (const cr of ROUTE_CROSSROADS) {
-    const pOut = getSignpostLines(cr.id, 'pt-BR', cr.lines, 'outbound');
-    const pRet = getSignpostLines(cr.id, 'pt-BR', cr.backLines, 'return');
-    const eOut = getSignpostLines(cr.id, 'en', cr.lines, 'outbound');
-    const eRet = getSignpostLines(cr.id, 'en', cr.backLines, 'return');
-    assert.notDeepEqual(pRet, pOut, `${cr.id} PT return face must differ from outbound face`);
-    assert.notDeepEqual(eRet, eOut, `${cr.id} EN return face must differ from outbound face`);
-    assert.notDeepEqual(eOut, pOut, `${cr.id} EN outbound must differ from PT`);
-    assert.notDeepEqual(eRet, pRet, `${cr.id} EN return must differ from PT`);
-  }
 });
 
 test('morning reset regenerates unlocked empty signature yard beds while keeping planted seedlings and locked beds intact', () => {
@@ -11598,25 +11587,25 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
     assert.equal(getOrderUrgentDeadlineHours(randDay1), null);
   }
 
-  // 2. Day 2+ produces 'entrega urgente' with hour deadline & exact PT/EN deadline text
+  // 2. Day 2+ produces 'entrega urgente' with 3-hour deadline & exact PT/EN deadline text
   const day2 = createOrdersForDay(2, 4);
   const urgentDay2 = day2.find((o) => o.tag === 'entrega urgente');
   assert.ok(urgentDay2, 'Day 2 should include an urgent order');
-  assert.equal(getOrderUrgentDeadlineHours(urgentDay2), 2);
-  assert.equal(formatOrderUrgentDeadlineText(2, 'pt-BR'), 'entregue em até 2 horas');
-  assert.equal(formatOrderUrgentDeadlineText(2, 'en'), 'deliver within 2 hours');
+  assert.equal(getOrderUrgentDeadlineHours(urgentDay2), 3);
+  assert.equal(formatOrderUrgentDeadlineText(3, 'pt-BR'), 'entregue em até 3 horas');
+  assert.equal(formatOrderUrgentDeadlineText(3, 'en'), 'deliver within 3 hours');
   assert.equal(
     formatOrderTagWithDeadline(urgentDay2, 'pt-BR'),
-    'entrega urgente - entregue em até 2 horas'
+    'entrega urgente - entregue em até 3 horas'
   );
   assert.equal(
     formatOrderTagWithDeadline(urgentDay2, 'en'),
-    'urgent delivery - deliver within 2 hours'
+    'urgent delivery - deliver within 3 hours'
   );
   const nonUrgent = day1[0];
   assert.equal(formatOrderTagWithDeadline(nonUrgent, 'pt-BR'), nonUrgent.tag);
 
-  // 3. Accepting an order freezes acceptedAtHour & acceptedAtText and never changes with later clock ticks
+  // 3. Accepting an order freezes acceptedAtHour & acceptedAtText and computes 3-hour deadline clock
   const accepted = selectOrderContracts(
     urgentDay2.id,
     [],
@@ -11632,6 +11621,7 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
   assert.equal(urgentDay2.acceptedAtHour, 18.5);
   assert.equal(urgentDay2.acceptedAtText, '18:30');
   assert.equal(formatOrderAcceptedTime(urgentDay2), '18:30');
+  assert.equal(formatOrderUrgentDeadlineClock(urgentDay2), '21:30');
 
   // Re-selecting the already active contract at a later hour must NOT overwrite the saved timestamp
   const reselected = selectOrderContracts(
@@ -11648,7 +11638,7 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
   assert.equal(reselected.ok, true);
   assert.equal(urgentDay2.acceptedAtText, '18:30');
 
-  // 4. Save sanitization preserves urgentDeadlineHours & frozen acceptedAtText, strips Day 1 legacy urgent tags
+  // 4. Save sanitization normalizes urgentDeadlineHours to 3 & preserves frozen acceptedAtText, strips Day 1 legacy urgent tags
   const savedDay2 = sanitizeSerializableProgress({
     day: 2,
     hourFloat: 20.0,
@@ -11659,9 +11649,10 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
   const savedUrgent = savedDay2.deliveries.find((d) => d.id === urgentDay2.id);
   assert.ok(savedUrgent);
   assert.equal(savedUrgent.tag, 'entrega urgente');
-  assert.equal(savedUrgent.urgentDeadlineHours, 2);
+  assert.equal(savedUrgent.urgentDeadlineHours, 3);
   assert.equal(savedUrgent.acceptedAtText, '18:30');
   assert.equal(savedUrgent.acceptedAtHour, 18.5);
+  assert.equal(formatOrderUrgentDeadlineClock(savedUrgent), '21:30');
   const payload = buildFirestoreSavePayload('uid_order_scrolls', savedDay2);
   assert.ok(Object.keys(payload.snapshot).length <= 40);
 
@@ -11691,21 +11682,42 @@ test('urgent orders never spawn on Day 1, show hour deadlines from Day 2+, freez
     'utf8'
   );
   assert.ok(boardSrc.includes('formatOrderTagWithDeadline(displayOrder, lang)'));
+  assert.ok(boardSrc.includes("displayOrder.tag === 'entrega urgente'"));
   assert.ok(boardSrc.includes('getOrderHouseShortLabel(displayOrder, lang)'));
   assert.equal(boardSrc.includes("{en ? 'Spot' : 'Ponto'}:"), false);
+  assert.equal(boardSrc.includes('Contrato Ativo'), false);
+  assert.equal(boardSrc.includes('Active Contract'), false);
+  assert.equal(boardSrc.includes("{en ? 'Cargo' : 'Carga'}:"), false);
+  assert.equal(boardSrc.includes('Caixa lacrada ('), false);
+  assert.equal(boardSrc.includes('Poção pronta ('), false);
 
   const listSrc = fs.readFileSync(
     fileURLToPath(new URL('../components/RetroOverlayModal.tsx', import.meta.url)),
     'utf8'
   );
   assert.equal(listSrc.includes('Carta de Entregas'), false);
-  assert.equal(listSrc.includes('Contrato Ativo · Nº '), false);
+  assert.equal(listSrc.includes('Contrato Ativo'), false);
+  assert.equal(listSrc.includes('Active Contract'), false);
+  assert.equal(listSrc.includes("{en ? 'Cargo' : 'Carga'}:"), false);
+  assert.equal(listSrc.includes('({activeOrders.length}/{maxContracts})'), false);
+  assert.equal(listSrc.includes('Caixa lacrada ('), false);
+  assert.equal(listSrc.includes('Poção pronta ('), false);
   assert.equal(listSrc.includes('Poções na bolsa'), false);
   assert.equal(listSrc.includes('no Caldeirão da cabana'), false);
   assert.equal(listSrc.includes("{en ? 'Drop Spot' : 'Local'}:"), false);
   assert.ok(listSrc.includes('Pedido aceito às ${acceptedTime}'));
   assert.ok(listSrc.includes('formatOrderUrgentDeadlineText(ordUrgentHours, lang)'));
   assert.ok(listSrc.includes('formatOrderTagWithDeadline(inspectedOrder, lang)'));
+  assert.ok(listSrc.includes("inspectedOrder.tag === 'entrega urgente'"));
+
+  const stampSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/OrderStampCutscene.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(stampSrc.includes("ord.tag === 'entrega urgente'"));
+  assert.equal(stampSrc.includes('Contrato Ativo'), false);
+  assert.equal(stampSrc.includes("{en ? 'Cargo' : 'Carga'}:"), false);
+  assert.equal(stampSrc.includes('Caixa lacrada ('), false);
 
   // 6. 'frasco frágil' never spawns, legacy saves migrate cleanly, and 'CORRENDO NAS PATINHAS' HUD banner is removed
   for (let d = 1; d <= 7; d++) {
@@ -11794,19 +11806,20 @@ test('independent per-town reputation affects payouts, recovers faster on delive
   assert.equal(getTownReputationStatus(90, 'pt-BR').tier, 'high');
   assert.equal(getTownReputationStatus(15, 'en').tier, 'low');
 
-  // 2. Urgent deadline expiration including midnight wrap-around
+  // 2. Urgent 3-hour deadline expiration including midnight wrap-around
   const urgentLate = {
     tag: 'entrega urgente' as const,
     delivered: false,
     acceptedAtHour: 23.0,
-    urgentDeadlineHours: 2,
+    urgentDeadlineHours: 3,
   };
-  const remMid = computeUrgentRemainingHours(urgentLate, 0.25); // 00:15 -> 1.25h elapsed, 0.75h left
+  assert.equal(formatOrderUrgentDeadlineClock(urgentLate), '02:00');
+  const remMid = computeUrgentRemainingHours(urgentLate, 1.25); // 01:15 -> 2.25h elapsed, 0.75h left
   assert.ok(remMid !== null && Math.abs(remMid - 0.75) < 0.01);
-  assert.equal(isUrgentOrderExpired(urgentLate, 0.25), false);
+  assert.equal(isUrgentOrderExpired(urgentLate, 1.25), false);
   assert.equal(formatUrgentRemainingShort(remMid!, 'pt-BR'), 'restam 45m');
   assert.equal(formatUrgentRemainingShort(remMid!, 'en'), '45m left');
-  assert.equal(isUrgentOrderExpired(urgentLate, 1.05), true); // 01:03 -> > 2h elapsed
+  assert.equal(isUrgentOrderExpired(urgentLate, 2.05), true); // 02:03 -> > 3h elapsed
 
   // 3. Sequential multi-order stamp cutscene timing (one-by-one + short post-stamp hold)
   const singleTimeline = computeStampCutsceneTimeline(1);
@@ -12221,7 +12234,7 @@ test('3-day structured tutorial covers core mechanics, order restrictions, and D
       'd1_sleep_finish'
     );
 
-    // Day 2: Urgent order in Mushroom Skylight + 1st Lantern Atelier upgrade + Sleep
+    // Day 2: Harvest/Plant/Water beds + Hydrate Dragonfly -> Rest until dusk -> Urgent order in Mushroom Skylight + 1st Lantern Atelier upgrade + Sleep
     assert.equal(d2Order.tag, 'entrega urgente');
     assert.equal(d2Order.townId, 'mushroom_skylight');
     const d2Base = makeBase({
@@ -12234,7 +12247,105 @@ test('3-day structured tutorial covers core mechanics, order restrictions, and D
       hasRecipeBook: true,
       deliveries: dayOrders[2].map((o) => ({ ...o })),
     });
-    checkStep(evaluateDailyTutorialState(d2Base, lang), 'd2_wait_dusk');
+    // Step 1: Harvest ripe bed first to clear space and get seedlings
+    checkStep(evaluateDailyTutorialState(d2Base, lang), 'd2_harvest_bed');
+    // Step 2: Plant in empty bed
+    const d2EmptyBeds = createInitialGardenBeds().map((b, i) =>
+      i === 0 ? { ...b, stage: 'empty' as const, ingredientId: null } : b
+    );
+    checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          gardenBeds: d2EmptyBeds,
+          ingredients: { ...createEmptyIngredients(), flor_orvalho: 2 },
+        },
+        lang
+      ),
+      'd2_plant_seed'
+    );
+    // Step 3: Grab watering can if not held yet
+    const d2PlantedDryBeds = createInitialGardenBeds().map((b, i) =>
+      i === 0 ? { ...b, stage: 'planted_dry' as const, ingredientId: 'flor_orvalho' as const } : b
+    );
+    checkStep(
+      evaluateDailyTutorialState(
+        { ...d2Base, gardenBeds: d2PlantedDryBeds, hasWateringCan: false },
+        lang
+      ),
+      'd2_grab_watering_can'
+    );
+    // Step 4: Water the planted bed (warns about +1 extra day without watering)
+    const d2WaterStep = checkStep(
+      evaluateDailyTutorialState(
+        { ...d2Base, gardenBeds: d2PlantedDryBeds, hasWateringCan: true, wateringCanWater: 4 },
+        lang
+      ),
+      'd2_water_plant'
+    );
+    assert.match(d2WaterStep.body, lang === 'en' ? /1 extra day/i : /1 dia a mais/i);
+
+    // Step 5: Draw water from the well for the dragonfly
+    const d2GrowingBeds = createInitialGardenBeds().map((b, i) =>
+      i === 0
+        ? { ...b, stage: 'growing' as const, watered: true, ingredientId: 'flor_orvalho' as const }
+        : b
+    );
+    checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          gardenBeds: d2GrowingBeds,
+          hasWateringCan: true,
+          wellBucketState: 'top_empty',
+        },
+        lang
+      ),
+      'd2_draw_well_water'
+    );
+    // Step 6: Hydrate dragonfly with full bucket (warns that without water it cannot run/fly faster)
+    const d2HydrateStep = checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          gardenBeds: d2GrowingBeds,
+          hasWateringCan: true,
+          wellBucketState: 'in_hand_full',
+        },
+        lang
+      ),
+      'd2_hydrate_dragonfly'
+    );
+    assert.match(
+      d2HydrateStep.body,
+      lang === 'en' ? /run or fly faster/i : /correr ou voar mais rápido/i
+    );
+    // Return empty bucket if still holding it
+    checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          gardenBeds: d2GrowingBeds,
+          dragonflyHydratedToday: true,
+          wellBucketState: 'in_hand_empty',
+        },
+        lang
+      ),
+      'd2_return_bucket'
+    );
+    // Step 7: Only after planting+watering and hydrating dragonfly, advance to wait_dusk
+    checkStep(
+      evaluateDailyTutorialState(
+        {
+          ...d2Base,
+          gardenBeds: d2GrowingBeds,
+          dragonflyHydratedToday: true,
+          wellBucketState: 'top_empty',
+        },
+        lang
+      ),
+      'd2_wait_dusk'
+    );
     checkStep(
       evaluateDailyTutorialState({ ...d2Base, hourFloat: 19.2 }, lang),
       'd2_accept_urgent'
@@ -13133,4 +13244,185 @@ test('Desk pickup animation keeps books on desk-to-bag glide while Polaroid came
   audio.playDeskBookPickup();
 });
 
+test('Day-complete Deliveries counter reflects real replenished deliveries as an absolute count without /3 denominator', async () => {
+  const { getDeliveredTodayCount } = await import('./tutorialSystem');
+  const { createOrderHistoryEntry } = await import('./townReputation');
+
+  const day1Orders = createOrdersForDay(1, 1);
+  // Even after replenishDeliveredOrderSlot replaces deliveries with undelivered slots,
+  // getDeliveredTodayCount accurately counts 4 deliveries via orderHistory / dayDeliveriesCount
+  const history4 = [0, 1, 2, 3].map((idx) =>
+    createOrderHistoryEntry(day1Orders[idx % day1Orders.length], 30, 1, `20:0${idx}`)
+  );
+  assert.equal(
+    getDeliveredTodayCount({
+      day: 1,
+      deliveries: createOrdersForDay(1, 5),
+      orderHistory: history4,
+    }),
+    4
+  );
+  assert.equal(
+    getDeliveredTodayCount({
+      day: 2,
+      deliveries: createOrdersForDay(2, 10),
+      deliveredTodayCount: 5,
+      orderHistory: history4,
+    }),
+    5
+  );
+
+  const modalsSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameModals.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(modalsSrc.includes('getDeliveredTodayCount('));
+  assert.ok(modalsSrc.includes('{deliveredCount}'));
+  assert.equal(modalsSrc.includes('{deliveredCount}/{hud.deliveries.length}'), false);
+
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('this.dayDeliveriesCount += 1;'));
+  assert.ok(engineSrc.includes('dayDeliveriesCount: this.dayDeliveriesCount'));
+});
+
+test('Direct house door/plaque delivery, urgent-only top-left HUD countdown, Day 2 Step 12 shop fix, and organic dragonfly wing audio', async () => {
+  const { formatUrgentCountdownClock } = await import('./townReputation');
+
+  assert.equal(formatUrgentCountdownClock(3.0, 'pt-BR'), '03:00');
+  assert.equal(formatUrgentCountdownClock(1.25, 'pt-BR'), '01:15');
+  assert.equal(formatUrgentCountdownClock(0, 'pt-BR'), 'Expirado');
+  assert.equal(formatUrgentCountdownClock(0, 'en'), 'Expired');
+
+  const townBuilderSrc = fs.readFileSync(
+    fileURLToPath(new URL('./townBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(townBuilderSrc.includes('doorHitProxy'));
+  assert.ok(townBuilderSrc.includes('plaqueProxy'));
+  assert.ok(townBuilderSrc.includes('villagerHitProxy'));
+  assert.ok(townBuilderSrc.includes('counterGroup.position.set(counterX, 0, counterZ)'));
+
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('const hasMatchingBox = this.carriedParcels.some((p) => p.orderId === order.id);'));
+  assert.ok(engineSrc.includes('isDay2LanternTutorialStepActive'));
+  assert.ok(engineSrc.includes("dialogue.shopId === 'lantern_atelier'"));
+
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.equal(hudSrc.includes('formatDayDeliveriesHudLine'), false);
+  assert.equal(hudSrc.includes('shouldShowContractHudBlock'), false);
+  assert.ok(hudSrc.includes('urgentContracts.length > 0'));
+  assert.ok(hudSrc.includes('formatUrgentCountdownClock('));
+
+  const audioSrc = fs.readFileSync(
+    fileURLToPath(new URL('./audio.ts', import.meta.url)),
+    'utf8'
+  );
+  const wingBeatIdx = audioSrc.indexOf('private playDragonflyWingBeatAt(');
+  const wingBeatSlice = audioSrc.slice(wingBeatIdx, wingBeatIdx + 2400);
+  assert.equal(wingBeatSlice.includes("type = 'square'"), false);
+  assert.ok(wingBeatSlice.includes("bp.type = 'bandpass'"));
+  assert.ok(wingBeatSlice.includes("thrumOsc.type = 'sine'"));
+});
+
+test('Order scrolls omit selo noturno cleanly and Day 3 step 8 tutorial copy stops at first period', async () => {
+  const { evaluateDailyTutorialState } = await import('./tutorialSystem');
+  const { createInitialTutorialProgress } = await import('./tutorialSystem');
+
+  const boardSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/CabinStationModal.tsx', import.meta.url)),
+    'utf8'
+  );
+  const listSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/RetroOverlayModal.tsx', import.meta.url)),
+    'utf8'
+  );
+  const stampSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/OrderStampCutscene.tsx', import.meta.url)),
+    'utf8'
+  );
+  const dlgSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/TownDialogueModal.tsx', import.meta.url)),
+    'utf8'
+  );
+
+  assert.ok(boardSrc.includes("displayOrder.tag === 'entrega urgente'"));
+  assert.ok(listSrc.includes("inspectedOrder.tag === 'entrega urgente'"));
+  assert.ok(stampSrc.includes("ord.tag === 'entrega urgente'"));
+  assert.ok(dlgSrc.includes("order.tag === 'entrega urgente'"));
+
+  const day3Orders = createOrdersForDay(3, 1);
+  const targetOrder =
+    day3Orders.find((o) => o.townId === 'mushroom_skylight') ?? day3Orders[0];
+  const tutProg = {
+    ...createInitialTutorialProgress(),
+    completedDays: [1, 2],
+    flags: {
+      ...createInitialTutorialProgress().flags,
+      day3SawBoard: true,
+      boardAccepted: true,
+      packedBox: true,
+    },
+  };
+  const d3Input = {
+    day: 3,
+    hourFloat: 19.2,
+    tutorialCompleted: false,
+    tutorialProgress: tutProg,
+    hasPolaroidCamera: true,
+    hasBestiaryKit: true,
+    hasRecipeBook: true,
+    hasWateringCan: true,
+    hasRaincoat: true,
+    wearingRaincoat: true,
+    cabinHearthLit: true,
+    sticksCarried: 0,
+    shedSticks: 2,
+    ingredients: createEmptyIngredients(),
+    craftedPotions: createEmptyPotions(),
+    shelfPotions: createEmptyPotions(),
+    packedBoxes: { ...createEmptyPackedBoxes(), [targetOrder.townId]: 1 },
+    gardenBeds: [],
+    cauldronIngredients: [],
+    packingBenchPotionId: null,
+    activeContractOrderId: targetOrder.id,
+    deliveries: day3Orders,
+    equippedIngredientId: null,
+    equippedPotionId: null,
+    holdingEmptyFlask: false,
+    isCarryingBox: true,
+    isMounted: true,
+    dragonflyHydratedToday: true,
+    wateringCanWater: 3,
+    seeds: createEmptyIngredients(),
+    polaroidShotsCount: 2,
+    playerX: 0,
+    playerZ: 0,
+    deliveredTodayCount: 0,
+    orderHistory: [],
+    lanternLevel: 1,
+    barkCoins: 80,
+    isCrouching: false,
+  };
+
+  const viewPt = evaluateDailyTutorialState(d3Input, 'pt-BR');
+  assert.ok(viewPt);
+  assert.equal(viewPt.stepId, 'd3_deliver_order');
+  assert.equal(viewPt.body.includes('Agache'), false);
+  assert.ok(viewPt.body.endsWith('entregue a caixa [4].'));
+
+  const viewEn = evaluateDailyTutorialState(d3Input, 'en');
+  assert.ok(viewEn);
+  assert.equal(viewEn.stepId, 'd3_deliver_order');
+  assert.equal(viewEn.body.includes('Crouch'), false);
+  assert.ok(viewEn.body.endsWith('deliver box [4].'));
+});
 
