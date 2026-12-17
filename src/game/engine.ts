@@ -464,18 +464,27 @@ import {
   advanceBlackCutsceneInput,
   buildBlackCutsceneHudView,
   canTriggerBreathRevelation,
+  computeSkyTitleWorldDimensions,
   createInitialAmanitaStagingState,
   createInitialBlackCutsceneState,
+  buildCutsceneTextSoundCue,
+  canTriggerForestNightDay7,
   createInitialHardNightTracker,
   createInitialSkyTitleState,
+  fitSkyTitleCanvasLines,
   getSkyTitleText,
   hasSeenNarrativeCutscene,
   isPointAtThreeKeysAltar,
   isPointInAmanitaWorkshop,
   isPointInMirrorMeetingHall,
+  isSpeakableCutsceneToken,
   markNarrativeCutsceneSeen,
   NARRATIVE_CUTSCENE_SCRIPTS,
   sanitizeNarrativeCutsceneFlags,
+  SKY_TITLE_CANVAS_HEIGHT,
+  SKY_TITLE_CANVAS_WIDTH,
+  SKY_TITLE_DISTANCE,
+  SKY_TITLE_HEIGHT_Y,
   startAmanitaStaging,
   startBlackCutscene,
   startSkyTitleCutscene,
@@ -1363,28 +1372,31 @@ export class VesperaEngine {
     this.boltLines.visible = false;
     this.scene.add(this.boltLines);
 
-    // 3D pixelated night-sky title ("Entregas Noturnas" / "Night Deliveries")
+    // 3D pixelated night-sky title ("ENTREGAS NOTURNAS" / "NIGHT DELIVERIES")
     this.skyTitleCanvas = document.createElement('canvas');
-    this.skyTitleCanvas.width = 512;
-    this.skyTitleCanvas.height = 128;
+    this.skyTitleCanvas.width = SKY_TITLE_CANVAS_WIDTH;
+    this.skyTitleCanvas.height = SKY_TITLE_CANVAS_HEIGHT;
     this.skyTitleTex = new THREE.CanvasTexture(this.skyTitleCanvas);
     this.skyTitleTex.colorSpace = THREE.SRGBColorSpace;
     this.skyTitleTex.minFilter = THREE.NearestFilter;
     this.skyTitleTex.magFilter = THREE.NearestFilter;
     this.skyTitleTex.generateMipmaps = false;
-    this.skyTitleGeo = new THREE.PlaneGeometry(24, 6);
+    this.skyTitleGeo = new THREE.PlaneGeometry(1, 1);
     this.skyTitleMat = new THREE.MeshBasicMaterial({
       map: this.skyTitleTex,
       transparent: true,
       opacity: 0,
       depthWrite: false,
+      depthTest: true,
       fog: false,
       side: THREE.DoubleSide,
     });
     this.skyTitleMesh = new THREE.Mesh(this.skyTitleGeo, this.skyTitleMat);
     this.skyTitleMesh.visible = false;
+    this.skyTitleMesh.frustumCulled = false;
     this.scene.add(this.skyTitleMesh);
     this.updateSkyTitleTexture();
+    this.syncSkyTitleScale();
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       document.fonts.ready
         .then(() => {
@@ -6784,6 +6796,7 @@ export class VesperaEngine {
     this.camera.updateProjectionMatrix();
     this.viewmodel.camera.aspect = w / h;
     this.viewmodel.camera.updateProjectionMatrix();
+    this.syncSkyTitleScale();
     this.syncBookPageBounds(true);
   };
 
@@ -7656,7 +7669,8 @@ export class VesperaEngine {
 
     const rawDt = (timestamp - this.lastTimestamp) / 1000;
     this.lastTimestamp = timestamp;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const safeRawDt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0.016;
+    const dt = Math.min(Math.max(safeRawDt, 0.001), 0.05);
     this.elapsed += dt;
     this.ps1Uniforms.uTime.value = this.elapsed;
 
@@ -7841,7 +7855,10 @@ export class VesperaEngine {
     this.fog.color.copy(this._baseFogColor);
     this.fog.near = this._baseFogNear;
     this.fog.far = this._baseFogFar + flash * (isNearFlash ? 28 : 11);
-    const desiredCamFar = Math.max(24, this.fog.far + 8);
+    const desiredCamFar = Math.max(
+      this.skyTitleState.active ? 46 : 24,
+      this.fog.far + 8
+    );
     if (Math.abs(this.camera.far - desiredCamFar) > 0.25) {
       this.camera.far = desiredCamFar;
       this.camera.updateProjectionMatrix();
@@ -8981,19 +8998,47 @@ export class VesperaEngine {
     return hasSeenNarrativeCutscene(this.narrativeCutscenesSeen, id);
   }
 
+  private syncSkyTitleScale() {
+    const dims = computeSkyTitleWorldDimensions(
+      this.camera.fov,
+      this.camera.aspect,
+      SKY_TITLE_DISTANCE
+    );
+    this.skyTitleMesh.scale.set(dims.width, dims.height, 1);
+  }
+
   private updateSkyTitleTexture() {
     const ctx = this.skyTitleCanvas.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, this.skyTitleCanvas.width, this.skyTitleCanvas.height);
-    const title = getSkyTitleText(this.settings.language);
+    const cw = this.skyTitleCanvas.width;
+    const ch = this.skyTitleCanvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+    const title = getSkyTitleText(this.settings.language).toUpperCase();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 46px "Silkscreen", "VT323", "Courier New", monospace';
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.fillText(title, 259, 67);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(title, 256, 64);
+    const layout = fitSkyTitleCanvasLines(
+      title,
+      (candidate, fontSizePx) => {
+        ctx.font = `bold ${fontSizePx}px "Silkscreen", "VT323", "Courier New", monospace`;
+        return ctx.measureText(candidate).width;
+      },
+      cw,
+      ch
+    );
+    ctx.font = `bold ${layout.fontSizePx}px "Silkscreen", "VT323", "Courier New", monospace`;
+    const centerX = cw * 0.5;
+    const totalHeight = (layout.lines.length - 1) * layout.lineHeightPx;
+    const startY = ch * 0.5 - totalHeight * 0.5;
+    const shadowOffset = Math.max(3, Math.round(layout.fontSizePx * 0.065));
+    for (let i = 0; i < layout.lines.length; i++) {
+      const y = startY + i * layout.lineHeightPx;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillText(layout.lines[i], centerX + shadowOffset, y + shadowOffset, layout.safeMaxTextWidth);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(layout.lines[i], centerX, y, layout.safeMaxTextWidth);
+    }
     this.skyTitleTex.needsUpdate = true;
+    this.syncSkyTitleScale();
   }
 
   private resetTransientNarrativeCutscenes() {
@@ -9004,6 +9049,7 @@ export class VesperaEngine {
     this.bestiary10DelayTimer = 0;
     this.skyTitleMesh.visible = false;
     this.skyTitleMat.opacity = 0;
+    this.audio.stopNarrativeTypewriterAudio();
     this.audio.setCutsceneAmbienceDucked(false);
   }
 
@@ -9042,17 +9088,44 @@ export class VesperaEngine {
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock?.();
     }
+    this.audio.unlock();
     this.audio.silenceDragonflyFlightAudio();
     this.audio.stopNightSuspenseAudio();
+    this.audio.stopNarrativeTypewriterAudio();
     this.audio.setCutsceneAmbienceDucked(true);
     this.notifyProgressChanged(false);
     this.emitHud(true);
     return true;
   }
 
+  public playNarrativeLetterSound(char: string, charIndex: number) {
+    if (!this.blackCutscene.active || this.blackCutscene.phase !== 'revealing') return;
+    if (!isSpeakableCutsceneToken(char)) return;
+    const cue = buildCutsceneTextSoundCue(charIndex, char);
+    this.audio.playNarrativeTypewriterTick({
+      pitchMultiplier: cue.pitchMultiplier,
+      gainMultiplier: cue.gainMultiplier,
+    });
+  }
+
+  public stopNarrativeTypewriterAudio() {
+    this.audio.stopNarrativeTypewriterAudio();
+  }
+
   public advanceNarrativeCutscene() {
     if (!this.blackCutscene.active) return;
+    this.audio.unlock();
+    const prevPhase = this.blackCutscene.phase;
     this.blackCutscene = advanceBlackCutsceneInput(this.blackCutscene);
+    if (
+      this.blackCutscene.phase !== prevPhase ||
+      this.blackCutscene.phase === 'waiting' ||
+      this.blackCutscene.phase === 'slide_gap' ||
+      this.blackCutscene.phase === 'fade_out' ||
+      !this.blackCutscene.active
+    ) {
+      this.audio.stopNarrativeTypewriterAudio();
+    }
     this.emitHud(true);
   }
 
@@ -9074,18 +9147,34 @@ export class VesperaEngine {
       this.audio.stopNightSuspenseAudio();
       this.audio.setCutsceneAmbienceDucked(true);
 
+      const prevPhase = this.blackCutscene.phase;
       const step = stepBlackCutscene(this.blackCutscene, dt);
       this.blackCutscene = step.next;
+      if (
+        step.finished ||
+        ((step.next.phase === 'waiting' ||
+          step.next.phase === 'slide_gap' ||
+          step.next.phase === 'fade_out') &&
+          prevPhase !== step.next.phase)
+      ) {
+        this.audio.stopNarrativeTypewriterAudio();
+      }
       if (step.finished) {
+        this.keysHeld.clear();
         this.audio.setCutsceneAmbienceDucked(false);
         this.hudEmitTimer = 0;
         this.emitHud(true);
         return;
       }
-      this.hudEmitTimer += dt;
-      if (this.hudEmitTimer >= 0.025) {
+      if (this.blackCutscene.phase === 'revealing' || prevPhase !== this.blackCutscene.phase) {
         this.hudEmitTimer = 0;
         this.emitHud();
+      } else {
+        this.hudEmitTimer += dt;
+        if (this.hudEmitTimer >= 0.02) {
+          this.hudEmitTimer = 0;
+          this.emitHud();
+        }
       }
       return;
     }
@@ -10007,7 +10096,7 @@ export class VesperaEngine {
     } else if (skyTitleLocked) {
       yawDelta = 0;
       pitchDelta = 0;
-      this.body.pitch += (0.19 - this.body.pitch) * (1 - Math.exp(-3.4 * dt));
+      this.body.pitch += (0.24 - this.body.pitch) * (1 - Math.exp(-3.4 * dt));
       this.body.vx = 0;
       this.body.vz = 0;
       this.jumpJustPressed = false;
@@ -10353,8 +10442,14 @@ export class VesperaEngine {
         this.skyTitleState = startSkyTitleCutscene();
         const fx = -Math.sin(this.body.yaw);
         const fz = -Math.cos(this.body.yaw);
-        this.skyTitleMesh.position.set(this.body.x + fx * 42, 14.8, this.body.z + fz * 42);
-        this.skyTitleMesh.lookAt(this.body.x, 14.8, this.body.z);
+        this.updateSkyTitleTexture();
+        this.skyTitleMesh.position.set(
+          this.body.x + fx * SKY_TITLE_DISTANCE,
+          SKY_TITLE_HEIGHT_Y,
+          this.body.z + fz * SKY_TITLE_DISTANCE
+        );
+        this.skyTitleMesh.lookAt(this.body.x, SKY_TITLE_HEIGHT_Y, this.body.z);
+        this.syncSkyTitleScale();
         this.skyTitleMat.opacity = 0;
         this.skyTitleMesh.visible = true;
         this.notifyProgressChanged(false);
@@ -10382,15 +10477,17 @@ export class VesperaEngine {
       ) {
         this.triggerNarrativeCutscene('mirror_meeting_hall');
       } else if (
-        this.day === 2 &&
-        isNightNow &&
-        !inCabinSafeZone &&
-        !inTownSanctuary &&
-        !this.skyTitleState.active &&
-        Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) >= 16.5 &&
-        !this.hasSeenNarrative('forest_night_day2')
+        canTriggerForestNightDay7({
+          day: this.day,
+          isNight: isNightNow,
+          inCabinSafeZone,
+          inTownSanctuary,
+          skyTitleActive: this.skyTitleState.active,
+          distFromCabin: Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z),
+          alreadySeen: this.hasSeenNarrative('forest_night_day7'),
+        })
       ) {
-        this.triggerNarrativeCutscene('forest_night_day2');
+        this.triggerNarrativeCutscene('forest_night_day7');
       }
     }
 
@@ -15186,7 +15283,7 @@ export class VesperaEngine {
       this.lastTutorialDayRewardText ?? '',
       tutorialDayView ? `${tutorialDayView.stepId}:${tutorialDayView.body}` : '',
       this.blackCutscene.active
-        ? `${this.blackCutscene.id}:${this.blackCutscene.phase}:${this.blackCutscene.slideIndex}:${this.blackCutscene.visibleUnits}:${Math.round(this.blackCutscene.backdropAlpha * 100)}:${Math.round(this.blackCutscene.textAlpha * 100)}`
+        ? `${this.blackCutscene.id}:${this.blackCutscene.phase}:${this.blackCutscene.slideIndex}:${Math.round(this.blackCutscene.revealProgress * 60)}:${Math.round(this.blackCutscene.backdropAlpha * 100)}:${Math.round(this.blackCutscene.textAlpha * 100)}:${this.blackCutscene.phase === 'waiting' ? Math.round(Math.min(1, this.blackCutscene.phaseTimer / 0.55) * 40) : 0}`
         : '',
     ].join('|');
 

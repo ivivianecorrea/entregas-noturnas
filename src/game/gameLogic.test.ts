@@ -138,14 +138,21 @@ import {
   stepRoadGiantEncounter,
 } from './roadGiantEncounter';
 import {
+  buildThreeTowns,
   buildTownStreetWaypoints,
+  CLARABOIA_GIANT_MUSHROOM_SPECS,
+  evaluateGiantMushroomClearance,
+  getClaraboiaBuildingExclusionBoxes,
+  isPointClearOfClaraboiaBuildings,
   NPC_ARRIVAL_TOLERANCE,
+  sampleTownNpcSurfaceY,
   syncTownVillagerOrders,
   updateTownVillagerRoutines,
   type TownResidentVisual,
 } from './townBuilder';
 import {
   buildVillagerModel,
+  CLARABOIA_MUSHROOM_HAT_PALETTE,
   createVillagerAppearanceProfile,
   createVillagerAssetPool,
   updateVillagerRigPose,
@@ -421,6 +428,7 @@ import {
   computeDragonflyFlightAudioParams,
   computeDragonflyWingBeatParams,
   computeFaunaVocalizationIntervalSec,
+  computeNarrativeTypewriterTickParams,
   computeNightAmbienceProfile,
   computeNightSuspenseProfile,
   computeNightSuspenseSpatialParams,
@@ -15601,19 +15609,28 @@ import {
   AMANITA_STAGING_DURATION_SEC,
   buildBlackCutsceneHudView,
   canTriggerBreathRevelation,
+  canTriggerForestNightDay7,
+  computeSkyTitleWorldDimensions,
   createInitialHardNightTracker,
+  fitSkyTitleCanvasLines,
+  getCutscenePunctuationPauseSec,
   getNarrativeContinuePrompt,
   getSkyTitleText,
   hasSeenNarrativeCutscene,
   isPointAtThreeKeysAltar,
   isPointInAmanitaWorkshop,
   isPointInMirrorMeetingHall,
+  isSpeakableCutsceneToken,
   markNarrativeCutsceneSeen,
   NARRATIVE_CUTSCENE_IDS,
   NARRATIVE_CUTSCENE_SCRIPTS,
   sanitizeNarrativeCutsceneFlags,
+  SKY_TITLE_CANVAS_HEIGHT,
+  SKY_TITLE_CANVAS_WIDTH,
+  SKY_TITLE_DISTANCE,
   SKY_TITLE_FADE_IN_SEC,
   SKY_TITLE_FADE_OUT_SEC,
+  SKY_TITLE_HEIGHT_Y,
   SKY_TITLE_LOCK_HOLD_SEC,
   startAmanitaStaging,
   startBlackCutscene,
@@ -15879,6 +15896,969 @@ test('after breath_revelation is seen, crouched Muscimol causes nearby fog monst
   assert.equal(Boolean(ev.triggeredJumpscare), false);
 });
 
+test('Villagers eliminate idle rotation flicker, invalid target walking, and front-torso cape clipping', () => {
+  assert.equal(NPC_ARRIVAL_TOLERANCE, 0.3);
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const mockMatSet = {
+    makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+      const m = new THREE.MeshLambertMaterial(params);
+      mats.push(m);
+      return m;
+    },
+  } as unknown as Ps1MaterialSet;
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const pool = createVillagerAssetPool(mockMatSet, trackGeo, textures);
+    const center = TOWN_CENTER_BY_ID.mushroom_skylight;
+
+    // 1. plaza_pause keeps NPC idle without rotating toward homeRotY when stopped
+    const rigIdle = buildVillagerModel(pool, createVillagerAppearanceProfile({
+      seedKey: 'idle_yaw_test',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      variantIndex: 0,
+    }), 0.25);
+    rigIdle.group.visible = true;
+    rigIdle.group.rotation.y = 1.42;
+    const idleNpc: TownResidentVisual = {
+      id: 'idle_yaw_test',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      name: 'Idle',
+      group: rigIdle.group,
+      rig: rigIdle,
+      baseY: 0,
+      phase: 0.25,
+      homeX: -17.5,
+      homeZ: -17.5,
+      homeRotY: -1.5,
+      doorX: -19.5,
+      doorZ: -17.5,
+      sidewalkX: -17.5,
+      sidewalkZ: -17.5,
+      currentX: -2.35,
+      currentZ: 0.0,
+      routineState: 'plaza_pause',
+      stateTimer: 4.0,
+      waypointIndex: 0,
+      speed: 1.5,
+      currentSpeed: 0,
+      waypoints: [{ x: -2.35, z: 0 }, { x: 2.35, z: 0 }],
+    };
+    updateTownVillagerRoutines([idleNpc], 0.1, 1.0, center.x, center.z);
+    assert.equal(rigIdle.group.rotation.y, 1.42, 'Idle NPC does not rotate while stopped');
+    assert.equal(idleNpc.currentSpeed, 0);
+    assert.equal(rigIdle.legLPivot.rotation.x, 0);
+
+    // 2. Invalid/NaN target halts walking & rotation safely
+    const invalidNpc: TownResidentVisual = {
+      ...idleNpc,
+      id: 'invalid_target_test',
+      routineState: 'walking_street',
+      waypoints: [{ x: Number.NaN, z: 0 }],
+      waypointIndex: 0,
+      currentSpeed: 1.5,
+    };
+    rigIdle.group.rotation.y = 0.85;
+    updateTownVillagerRoutines([invalidNpc], 0.05, 1.5, center.x, center.z);
+    assert.equal(invalidNpc.routineState, 'plaza_pause');
+    assert.equal(invalidNpc.currentSpeed, 0);
+    assert.equal(rigIdle.group.rotation.y, 0.85);
+    assert.equal(rigIdle.legLPivot.rotation.x, 0);
+
+    // 3. Back-only cape stays strictly behind shoulders (-Z) so it never clips through chest/arms
+    const capePos = pool.geos.cape.getAttribute('position');
+    assert.ok(capePos, 'Cape geometry exposes position attribute');
+    for (let i = 0; i < capePos.count; i++) {
+      assert.ok(
+        capePos.getZ(i) <= 0.001,
+        `Cape arc stays behind back torso (found z=${capePos.getZ(i)})`
+      );
+    }
+    const capeProfile = createVillagerAppearanceProfile({
+      seedKey: 'cape_garment_forced',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      variantIndex: 2,
+    });
+    const capeRig = buildVillagerModel(pool, { ...capeProfile, garmentStyle: 'cape' }, 0);
+    assert.ok(capeRig.garmentSwingPivot, 'Cape rig builds swing pivot');
+    assert.ok(
+      capeRig.garmentSwingPivot.position.z < 0,
+      'Cape swing pivot sits behind back shoulders'
+    );
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+test('Claraboia giant bioluminescent mushrooms stay strictly clear of every house, roof, and workshop', () => {
+  const boxes = getClaraboiaBuildingExclusionBoxes(0.65);
+  assert.ok(boxes.length === TOWN_BLOCK_SLOTS.length + 1, 'Includes all town blocks plus Amanita workshop');
+
+  for (const spec of CLARABOIA_GIANT_MUSHROOM_SPECS) {
+    const check = evaluateGiantMushroomClearance(spec, 1.15, boxes);
+    assert.equal(
+      check.clear,
+      true,
+      `Giant mushroom at (${spec.bx}, ${spec.bz}) must clear all buildings across full height & cap (blockedAt=${check.blockedAt})`
+    );
+  }
+
+  // Intentionally intersecting mushroom inside b_1_1 block must be rejected
+  assert.equal(
+    isPointClearOfClaraboiaBuildings(-11.0, 2.0, -9.0, 0.75, boxes),
+    false,
+    'Point inside b_1_1 house footprint is rejected'
+  );
+  assert.equal(
+    evaluateGiantMushroomClearance(
+      {
+        bx: -11.0,
+        bz: -9.0,
+        cx: -11.0,
+        cz: -9.0,
+        h: 13.0,
+        r: 4.5,
+        pal: 0,
+      },
+      1.15,
+      boxes
+    ).clear,
+    false,
+    'Mushroom intersecting a building is caught and filtered by clearance validator'
+  );
+});
+
+test('Night sky title fits both languages inside safe canvas margins without clipping and scales to 90% width', () => {
+  assert.equal(SKY_TITLE_CANVAS_WIDTH, 1024);
+  assert.equal(SKY_TITLE_CANVAS_HEIGHT, 256);
+
+  // Approximate crisp pixel font advance (~0.72 * fontSize per glyph)
+  const measurePixel = (candidate: string, fontSizePx: number) =>
+    candidate.length * fontSizePx * 0.72;
+
+  for (const raw of [
+    getSkyTitleText('pt-BR').toUpperCase(),
+    getSkyTitleText('en').toUpperCase(),
+    'ENTREGAS NOTURNAS MISTERIOSAS',
+  ]) {
+    const layout = fitSkyTitleCanvasLines(raw, measurePixel);
+    assert.ok(layout.lines.length >= 1 && layout.lines.length <= 2);
+    assert.ok(
+      layout.maxMeasuredWidth <= layout.safeMaxTextWidth,
+      `"${raw}" measured (${layout.maxMeasuredWidth}) fits inside safeMaxTextWidth (${layout.safeMaxTextWidth})`
+    );
+    assert.ok(layout.fontSizePx >= 48, `Font remains large and readable (${layout.fontSizePx}px)`);
+  }
+
+  const dims = computeSkyTitleWorldDimensions(70, 16 / 9, SKY_TITLE_DISTANCE);
+  const expectedVisibleWidth = 2 * SKY_TITLE_DISTANCE * Math.tan((70 * Math.PI) / 360) * (16 / 9);
+  assert.ok(Math.abs(dims.width - expectedVisibleWidth * 0.9) < 0.01);
+  assert.ok(Math.abs(dims.width / dims.height - 4) < 0.001);
+  assert.ok(SKY_TITLE_HEIGHT_Y >= 12 && SKY_TITLE_DISTANCE < 35);
+});
+
+test('All 3 town citizens displace along real street routes without getting stuck walking in place', () => {
+  const root = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const fallbackMat = new THREE.MeshLambertMaterial({ color: 0x808080 });
+  mats.push(fallbackMat);
+
+  const mockMatSet = new Proxy(
+    {
+      makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+        const m = new THREE.MeshLambertMaterial(params);
+        mats.push(m);
+        return m;
+      },
+    },
+    {
+      get(target, prop, receiver) {
+        if (prop in target) return Reflect.get(target, prop, receiver);
+        return fallbackMat;
+      },
+    }
+  ) as unknown as Ps1MaterialSet;
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const built = buildThreeTowns(
+      root,
+      mockMatSet,
+      [],
+      [],
+      [],
+      trackGeo,
+      (m) => {
+        mats.push(m);
+        return m;
+      },
+      fallbackMat,
+      () => {},
+      textures
+    );
+
+    // Unpin all recipients (simulate houses without active pending orders) and step all 3 towns for 55 seconds
+    syncTownVillagerOrders(built.townResidents, []);
+
+    const pathTravelledById = new Map<string, number>();
+    const prevPosById = new Map<string, { x: number; z: number }>();
+    for (const res of built.townResidents) {
+      pathTravelledById.set(res.id, 0);
+      prevPosById.set(res.id, { x: res.currentX, z: res.currentZ });
+    }
+
+    for (let step = 0; step < 1100; step++) {
+      const elapsed = step * 0.05;
+      // Cycle player center every 11s across towns so all 3 towns receive rig updates
+      const focusTownId = (['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const)[
+        Math.floor(step / 220) % 3
+      ];
+      const focusCenter = TOWN_CENTER_BY_ID[focusTownId];
+      updateTownVillagerRoutines(built.townResidents, 0.05, elapsed, focusCenter.x, focusCenter.z);
+
+      for (const res of built.townResidents) {
+        const prev = prevPosById.get(res.id)!;
+        const stepDist = Math.hypot(res.currentX - prev.x, res.currentZ - prev.z);
+        pathTravelledById.set(res.id, (pathTravelledById.get(res.id) ?? 0) + stepDist);
+        prev.x = res.currentX;
+        prev.z = res.currentZ;
+
+        // World mesh group.position stays synchronized with logical coordinates
+        assert.ok(
+          Math.hypot(res.group.position.x - res.currentX, res.group.position.z - res.currentZ) < 1e-4,
+          `${res.id} group.position matches currentX/currentZ`
+        );
+
+        // Walking residents stay strictly outside solid interior blocks (except at own doorway) and off-bridge canal water
+        if (res.routineState === 'walking_street' || res.routineState === 'returning_home') {
+          const nearDoor = Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 1.3;
+          if (!nearDoor) {
+            for (const block of TOWN_BLOCK_SLOTS) {
+              const insideBlock =
+                res.currentX > block.minX - 0.1 &&
+                res.currentX < block.maxX + 0.1 &&
+                res.currentZ > block.minZ - 0.1 &&
+                res.currentZ < block.maxZ + 0.1;
+              assert.equal(insideBlock, false, `${res.id} stayed out of block ${block.id}`);
+            }
+          }
+          if (res.townId === 'mirror_bridge' && Math.abs(res.currentX) < 1.45) {
+            const onBridge = MIRROR_BRIDGE_Z_CENTERS.some((bz) => Math.abs(res.currentZ - bz) <= 2.7);
+            assert.equal(onBridge, true, `${res.id} crossed canal strictly on bridge deck`);
+          }
+        }
+      }
+    }
+
+    // Verify every single townsfolk and unpinned recipient across ALL 3 towns physically traversed town streets
+    for (const townId of ['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const) {
+      const townNpcs = built.townResidents.filter((r) => r.townId === townId);
+      const mobileNpcs = townNpcs.filter((r) => r.role === 'townsfolk' || r.role === 'recipient');
+      assert.equal(mobileNpcs.length, 12, `${townId} has 6 recipients + 6 townsfolk`);
+      for (const npc of mobileNpcs) {
+        const traveled = pathTravelledById.get(npc.id) ?? 0;
+        assert.ok(
+          traveled > 10.0,
+          `${townId} citizen ${npc.id} must physically walk across town (traveled=${traveled.toFixed(2)}m)`
+        );
+      }
+    }
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+test('Clarabóia dos Cogumelos citizens all wear stylized low-poly mushroom hats with strictly unique colors', () => {
+  const root = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const fallbackMat = new THREE.MeshLambertMaterial({ color: 0x808080 });
+  mats.push(fallbackMat);
+
+  const mockMatSet = new Proxy(
+    {
+      makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+        const m = new THREE.MeshLambertMaterial(params);
+        mats.push(m);
+        return m;
+      },
+    },
+    {
+      get(target, prop, receiver) {
+        if (prop in target) return Reflect.get(target, prop, receiver);
+        return fallbackMat;
+      },
+    }
+  ) as unknown as Ps1MaterialSet;
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const built = buildThreeTowns(
+      root,
+      mockMatSet,
+      [],
+      [],
+      [],
+      trackGeo,
+      (m) => {
+        mats.push(m);
+        return m;
+      },
+      fallbackMat,
+      () => {},
+      textures
+    );
+
+    const claraboyaCitizens = built.townResidents.filter((r) => r.townId === 'mushroom_skylight');
+    assert.equal(claraboyaCitizens.length, 14, 'Clarabóia has 2 shopkeepers + 6 recipients + 6 townsfolk');
+
+    const hatColors = new Set<number>();
+    const heroCrimsonColors = new Set([0xa61c2a, 0xc92c3b, 0x8c1120]);
+
+    for (const citizen of claraboyaCitizens) {
+      assert.ok(citizen.rig, `${citizen.id} has a built VillagerRig`);
+      const prof = citizen.rig.profile;
+      assert.equal(prof.hatStyle, 'mushroom_cap', `${citizen.id} wears a mushroom_cap hat`);
+      assert.equal(
+        heroCrimsonColors.has(prof.hatHex),
+        false,
+        `${citizen.id} hat color (${prof.hatHex.toString(16)}) stays distinct from protagonist crimson`
+      );
+      hatColors.add(prof.hatHex);
+
+      // Verify bounding box stays grounded & within villager scale, and hat includes dome + gills + spots
+      citizen.rig.group.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(citizen.rig.bodyRoot);
+      const minLocalY = box.min.y - citizen.baseY;
+      const maxLocalY = box.max.y - citizen.baseY;
+      assert.ok(minLocalY > -0.015 && minLocalY < 0.015, `${citizen.id} boots rest at floor (minY=${minLocalY})`);
+      assert.ok(maxLocalY > 1.4 && maxLocalY < 1.85, `${citizen.id} height (${maxLocalY}) fits stylized scale`);
+      assert.ok(citizen.rig.headPivot.children.length >= 10, `${citizen.id} head includes mushroom cap group`);
+    }
+
+    assert.equal(
+      hatColors.size,
+      14,
+      `Every Clarabóia citizen has a distinct hat color (${hatColors.size}/14)`
+    );
+    assert.equal(new Set(CLARABOIA_MUSHROOM_HAT_PALETTE).size, 14);
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+test('opening black screen text uses gradual per-word soft fade-in in PT-BR & EN and keeps continue prompt', () => {
+  for (const lang of ['pt-BR', 'en'] as const) {
+    let state = startBlackCutscene('opening', lang);
+    assert.equal(state.phase, 'fade_in');
+
+    // Step past initial backdrop fade-in (1.05s)
+    for (let i = 0; i < 12; i++) {
+      state = stepBlackCutscene(state, 0.1).next;
+    }
+    assert.equal(state.phase, 'revealing');
+
+    // Capture smooth intermediate alphas across early revealing frames (gradual fade, never 0->1 snap)
+    const firstWordAlphas: number[] = [];
+    for (let i = 0; i < 14; i++) {
+      state = stepBlackCutscene(state, 0.05).next;
+      const view = buildBlackCutsceneHudView(state);
+      assert.ok(view && view.revealTokens && view.revealTokens.length === 12);
+      firstWordAlphas.push(view.revealTokens[0].alpha);
+    }
+
+    assert.ok(
+      firstWordAlphas.some((a) => a > 0.05 && a < 0.95),
+      `Opening first word must fade in smoothly (${firstWordAlphas.join(',')})`
+    );
+    for (let i = 1; i < firstWordAlphas.length; i++) {
+      assert.ok(
+        firstWordAlphas[i] >= firstWordAlphas[i - 1],
+        'Word fade-in opacity increases monotonically'
+      );
+    }
+
+    // Step until all words finish soft fade-in and reach waiting state
+    for (let i = 0; i < 200 && state.phase === 'revealing'; i++) {
+      state = stepBlackCutscene(state, 0.05).next;
+    }
+    assert.equal(state.phase, 'waiting');
+    const waitStartView = buildBlackCutsceneHudView(state)!;
+    assert.equal(waitStartView.showContinuePrompt, true);
+    assert.equal(waitStartView.continuePromptAlpha, 0);
+    assert.ok(waitStartView.revealTokens!.every((tok) => tok.alpha === 1));
+    assert.equal(
+      waitStartView.visibleText,
+      lang === 'en'
+        ? NARRATIVE_CUTSCENE_SCRIPTS.opening.slides[0].en
+        : NARRATIVE_CUTSCENE_SCRIPTS.opening.slides[0].pt
+    );
+
+    // Continue prompt also fades in smoothly during waiting (step 3 x 0.1s frames = 0.3s)
+    for (let i = 0; i < 3; i++) {
+      state = stepBlackCutscene(state, 0.1).next;
+    }
+    const waitMidView = buildBlackCutsceneHudView(state)!;
+    assert.ok(waitMidView.continuePromptAlpha > 0.2 && waitMidView.continuePromptAlpha < 1);
+  }
+
+  const overlaySrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/NarrativeCutsceneOverlay.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(overlaySrc.includes('cutscene.revealTokens'));
+  assert.ok(overlaySrc.includes('cutscene.continuePromptAlpha'));
+});
+
+test('night forest breath revelation triggers strictly on Day 7 at night inside forest (never Day 2) and restores control', () => {
+  assert.equal(
+    NARRATIVE_CUTSCENE_SCRIPTS.forest_night_day7.slides[0].pt,
+    'Vim do sopro, elas me caçam porque sou a parte que faltou.'
+  );
+  assert.equal(
+    NARRATIVE_CUTSCENE_SCRIPTS.forest_night_day7.slides[0].en,
+    'I came from the breath, they hunt me because I am the part that was missing.'
+  );
+
+  // Never triggers on Day 2 (or Days 1..6 or Day 8+)
+  for (const d of [1, 2, 3, 4, 5, 6, 8, 10]) {
+    assert.equal(
+      canTriggerForestNightDay7({
+        day: d,
+        isNight: true,
+        inCabinSafeZone: false,
+        inTownSanctuary: false,
+        skyTitleActive: false,
+        distFromCabin: 32,
+        alreadySeen: false,
+      }),
+      false,
+      `Must NOT trigger on Day ${d}`
+    );
+  }
+
+  // Does not trigger on Day 7 during daytime, inside cabin/town, too close to cabin, or if already seen
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: false,
+      inCabinSafeZone: false,
+      inTownSanctuary: false,
+      skyTitleActive: false,
+      distFromCabin: 32,
+      alreadySeen: false,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: true,
+      inCabinSafeZone: true,
+      inTownSanctuary: false,
+      skyTitleActive: false,
+      distFromCabin: 32,
+      alreadySeen: false,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: true,
+      inCabinSafeZone: false,
+      inTownSanctuary: true,
+      skyTitleActive: false,
+      distFromCabin: 32,
+      alreadySeen: false,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: true,
+      inCabinSafeZone: false,
+      inTownSanctuary: false,
+      skyTitleActive: false,
+      distFromCabin: 10,
+      alreadySeen: false,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: true,
+      inCabinSafeZone: false,
+      inTownSanctuary: false,
+      skyTitleActive: false,
+      distFromCabin: 32,
+      alreadySeen: true,
+    }),
+    false
+  );
+
+  // Triggers cleanly on Day 7 at night upon entering forest
+  assert.equal(
+    canTriggerForestNightDay7({
+      day: 7,
+      isNight: true,
+      inCabinSafeZone: false,
+      inTownSanctuary: false,
+      skyTitleActive: false,
+      distFromCabin: 24,
+      alreadySeen: false,
+    }),
+    true
+  );
+
+  // Plays smoothly and restores inactive state (player movement/control) after dismiss & fade_out
+  let state = startBlackCutscene('forest_night_day7', 'pt-BR');
+  for (let i = 0; i < 150 && state.phase !== 'waiting'; i++) {
+    state = stepBlackCutscene(state, 0.05).next;
+  }
+  assert.equal(state.phase, 'waiting');
+  state = advanceBlackCutsceneInput(state);
+  assert.equal(state.phase, 'fade_out');
+  let finished = false;
+  for (let i = 0; i < 50; i++) {
+    const res = stepBlackCutscene(state, 0.05);
+    state = res.next;
+    if (res.finished) {
+      finished = true;
+      break;
+    }
+  }
+  assert.equal(finished, true);
+  assert.equal(state.active, false);
+});
+
+test('Town citizens exit doorways without ping-ponging, slide past head-on NPCs, track bridge deck Y, and handle invalid dt safely', () => {
+  const root = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const fallbackMat = new THREE.MeshLambertMaterial({ color: 0x808080 });
+  mats.push(fallbackMat);
+
+  const mockMatSet = new Proxy(
+    {
+      makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+        const m = new THREE.MeshLambertMaterial(params);
+        mats.push(m);
+        return m;
+      },
+    },
+    {
+      get(target, prop, receiver) {
+        if (prop in target) return Reflect.get(target, prop, receiver);
+        return fallbackMat;
+      },
+    }
+  ) as unknown as Ps1MaterialSet;
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const built = buildThreeTowns(
+      root,
+      mockMatSet,
+      [],
+      [],
+      [],
+      trackGeo,
+      (m) => {
+        mats.push(m);
+        return m;
+      },
+      fallbackMat,
+      () => {},
+      textures
+    );
+
+    // 1. Real Day-1 orders: pinned recipients stay inside waiting, while ALL unpinned recipients & townsfolk exit doorways and cover real street bounding spans
+    const day1Orders = createOrdersForDay(1, 1);
+    syncTownVillagerOrders(built.townResidents, day1Orders);
+
+    const boundsById = new Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>();
+    for (const res of built.townResidents) {
+      boundsById.set(res.id, {
+        minX: res.currentX,
+        maxX: res.currentX,
+        minZ: res.currentZ,
+        maxZ: res.currentZ,
+      });
+    }
+
+    for (let step = 0; step < 1200; step++) {
+      const elapsed = step * 0.05;
+      const focusTownId = (['mushroom_skylight', 'mirror_bridge', 'willow_root'] as const)[
+        Math.floor(step / 200) % 3
+      ];
+      const focusCenter = TOWN_CENTER_BY_ID[focusTownId];
+      updateTownVillagerRoutines(built.townResidents, 0.05, elapsed, focusCenter.x, focusCenter.z);
+
+      for (const res of built.townResidents) {
+        const b = boundsById.get(res.id)!;
+        b.minX = Math.min(b.minX, res.currentX);
+        b.maxX = Math.max(b.maxX, res.currentX);
+        b.minZ = Math.min(b.minZ, res.currentZ);
+        b.maxZ = Math.max(b.maxZ, res.currentZ);
+      }
+    }
+
+    for (const res of built.townResidents) {
+      const b = boundsById.get(res.id)!;
+      const netSpan = (b.maxX - b.minX) + (b.maxZ - b.minZ);
+      if (res.role === 'shopkeeper' || (res.role === 'recipient' && res.pinnedInside)) {
+        assert.ok(netSpan < 0.01, `${res.id} stays at assigned shop/home post while pinned`);
+      } else {
+        assert.ok(
+          netSpan >= 10.0,
+          `${res.id} (${res.townId} ${res.role}) must genuinely traverse town streets instead of oscillating at doorway (netSpan=${netSpan.toFixed(2)}m)`
+        );
+      }
+    }
+
+    // 2. Head-on street-graph citizens slide past each other cleanly instead of stalling, and invalid dt (0 / NaN) still advances safely
+    const gA = new THREE.Group();
+    const gB = new THREE.Group();
+    gA.visible = true;
+    gB.visible = true;
+    const npcHeadOnA: TownResidentVisual = {
+      id: 'headon_a',
+      townId: 'mirror_bridge',
+      name: 'HeadOn A',
+      role: 'townsfolk',
+      group: gA,
+      baseY: 0.038,
+      phase: 0.4,
+      homeX: -17.5,
+      homeZ: -24.0,
+      homeRotY: 0,
+      doorX: -20.0,
+      doorZ: -24.0,
+      sidewalkX: -17.8,
+      sidewalkZ: -24.0,
+      currentX: -2.05,
+      currentZ: -1.5,
+      routineState: 'walking_street',
+      stateTimer: 18,
+      waypointIndex: 0,
+      speed: 1.6,
+      useStreetGraph: true,
+      waypoints: [{ x: -2.05, z: 6.0 }],
+    };
+    const npcHeadOnB: TownResidentVisual = {
+      ...npcHeadOnA,
+      id: 'headon_b',
+      group: gB,
+      phase: 1.7,
+      currentX: -2.05,
+      currentZ: 1.5,
+      waypoints: [{ x: -2.05, z: -6.0 }],
+    };
+
+    // Invalid dt checks (0 and NaN fall back safely without NaN coordinates or freezing)
+    updateTownVillagerRoutines([npcHeadOnA], 0, 1.0, TOWN_CENTER_BY_ID.mirror_bridge.x, TOWN_CENTER_BY_ID.mirror_bridge.z);
+    assert.ok(Number.isFinite(npcHeadOnA.currentZ) && npcHeadOnA.currentZ > -1.5, 'Zero dt uses safe fallback and moves NPC');
+    updateTownVillagerRoutines([npcHeadOnA], Number.NaN, 1.05, TOWN_CENTER_BY_ID.mirror_bridge.x, TOWN_CENTER_BY_ID.mirror_bridge.z);
+    assert.ok(Number.isFinite(npcHeadOnA.currentZ) && npcHeadOnA.currentZ > -1.48, 'NaN dt uses safe fallback without corrupting coordinates');
+
+    // Mirror Bridge deck height check over bridge at z = 0
+    assert.ok(
+      sampleTownNpcSurfaceY(npcHeadOnA, 0.0, 0.0) >= 0.22,
+      'Mirror Bridge canal bridge raises citizen surface height onto wooden planks (0.23m)'
+    );
+    assert.ok(
+      sampleTownNpcSurfaceY(npcHeadOnA, -17.5, 0.0) < 0.06,
+      'Regular Mirror Bridge street stays at street pavement height'
+    );
+
+    // Run head-on citizens together and verify both cross past each other cleanly
+    for (let i = 0; i < 80; i++) {
+      updateTownVillagerRoutines(
+        [npcHeadOnA, npcHeadOnB],
+        0.05,
+        2.0 + i * 0.05,
+        TOWN_CENTER_BY_ID.mirror_bridge.x,
+        TOWN_CENTER_BY_ID.mirror_bridge.z
+      );
+    }
+    assert.ok(npcHeadOnA.currentZ > 1.0, `Head-on NPC A slid past B and moved North (z=${npcHeadOnA.currentZ.toFixed(2)})`);
+    assert.ok(npcHeadOnB.currentZ < -1.0, `Head-on NPC B slid past A and moved South (z=${npcHeadOnB.currentZ.toFixed(2)})`);
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+test('black-screen narrative cutscenes emit 1 muffled 8-bit typewriter cue per letter in exact visual sync with wide ±22% pitch variation and clean skip stop', () => {
+  // 1. Token filtering skips whitespace, newlines, & standalone punctuation, keeps letters & digits
+  assert.equal(isSpeakableCutsceneToken(''), false);
+  assert.equal(isSpeakableCutsceneToken(' '), false);
+  assert.equal(isSpeakableCutsceneToken('\n'), false);
+  assert.equal(isSpeakableCutsceneToken('...'), false);
+  assert.equal(isSpeakableCutsceneToken('—'), false);
+  assert.equal(isSpeakableCutsceneToken(','), false);
+  assert.equal(isSpeakableCutsceneToken('.'), false);
+  assert.equal(isSpeakableCutsceneToken('ç'), true);
+  assert.equal(isSpeakableCutsceneToken('7'), true);
+
+  assert.ok(getCutscenePunctuationPauseSec('.', 'word') >= 0.25);
+  assert.ok(getCutscenePunctuationPauseSec(',', 'word') >= 0.1);
+  assert.equal(getCutscenePunctuationPauseSec('a', 'word'), 0);
+
+  // 2. Opening cutscene emits exactly 1 cue per speakable letter in lockstep with charTokens (never before visible!)
+  for (const lang of ['pt-BR', 'en'] as const) {
+    let state = startBlackCutscene('opening', lang);
+    const fullText = lang === 'en'
+      ? NARRATIVE_CUTSCENE_SCRIPTS.opening.slides[0].en
+      : NARRATIVE_CUTSCENE_SCRIPTS.opening.slides[0].pt;
+    const expectedSpeakableLetters = Array.from(fullText).filter((ch) =>
+      isSpeakableCutsceneToken(ch)
+    );
+    const cues: Array<{ unitIndex: number; token: string; pitchMultiplier: number; gainMultiplier: number }> = [];
+
+    for (let i = 0; i < 400 && state.active; i++) {
+      const res = stepBlackCutscene(state, 0.02);
+      state = res.next;
+      const view = buildBlackCutsceneHudView(state);
+      if (res.soundCues && res.soundCues.length > 0) {
+        assert.ok(view && state.phase === 'revealing', 'Sound cues only emit while revealing');
+        for (const cue of res.soundCues) {
+          // Exact real-time sync check: the letter MUST already be revealed & visible in HUD view
+          assert.ok(
+            cue.unitIndex < view.revealedCharCount,
+            `Sound for char '${cue.token}' at ${cue.unitIndex} must never precede revealedCharCount (${view.revealedCharCount})`
+          );
+          assert.equal(view.charTokens[cue.unitIndex].revealed, true);
+          assert.ok(view.charTokens[cue.unitIndex].alpha > 0.1, 'Emerging letter already has visible alpha');
+          cues.push(cue);
+        }
+      }
+      if (state.phase === 'waiting' && i > 350) {
+        state = advanceBlackCutsceneInput(state);
+      }
+    }
+
+    assert.equal(
+      cues.length,
+      expectedSpeakableLetters.length,
+      `Expected 1 sound cue per speakable letter for opening (${lang}): expected ${expectedSpeakableLetters.length}, got ${cues.length}`
+    );
+    assert.deepEqual(
+      cues.map((c) => c.token),
+      expectedSpeakableLetters,
+      'Cue letters match speakable letters in exact order (spaces and punctuation skipped)'
+    );
+
+    const minPitch = Math.min(...cues.map((c) => c.pitchMultiplier));
+    const maxPitch = Math.max(...cues.map((c) => c.pitchMultiplier));
+    assert.ok(minPitch >= 0.75 && maxPitch <= 1.25, 'Pitch stays within ±25% bounds');
+    assert.ok(
+      minPitch <= 0.85 && maxPitch >= 1.15,
+      `Pitch variation spans expressive ~±18%..±25% retro range (got ${minPitch}..${maxPitch})`
+    );
+  }
+
+  // 3. Multi-slide breath_revelation inserts silent pauses at periods and resets per-letter cues cleanly across slides
+  let multi = startBlackCutscene('breath_revelation', 'pt-BR');
+  let sawPauseZeroCueFrame = false;
+  let slide0Cues = 0;
+  const expectedSlide0Letters = Array.from(NARRATIVE_CUTSCENE_SCRIPTS.breath_revelation.slides[0].pt).filter((c) =>
+    isSpeakableCutsceneToken(c)
+  ).length;
+  for (let i = 0; i < 400 && multi.phase !== 'waiting'; i++) {
+    const res = stepBlackCutscene(multi, 0.02);
+    multi = res.next;
+    slide0Cues += res.soundCues?.length ?? 0;
+    if (multi.pauseRemainingSec > 0 && (!res.soundCues || res.soundCues.length === 0)) {
+      sawPauseZeroCueFrame = true;
+    }
+  }
+  assert.equal(slide0Cues, expectedSlide0Letters, 'Slide 0 emits 1 cue per speakable letter');
+  assert.equal(sawPauseZeroCueFrame, true, 'Sentence-ending period creates a silent breath pause');
+
+  multi = advanceBlackCutsceneInput(multi); // waiting -> slide_gap
+  assert.equal(multi.phase, 'slide_gap');
+  let slide1Cues = 0;
+  const expectedSlide1Letters = Array.from(NARRATIVE_CUTSCENE_SCRIPTS.breath_revelation.slides[1].pt).filter((c) =>
+    isSpeakableCutsceneToken(c)
+  ).length;
+  for (let i = 0; i < 500 && multi.phase !== 'waiting'; i++) {
+    const res = stepBlackCutscene(multi, 0.02);
+    multi = res.next;
+    slide1Cues += res.soundCues?.length ?? 0;
+  }
+  assert.equal(slide1Cues, expectedSlide1Letters, 'Slide 1 emits 1 cue per speakable letter');
+
+  // Early skip during revealing stops remaining letters immediately
+  let early = startBlackCutscene('mirror_1', 'pt-BR');
+  for (let i = 0; i < 40; i++) {
+    early = stepBlackCutscene(early, 0.04).next;
+  }
+  assert.equal(early.phase, 'revealing');
+  early = advanceBlackCutsceneInput(early);
+  assert.equal(early.phase, 'waiting');
+  assert.equal(early.pauseRemainingSec, 0);
+  const afterSkipStep = stepBlackCutscene(early, 0.04);
+  assert.equal(afterSkipStep.soundCues?.length ?? 0, 0, 'Zero letter sounds emit after skipping');
+
+  // 4. Char-mode cutscene (amanita_workshop) also fires 1 cue per speakable letter in exact visual sync
+  let charState = startBlackCutscene('amanita_workshop', 'pt-BR');
+  const charCues: string[] = [];
+  const expectedAmanitaLetters = Array.from(NARRATIVE_CUTSCENE_SCRIPTS.amanita_workshop.slides[0].pt).filter((c) =>
+    isSpeakableCutsceneToken(c)
+  );
+  for (let i = 0; i < 500 && charState.phase !== 'waiting'; i++) {
+    const res = stepBlackCutscene(charState, 0.02);
+    charState = res.next;
+    const view = buildBlackCutsceneHudView(charState);
+    if (res.soundCues && res.soundCues.length > 0) {
+      for (const cue of res.soundCues) {
+        assert.ok(view && cue.unitIndex < view.revealedCharCount);
+        charCues.push(cue.token);
+      }
+    }
+  }
+  assert.deepEqual(charCues, expectedAmanitaLetters);
+
+  // 5. Procedural Web Audio parameters & GameAudio safety (headless + mocked AudioContext)
+  const pLow = computeNarrativeTypewriterTickParams({
+    pitchMultiplier: 0.78,
+    gainMultiplier: 0.92,
+    pitchJitterRand: 0,
+    gainJitterRand: 0,
+  });
+  const pHigh = computeNarrativeTypewriterTickParams({
+    pitchMultiplier: 1.22,
+    gainMultiplier: 1.08,
+    pitchJitterRand: 1,
+    gainJitterRand: 1,
+  });
+  assert.ok(pLow.pitchMultiplier >= 0.75 && pHigh.pitchMultiplier <= 1.25);
+  assert.ok(pHigh.toneFreqStartHz > pLow.toneFreqStartHz * 1.4, 'Wide expressive pitch spread');
+  assert.ok(pLow.toneLowpassHz >= 400 && pHigh.toneLowpassHz <= 760, 'Soft muffled lowpass filter');
+  assert.ok(pLow.toneGain <= 0.032 && pLow.clickGain <= 0.04, 'Low comfortable per-letter volume');
+  assert.ok(pLow.toneDurationSec <= 0.045 && pLow.clickDurationSec <= 0.02);
+
+  // Headless safety without window/AudioContext
+  const audio = new GameAudio();
+  audio.unlock();
+  audio.playNarrativeTypewriterTick({ pitchMultiplier: 0.84, gainMultiplier: 1.02 });
+  audio.stopNarrativeTypewriterAudio();
+  audio.setMuted(true);
+  audio.playNarrativeTypewriterTick();
+  audio.dispose();
+
+  // Mock AudioContext verification: dual-layer synthesis, immediate ctx.currentTime start, mute respect, & fade-out stop
+  let oscCount = 0;
+  let bufferSourceCount = 0;
+  let rampZeroCalls = 0;
+  const startedAtTimes: number[] = [];
+  const makeParam = (init = 1) => ({
+    value: init,
+    setValueAtTime: () => {},
+    linearRampToValueAtTime: (val: number) => {
+      if (val <= 0.001) rampZeroCalls += 1;
+    },
+    exponentialRampToValueAtTime: () => {},
+    setTargetAtTime: () => {},
+    cancelScheduledValues: () => {},
+  });
+  const makeNode = () => ({
+    connect: () => {},
+    disconnect: () => {},
+    start: (when = 0) => {
+      startedAtTimes.push(when);
+    },
+    stop: () => {},
+    gain: makeParam(1),
+    frequency: makeParam(230),
+    Q: makeParam(1),
+    type: 'square',
+    buffer: null as unknown,
+  });
+  const mockCtx = {
+    state: 'running',
+    sampleRate: 44100,
+    currentTime: 2.5,
+    destination: {},
+    resume: async () => {},
+    close: async () => {},
+    createGain: () => makeNode(),
+    createOscillator: () => {
+      oscCount += 1;
+      return makeNode();
+    },
+    createBufferSource: () => {
+      bufferSourceCount += 1;
+      return makeNode();
+    },
+    createBiquadFilter: () => makeNode(),
+    createBuffer: (_ch: number, len: number) => ({
+      sampleRate: 44100,
+      getChannelData: () => new Float32Array(len),
+    }),
+  };
+
+  const audioMocked = new GameAudio();
+  (audioMocked as unknown as { ctx: unknown }).ctx = mockCtx;
+  audioMocked.playNarrativeTypewriterTick({ pitchMultiplier: 1.17, gainMultiplier: 0.97 });
+  assert.equal(oscCount, 1, 'Creates 1 warm 8-bit oscillator layer per letter tick');
+  assert.equal(bufferSourceCount, 1, 'Creates 1 muffled typewriter noise click layer per letter tick');
+  assert.ok(
+    startedAtTimes.every((t) => t === mockCtx.currentTime),
+    'All audio nodes start immediately at real-time ctx.currentTime without ahead-of-time scheduling'
+  );
+
+  audioMocked.stopNarrativeTypewriterAudio();
+  assert.ok(rampZeroCalls >= 1, 'stopNarrativeTypewriterAudio smoothly ramps gain down to silence');
+
+  audioMocked.setMuted(true);
+  audioMocked.playNarrativeTypewriterTick();
+  assert.equal(oscCount, 1, 'Muted state prevents any typewriter sound synthesis');
+  audioMocked.dispose();
+
+  const overlaySrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/NarrativeCutsceneOverlay.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(overlaySrc.includes('revealedCharCount'));
+  assert.ok(overlaySrc.includes('onStopAudioRef'));
+});
 
 
 

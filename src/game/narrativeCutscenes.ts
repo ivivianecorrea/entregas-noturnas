@@ -11,7 +11,7 @@ export type NarrativeCutsceneId =
   | 'title_sky'
   | 'mirror_1'
   | 'mirror_2'
-  | 'forest_night_day2'
+  | 'forest_night_day7'
   | 'claraboia_first_delivery'
   | 'amanita_workshop'
   | 'three_keys_altar'
@@ -24,7 +24,7 @@ export const NARRATIVE_CUTSCENE_IDS: readonly NarrativeCutsceneId[] = [
   'title_sky',
   'mirror_1',
   'mirror_2',
-  'forest_night_day2',
+  'forest_night_day7',
   'claraboia_first_delivery',
   'amanita_workshop',
   'three_keys_altar',
@@ -64,7 +64,7 @@ export const NARRATIVE_CUTSCENE_SCRIPTS: Record<
       },
     ],
     revealMode: 'word',
-    unitsPerSecond: 3.1,
+    unitsPerSecond: 2.35,
     fadeInSec: 1.05,
     fadeOutSec: 1.55,
   },
@@ -77,7 +77,7 @@ export const NARRATIVE_CUTSCENE_SCRIPTS: Record<
       },
     ],
     revealMode: 'word',
-    unitsPerSecond: 3.2,
+    unitsPerSecond: 3.0,
     fadeInSec: 1.05,
     fadeOutSec: 1.5,
   },
@@ -90,12 +90,12 @@ export const NARRATIVE_CUTSCENE_SCRIPTS: Record<
       },
     ],
     revealMode: 'word',
-    unitsPerSecond: 3.1,
+    unitsPerSecond: 3.0,
     fadeInSec: 1.05,
     fadeOutSec: 1.55,
   },
-  forest_night_day2: {
-    id: 'forest_night_day2',
+  forest_night_day7: {
+    id: 'forest_night_day7',
     slides: [
       {
         pt: 'Vim do sopro, elas me caçam porque sou a parte que faltou.',
@@ -103,9 +103,9 @@ export const NARRATIVE_CUTSCENE_SCRIPTS: Record<
       },
     ],
     revealMode: 'word',
-    unitsPerSecond: 3.0,
-    fadeInSec: 1.1,
-    fadeOutSec: 1.6,
+    unitsPerSecond: 2.6,
+    fadeInSec: 1.15,
+    fadeOutSec: 1.65,
   },
   claraboia_first_delivery: {
     id: 'claraboia_first_delivery',
@@ -205,6 +205,105 @@ export function getSkyTitleText(language: GameLanguage): string {
   return language === 'en' ? 'Night Deliveries' : 'Entregas Noturnas';
 }
 
+export const SKY_TITLE_CANVAS_WIDTH = 1024;
+export const SKY_TITLE_CANVAS_HEIGHT = 256;
+export const SKY_TITLE_DISTANCE = 28;
+export const SKY_TITLE_HEIGHT_Y = 12.8;
+
+export interface SkyTitleWorldDimensions {
+  width: number;
+  height: number;
+}
+
+export function computeSkyTitleWorldDimensions(
+  fovDeg: number,
+  aspect: number,
+  distance: number = SKY_TITLE_DISTANCE
+): SkyTitleWorldDimensions {
+  const safeFov = Math.max(30, Math.min(110, Number.isFinite(fovDeg) ? fovDeg : 70));
+  const safeAspect = Math.max(0.65, Math.min(2.4, Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9));
+  const safeDist = Math.max(10, Number.isFinite(distance) ? distance : SKY_TITLE_DISTANCE);
+  const visibleWidth = 2 * safeDist * Math.tan((safeFov * Math.PI) / 360) * safeAspect;
+  // Occupy ~90% of horizontal viewport width, leaving clean lateral safety margins
+  const width = visibleWidth * 0.9;
+  const height = width * (SKY_TITLE_CANVAS_HEIGHT / SKY_TITLE_CANVAS_WIDTH);
+  return { width, height };
+}
+
+export interface SkyTitleCanvasLayout {
+  lines: string[];
+  fontSizePx: number;
+  lineHeightPx: number;
+  maxMeasuredWidth: number;
+  safeMaxTextWidth: number;
+}
+
+export function fitSkyTitleCanvasLines(
+  text: string,
+  measureWidth: (candidate: string, fontSizePx: number) => number,
+  canvasWidth: number = SKY_TITLE_CANVAS_WIDTH,
+  canvasHeight: number = SKY_TITLE_CANVAS_HEIGHT
+): SkyTitleCanvasLayout {
+  const normalized = text.trim() || 'Night Deliveries';
+  const safeMarginX = Math.round(canvasWidth * 0.055);
+  const safeMaxTextWidth = Math.max(64, canvasWidth - safeMarginX * 2);
+
+  let singleSize = 112;
+  let measured = measureWidth(normalized, singleSize);
+  if (measured > safeMaxTextWidth && measured > 0) {
+    singleSize = Math.floor(singleSize * (safeMaxTextWidth / measured));
+    while (singleSize > 24 && measureWidth(normalized, singleSize) > safeMaxTextWidth) {
+      singleSize -= 2;
+    }
+  }
+  measured = measureWidth(normalized, singleSize);
+
+  // If a very long translation would shrink too much on 1 line, split cleanly into 2 balanced lines
+  if (singleSize < 56 && normalized.includes(' ')) {
+    const words = normalized.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      let bestSplit = 1;
+      let bestDiff = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' ');
+        const b = words.slice(i).join(' ');
+        const diff = Math.abs(a.length - b.length);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestSplit = i;
+        }
+      }
+      const lineA = words.slice(0, bestSplit).join(' ');
+      const lineB = words.slice(bestSplit).join(' ');
+      let twoLineSize = Math.min(84, Math.floor((canvasHeight * 0.78) / 2.2));
+      const maxTwoLineMeasure = () =>
+        Math.max(measureWidth(lineA, twoLineSize), measureWidth(lineB, twoLineSize));
+      let m = maxTwoLineMeasure();
+      if (m > safeMaxTextWidth && m > 0) {
+        twoLineSize = Math.floor(twoLineSize * (safeMaxTextWidth / m));
+      }
+      while (twoLineSize > 22 && maxTwoLineMeasure() > safeMaxTextWidth) {
+        twoLineSize -= 2;
+      }
+      return {
+        lines: [lineA, lineB],
+        fontSizePx: twoLineSize,
+        lineHeightPx: Math.round(twoLineSize * 1.18),
+        maxMeasuredWidth: maxTwoLineMeasure(),
+        safeMaxTextWidth,
+      };
+    }
+  }
+
+  return {
+    lines: [normalized],
+    fontSizePx: singleSize,
+    lineHeightPx: Math.round(singleSize * 1.15),
+    maxMeasuredWidth: measured,
+    safeMaxTextWidth,
+  };
+}
+
 export function sanitizeNarrativeCutsceneFlags(raw: unknown): NarrativeCutsceneFlags {
   const out: NarrativeCutsceneFlags = {};
   if (typeof raw !== 'object' || raw === null) return out;
@@ -263,6 +362,98 @@ export type BlackCutscenePhase =
   | 'slide_gap'
   | 'fade_out';
 
+export const WORD_REVEAL_SOFT_FADE_SPAN = 2.1;
+
+function smoothstep01(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return c * c * (3 - 2 * c);
+}
+
+function getRevealFinishProgress(
+  totalUnits: number,
+  revealMode: NarrativeRevealMode,
+  wordFadeSpan: number
+): number {
+  if (totalUnits <= 0) return 0;
+  if (revealMode === 'word') {
+    return Math.max(totalUnits, totalUnits - 1 + Math.max(1, wordFadeSpan));
+  }
+  return totalUnits;
+}
+
+export interface BlackCutsceneCharToken {
+  char: string;
+  alpha: number;
+  revealed: boolean;
+}
+
+export interface BlackCutsceneRevealToken {
+  text: string;
+  alpha: number;
+  chars: BlackCutsceneCharToken[];
+}
+
+export interface CutsceneTextSoundCue {
+  unitIndex: number;
+  token: string;
+  pitchMultiplier: number;
+  gainMultiplier: number;
+}
+
+export function isSpeakableCutsceneToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  return /[\p{L}\p{N}]/u.test(trimmed);
+}
+
+export function getCutscenePunctuationPauseSec(
+  token: string,
+  revealMode: NarrativeRevealMode
+): number {
+  const trimmed = token.trim();
+  if (!trimmed) return 0;
+  const stripped = trimmed.replace(/["'”’)\]]+$/u, '');
+  if (!stripped) return 0;
+  const lastChar = stripped.slice(-1);
+  if (lastChar === '.' || lastChar === '!' || lastChar === '?' || lastChar === '…') {
+    return revealMode === 'char' ? 0.3 : 0.28;
+  }
+  if (lastChar === ',' || lastChar === ';' || lastChar === ':') {
+    return revealMode === 'char' ? 0.14 : 0.13;
+  }
+  return 0;
+}
+
+const CUTSCENE_RETRO_SCALE_RATIOS = [
+  0.78, 0.84, 0.91, 0.97, 1.03, 1.1, 1.17, 1.22,
+] as const;
+
+export function buildCutsceneTextSoundCue(
+  unitIndex: number,
+  token: string
+): CutsceneTextSoundCue {
+  const firstChar = Array.from(token.trim())[0] ?? token;
+  const code = firstChar.toLowerCase().codePointAt(0) ?? 0;
+  let hash = ((unitIndex + 1) * 2654435761) ^ (code * 2246822519);
+  for (let i = 0; i < token.length; i++) {
+    hash = ((hash << 5) - hash + token.charCodeAt(i)) | 0;
+  }
+  const scaleIdx = Math.abs(hash) % CUTSCENE_RETRO_SCALE_RATIOS.length;
+  const baseRatio = CUTSCENE_RETRO_SCALE_RATIOS[scaleIdx];
+  const microDetune = ((((hash >>> 8) % 1000) / 1000) - 0.5) * 0.04;
+  const normGain = ((((hash >>> 16) ^ (unitIndex * 37)) >>> 0) % 1000) / 1000;
+  const pitchMultiplier = Number(
+    Math.max(0.76, Math.min(1.24, baseRatio + microDetune)).toFixed(4)
+  );
+  const gainMultiplier = Number((0.92 + normGain * 0.16).toFixed(4));
+  return {
+    unitIndex,
+    token,
+    pitchMultiplier,
+    gainMultiplier,
+  };
+}
+
 export interface BlackCutsceneState {
   active: boolean;
   id: Exclude<NarrativeCutsceneId, 'title_sky'> | null;
@@ -273,9 +464,13 @@ export interface BlackCutsceneState {
   fullText: string;
   revealMode: NarrativeRevealMode;
   unitsPerSecond: number;
+  wordFadeSpan: number;
   totalUnits: number;
   revealProgress: number;
   visibleUnits: number;
+  pauseRemainingSec: number;
+  lastSoundUnitIndex: number;
+  lastPunctPauseCharIndex: number;
   backdropAlpha: number;
   textAlpha: number;
   phaseTimer: number;
@@ -285,10 +480,18 @@ export interface BlackCutsceneState {
 
 export interface BlackCutsceneHudView {
   active: boolean;
+  cutsceneId: Exclude<NarrativeCutsceneId, 'title_sky'> | null;
+  phase: BlackCutscenePhase;
+  slideIndex: number;
   visibleText: string;
+  revealMode: NarrativeRevealMode;
+  revealTokens: BlackCutsceneRevealToken[] | null;
+  charTokens: BlackCutsceneCharToken[];
+  revealedCharCount: number;
   backdropAlpha: number;
   textAlpha: number;
   showContinuePrompt: boolean;
+  continuePromptAlpha: number;
   continuePromptText: string;
 }
 
@@ -302,10 +505,14 @@ export function createInitialBlackCutsceneState(): BlackCutsceneState {
     language: 'pt-BR',
     fullText: '',
     revealMode: 'word',
-    unitsPerSecond: 3,
+    unitsPerSecond: 2.35,
+    wordFadeSpan: WORD_REVEAL_SOFT_FADE_SPAN,
     totalUnits: 0,
     revealProgress: 0,
     visibleUnits: 0,
+    pauseRemainingSec: 0,
+    lastSoundUnitIndex: -1,
+    lastPunctPauseCharIndex: -1,
     backdropAlpha: 0,
     textAlpha: 0,
     phaseTimer: 0,
@@ -332,9 +539,13 @@ export function startBlackCutscene(
     fullText,
     revealMode: script.revealMode,
     unitsPerSecond: script.unitsPerSecond,
+    wordFadeSpan: script.revealMode === 'word' ? WORD_REVEAL_SOFT_FADE_SPAN : 1,
     totalUnits,
     revealProgress: 0,
     visibleUnits: 0,
+    pauseRemainingSec: 0,
+    lastSoundUnitIndex: -1,
+    lastPunctPauseCharIndex: -1,
     backdropAlpha: 0,
     textAlpha: 0,
     phaseTimer: 0,
@@ -346,9 +557,14 @@ export function startBlackCutscene(
 export function stepBlackCutscene(
   state: BlackCutsceneState,
   dt: number
-): { next: BlackCutsceneState; finished: boolean } {
+): {
+  next: BlackCutsceneState;
+  finished: boolean;
+  soundCue?: CutsceneTextSoundCue | null;
+  soundCues?: CutsceneTextSoundCue[];
+} {
   if (!state.active || state.phase === 'idle' || !state.id) {
-    return { next: state, finished: false };
+    return { next: state, finished: false, soundCue: null, soundCues: [] };
   }
 
   const safeDt = Math.max(0, Math.min(0.1, dt));
@@ -362,10 +578,15 @@ export function stepBlackCutscene(
           ...state,
           phase: 'revealing',
           phaseTimer: 0,
+          pauseRemainingSec: 0,
+          lastSoundUnitIndex: -1,
+          lastPunctPauseCharIndex: -1,
           backdropAlpha: 1,
           textAlpha: 1,
         },
         finished: false,
+        soundCue: null,
+        soundCues: [],
       };
     }
     return {
@@ -376,27 +597,117 @@ export function stepBlackCutscene(
         textAlpha: Math.max(0, (t - 0.55) / 0.45),
       },
       finished: false,
+      soundCue: null,
+      soundCues: [],
     };
   }
 
   if (state.phase === 'revealing') {
-    const nextProgress = Math.min(
+    const finishProgress = getRevealFinishProgress(
       state.totalUnits,
-      state.revealProgress + safeDt * state.unitsPerSecond
+      state.revealMode,
+      state.wordFadeSpan
     );
+
+    let remainingDt = safeDt;
+    const pauseRemaining = Math.max(0, state.pauseRemainingSec);
+    if (pauseRemaining > 0) {
+      if (remainingDt <= pauseRemaining) {
+        return {
+          next: {
+            ...state,
+            pauseRemainingSec: pauseRemaining - remainingDt,
+            backdropAlpha: 1,
+            textAlpha: 1,
+          },
+          finished: false,
+          soundCue: null,
+          soundCues: [],
+        };
+      }
+      remainingDt -= pauseRemaining;
+    }
+
+    const prevProgress = state.revealProgress;
+    let nextProgress = Math.min(
+      finishProgress,
+      prevProgress + remainingDt * state.unitsPerSecond
+    );
+    let nextPauseRemaining = 0;
+    const soundCues: CutsceneTextSoundCue[] = [];
+    let nextLastSoundUnitIndex = state.lastSoundUnitIndex;
+    let nextLastPunctPauseCharIndex = state.lastPunctPauseCharIndex;
+
+    const chars = Array.from(state.fullText);
+    const totalChars = chars.length;
+    const progressToChars =
+      state.revealMode === 'char'
+        ? 1
+        : totalChars / Math.max(1, state.totalUnits);
+
+    if (totalChars > 0 && progressToChars > 0) {
+      const prevCharProgress = prevProgress * progressToChars;
+      let nextCharProgress = nextProgress * progressToChars;
+      const prevSlot = Math.floor(prevCharProgress);
+      const nextSlot = Math.floor(nextCharProgress);
+
+      if (nextSlot > prevSlot && prevSlot >= 0 && prevSlot + 1 < totalChars) {
+        for (let ci = prevSlot; ci < Math.min(nextSlot, totalChars - 1); ci++) {
+          if (ci <= state.lastPunctPauseCharIndex) continue;
+          const ch = chars[ci];
+          const punctPause = getCutscenePunctuationPauseSec(ch, state.revealMode);
+          if (
+            punctPause > 0 &&
+            chars.slice(ci + 1).some((c) => isSpeakableCutsceneToken(c))
+          ) {
+            nextCharProgress = ci + 1;
+            nextProgress = Math.min(finishProgress, (ci + 1) / progressToChars);
+            nextPauseRemaining = punctPause;
+            nextLastPunctPauseCharIndex = ci;
+            break;
+          }
+        }
+      }
+
+      const highestRevealedIdx = Math.min(
+        totalChars - 1,
+        Math.ceil(nextCharProgress) - 1
+      );
+      if (
+        nextCharProgress > 0 &&
+        highestRevealedIdx >= 0 &&
+        highestRevealedIdx > state.lastSoundUnitIndex
+      ) {
+        const startCheck = Math.max(0, state.lastSoundUnitIndex + 1);
+        for (let ci = startCheck; ci <= highestRevealedIdx; ci++) {
+          const ch = chars[ci];
+          if (isSpeakableCutsceneToken(ch)) {
+            soundCues.push(buildCutsceneTextSoundCue(ci, ch));
+          }
+        }
+        nextLastSoundUnitIndex = highestRevealedIdx;
+      }
+    }
+
+    const soundCue = soundCues.length > 0 ? soundCues[soundCues.length - 1] : null;
     const visibleUnits = Math.min(state.totalUnits, Math.floor(nextProgress));
-    if (visibleUnits >= state.totalUnits) {
+    if (nextProgress >= finishProgress && nextPauseRemaining <= 0) {
       return {
         next: {
           ...state,
           phase: 'waiting',
-          revealProgress: state.totalUnits,
+          revealProgress: finishProgress,
           visibleUnits: state.totalUnits,
+          pauseRemainingSec: 0,
+          lastSoundUnitIndex: nextLastSoundUnitIndex,
+          lastPunctPauseCharIndex: nextLastPunctPauseCharIndex,
           backdropAlpha: 1,
           textAlpha: 1,
           phaseTimer: 0,
         },
         finished: false,
+        soundCue,
+        soundCues,
       };
     }
     return {
@@ -404,10 +715,15 @@ export function stepBlackCutscene(
         ...state,
         revealProgress: nextProgress,
         visibleUnits,
+        pauseRemainingSec: nextPauseRemaining,
+        lastSoundUnitIndex: nextLastSoundUnitIndex,
+        lastPunctPauseCharIndex: nextLastPunctPauseCharIndex,
         backdropAlpha: 1,
         textAlpha: 1,
       },
       finished: false,
+      soundCue,
+      soundCues,
     };
   }
 
@@ -420,6 +736,7 @@ export function stepBlackCutscene(
         textAlpha: 1,
       },
       finished: false,
+      soundCue: null,
     };
   }
 
@@ -436,6 +753,7 @@ export function stepBlackCutscene(
           textAlpha: Math.max(0, 1 - nextTimer / fadeOutDoneAt),
         },
         finished: false,
+        soundCue: null,
       };
     }
     if (nextTimer < blankPauseAt) {
@@ -447,6 +765,7 @@ export function stepBlackCutscene(
           textAlpha: 0,
         },
         finished: false,
+        soundCue: null,
       };
     }
     const script = NARRATIVE_CUTSCENE_SCRIPTS[state.id];
@@ -462,6 +781,7 @@ export function stepBlackCutscene(
           textAlpha: 0,
         },
         finished: false,
+        soundCue: null,
       };
     }
     const fullText = state.language === 'en' ? nextSlide.en : nextSlide.pt;
@@ -472,14 +792,19 @@ export function stepBlackCutscene(
         phase: 'revealing',
         slideIndex: nextSlideIndex,
         fullText,
+        wordFadeSpan: script.revealMode === 'word' ? WORD_REVEAL_SOFT_FADE_SPAN : 1,
         totalUnits,
         revealProgress: 0,
         visibleUnits: 0,
+        pauseRemainingSec: 0,
+        lastSoundUnitIndex: -1,
+        lastPunctPauseCharIndex: -1,
         phaseTimer: 0,
         backdropAlpha: 1,
         textAlpha: 1,
       },
       finished: false,
+      soundCue: null,
     };
   }
 
@@ -490,6 +815,7 @@ export function stepBlackCutscene(
     return {
       next: createInitialBlackCutsceneState(),
       finished: true,
+      soundCue: null,
     };
   }
   const textAlpha = Math.max(0, 1 - t / 0.45);
@@ -502,6 +828,7 @@ export function stepBlackCutscene(
       textAlpha,
     },
     finished: false,
+    soundCue: null,
   };
 }
 
@@ -513,14 +840,20 @@ export function advanceBlackCutsceneInput(state: BlackCutsceneState): BlackCutsc
     return state;
   }
 
-  // If text is still typing out, pressing a key/click immediately finishes the line
+  // If text is still fading/typing out, pressing a key/click immediately finishes the line
   // so the player can read the full sentence + see "Clique qualquer botão para continuar".
   if (state.phase === 'revealing') {
+    const finishProgress = getRevealFinishProgress(
+      state.totalUnits,
+      state.revealMode,
+      state.wordFadeSpan
+    );
     return {
       ...state,
       phase: 'waiting',
-      revealProgress: state.totalUnits,
+      revealProgress: finishProgress,
       visibleUnits: state.totalUnits,
+      pauseRemainingSec: 0,
       backdropAlpha: 1,
       textAlpha: 1,
       phaseTimer: 0,
@@ -532,6 +865,9 @@ export function advanceBlackCutsceneInput(state: BlackCutsceneState): BlackCutsc
       return {
         ...state,
         phase: 'slide_gap',
+        pauseRemainingSec: 0,
+        lastSoundUnitIndex: -1,
+        lastPunctPauseCharIndex: -1,
         phaseTimer: 0,
         backdropAlpha: 1,
       };
@@ -539,6 +875,7 @@ export function advanceBlackCutsceneInput(state: BlackCutsceneState): BlackCutsc
     return {
       ...state,
       phase: 'fade_out',
+      pauseRemainingSec: 0,
       phaseTimer: 0,
       backdropAlpha: 1,
     };
@@ -551,12 +888,87 @@ export function buildBlackCutsceneHudView(
   state: BlackCutsceneState
 ): BlackCutsceneHudView | null {
   if (!state.active) return null;
+
+  const allChars = Array.from(state.fullText);
+  const totalChars = allChars.length;
+  const progressToChars =
+    state.revealMode === 'char'
+      ? 1
+      : totalChars / Math.max(1, state.totalUnits);
+  const charProgress = state.revealProgress * progressToChars;
+  const charFadeSpan =
+    state.revealMode === 'char'
+      ? 2.8
+      : Math.min(2.6, Math.max(1.2, progressToChars * 0.45));
+
+  const charTokens: BlackCutsceneCharToken[] = allChars.map((ch, idx) => {
+    if (state.phase === 'fade_in') {
+      return { char: ch, alpha: 0, revealed: false };
+    }
+    if (state.phase === 'revealing') {
+      const revealed = charProgress > idx;
+      const alpha = revealed
+        ? Number((0.14 + 0.86 * smoothstep01((charProgress - idx) / charFadeSpan)).toFixed(3))
+        : 0;
+      return { char: ch, alpha, revealed };
+    }
+    return { char: ch, alpha: 1, revealed: true };
+  });
+
+  let revealedCharCount = 0;
+  for (let i = 0; i < charTokens.length; i++) {
+    if (charTokens[i].revealed) {
+      revealedCharCount += 1;
+    } else {
+      break;
+    }
+  }
+
+  let revealTokens: BlackCutsceneRevealToken[] | null = null;
+  if (state.revealMode === 'word') {
+    const words = state.fullText.trim().split(/\s+/).filter(Boolean);
+    const span = Math.max(1, state.wordFadeSpan);
+    let cursor = 0;
+    while (cursor < totalChars && /\s/.test(allChars[cursor])) {
+      cursor++;
+    }
+    revealTokens = words.map((word, idx) => {
+      const wordCharsLen = Array.from(word).length;
+      const chars = charTokens.slice(cursor, cursor + wordCharsLen);
+      cursor += wordCharsLen;
+      while (cursor < totalChars && /\s/.test(allChars[cursor])) {
+        cursor++;
+      }
+      let alpha = 1;
+      if (state.phase === 'fade_in') {
+        alpha = 0;
+      } else if (state.phase === 'revealing') {
+        alpha = smoothstep01((state.revealProgress - idx) / span);
+      }
+      return {
+        text: word,
+        alpha: Number(alpha.toFixed(3)),
+        chars,
+      };
+    });
+  }
+  const continuePromptAlpha =
+    state.phase === 'waiting' ? Number(smoothstep01(state.phaseTimer / 0.55).toFixed(3)) : 0;
+
   return {
     active: true,
+    cutsceneId: state.id,
+    phase: state.phase,
+    slideIndex: state.slideIndex,
     visibleText: sliceRevealedText(state.fullText, state.revealMode, state.visibleUnits),
+    revealMode: state.revealMode,
+    revealTokens,
+    charTokens,
+    revealedCharCount,
     backdropAlpha: Number(state.backdropAlpha.toFixed(3)),
     textAlpha: Number(state.textAlpha.toFixed(3)),
     showContinuePrompt: state.phase === 'waiting',
+    continuePromptAlpha,
     continuePromptText: getNarrativeContinuePrompt(state.language),
   };
 }
@@ -768,6 +1180,24 @@ export function createInitialHardNightTracker(): HardNightTracker {
     facedColdOrRain: false,
     encounteredMonster: false,
   };
+}
+
+export function canTriggerForestNightDay7(input: {
+  day: number;
+  isNight: boolean;
+  inCabinSafeZone: boolean;
+  inTownSanctuary: boolean;
+  skyTitleActive: boolean;
+  distFromCabin: number;
+  alreadySeen: boolean;
+}): boolean {
+  if (input.alreadySeen) return false;
+  if (input.day !== 7) return false;
+  if (!input.isNight) return false;
+  if (input.inCabinSafeZone || input.inTownSanctuary) return false;
+  if (input.skyTitleActive) return false;
+  if (input.distFromCabin < 16.5) return false;
+  return true;
 }
 
 export function canTriggerBreathRevelation(input: {

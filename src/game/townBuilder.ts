@@ -84,7 +84,13 @@ export interface TownResidentVisual {
   homeX: number;
   homeZ: number;
   homeRotY: number;
+  currentSpeed?: number;
   blockedTimer?: number;
+  useStreetGraph?: boolean;
+  doorStage?: 'to_door' | 'to_dest';
+  progressAnchorX?: number;
+  progressAnchorZ?: number;
+  progressStuckTimer?: number;
 }
 
 export interface TownPhotoLandmark {
@@ -167,9 +173,11 @@ export function syncTownRecipientsForDay(
     res.currentX = res.homeX;
     res.currentZ = res.homeZ;
     res.routineState = 'inside_house';
+    res.doorStage = undefined;
+    res.blockedTimer = 0;
+    res.progressStuckTimer = 0;
     res.group.visible = true;
-    res.group.position.x = res.homeX;
-    res.group.position.z = res.homeZ;
+    res.group.position.set(res.homeX, sampleTownNpcSurfaceY(res, res.homeX, res.homeZ), res.homeZ);
     res.group.rotation.y = res.homeRotY;
   }
 }
@@ -190,11 +198,13 @@ export function syncTownVillagerOrders(
     res.pinnedInside = hasPendingOrder;
     if (hasPendingOrder) {
       res.routineState = 'inside_house';
+      res.doorStage = undefined;
+      res.blockedTimer = 0;
+      res.progressStuckTimer = 0;
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
       res.group.visible = true;
-      res.group.position.x = res.homeX;
-      res.group.position.z = res.homeZ;
+      res.group.position.set(res.homeX, sampleTownNpcSurfaceY(res, res.homeX, res.homeZ), res.homeZ);
       res.group.rotation.y = res.homeRotY;
     }
   }
@@ -236,7 +246,71 @@ export function buildTownStreetWaypoints(
   return [...base.slice(shift), ...base.slice(0, shift)];
 }
 
-export const NPC_ARRIVAL_TOLERANCE = 0.2;
+export const NPC_ARRIVAL_TOLERANCE = 0.3;
+
+interface TownStreetNode {
+  id: string;
+  x: number;
+  z: number;
+  neighbors: number[];
+}
+
+const RAW_TOWN_STREET_NODES: ReadonlyArray<{ id: string; x: number; z: number; adj: readonly string[] }> = [
+  // West Side Street (x = -17.5)
+  { id: 'w_s24', x: -17.5, z: -24.0, adj: ['w_s17'] },
+  { id: 'w_s17', x: -17.5, z: -17.5, adj: ['w_s24', 'w_s10', 's_w10'] },
+  { id: 'w_s10', x: -17.5, z: -9.8, adj: ['w_s17', 'w_0'] },
+  { id: 'w_0', x: -17.5, z: 0.0, adj: ['w_s10', 'w_n10', 'avw_0'] },
+  { id: 'w_n10', x: -17.5, z: 9.8, adj: ['w_0', 'w_n17'] },
+  { id: 'w_n17', x: -17.5, z: 17.5, adj: ['w_n10', 'w_n24', 'n_w10'] },
+  { id: 'w_n24', x: -17.5, z: 24.0, adj: ['w_n17'] },
+
+  // South & North cross-street mid-stops for porch sidewalks
+  { id: 's_w10', x: -9.8, z: -17.5, adj: ['w_s17', 'avw_s17'] },
+  { id: 's_e10', x: 9.8, z: -17.5, adj: ['ave_s17', 'e_s17'] },
+  { id: 'n_w10', x: -9.8, z: 17.5, adj: ['w_n17', 'avw_n17'] },
+  { id: 'n_e10', x: 9.8, z: 17.5, adj: ['ave_n17', 'e_n17'] },
+
+  // West Main Avenue (x = -2.05, clear of benches & Mirror Bridge canal)
+  { id: 'avw_s24', x: -2.05, z: -24.0, adj: ['avw_s17', 'ave_s24'] },
+  { id: 'avw_s17', x: -2.05, z: -17.5, adj: ['avw_s24', 'avw_s12', 's_w10'] },
+  { id: 'avw_s12', x: -2.05, z: -12.0, adj: ['avw_s17', 'avw_s10', 'ave_s12'] },
+  { id: 'avw_s10', x: -2.05, z: -9.8, adj: ['avw_s12', 'avw_0'] },
+  { id: 'avw_0', x: -2.05, z: 0.0, adj: ['avw_s10', 'avw_n12', 'w_0', 'ave_0'] },
+  { id: 'avw_n12', x: -2.05, z: 12.0, adj: ['avw_0', 'avw_n17', 'ave_n12'] },
+  { id: 'avw_n17', x: -2.05, z: 17.5, adj: ['avw_n12', 'avw_n24', 'n_w10'] },
+  { id: 'avw_n24', x: -2.05, z: 24.0, adj: ['avw_n17', 'ave_n24'] },
+
+  // East Main Avenue (x = +2.05, clear of plaza signpost, benches & canal)
+  { id: 'ave_s24', x: 2.05, z: -24.0, adj: ['ave_s17', 'avw_s24'] },
+  { id: 'ave_s17', x: 2.05, z: -17.5, adj: ['ave_s24', 'ave_s12', 's_e10'] },
+  { id: 'ave_s12', x: 2.05, z: -12.0, adj: ['ave_s17', 'ave_s10', 'avw_s12'] },
+  { id: 'ave_s10', x: 2.05, z: -9.8, adj: ['ave_s12', 'ave_0'] },
+  { id: 'ave_0', x: 2.05, z: 0.0, adj: ['ave_s10', 'ave_n12', 'avw_0', 'e_0'] },
+  { id: 'ave_n12', x: 2.05, z: 12.0, adj: ['ave_0', 'ave_n17', 'avw_n12'] },
+  { id: 'ave_n17', x: 2.05, z: 17.5, adj: ['ave_n12', 'ave_n24', 'n_e10'] },
+  { id: 'ave_n24', x: 2.05, z: 24.0, adj: ['ave_n17', 'avw_n24'] },
+
+  // East Side Street (x = +17.5)
+  { id: 'e_s24', x: 17.5, z: -24.0, adj: ['e_s17'] },
+  { id: 'e_s17', x: 17.5, z: -17.5, adj: ['e_s24', 'e_s10', 's_e10'] },
+  { id: 'e_s10', x: 17.5, z: -9.8, adj: ['e_s17', 'e_0'] },
+  { id: 'e_0', x: 17.5, z: 0.0, adj: ['e_s10', 'e_n10', 'ave_0'] },
+  { id: 'e_n10', x: 17.5, z: 9.8, adj: ['e_0', 'e_n17'] },
+  { id: 'e_n17', x: 17.5, z: 17.5, adj: ['e_n10', 'e_n24', 'n_e10'] },
+  { id: 'e_n24', x: 17.5, z: 24.0, adj: ['e_n17'] },
+];
+
+export const TOWN_STREET_NODES: ReadonlyArray<TownStreetNode> = (() => {
+  const indexById = new Map<string, number>();
+  RAW_TOWN_STREET_NODES.forEach((n, idx) => indexById.set(n.id, idx));
+  return RAW_TOWN_STREET_NODES.map((n) => ({
+    id: n.id,
+    x: n.x,
+    z: n.z,
+    neighbors: n.adj.map((id) => indexById.get(id)!).filter((idx) => idx !== undefined),
+  }));
+})();
 
 function wrapAngleRad(angle: number): number {
   let a = angle;
@@ -249,14 +323,16 @@ function smoothRotateYaw(
   currentYaw: number,
   targetYaw: number,
   dt: number,
-  turnSpeed = 7.5
+  turnSpeed = 6.5
 ): number {
   const delta = wrapAngleRad(targetYaw - currentYaw);
   if (Math.abs(delta) <= 0.001 || dt <= 0) {
-    return wrapAngleRad(targetYaw);
+    return wrapAngleRad(currentYaw);
   }
   const factor = Math.min(1, Math.max(0, turnSpeed * dt));
-  return wrapAngleRad(currentYaw + delta * factor);
+  const maxTurnStep = Math.PI * 1.65 * dt;
+  const step = Math.max(-maxTurnStep, Math.min(maxTurnStep, delta * factor));
+  return wrapAngleRad(currentYaw + step);
 }
 
 function isTownPositionBlocked(
@@ -302,10 +378,10 @@ function isTownPositionBlocked(
     }
   }
 
-  // Entrance & plaza signposts
+  // Entrance & plaza signposts (sized accurately so x = +2.05 avenue lane remains unobstructed)
   if (
-    (Math.abs(nextX + 3.1) < 1.3 && Math.abs(nextZ + 30.5) < 0.7) ||
-    (Math.abs(nextX - 3.1) < 1.15 && Math.abs(nextZ + 3.5) < 0.7)
+    (Math.abs(nextX + 3.1) < 1.2 && Math.abs(nextZ + 30.5) < 0.65) ||
+    (Math.abs(nextX - 3.1) < 0.65 && Math.abs(nextZ + 3.5) < 0.55)
   ) {
     return true;
   }
@@ -329,7 +405,251 @@ function isTownPositionBlocked(
   return false;
 }
 
+const EMPTY_RESIDENTS: ReadonlyArray<TownResidentVisual> = [];
+
+export function isTownSegmentWalkable(
+  res: TownResidentVisual,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number
+): boolean {
+  const dist = Math.hypot(x1 - x0, z1 - z0);
+  const steps = Math.max(2, Math.ceil(dist / 0.65));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const sx = x0 + (x1 - x0) * t;
+    const sz = z0 + (z1 - z0) * t;
+    if (isTownPositionBlocked(res, sx, sz, EMPTY_RESIDENTS)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findNearestReachableStreetNode(
+  res: TownResidentVisual,
+  fromX: number,
+  fromZ: number
+): number {
+  let bestClearIdx = -1;
+  let bestClearDist = Infinity;
+  let bestAnyIdx = 0;
+  let bestAnyDist = Infinity;
+  for (let i = 0; i < TOWN_STREET_NODES.length; i++) {
+    const node = TOWN_STREET_NODES[i];
+    const d = Math.hypot(node.x - fromX, node.z - fromZ);
+    if (d < bestAnyDist) {
+      bestAnyDist = d;
+      bestAnyIdx = i;
+    }
+    if (d < bestClearDist && isTownSegmentWalkable(res, fromX, fromZ, node.x, node.z)) {
+      bestClearDist = d;
+      bestClearIdx = i;
+    }
+  }
+  return bestClearIdx >= 0 ? bestClearIdx : bestAnyIdx;
+}
+
+function findStreetBfsNodes(startIdx: number, goalIdx: number): number[] {
+  if (startIdx === goalIdx) return [goalIdx];
+  const n = TOWN_STREET_NODES.length;
+  const parent = new Int16Array(n).fill(-1);
+  const visited = new Uint8Array(n);
+  const queue: number[] = [startIdx];
+  visited[startIdx] = 1;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (cur === goalIdx) break;
+    const neighbors = TOWN_STREET_NODES[cur].neighbors;
+    for (let i = 0; i < neighbors.length; i++) {
+      const nxt = neighbors[i];
+      if (!visited[nxt]) {
+        visited[nxt] = 1;
+        parent[nxt] = cur;
+        queue.push(nxt);
+      }
+    }
+  }
+  if (!visited[goalIdx]) return [startIdx];
+  const path: number[] = [];
+  let trace = goalIdx;
+  while (trace !== -1) {
+    path.push(trace);
+    if (trace === startIdx) break;
+    trace = parent[trace];
+  }
+  path.reverse();
+  return path;
+}
+
+function buildOffsetStreetWaypoint(
+  res: TownResidentVisual,
+  nodeIdx: number,
+  laneOffset: number
+): { x: number; z: number } {
+  const node = TOWN_STREET_NODES[nodeIdx];
+  if (laneOffset === 0) return { x: node.x, z: node.z };
+  const ox = Math.max(-0.32, Math.min(0.32, laneOffset));
+  const oz = Math.max(-0.3, Math.min(0.3, laneOffset * 0.75));
+  const candX = node.x + ox;
+  const candZ = node.z + oz;
+  if (!isTownPositionBlocked(res, candX, candZ, EMPTY_RESIDENTS)) {
+    return { x: candX, z: candZ };
+  }
+  return { x: node.x, z: node.z };
+}
+
+const TOWN_BASE_GROUND_Y: Record<TownId, number> = {
+  mushroom_skylight: groundHeightAt(TOWN_CENTER_BY_ID.mushroom_skylight.x, TOWN_CENTER_BY_ID.mushroom_skylight.z),
+  mirror_bridge: groundHeightAt(TOWN_CENTER_BY_ID.mirror_bridge.x, TOWN_CENTER_BY_ID.mirror_bridge.z),
+  willow_root: groundHeightAt(TOWN_CENTER_BY_ID.willow_root.x, TOWN_CENTER_BY_ID.willow_root.z),
+};
+
+export function sampleTownNpcSurfaceY(
+  res: Pick<TownResidentVisual, 'townId' | 'baseY' | 'routineState'>,
+  localX: number,
+  localZ: number
+): number {
+  const safeX = Number.isFinite(localX) ? localX : 0;
+  const safeZ = Number.isFinite(localZ) ? localZ : 0;
+  const baseStreetY = Number.isFinite(res.baseY) ? res.baseY : 0.038;
+
+  // Town centers are flat within r <= 35m; only sample terrain heightfield when approaching outer edges
+  let terrainDeltaY = 0;
+  if (safeX * safeX + safeZ * safeZ >= 34 * 34) {
+    const center = TOWN_CENTER_BY_ID[res.townId];
+    terrainDeltaY = groundHeightAt(center.x + safeX, center.z + safeZ) - TOWN_BASE_GROUND_Y[res.townId];
+  }
+
+  let deckY = baseStreetY;
+  if (res.townId === 'mirror_bridge' && Math.abs(safeX) <= 2.75) {
+    for (let i = 0; i < MIRROR_BRIDGE_Z_CENTERS.length; i++) {
+      const bz = MIRROR_BRIDGE_Z_CENTERS[i];
+      if (Math.abs(safeZ - bz) <= 2.95) {
+        // Wooden canal bridge decks sit at y = 0.23m (box center 0.12 + height/2 0.11); ease smoothly across bridge ends
+        const edgeBlend = Math.min(1, Math.max(0, (2.75 - Math.abs(safeX)) / 0.42));
+        deckY = Math.max(deckY, baseStreetY + (0.23 - baseStreetY) * edgeBlend);
+        break;
+      }
+    }
+  }
+
+  return terrainDeltaY + deckY;
+}
+
+function assignFallbackStreetPatrol(res: TownResidentVisual, elapsed: number): void {
+  const startIdx = findNearestReachableStreetNode(res, res.currentX, res.currentZ);
+  const startNode = TOWN_STREET_NODES[startIdx];
+  const neighbors = startNode.neighbors;
+  if (neighbors.length === 0) {
+    res.waypoints = [{ x: startNode.x, z: startNode.z }];
+    res.waypointIndex = 0;
+  } else {
+    const pickSeed = Math.abs(Math.floor((elapsed * 7.3 + res.phase * 17.9) * 13));
+    const nIdx = neighbors[pickSeed % neighbors.length];
+    const neighbor = TOWN_STREET_NODES[nIdx];
+    const subNeighbors = neighbor.neighbors.filter((idx) => idx !== startIdx);
+    const secondIdx =
+      subNeighbors.length > 0 ? subNeighbors[pickSeed % subNeighbors.length] : startIdx;
+    const secondNode = TOWN_STREET_NODES[secondIdx];
+    const loop: Array<{ x: number; z: number }> = [];
+    if (Math.hypot(startNode.x - res.currentX, startNode.z - res.currentZ) >= NPC_ARRIVAL_TOLERANCE) {
+      loop.push({ x: startNode.x, z: startNode.z });
+    }
+    loop.push({ x: neighbor.x, z: neighbor.z });
+    if (secondIdx !== nIdx) {
+      loop.push({ x: secondNode.x, z: secondNode.z });
+    }
+    res.waypoints = loop;
+    res.waypointIndex = 0;
+  }
+  res.progressAnchorX = res.currentX;
+  res.progressAnchorZ = res.currentZ;
+  res.progressStuckTimer = 0;
+}
+
+function assignNextRandomStreetPath(
+  res: TownResidentVisual,
+  elapsed: number,
+  avoidPos?: { x: number; z: number }
+): void {
+  const startIdx = findNearestReachableStreetNode(res, res.currentX, res.currentZ);
+  const laneRaw = Math.sin(res.phase * 3.71 + 0.5) * 0.3;
+  const seedVal = Math.abs(
+    Math.floor((elapsed * 13.7 + res.phase * 29.3 + res.waypointIndex * 7.1) * 101)
+  );
+
+  // Pick a distant street node (>= 8m away and clear of optional blocked target)
+  const candidates: number[] = [];
+  for (let i = 0; i < TOWN_STREET_NODES.length; i++) {
+    if (i === startIdx) continue;
+    const node = TOWN_STREET_NODES[i];
+    const distFromCur = Math.hypot(node.x - res.currentX, node.z - res.currentZ);
+    if (distFromCur < 8.5) continue;
+    if (avoidPos && Math.hypot(node.x - avoidPos.x, node.z - avoidPos.z) < 3.0) continue;
+    candidates.push(i);
+  }
+  const goalIdx =
+    candidates.length > 0
+      ? candidates[seedVal % candidates.length]
+      : (startIdx + 5) % TOWN_STREET_NODES.length;
+
+  const nodePath = findStreetBfsNodes(startIdx, goalIdx);
+  const built: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < nodePath.length; i++) {
+    const wp = buildOffsetStreetWaypoint(res, nodePath[i], laneRaw);
+    if (
+      i === 0 &&
+      Math.hypot(wp.x - res.currentX, wp.z - res.currentZ) < NPC_ARRIVAL_TOLERANCE &&
+      nodePath.length > 1
+    ) {
+      continue;
+    }
+    const prevX = built.length > 0 ? built[built.length - 1].x : res.currentX;
+    const prevZ = built.length > 0 ? built[built.length - 1].z : res.currentZ;
+    if (isTownSegmentWalkable(res, prevX, prevZ, wp.x, wp.z)) {
+      built.push(wp);
+    } else {
+      const exact = TOWN_STREET_NODES[nodePath[i]];
+      built.push({ x: exact.x, z: exact.z });
+    }
+  }
+  if (built.length === 0) {
+    assignFallbackStreetPatrol(res, elapsed);
+    return;
+  }
+  res.waypoints = built;
+  res.waypointIndex = 0;
+  res.progressAnchorX = res.currentX;
+  res.progressAnchorZ = res.currentZ;
+  res.progressStuckTimer = 0;
+}
+
+function assignReturnHomeStreetPath(res: TownResidentVisual): void {
+  const startIdx = findNearestReachableStreetNode(res, res.currentX, res.currentZ);
+  const homeSidewalkIdx = findNearestReachableStreetNode(res, res.sidewalkX, res.sidewalkZ);
+  const nodePath = findStreetBfsNodes(startIdx, homeSidewalkIdx);
+  const built: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < nodePath.length; i++) {
+    const node = TOWN_STREET_NODES[nodePath[i]];
+    if (Math.hypot(node.x - res.currentX, node.z - res.currentZ) < NPC_ARRIVAL_TOLERANCE) {
+      continue;
+    }
+    built.push({ x: node.x, z: node.z });
+  }
+  built.push({ x: res.sidewalkX, z: res.sidewalkZ });
+  res.waypoints = built;
+  res.waypointIndex = 0;
+  res.progressAnchorX = res.currentX;
+  res.progressAnchorZ = res.currentZ;
+  res.progressStuckTimer = 0;
+}
+
 type MoveStepResult = 'arrived' | 'moved' | 'blocked';
+
+const SLIDE_ANGLE_MAGNITUDES = [0.52, 1.05, 1.52, 1.72] as const;
 
 function moveTowardPoint(
   res: TownResidentVisual,
@@ -340,38 +660,96 @@ function moveTowardPoint(
   townResidents?: ReadonlyArray<TownResidentVisual>,
   checkCollisions = false
 ): MoveStepResult {
+  if (
+    !Number.isFinite(tx) ||
+    !Number.isFinite(tz) ||
+    !Number.isFinite(res.currentX) ||
+    !Number.isFinite(res.currentZ) ||
+    !Number.isFinite(res.speed) ||
+    res.speed <= 0
+  ) {
+    res.currentSpeed = 0;
+    return 'blocked';
+  }
+
   const dx = tx - res.currentX;
   const dz = tz - res.currentZ;
   const dist = Math.hypot(dx, dz);
 
-  // Stop immediately when within arrival tolerance without snapping or recalculating yaw
-  if (dist < NPC_ARRIVAL_TOLERANCE || dist <= maxDist) {
-    if (dist <= maxDist) {
-      res.currentX = tx;
-      res.currentZ = tz;
-    }
+  // Clear stopping deadzone (< 0.3m): zero velocity and switch to idle without changing yaw
+  if (dist < NPC_ARRIVAL_TOLERANCE) {
+    res.currentSpeed = 0;
     return 'arrived';
   }
 
   if (maxDist <= 0.0005) {
+    res.currentSpeed = 0;
     return 'blocked';
   }
 
-  const inv = maxDist / dist;
+  const stepDist = Math.min(maxDist, dist);
+  const inv = stepDist / dist;
   const nextX = res.currentX + dx * inv;
   const nextZ = res.currentZ + dz * inv;
 
   if (checkCollisions && townResidents && isTownPositionBlocked(res, nextX, nextZ, townResidents)) {
+    // For real street-graph town residents, attempt smooth tangential / angular sliding around blockers
+    if (res.useStreetGraph) {
+      const baseYaw = Math.atan2(dx, dz);
+      // Right-hand side pass first so head-on citizens steer cleanly past each other without oscillating
+      const prefSign = Math.sin(res.phase * 5.3 + 0.7) >= -0.25 ? 1 : -1;
+      for (let i = 0; i < SLIDE_ANGLE_MAGNITUDES.length; i++) {
+        const mag = SLIDE_ANGLE_MAGNITUDES[i];
+        for (let s = 0; s < 2; s++) {
+          const sign = s === 0 ? prefSign : -prefSign;
+          const candYaw = baseYaw + mag * sign;
+          const slideDist = stepDist * (mag > 1.0 ? 0.78 : 0.94);
+          const candX = res.currentX + Math.sin(candYaw) * slideDist;
+          const candZ = res.currentZ + Math.cos(candYaw) * slideDist;
+          if (!isTownPositionBlocked(res, candX, candZ, townResidents)) {
+            res.currentX = candX;
+            res.currentZ = candZ;
+            res.currentSpeed = res.speed * (mag > 1.0 ? 0.8 : 0.92);
+            res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, candYaw, dt, 6.5);
+            return 'moved';
+          }
+        }
+      }
+    }
+    res.currentSpeed = 0;
     return 'blocked';
   }
 
   res.currentX = nextX;
   res.currentZ = nextZ;
+  res.currentSpeed = res.speed;
 
-  // Smoothly turn only when actually moving a meaningful step outside arrival tolerance
-  const targetYaw = Math.atan2(dx, dz);
-  res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, targetYaw, dt, 7.5);
+  // Smoothly interpolate yaw ONLY while effectively walking (speed > 0)
+  if (res.currentSpeed > 0 && stepDist > 0.0005) {
+    const targetYaw = Math.atan2(dx, dz);
+    res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, targetYaw, dt, 6.5);
+  }
   return 'moved';
+}
+
+function updateProgressStuckTracker(res: TownResidentVisual, prevX: number, prevZ: number, dt: number): number {
+  if (res.progressAnchorX === undefined || res.progressAnchorZ === undefined) {
+    res.progressAnchorX = prevX;
+    res.progressAnchorZ = prevZ;
+    res.progressStuckTimer = 0;
+  }
+  const progressDist = Math.hypot(
+    res.currentX - res.progressAnchorX,
+    res.currentZ - res.progressAnchorZ
+  );
+  if (progressDist >= 0.25) {
+    res.progressAnchorX = res.currentX;
+    res.progressAnchorZ = res.currentZ;
+    res.progressStuckTimer = 0;
+  } else {
+    res.progressStuckTimer = (res.progressStuckTimer ?? 0) + dt;
+  }
+  return res.progressStuckTimer ?? 0;
 }
 
 export function updateTownVillagerRoutines(
@@ -381,10 +759,10 @@ export function updateTownVillagerRoutines(
   playerX?: number,
   playerZ?: number
 ): void {
-  const clampedDt = Math.max(0, Math.min(0.1, dt));
+  const clampedDt = Number.isFinite(dt) && dt > 0 ? Math.min(Math.max(dt, 0.001), 0.1) : 0.016;
   const nearTownDistSq = 78 * 78;
   for (const res of townResidents) {
-    // Distance gate so far-away city villagers stay cheap, while still advancing logical timer
+    // Distance gate so far-away city villagers skip heavy bone updates while keeping positions synchronized
     const center = TOWN_CENTER_BY_ID[res.townId];
     const nearTown =
       playerX === undefined ||
@@ -396,14 +774,17 @@ export function updateTownVillagerRoutines(
     const localPlayerZ = playerZ !== undefined ? playerZ - center.z : undefined;
 
     if (res.role === 'shopkeeper') {
+      res.currentSpeed = 0;
       if (nearTown && res.rig) {
-        res.group.position.set(res.homeX, res.baseY, res.homeZ);
+        const y = sampleTownNpcSurfaceY(res, res.homeX, res.homeZ);
+        res.group.position.set(res.homeX, y, res.homeZ);
         res.group.rotation.y = res.homeRotY;
         updateVillagerRigPose(res.rig, {
           dt: clampedDt,
           elapsed,
           phase: res.phase,
           moving: false,
+          speed: 0,
           npcX: res.homeX,
           npcZ: res.homeZ,
           npcYaw: res.homeRotY,
@@ -417,55 +798,71 @@ export function updateTownVillagerRoutines(
     // Pinned delivery recipients ALWAYS stay inside their numbered house waiting for delivery
     if (res.role === 'recipient' && res.pinnedInside !== false) {
       res.routineState = 'inside_house';
+      res.doorStage = undefined;
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
+      res.currentSpeed = 0;
       res.blockedTimer = 0;
+      res.progressStuckTimer = 0;
       res.group.visible = true;
-      if (nearTown) {
-        res.group.position.set(res.homeX, res.baseY, res.homeZ);
-        res.group.rotation.y = res.homeRotY;
-        if (res.rig) {
-          updateVillagerRigPose(res.rig, {
-            dt: clampedDt,
-            elapsed,
-            phase: res.phase,
-            moving: false,
-            npcX: res.homeX,
-            npcZ: res.homeZ,
-            npcYaw: res.homeRotY,
-            playerX: localPlayerX,
-            playerZ: localPlayerZ,
-          });
-        }
+      res.group.position.set(
+        res.homeX,
+        sampleTownNpcSurfaceY(res, res.homeX, res.homeZ),
+        res.homeZ
+      );
+      res.group.rotation.y = res.homeRotY;
+      if (nearTown && res.rig) {
+        updateVillagerRigPose(res.rig, {
+          dt: clampedDt,
+          elapsed,
+          phase: res.phase,
+          moving: false,
+          speed: 0,
+          npcX: res.homeX,
+          npcZ: res.homeZ,
+          npcYaw: res.homeRotY,
+          playerX: localPlayerX,
+          playerZ: localPlayerZ,
+        });
       }
       continue;
     }
 
     if (res.routineState === 'inside_house') {
       res.group.visible = res.role === 'recipient';
+      res.doorStage = undefined;
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
+      res.currentSpeed = 0;
       res.blockedTimer = 0;
-      if (nearTown) {
-        res.group.position.set(res.homeX, res.baseY, res.homeZ);
-        res.group.rotation.y = res.homeRotY;
-        if (res.rig && res.group.visible) {
-          updateVillagerRigPose(res.rig, {
-            dt: clampedDt,
-            elapsed,
-            phase: res.phase,
-            moving: false,
-            npcX: res.homeX,
-            npcZ: res.homeZ,
-            npcYaw: res.homeRotY,
-            playerX: localPlayerX,
-            playerZ: localPlayerZ,
-          });
-        }
+      res.progressStuckTimer = 0;
+      res.group.position.set(
+        res.homeX,
+        sampleTownNpcSurfaceY(res, res.homeX, res.homeZ),
+        res.homeZ
+      );
+      res.group.rotation.y = res.homeRotY;
+      if (nearTown && res.rig && res.group.visible) {
+        updateVillagerRigPose(res.rig, {
+          dt: clampedDt,
+          elapsed,
+          phase: res.phase,
+          moving: false,
+          speed: 0,
+          npcX: res.homeX,
+          npcZ: res.homeZ,
+          npcYaw: res.homeRotY,
+          playerX: localPlayerX,
+          playerZ: localPlayerZ,
+        });
       }
       res.stateTimer -= clampedDt;
       if (res.stateTimer <= 0) {
         res.routineState = 'exiting';
+        res.doorStage = 'to_door';
+        res.progressAnchorX = res.currentX;
+        res.progressAnchorZ = res.currentZ;
+        res.progressStuckTimer = 0;
         res.group.visible = true;
       }
       continue;
@@ -475,12 +872,16 @@ export function updateTownVillagerRoutines(
 
     if (res.routineState === 'exiting') {
       res.group.visible = true;
-      const reachedDoor =
-        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25;
-      if (!reachedDoor) {
+      const prevX = res.currentX;
+      const prevZ = res.currentZ;
+      if (res.doorStage !== 'to_dest') {
         const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
         isMovingNow = step === 'moved';
-      } else {
+        if (step === 'arrived') {
+          res.doorStage = 'to_dest';
+        }
+      }
+      if (res.doorStage === 'to_dest') {
         const step = moveTowardPoint(
           res,
           res.sidewalkX,
@@ -490,21 +891,52 @@ export function updateTownVillagerRoutines(
         );
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
+          res.currentSpeed = 0;
+          res.doorStage = undefined;
           res.routineState = 'walking_street';
-          res.waypointIndex = 0;
           res.blockedTimer = 0;
-          res.stateTimer = 14 + (res.phase % 7);
+          res.progressStuckTimer = 0;
+          res.stateTimer = 18 + (Math.abs(res.phase) % 8);
+          if (res.useStreetGraph) {
+            assignNextRandomStreetPath(res, elapsed);
+          } else {
+            res.waypointIndex = 0;
+          }
+        }
+      }
+      if (res.routineState === 'exiting') {
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+        if (stuckT >= 2.0) {
+          res.currentX = res.sidewalkX;
+          res.currentZ = res.sidewalkZ;
+          res.doorStage = undefined;
+          res.routineState = 'walking_street';
+          res.blockedTimer = 0;
+          res.progressStuckTimer = 0;
+          res.stateTimer = 18 + (Math.abs(res.phase) % 8);
+          if (res.useStreetGraph) {
+            assignNextRandomStreetPath(res, elapsed);
+          } else {
+            res.waypointIndex = 0;
+          }
         }
       }
     } else if (res.routineState === 'walking_street') {
       res.group.visible = true;
       res.stateTimer -= clampedDt;
+      if (res.useStreetGraph && res.waypoints.length === 0) {
+        assignNextRandomStreetPath(res, elapsed);
+      }
       const wpCount = Math.max(1, res.waypoints.length);
       const wp = res.waypoints[res.waypointIndex % wpCount];
-      if (!wp) {
+      if (!wp || !Number.isFinite(wp.x) || !Number.isFinite(wp.z)) {
+        res.currentSpeed = 0;
+        isMovingNow = false;
         res.routineState = 'plaza_pause';
-        res.stateTimer = 2.0;
+        res.stateTimer = 1.8;
       } else {
+        const prevX = res.currentX;
+        const prevZ = res.currentZ;
         const step = moveTowardPoint(
           res,
           wp.x,
@@ -514,103 +946,198 @@ export function updateTownVillagerRoutines(
           townResidents,
           true
         );
+        const actualMove = Math.hypot(res.currentX - prevX, res.currentZ - prevZ);
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+
         if (step === 'arrived') {
+          res.currentSpeed = 0;
+          isMovingNow = false;
           res.blockedTimer = 0;
+          const atFinalHop = res.useStreetGraph && res.waypointIndex >= wpCount - 1;
           if (res.stateTimer <= 0) {
             res.routineState = 'returning_home';
-          } else if (wpCount === 1 || res.waypointIndex % 3 === 1) {
+            if (res.useStreetGraph) {
+              assignReturnHomeStreetPath(res);
+            }
+          } else if (wpCount === 1 || atFinalHop || (!res.useStreetGraph && res.waypointIndex % 3 === 1)) {
             res.routineState = 'plaza_pause';
-            res.stateTimer = Math.max(2.0, 3.2 - (res.phase % 1.2));
+            res.stateTimer = Math.max(1.6, 2.8 - (Math.abs(res.phase) % 1.2));
           } else {
             res.waypointIndex = (res.waypointIndex + 1) % wpCount;
           }
-        } else if (step === 'blocked') {
-          // Pause walk animation immediately on obstacle/NPC contact, then switch waypoint after brief wait
+        } else if (step === 'blocked' || stuckT >= 1.65) {
+          res.currentSpeed = 0;
           isMovingNow = false;
           res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
           const waitLimit = 0.85 + (Math.abs(res.phase) % 0.65);
-          if (res.blockedTimer >= waitLimit) {
+          if (res.blockedTimer >= waitLimit || stuckT >= 1.65) {
             res.blockedTimer = 0;
-            res.waypointIndex = (res.waypointIndex + 1) % wpCount;
-            res.routineState = 'plaza_pause';
-            res.stateTimer = 1.35;
+            res.progressStuckTimer = 0;
+            if (res.useStreetGraph) {
+              assignNextRandomStreetPath(res, elapsed, wp);
+              const nextWp = res.waypoints[0];
+              if (
+                !nextWp ||
+                Math.hypot(nextWp.x - wp.x, nextWp.z - wp.z) < 0.5 ||
+                isTownPositionBlocked(res, nextWp.x, nextWp.z, townResidents)
+              ) {
+                assignFallbackStreetPatrol(res, elapsed);
+              }
+            } else {
+              res.waypointIndex = (res.waypointIndex + 1) % wpCount;
+              res.routineState = 'plaza_pause';
+              res.stateTimer = 1.35;
+            }
           }
         } else {
           res.blockedTimer = 0;
-          isMovingNow = true;
+          isMovingNow = (res.currentSpeed ?? 0) > 0 && actualMove > 0.0005;
         }
       }
     } else if (res.routineState === 'plaza_pause') {
       res.group.visible = true;
+      res.currentSpeed = 0;
+      isMovingNow = false;
       res.stateTimer -= clampedDt;
       res.blockedTimer = 0;
-      const lookYaw = res.homeRotY + Math.sin(elapsed * 0.8 + res.phase) * 0.42;
-      res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, lookYaw, clampedDt, 4.5);
+      res.progressAnchorX = res.currentX;
+      res.progressAnchorZ = res.currentZ;
+      res.progressStuckTimer = 0;
+      // Keep body yaw steady while idle; head gaze is smoothly animated in updateVillagerRigPose
       if (res.stateTimer <= 0) {
-        res.waypointIndex = (res.waypointIndex + 1) % Math.max(1, res.waypoints.length);
+        if (res.useStreetGraph) {
+          const wp = res.waypoints[res.waypointIndex];
+          const atEndOrMissing =
+            !wp ||
+            res.waypointIndex >= res.waypoints.length - 1 ||
+            !isTownSegmentWalkable(res, res.currentX, res.currentZ, wp.x, wp.z);
+          if (atEndOrMissing) {
+            assignNextRandomStreetPath(res, elapsed);
+          }
+        } else {
+          res.waypointIndex = (res.waypointIndex + 1) % Math.max(1, res.waypoints.length);
+        }
         res.routineState = 'walking_street';
-        res.stateTimer = 11 + (res.phase % 6);
+        res.stateTimer = 16 + (Math.abs(res.phase) % 8);
       }
     } else if (res.routineState === 'returning_home') {
       res.group.visible = true;
+      const targetWp =
+        res.useStreetGraph && res.waypoints.length > 0
+          ? res.waypoints[Math.min(res.waypointIndex, res.waypoints.length - 1)]
+          : { x: res.sidewalkX, z: res.sidewalkZ };
+      const prevX = res.currentX;
+      const prevZ = res.currentZ;
       const step = moveTowardPoint(
         res,
-        res.sidewalkX,
-        res.sidewalkZ,
+        targetWp.x,
+        targetWp.z,
         res.speed * clampedDt,
         clampedDt,
         townResidents,
         true
       );
+      const actualMove = Math.hypot(res.currentX - prevX, res.currentZ - prevZ);
+      const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+
       if (step === 'arrived') {
+        res.currentSpeed = 0;
+        isMovingNow = false;
         res.blockedTimer = 0;
-        res.routineState = 'entering';
-      } else if (step === 'blocked') {
+        res.progressStuckTimer = 0;
+        if (res.useStreetGraph && res.waypointIndex < res.waypoints.length - 1) {
+          res.waypointIndex++;
+        } else {
+          res.routineState = 'entering';
+          res.doorStage = 'to_door';
+        }
+      } else if (step === 'blocked' || stuckT >= 1.65) {
+        res.currentSpeed = 0;
         isMovingNow = false;
         res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
-        if (res.blockedTimer >= 1.1) {
+        if (res.blockedTimer >= 0.9 || stuckT >= 1.65) {
           res.blockedTimer = 0;
-          res.routineState = 'entering';
+          res.progressStuckTimer = 0;
+          const distSidewalk = Math.hypot(res.currentX - res.sidewalkX, res.currentZ - res.sidewalkZ);
+          if (
+            distSidewalk <= 3.2 &&
+            isTownSegmentWalkable(res, res.currentX, res.currentZ, res.sidewalkX, res.sidewalkZ)
+          ) {
+            res.routineState = 'entering';
+            res.doorStage = 'to_door';
+          } else if (res.useStreetGraph) {
+            assignNextRandomStreetPath(res, elapsed, targetWp);
+            res.routineState = 'walking_street';
+            res.stateTimer = 10 + (Math.abs(res.phase) % 6);
+          } else {
+            res.waypointIndex = (res.waypointIndex + 1) % Math.max(1, res.waypoints.length);
+            res.routineState = 'plaza_pause';
+            res.stateTimer = 1.5;
+          }
         }
       } else {
-        res.blockedTimer = 0;
-        isMovingNow = true;
+        if (actualMove >= 0.005) {
+          res.blockedTimer = 0;
+        }
+        isMovingNow = (res.currentSpeed ?? 0) > 0 && actualMove > 0.0005;
       }
     } else if (res.routineState === 'entering') {
       res.group.visible = true;
-      const reachedDoor =
-        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25;
-      if (!reachedDoor) {
+      const prevX = res.currentX;
+      const prevZ = res.currentZ;
+      if (res.doorStage !== 'to_dest') {
         const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
         isMovingNow = step === 'moved';
-      } else {
+        if (step === 'arrived') {
+          res.doorStage = 'to_dest';
+        }
+      }
+      if (res.doorStage === 'to_dest') {
         const step = moveTowardPoint(res, res.homeX, res.homeZ, res.speed * clampedDt, clampedDt);
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
+          res.currentSpeed = 0;
+          isMovingNow = false;
+          res.doorStage = undefined;
           res.routineState = 'inside_house';
           res.blockedTimer = 0;
-          res.stateTimer = 7 + (res.phase % 6);
+          res.progressStuckTimer = 0;
+          res.stateTimer = 4.5 + (Math.abs(res.phase) % 3.5);
+          res.group.visible = res.role === 'recipient';
+        }
+      }
+      if (res.routineState === 'entering') {
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+        if (stuckT >= 2.2) {
+          res.currentSpeed = 0;
+          isMovingNow = false;
+          res.currentX = res.homeX;
+          res.currentZ = res.homeZ;
+          res.doorStage = undefined;
+          res.routineState = 'inside_house';
+          res.blockedTimer = 0;
+          res.progressStuckTimer = 0;
+          res.stateTimer = 4.5 + (Math.abs(res.phase) % 3.5);
           res.group.visible = res.role === 'recipient';
         }
       }
     }
 
-    if (nearTown) {
-      res.group.position.set(res.currentX, res.baseY, res.currentZ);
-      if (res.rig) {
-        updateVillagerRigPose(res.rig, {
-          dt: clampedDt,
-          elapsed,
-          phase: res.phase,
-          moving: isMovingNow,
-          speed: res.speed,
-          npcX: res.currentX,
-          npcZ: res.currentZ,
-          npcYaw: res.group.rotation.y,
-          playerX: localPlayerX,
-          playerZ: localPlayerZ,
-        });
-      }
+    const groundY = sampleTownNpcSurfaceY(res, res.currentX, res.currentZ);
+    res.group.position.set(res.currentX, groundY, res.currentZ);
+    if (nearTown && res.rig) {
+      updateVillagerRigPose(res.rig, {
+        dt: clampedDt,
+        elapsed,
+        phase: res.phase,
+        moving: isMovingNow,
+        speed: isMovingNow ? res.currentSpeed ?? res.speed : 0,
+        npcX: res.currentX,
+        npcZ: res.currentZ,
+        npcYaw: res.group.rotation.y,
+        playerX: localPlayerX,
+        playerZ: localPlayerZ,
+      });
     }
   }
 }
@@ -628,14 +1155,14 @@ export function buildThreeTowns(
   textures: THREE.Texture[],
   groundSurfaceTargets?: THREE.Object3D[]
 ): TownAnimatedRefs {
-  // Remove any stale villager groups from root before instantiating so reloads never overlap models
-  const staleVillagers: THREE.Object3D[] = [];
+  // Remove any stale villager groups and town groups from root before instantiating so reloads never duplicate models
+  const staleObjects: THREE.Object3D[] = [];
   root.traverse((obj) => {
-    if (obj !== root && obj.userData?.villagerTownId) {
-      staleVillagers.push(obj);
+    if (obj !== root && (obj.userData?.villagerTownId || obj.userData?.isTownGroup)) {
+      staleObjects.push(obj);
     }
   });
-  for (const stale of staleVillagers) {
+  for (const stale of staleObjects) {
     stale.parent?.remove(stale);
   }
 
@@ -647,8 +1174,11 @@ export function buildThreeTowns(
   };
   const deliveryVisuals = new Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>();
   const npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
+  npcGroups.length = 0;
   const townResidents: TownResidentVisual[] = [];
+  townResidents.length = 0;
   const spawnedResidentKeys = new Set<string>();
+  spawnedResidentKeys.clear();
   const townPhotoLandmarks: TownPhotoLandmark[] = [];
 
   const sporeGlowMat = mats.makeMat({
@@ -741,6 +1271,9 @@ export function buildThreeTowns(
     borderHex = '#2a1b10',
     textHex = '#f5e6c8'
   ) => {
+    if (typeof document === 'undefined') {
+      return mats.makeMat({ color: 0x3d2817 });
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 160;
     canvas.height = 96;
@@ -793,6 +1326,9 @@ export function buildThreeTowns(
   };
 
   const createHouseNumberMaterial = (houseNumber: number) => {
+    if (typeof document === 'undefined') {
+      return mats.makeMat({ color: 0x1b1008 });
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 440;
     canvas.height = 280;
@@ -1707,6 +2243,7 @@ export function buildThreeTowns(
     const cx = meta.center.x;
     const cz = meta.center.z;
     const townGroup = new THREE.Group();
+    townGroup.userData.isTownGroup = meta.id;
     const ty = groundHeightAt(cx, cz);
     townGroup.position.set(cx, ty, cz);
 
@@ -1999,7 +2536,7 @@ export function buildThreeTowns(
         villager.rotation.y = spot.rotY;
         townGroup.add(villager);
 
-        townResidents.push({
+        const recipientRes: TownResidentVisual = {
           id: villagerId,
           townId: meta.id,
           name: spot.bestiaryResidentId
@@ -2028,7 +2565,9 @@ export function buildThreeTowns(
           homeX: spot.porchX,
           homeZ: spot.porchZ,
           homeRotY: spot.rotY,
-        });
+          useStreetGraph: true,
+        };
+        townResidents.push(recipientRes);
 
         const villagerHitProxy = new THREE.Mesh(
           trackGeo(new THREE.BoxGeometry(0.95, 1.9, 0.95)),
@@ -2095,20 +2634,12 @@ export function buildThreeTowns(
         0.038
       );
       const villager = villagerRig.group;
+      const startNodeIndices = [1, 4, 15, 21, 27, 29];
+      const spawnNode = TOWN_STREET_NODES[startNodeIndices[ambIdx % startNodeIndices.length]];
       const startsOutside = ambIdx % 2 === 0;
-      const laneOffset = ((ambIdx % 3) - 1) * 0.55;
-      const waypoints = buildStreetLoop(door.side, ambIdx * 3, laneOffset);
-      const startWp = waypoints[0] ?? { x: door.sidewalkX, z: door.sidewalkZ };
-      const initX = startsOutside ? startWp.x : door.doorX;
-      const initZ = startsOutside ? startWp.z : door.doorZ;
-      const nextWp = waypoints[1] ?? startWp;
-      const initYaw = startsOutside ? Math.atan2(nextWp.x - initX, nextWp.z - initZ) : door.rotY;
-      villager.position.set(initX, 0.038, initZ);
-      villager.rotation.y = initYaw;
-      villager.visible = startsOutside;
-      townGroup.add(villager);
-
-      townResidents.push({
+      const initX = startsOutside ? spawnNode.x : door.doorX;
+      const initZ = startsOutside ? spawnNode.z : door.doorZ;
+      const townfolkRes: TownResidentVisual = {
         id: townfolkId,
         townId: meta.id,
         name: `Morador da Casa Nº ${door.houseNumber}`,
@@ -2116,15 +2647,15 @@ export function buildThreeTowns(
         houseNumber: door.houseNumber,
         pinnedInside: false,
         routineState: startsOutside ? 'walking_street' : 'inside_house',
-        stateTimer: startsOutside ? 10 + ambIdx * 2 : 3.5 + ambIdx * 1.8,
+        stateTimer: startsOutside ? 14 + ambIdx * 2 : 3.5 + ambIdx * 1.8,
         currentX: initX,
         currentZ: initZ,
         doorX: door.doorX,
         doorZ: door.doorZ,
         sidewalkX: door.sidewalkX,
         sidewalkZ: door.sidewalkZ,
-        waypoints,
-        waypointIndex: startsOutside ? 1 : 0,
+        waypoints: [],
+        waypointIndex: 0,
         speed: 1.45 + (ambIdx % 3) * 0.16,
         group: villager,
         rig: villagerRig,
@@ -2133,7 +2664,18 @@ export function buildThreeTowns(
         homeX: door.doorX,
         homeZ: door.doorZ,
         homeRotY: door.rotY,
-      });
+        useStreetGraph: true,
+      };
+      if (startsOutside) {
+        assignNextRandomStreetPath(townfolkRes, ambIdx * 1.7);
+      }
+      const nextWp = townfolkRes.waypoints[0] ?? { x: door.sidewalkX, z: door.sidewalkZ };
+      const initYaw = startsOutside ? Math.atan2(nextWp.x - initX, nextWp.z - initZ) : door.rotY;
+      villager.position.set(initX, 0.038, initZ);
+      villager.rotation.y = initYaw;
+      villager.visible = startsOutside;
+      townGroup.add(villager);
+      townResidents.push(townfolkRes);
     });
 
     // 6. Build the 2 Walkable Enclosed Shops in the Inner South Blocks
@@ -2198,28 +2740,11 @@ export function buildThreeTowns(
         { color: 0x8e62f5, emissive: 0x3b1f82, gill: 0xc2a2ff, light: 0xa474ff },
         { color: 0xf09f42, emissive: 0x7d3f0d, gill: 0xffcf86, light: 0xffb357 },
       ];
-      const giantMushSpecs: Array<{
-        bx: number;
-        bz: number;
-        cx: number;
-        cz: number;
-        h: number;
-        r: number;
-        pal: number;
-      }> = [
-        { bx: -34.5, bz: -24.5, cx: -14.0, cz: -17.5, h: 14.5, r: 7.4, pal: 0 },
-        { bx: 34.5, bz: -24.5, cx: 14.0, cz: -17.5, h: 15.2, r: 7.8, pal: 1 },
-        { bx: -35.8, bz: 0.0, cx: -16.5, cz: 0.5, h: 16.4, r: 8.2, pal: 1 },
-        { bx: 35.8, bz: 0.0, cx: 16.5, cz: 0.5, h: 16.0, r: 8.0, pal: 0 },
-        { bx: -34.5, bz: 23.5, cx: -14.5, cz: 17.5, h: 14.8, r: 7.5, pal: 2 },
-        { bx: 34.5, bz: 23.5, cx: 14.5, cz: 17.5, h: 15.4, r: 7.6, pal: 0 },
-        { bx: -14.5, bz: 37.5, cx: -5.5, cz: 25.5, h: 13.8, r: 6.8, pal: 1 },
-        { bx: 14.5, bz: 37.5, cx: 5.5, cz: 25.5, h: 14.0, r: 6.9, pal: 2 },
-        { bx: -11.5, bz: -9.5, cx: -4.2, cz: -3.5, h: 12.6, r: 6.1, pal: 0 },
-        { bx: 11.5, bz: 9.5, cx: 4.2, cz: 3.5, h: 12.9, r: 6.2, pal: 1 },
-      ];
+      const validMushSpecs = CLARABOIA_GIANT_MUSHROOM_SPECS.filter((m, idx) =>
+        evaluateGiantMushroomClearance(m, 0.92 + (idx % 3) * 0.14).clear
+      );
 
-      giantMushSpecs.forEach((m, idx) => {
+      validMushSpecs.forEach((m, idx) => {
         const pal = giantCapPalette[m.pal % giantCapPalette.length];
         const curve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(m.bx, -0.35, m.bz),
@@ -3104,6 +3629,114 @@ export function buildThreeTowns(
     syncTownSignsLanguage,
     updateTownAtmosphere,
   };
+}
+
+// Clarabóia dos Cogumelos giant bioluminescent mushrooms & building exclusion checks
+export interface ClaraboiaGiantMushroomSpec {
+  bx: number;
+  bz: number;
+  cx: number;
+  cz: number;
+  h: number;
+  r: number;
+  pal: number;
+}
+
+export interface ClaraboiaBuildingBox {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  maxRoofY: number;
+}
+
+export const CLARABOIA_GIANT_MUSHROOM_SPECS: ReadonlyArray<ClaraboiaGiantMushroomSpec> = [
+  { bx: -35.5, bz: -17.5, cx: -16.5, cz: -17.5, h: 14.6, r: 7.2, pal: 0 },
+  { bx: 35.5, bz: -17.5, cx: 16.5, cz: -17.5, h: 15.2, r: 7.5, pal: 1 },
+  { bx: -36.0, bz: 0.0, cx: -16.0, cz: 0.0, h: 16.4, r: 8.2, pal: 1 },
+  { bx: 36.0, bz: 0.0, cx: 16.0, cz: 0.0, h: 16.0, r: 8.0, pal: 0 },
+  { bx: -35.5, bz: 17.5, cx: -16.5, cz: 17.5, h: 14.8, r: 7.4, pal: 2 },
+  { bx: 35.5, bz: 17.5, cx: 16.5, cz: 17.5, h: 15.4, r: 7.6, pal: 0 },
+  { bx: -17.5, bz: 36.8, cx: -17.5, cz: 19.5, h: 14.2, r: 6.8, pal: 1 },
+  { bx: 17.5, bz: 36.8, cx: 17.5, cz: 19.5, h: 14.4, r: 6.9, pal: 2 },
+  { bx: -17.5, bz: -35.8, cx: -17.5, cz: -19.5, h: 13.8, r: 6.4, pal: 2 },
+  { bx: 17.5, bz: -35.8, cx: 17.5, cz: -19.5, h: 14.0, r: 6.5, pal: 0 },
+];
+
+export function getClaraboiaBuildingExclusionBoxes(marginXZ = 0.65): ClaraboiaBuildingBox[] {
+  const boxes: ClaraboiaBuildingBox[] = [];
+  for (const block of TOWN_BLOCK_SLOTS) {
+    boxes.push({
+      id: block.id,
+      minX: block.minX - marginXZ,
+      maxX: block.maxX + marginXZ,
+      minZ: block.minZ - marginXZ,
+      maxZ: block.maxZ + marginXZ,
+      maxRoofY: 11.4,
+    });
+  }
+  const wsHalfW = AMANITA_WORKSHOP_LOCAL.width * 0.5 + marginXZ;
+  const wsHalfD = AMANITA_WORKSHOP_LOCAL.depth * 0.5 + marginXZ;
+  boxes.push({
+    id: 'amanita_workshop',
+    minX: AMANITA_WORKSHOP_LOCAL.centerX - wsHalfW,
+    maxX: AMANITA_WORKSHOP_LOCAL.centerX + wsHalfW,
+    minZ: AMANITA_WORKSHOP_LOCAL.centerZ - wsHalfD,
+    maxZ: AMANITA_WORKSHOP_LOCAL.centerZ + wsHalfD,
+    maxRoofY: 8.8,
+  });
+  return boxes;
+}
+
+export function isPointClearOfClaraboiaBuildings(
+  x: number,
+  y: number,
+  z: number,
+  radius = 1.0,
+  boxes: ReadonlyArray<ClaraboiaBuildingBox> = getClaraboiaBuildingExclusionBoxes()
+): boolean {
+  for (const box of boxes) {
+    if (
+      y <= box.maxRoofY &&
+      x + radius > box.minX &&
+      x - radius < box.maxX &&
+      z + radius > box.minZ &&
+      z - radius < box.maxZ
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function evaluateGiantMushroomClearance(
+  spec: ClaraboiaGiantMushroomSpec,
+  tubeRadius = 1.15,
+  boxes: ReadonlyArray<ClaraboiaBuildingBox> = getClaraboiaBuildingExclusionBoxes()
+): { clear: boolean; blockedAt?: string } {
+  // Check base mycelial bulb (radius ~2.0m at ground level)
+  if (!isPointClearOfClaraboiaBuildings(spec.bx, 0.55, spec.bz, 2.0, boxes)) {
+    return { clear: false, blockedAt: 'base_bulb' };
+  }
+  // Sample along the exact CatmullRomCurve3 trajectory from ground root up to the cap underside
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(spec.bx, -0.35, spec.bz),
+    new THREE.Vector3((spec.bx * 2 + spec.cx) / 3, spec.h * 0.42, (spec.bz * 2 + spec.cz) / 3),
+    new THREE.Vector3((spec.bx + spec.cx * 2) / 3, spec.h * 0.82, (spec.bz + spec.cz * 2) / 3),
+    new THREE.Vector3(spec.cx, spec.h, spec.cz),
+  ]);
+  for (let i = 0; i <= 20; i++) {
+    const pt = curve.getPoint(i / 20);
+    if (!isPointClearOfClaraboiaBuildings(pt.x, pt.y, pt.z, tubeRadius, boxes)) {
+      return { clear: false, blockedAt: `stem_t_${(i / 20).toFixed(2)}` };
+    }
+  }
+  // Cap must sit cleanly above tallest building roof
+  if (spec.h - 0.5 <= 11.4) {
+    return { clear: false, blockedAt: 'cap_height' };
+  }
+  return { clear: true };
 }
 
 // Re-export SHOP_INTERIOR_LAYOUTS so engine/tests can inspect exact interior coordinates cleanly

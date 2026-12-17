@@ -816,6 +816,8 @@ export default function App() {
           <NarrativeCutsceneOverlay
             cutscene={hud.narrativeCutscene}
             onAdvance={() => engineRef.current?.advanceNarrativeCutscene()}
+            onRevealLetter={(ch, idx) => engineRef.current?.playNarrativeLetterSound(ch, idx)}
+            onStopTypewriterAudio={() => engineRef.current?.stopNarrativeTypewriterAudio()}
           />
         )}
 

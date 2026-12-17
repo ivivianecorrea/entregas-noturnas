@@ -172,7 +172,64 @@ export interface DragonflyFlightAudioParams {
   flightWindPan: number;
 }
 
+export interface NarrativeTypewriterTickParams {
+  pitchMultiplier: number;
+  gainMultiplier: number;
+  toneFreqStartHz: number;
+  toneFreqEndHz: number;
+  toneLowpassHz: number;
+  toneGain: number;
+  toneDurationSec: number;
+  clickBandpassHz: number;
+  clickGain: number;
+  clickDurationSec: number;
+}
+
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+export function computeNarrativeTypewriterTickParams(options?: {
+  pitchMultiplier?: number;
+  gainMultiplier?: number;
+  pitchJitterRand?: number;
+  gainJitterRand?: number;
+}): NarrativeTypewriterTickParams {
+  const basePitch = clamp(
+    Number.isFinite(options?.pitchMultiplier) ? (options!.pitchMultiplier as number) : 1,
+    0.76,
+    1.24
+  );
+  const baseGain = clamp(
+    Number.isFinite(options?.gainMultiplier) ? (options!.gainMultiplier as number) : 1,
+    0.88,
+    1.12
+  );
+  const pitchRand = clamp(
+    Number.isFinite(options?.pitchJitterRand) ? (options!.pitchJitterRand as number) : 0.5,
+    0,
+    1
+  );
+  const gainRand = clamp(
+    Number.isFinite(options?.gainJitterRand) ? (options!.gainJitterRand as number) : 0.5,
+    0,
+    1
+  );
+
+  const pitchMultiplier = clamp(basePitch + (pitchRand - 0.5) * 0.05, 0.75, 1.25);
+  const gainMultiplier = clamp(baseGain + (gainRand - 0.5) * 0.06, 0.88, 1.12);
+
+  return {
+    pitchMultiplier,
+    gainMultiplier,
+    toneFreqStartHz: Math.round(230 * pitchMultiplier * 10) / 10,
+    toneFreqEndHz: Math.round(212 * pitchMultiplier * 10) / 10,
+    toneLowpassHz: Math.round(580 * pitchMultiplier),
+    toneGain: Number((0.025 * gainMultiplier).toFixed(5)),
+    toneDurationSec: 0.036,
+    clickBandpassHz: Math.round(1120 * pitchMultiplier),
+    clickGain: Number((0.032 * gainMultiplier).toFixed(5)),
+    clickDurationSec: 0.016,
+  };
+}
 
 export function detectFootstepSurface(x: number, z: number): FootstepSurface {
   // Cabin interior floor (7.2m x 7.2m) & front porch deck (7.4m x 1.8m at z=4.4)
@@ -1890,6 +1947,9 @@ export class GameAudio {
   private stormNoiseCache = new Map<string, AudioBuffer>();
   private noiseVariantCounter = 0;
   private sfxCooldownMap = new Map<string, number>();
+  private narrativeTypewriterBus: GainNode | null = null;
+  private narrativeTypewriterNoiseBuffer: AudioBuffer | null = null;
+  private activeNarrativeTypewriterNodes = new Set<{ stop?: () => void; disconnect: () => void }>();
 
   private scheduleTimeout(fn: () => void, delayMs: number): void {
     if (this.disposed) return;
@@ -2055,6 +2115,7 @@ export class GameAudio {
     if (muted) {
       this.stopJumpscareScreamCry();
       this.stopNightSuspenseAudio();
+      this.stopNarrativeTypewriterAudio();
     }
     if (muted && this.ctx) {
       this.nextWingBeatTime = 0;
@@ -2093,6 +2154,10 @@ export class GameAudio {
       }
     }
     return this.ctx;
+  }
+
+  public unlock() {
+    this.ensureContext();
   }
 
   private createPinkNoiseBuffer(ctx: AudioContext, seconds = 3): AudioBuffer {
@@ -7223,6 +7288,142 @@ export class GameAudio {
     });
   }
 
+  private getNarrativeTypewriterNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (
+      this.narrativeTypewriterNoiseBuffer &&
+      this.narrativeTypewriterNoiseBuffer.sampleRate === ctx.sampleRate
+    ) {
+      return this.narrativeTypewriterNoiseBuffer;
+    }
+    const len = Math.max(1, Math.floor(ctx.sampleRate * 0.06));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const fade = Math.max(4, Math.floor(len * 0.08));
+    for (let i = 0; i < fade; i++) {
+      const w = i / fade;
+      data[i] *= w;
+      data[len - 1 - i] *= w;
+    }
+    this.narrativeTypewriterNoiseBuffer = buffer;
+    return buffer;
+  }
+
+  private ensureNarrativeTypewriterBus(ctx: AudioContext): GainNode {
+    if (!this.narrativeTypewriterBus) {
+      const g = ctx.createGain();
+      g.gain.value = 1;
+      g.connect(this.getBus(ctx, 'sfx'));
+      this.narrativeTypewriterBus = g;
+    }
+    return this.narrativeTypewriterBus;
+  }
+
+  public stopNarrativeTypewriterAudio() {
+    if (this.narrativeTypewriterBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.narrativeTypewriterBus.gain.cancelScheduledValues(now);
+      this.narrativeTypewriterBus.gain.setValueAtTime(
+        Math.max(0.0001, this.narrativeTypewriterBus.gain.value),
+        now
+      );
+      this.narrativeTypewriterBus.gain.linearRampToValueAtTime(0.0001, now + 0.014);
+    }
+    const nodes = Array.from(this.activeNarrativeTypewriterNodes);
+    if (nodes.length > 0) {
+      this.scheduleTimeout(() => {
+        for (const n of nodes) {
+          this.stopAndDisconnect(n);
+          this.activeNarrativeTypewriterNodes.delete(n);
+        }
+      }, 18);
+    }
+  }
+
+  public playNarrativeTypewriterTick(options?: {
+    pitchMultiplier?: number;
+    gainMultiplier?: number;
+  }) {
+    if (this.disposed || this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const bus = this.ensureNarrativeTypewriterBus(ctx);
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(1, now);
+
+    const params = computeNarrativeTypewriterTickParams({
+      pitchMultiplier: options?.pitchMultiplier,
+      gainMultiplier: options?.gainMultiplier,
+      pitchJitterRand: Math.random(),
+      gainJitterRand: Math.random(),
+    });
+
+    // 1. Muffled mechanical typewriter key click (bandpass-filtered micro noise burst)
+    const clickSrc = ctx.createBufferSource();
+    clickSrc.buffer = this.getNarrativeTypewriterNoiseBuffer(ctx);
+    const clickFilter = ctx.createBiquadFilter();
+    clickFilter.type = 'bandpass';
+    clickFilter.frequency.setValueAtTime(params.clickBandpassHz, now);
+    clickFilter.Q.value = 1.25;
+    const clickGain = ctx.createGain();
+    clickGain.gain.setValueAtTime(0.0001, now);
+    clickGain.gain.linearRampToValueAtTime(params.clickGain, now + 0.002);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + params.clickDurationSec);
+    clickSrc.connect(clickFilter);
+    clickFilter.connect(clickGain);
+    clickGain.connect(bus);
+    clickSrc.start(now);
+    clickSrc.stop(now + params.clickDurationSec + 0.005);
+
+    // 2. Warm low-mid 8-bit retro pulse (softly lowpass-filtered square wave)
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(params.toneFreqStartHz, now);
+    osc.frequency.exponentialRampToValueAtTime(
+      params.toneFreqEndHz,
+      now + params.toneDurationSec
+    );
+    const toneLp = ctx.createBiquadFilter();
+    toneLp.type = 'lowpass';
+    toneLp.frequency.setValueAtTime(params.toneLowpassHz, now);
+    toneLp.Q.value = 0.7;
+    const toneGain = ctx.createGain();
+    toneGain.gain.setValueAtTime(0.0001, now);
+    toneGain.gain.linearRampToValueAtTime(params.toneGain, now + 0.0035);
+    toneGain.gain.exponentialRampToValueAtTime(0.0001, now + params.toneDurationSec);
+    osc.connect(toneLp);
+    toneLp.connect(toneGain);
+    toneGain.connect(bus);
+    osc.start(now);
+    osc.stop(now + params.toneDurationSec + 0.008);
+
+    const tracked: Array<{ stop?: () => void; disconnect: () => void }> = [
+      clickSrc,
+      clickFilter,
+      clickGain,
+      osc,
+      toneLp,
+      toneGain,
+    ];
+    for (const node of tracked) {
+      this.activeNarrativeTypewriterNodes.add(node);
+    }
+    this.scheduleTimeout(() => {
+      for (const node of tracked) {
+        try {
+          node.disconnect();
+        } catch {
+          // ignore
+        }
+        this.activeNarrativeTypewriterNodes.delete(node);
+      }
+    }, 90);
+  }
+
   public dispose() {
     this.disposed = true;
     for (const id of this.pendingTimeouts) {
@@ -7237,6 +7438,15 @@ export class GameAudio {
     this.stormNoiseCache.clear();
     this.sfxCooldownMap.clear();
     this.activeAnimalVoices = 0;
+
+    this.stopNarrativeTypewriterAudio();
+    for (const n of this.activeNarrativeTypewriterNodes) {
+      this.stopAndDisconnect(n);
+    }
+    this.activeNarrativeTypewriterNodes.clear();
+    this.stopAndDisconnect(this.narrativeTypewriterBus);
+    this.narrativeTypewriterBus = null;
+    this.narrativeTypewriterNoiseBuffer = null;
 
     this.stopJumpscareScreamCry();
     this.stopAndDisconnect(this.droneOsc);
