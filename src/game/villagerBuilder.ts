@@ -61,6 +61,7 @@ export interface VillagerAssetPool {
       emissiveHex?: number;
       emissiveIntensity?: number;
       doubleSide?: boolean;
+      outerLayer?: boolean;
     }
   ) => THREE.MeshLambertMaterial;
   geos: {
@@ -241,7 +242,8 @@ export function createVillagerAssetPool(
     const emissiveHex = options.emissiveHex ?? 0;
     const emissiveIntensity = options.emissiveIntensity ?? 0;
     const dbl = options.doubleSide ? 1 : 0;
-    const key = `${colorHex.toString(16)}-${texKind}-${emissiveHex.toString(16)}-${emissiveIntensity.toFixed(2)}-${dbl}`;
+    const outer = options.outerLayer ? 1 : 0;
+    const key = `${colorHex.toString(16)}-${texKind}-${emissiveHex.toString(16)}-${emissiveIntensity.toFixed(2)}-${dbl}-${outer}`;
     const existing = matCache.get(key);
     if (existing) return existing;
 
@@ -258,8 +260,16 @@ export function createVillagerAssetPool(
         emissive: emissiveHex,
         emissiveIntensity,
         side: options.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+        ...(options.outerLayer
+          ? {
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            }
+          : {}),
       },
       {
+        snapScale: 0.55,
         affineScale: 0.55,
         flatFacet: true,
       }
@@ -302,7 +312,7 @@ export function createVillagerAssetPool(
   belt.rotateY(Math.PI / 8);
 
   const cape = trackGeo(
-    new THREE.CylinderGeometry(0.155, 0.285, 0.38, 8, 1, false, Math.PI * 0.68, Math.PI * 1.64)
+    new THREE.CylinderGeometry(0.195, 0.335, 0.38, 8, 1, false, Math.PI * 0.72, Math.PI * 1.56)
   );
   cape.rotateY(Math.PI);
 
@@ -315,13 +325,13 @@ export function createVillagerAssetPool(
       buckle: trackGeo(new THREE.BoxGeometry(0.072, 0.062, 0.042)),
       pouch: trackGeo(new THREE.BoxGeometry(0.09, 0.11, 0.065)),
       sporeGem: trackGeo(new THREE.OctahedronGeometry(0.042, 0)),
-      apron: trackGeo(new THREE.BoxGeometry(0.26, 0.44, 0.045)),
-      apronPocket: trackGeo(new THREE.BoxGeometry(0.14, 0.11, 0.025)),
-      shawl: trackGeo(new THREE.CylinderGeometry(0.155, 0.255, 0.16, 8)),
-      scarfTail: trackGeo(new THREE.BoxGeometry(0.075, 0.22, 0.04)),
+      apron: trackGeo(new THREE.BoxGeometry(0.25, 0.39, 0.036)),
+      apronPocket: trackGeo(new THREE.BoxGeometry(0.14, 0.11, 0.024)),
+      shawl: trackGeo(new THREE.CylinderGeometry(0.175, 0.278, 0.16, 8)),
+      scarfTail: trackGeo(new THREE.BoxGeometry(0.075, 0.22, 0.036)),
       cape,
-      capeCollar: trackGeo(new THREE.CylinderGeometry(0.135, 0.17, 0.08, 8)),
-      vestPanel: trackGeo(new THREE.BoxGeometry(0.11, 0.32, 0.055)),
+      capeCollar: trackGeo(new THREE.CylinderGeometry(0.165, 0.215, 0.08, 8)),
+      vestPanel: trackGeo(new THREE.BoxGeometry(0.11, 0.31, 0.048)),
       satchel: trackGeo(new THREE.BoxGeometry(0.11, 0.15, 0.08)),
       armSleeve: trackGeo(new THREE.CylinderGeometry(0.072, 0.058, 0.33, 6)),
       cuff: trackGeo(new THREE.CylinderGeometry(0.064, 0.064, 0.058, 6)),
@@ -472,8 +482,8 @@ export function buildVillagerModel(
   const cheekMat = acquireMat(profile.cheekHex);
   const hairMat = acquireMat(profile.hairHex);
   const tunicMat = acquireMat(profile.tunicHex, { textured: 'cloth' });
-  const garmentMat = acquireMat(profile.garmentHex, { textured: 'cloth' });
-  const trimMat = acquireMat(profile.trimHex, { textured: 'knit' });
+  const garmentMat = acquireMat(profile.garmentHex, { textured: 'cloth', outerLayer: true });
+  const trimMat = acquireMat(profile.trimHex, { textured: 'knit', outerLayer: true });
   const pantsMat = acquireMat(profile.pantsHex, { textured: 'cloth' });
   const bootMat = acquireMat(profile.bootHex);
   const beltMat = acquireMat(0x3a2415);
@@ -521,44 +531,48 @@ export function buildVillagerModel(
   const beltMesh = new THREE.Mesh(geos.belt, beltMat);
   beltMesh.position.set(0, 0.14, 0);
   const buckleMesh = new THREE.Mesh(geos.buckle, buckleMat);
-  buckleMesh.position.set(0, 0.14, 0.215);
+  buckleMesh.position.set(0, 0.14, 0.228);
 
   const pouch = new THREE.Mesh(geos.pouch, beltMat);
-  pouch.position.set(-0.205, 0.09, 0.06);
+  pouch.position.set(-0.228, 0.09, 0.06);
   pouch.rotation.z = 0.14;
 
   torsoGroup.add(torsoMesh, tunicHemMesh, beltMesh, buckleMesh, pouch);
 
-  // Garment specialization & optional swinging cape/apron/shawl
+  // Garment specialization & optional swinging cape/apron/shawl (cleanly offset from torso to prevent z-fighting)
   let garmentSwingPivot: THREE.Group | null = null;
   if (profile.garmentStyle === 'apron') {
     garmentSwingPivot = new THREE.Group();
-    garmentSwingPivot.position.set(0, 0.42, 0.182);
+    garmentSwingPivot.position.set(0, 0.44, 0.226);
     const apronBib = new THREE.Mesh(geos.apron, garmentMat);
-    apronBib.position.set(0, -0.22, 0.022);
+    apronBib.position.set(0, -0.20, 0.025);
     const pocket = new THREE.Mesh(geos.apronPocket, trimMat);
-    pocket.position.set(0, -0.29, 0.046);
+    pocket.position.set(0, -0.26, 0.048);
     garmentSwingPivot.add(apronBib, pocket);
     torsoGroup.add(garmentSwingPivot);
   } else if (profile.garmentStyle === 'shawl') {
     const shawl = new THREE.Mesh(geos.shawl, garmentMat);
-    shawl.position.set(0, 0.49, 0);
+    shawl.position.set(0, 0.495, 0);
     garmentSwingPivot = new THREE.Group();
-    garmentSwingPivot.position.set(0, 0.45, 0.175);
+    garmentSwingPivot.position.set(0, 0.46, 0.220);
     const tailL = new THREE.Mesh(geos.scarfTail, trimMat);
-    tailL.position.set(-0.055, -0.10, 0.02);
+    tailL.position.set(-0.058, -0.10, 0.022);
     tailL.rotation.z = 0.12;
     const tailR = new THREE.Mesh(geos.scarfTail, garmentMat);
-    tailR.position.set(0.055, -0.09, 0.028);
+    tailR.position.set(0.058, -0.09, 0.032);
     tailR.rotation.z = -0.14;
     garmentSwingPivot.add(tailL, tailR);
     torsoGroup.add(shawl, garmentSwingPivot);
   } else if (profile.garmentStyle === 'cape') {
     const collar = new THREE.Mesh(geos.capeCollar, trimMat);
-    collar.position.set(0, 0.51, 0);
+    collar.position.set(0, 0.515, 0);
     garmentSwingPivot = new THREE.Group();
-    garmentSwingPivot.position.set(0, 0.50, -0.02);
-    const capeMat = acquireMat(profile.garmentHex, { textured: 'cloth', doubleSide: true });
+    garmentSwingPivot.position.set(0, 0.51, -0.045);
+    const capeMat = acquireMat(profile.garmentHex, {
+      textured: 'cloth',
+      doubleSide: true,
+      outerLayer: true,
+    });
     const capeBody = new THREE.Mesh(geos.cape, capeMat);
     capeBody.position.set(0, -0.19, 0);
     garmentSwingPivot.add(capeBody);
@@ -566,15 +580,15 @@ export function buildVillagerModel(
   } else {
     // 'vest' + shoulder satchel
     const vestL = new THREE.Mesh(geos.vestPanel, garmentMat);
-    vestL.position.set(-0.098, 0.30, 0.162);
-    vestL.rotation.y = -0.24;
+    vestL.position.set(-0.102, 0.31, 0.194);
+    vestL.rotation.y = -0.36;
     const vestR = new THREE.Mesh(geos.vestPanel, garmentMat);
-    vestR.position.set(0.098, 0.30, 0.162);
-    vestR.rotation.y = 0.24;
+    vestR.position.set(0.102, 0.31, 0.194);
+    vestR.rotation.y = 0.36;
     const collar = new THREE.Mesh(geos.capeCollar, trimMat);
-    collar.position.set(0, 0.52, 0);
+    collar.position.set(0, 0.525, 0);
     garmentSwingPivot = new THREE.Group();
-    garmentSwingPivot.position.set(0.215, 0.16, -0.02);
+    garmentSwingPivot.position.set(0.248, 0.16, -0.02);
     const satchel = new THREE.Mesh(geos.satchel, beltMat);
     satchel.position.set(0, -0.06, 0);
     garmentSwingPivot.add(satchel);
@@ -586,12 +600,13 @@ export function buildVillagerModel(
     const gemMat = acquireMat(profile.sporeGlowHex, {
       emissiveHex: profile.sporeGlowHex,
       emissiveIntensity: 0.95,
+      outerLayer: true,
     });
     const gem = new THREE.Mesh(geos.sporeGem, gemMat);
-    gem.position.set(0.095, 0.47, 0.182);
+    gem.position.set(0.105, 0.47, 0.208);
     const beltGem = new THREE.Mesh(geos.sporeGem, gemMat);
     beltGem.scale.setScalar(0.8);
-    beltGem.position.set(-0.215, 0.16, 0.09);
+    beltGem.position.set(-0.238, 0.16, 0.095);
     torsoGroup.add(gem, beltGem);
   }
 
@@ -815,10 +830,16 @@ export function updateVillagerRigPose(rig: VillagerRig, input: VillagerAnimation
     rig.armRPivot.rotation.x = walkSin * 0.42;
 
     if (rig.garmentSwingPivot) {
-      rig.garmentSwingPivot.rotation.x =
-        rig.profile.garmentStyle === 'cape'
-          ? 0.16 + walkAbs * 0.12
-          : -0.06 + walkSin * 0.07;
+      if (rig.profile.garmentStyle === 'cape') {
+        rig.garmentSwingPivot.rotation.x = 0.18 + walkAbs * 0.12;
+        rig.garmentSwingPivot.rotation.z = 0;
+      } else if (rig.profile.garmentStyle === 'vest') {
+        rig.garmentSwingPivot.rotation.x = walkSin * 0.05;
+        rig.garmentSwingPivot.rotation.z = -0.06 - walkAbs * 0.08;
+      } else {
+        rig.garmentSwingPivot.rotation.x = -0.08 - walkAbs * 0.06;
+        rig.garmentSwingPivot.rotation.z = 0;
+      }
     }
   } else {
     rig.bodyRoot.position.y = 0;
@@ -838,7 +859,16 @@ export function updateVillagerRigPose(rig: VillagerRig, input: VillagerAnimation
     rig.armRPivot.rotation.x = -breath * 0.035 + (rig.profile.role === 'shopkeeper' ? -0.08 : 0);
 
     if (rig.garmentSwingPivot) {
-      rig.garmentSwingPivot.rotation.x = breath * 0.035;
+      if (rig.profile.garmentStyle === 'cape') {
+        rig.garmentSwingPivot.rotation.x = 0.10 + Math.max(0, breath) * 0.035;
+        rig.garmentSwingPivot.rotation.z = 0;
+      } else if (rig.profile.garmentStyle === 'vest') {
+        rig.garmentSwingPivot.rotation.x = breath * 0.02;
+        rig.garmentSwingPivot.rotation.z = -0.04;
+      } else {
+        rig.garmentSwingPivot.rotation.x = -0.05 - Math.abs(breath) * 0.025;
+        rig.garmentSwingPivot.rotation.z = 0;
+      }
     }
   }
 

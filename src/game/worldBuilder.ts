@@ -114,6 +114,7 @@ import {
   type SunToneId,
 } from './celestialArt';
 import type { SeasonBlendState } from './seasons';
+import { THREE_KEYS_CLEARING } from './worldLoreLandmarks';
 import type {
   AabbCollider,
   DeliveryOrder,
@@ -504,6 +505,14 @@ export interface WorldRefs {
     enableParticles?: boolean
   ) => void;
   syncTownSignsLanguage: (lang: GameLanguage) => void;
+  updateLoreAtmosphere: (
+    dt: number,
+    elapsed: number,
+    playerX: number,
+    playerZ: number,
+    nightFactor: number,
+    enableParticles?: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -3499,6 +3508,272 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     root.add(waterMesh);
   }
 
+  // Clareira das Três Chaves (santuário central da floresta: água parada escura, raízes retorcidas, altar com 3 fechaduras, névoa das rachaduras e esporos)
+  const clearingGroup = new THREE.Group();
+  clearingGroup.position.set(THREE_KEYS_CLEARING.x, 0, THREE_KEYS_CLEARING.z);
+
+  // Dark lake bed & calm reflective dark water ring around the central altar island
+  const clearingBedMesh = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(THREE_KEYS_CLEARING.waterRadius + 0.35, 28)),
+    mats.lakeBedMat
+  );
+  clearingBedMesh.rotation.x = -Math.PI / 2;
+  clearingBedMesh.position.y = THREE_KEYS_CLEARING.poolBedY;
+  clearingBedMesh.receiveShadow = true;
+  clearingBedMesh.renderOrder = 1;
+  clearingGroup.add(clearingBedMesh);
+  groundSurfaceTargets.push(clearingBedMesh);
+
+  const clearingWaterMesh = new THREE.Mesh(
+    trackGeo(
+      new THREE.RingGeometry(
+        THREE_KEYS_CLEARING.islandRadius - 0.12,
+        THREE_KEYS_CLEARING.waterRadius,
+        32
+      )
+    ),
+    mats.darkMirrorWaterMat
+  );
+  clearingWaterMesh.rotation.x = -Math.PI / 2;
+  clearingWaterMesh.position.y = THREE_KEYS_CLEARING.waterLevel;
+  clearingWaterMesh.renderOrder = 2;
+  clearingGroup.add(clearingWaterMesh);
+
+  // Low stepping stones from South edge across the shallow still water to the central island
+  for (let s = 0; s < 5; s++) {
+    const sz = THREE_KEYS_CLEARING.islandRadius + 1.0 + s * 1.32;
+    const sx = Math.sin(s * 1.3) * 0.42;
+    const stepStone = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.62, 0.72, 0.24, 7)),
+      mats.wetStoneMat
+    );
+    stepStone.position.set(sx, THREE_KEYS_CLEARING.waterLevel - 0.02, sz);
+    stepStone.rotation.y = s * 0.9;
+    clearingGroup.add(stepStone);
+  }
+
+  // Central carved stone island & weathered circular altar with 3 recessed keyholes/locks
+  const altarGroup = new THREE.Group();
+  altarGroup.position.set(0, THREE_KEYS_CLEARING.islandY, 0);
+  const islandCap = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(THREE_KEYS_CLEARING.islandRadius * 0.92, THREE_KEYS_CLEARING.islandRadius, 0.24, 14)),
+    mats.wetStoneMat
+  );
+  islandCap.position.y = -0.06;
+  const plinthA = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.36, 1.54, 0.28, 12)),
+    mats.mossStatueMat
+  );
+  plinthA.position.y = 0.14;
+  const altarShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.96, 1.12, 0.92, 12)),
+    mats.stoneMat
+  );
+  altarShaft.position.y = 0.72;
+  const carvedRingGroove = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(1.02, 0.06, 5, 14)),
+    mats.mossStatueMat
+  );
+  carvedRingGroove.rotation.x = Math.PI / 2;
+  carvedRingGroove.position.y = 0.72;
+  const altarTopSlab = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.26, 1.16, 0.26, 14)),
+    mats.wetStoneMat
+  );
+  altarTopSlab.position.y = 1.28;
+  const topCarvedSeal = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.68, 0.045, 5, 12)),
+    mats.brassMat
+  );
+  topCarvedSeal.rotation.x = Math.PI / 2;
+  topCarvedSeal.position.y = 1.42;
+  altarGroup.add(islandCap, plinthA, altarShaft, carvedRingGroove, altarTopSlab, topCarvedSeal);
+
+  // 3 distinct carved lock recesses & keyholes around the circular altar
+  const lockPlateMat = mats.makeMat({ color: 0x3b2c20 });
+  const keyholeSlotMat = mats.makeMat({ color: 0x09080c });
+  for (let k = 0; k < 3; k++) {
+    const ang = -Math.PI * 0.5 + (k - 1) * ((Math.PI * 2) / 3);
+    const lockGroup = new THREE.Group();
+    lockGroup.position.set(Math.cos(ang) * 1.05, 0.88, Math.sin(ang) * 1.05);
+    lockGroup.rotation.y = Math.atan2(Math.cos(ang), Math.sin(ang));
+
+    const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.42, 0.14)), mats.brassMat);
+    const frame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.34, 0.16)), lockPlateMat);
+    const keyCircle = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.18, 8)),
+      keyholeSlotMat
+    );
+    keyCircle.rotation.x = Math.PI / 2;
+    keyCircle.position.y = 0.055;
+    const keySlit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.046, 0.13, 0.18)), keyholeSlotMat);
+    keySlit.position.y = -0.035;
+    lockGroup.add(plate, frame, keyCircle, keySlit);
+    altarGroup.add(lockGroup);
+  }
+  clearingGroup.add(altarGroup);
+
+  // Twisted weeping-willow roots emerging from clearing banks and dipping into the dark still water
+  for (let r = 0; r < 8; r++) {
+    const ang = (r / 8) * Math.PI * 2 + 0.25;
+    const outerR = 13.6 + (r % 2) * 1.4;
+    const bankR = 9.8;
+    const tipR = 6.2 + (r % 3) * 0.7;
+    const rootCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(ang - 0.08) * outerR, 1.85 + (r % 2) * 0.55, Math.sin(ang - 0.08) * outerR),
+      new THREE.Vector3(Math.cos(ang) * (outerR * 0.86), 0.78, Math.sin(ang) * (outerR * 0.86)),
+      new THREE.Vector3(Math.cos(ang + 0.07) * bankR, 0.52, Math.sin(ang + 0.07) * bankR),
+      new THREE.Vector3(Math.cos(ang - 0.04) * tipR, THREE_KEYS_CLEARING.poolBedY + 0.04, Math.sin(ang - 0.04) * tipR),
+    ]);
+    const rootMesh = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(rootCurve, 12, 0.34 + (r % 2) * 0.09, 6, false)),
+      mats.willowRootMat
+    );
+    clearingGroup.add(rootMesh);
+  }
+
+  // Ground fissures around the clearing banks emitting denser mist & glowing spores
+  const crackDarkMat = mats.makeMat({ color: 0x0b0d12 });
+  const clearingMistSprites: Array<{
+    sprite: THREE.Sprite;
+    baseY: number;
+    baseScaleX: number;
+    phase: number;
+  }> = [];
+  const makeClearingSoftTex = (): THREE.Texture | null => {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(16, 16, 1, 16, 16, 16);
+      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+      grad.addColorStop(0.5, 'rgba(215,235,248,0.42)');
+      grad.addColorStop(1, 'rgba(215,235,248,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 32, 32);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    textures.push(tex);
+    return tex;
+  };
+  const clearingSoftTex = makeClearingSoftTex();
+
+  for (let c = 0; c < 7; c++) {
+    const ang = (c / 7) * Math.PI * 2 + 0.55;
+    const dist = 10.6 + (c % 2) * 1.4;
+    const fx = Math.cos(ang) * dist;
+    const fz = Math.sin(ang) * dist;
+    const fissure = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.32, 0.06, 2.8 + (c % 3) * 0.65)),
+      crackDarkMat
+    );
+    fissure.position.set(fx, THREE_KEYS_CLEARING.bankY + 0.02, fz);
+    fissure.rotation.y = ang + 0.35;
+    clearingGroup.add(fissure);
+
+    if (clearingSoftTex) {
+      const mistMat = trackMat(
+        new THREE.SpriteMaterial({
+          map: clearingSoftTex,
+          color: 0xa6c4d9,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+        })
+      );
+      const mist = new THREE.Sprite(mistMat);
+      mist.position.set(fx, THREE_KEYS_CLEARING.bankY + 0.65, fz);
+      mist.scale.set(4.6, 1.85, 1);
+      clearingGroup.add(mist);
+      clearingMistSprites.push({
+        sprite: mist,
+        baseY: THREE_KEYS_CLEARING.bankY + 0.65,
+        baseScaleX: 4.6,
+        phase: c * 0.95,
+      });
+    }
+  }
+
+  // Low surface mist patches hugging the still dark water
+  if (clearingSoftTex) {
+    for (let m = 0; m < 6; m++) {
+      const ang = (m / 6) * Math.PI * 2;
+      const mx = Math.cos(ang) * 5.8;
+      const mz = Math.sin(ang) * 5.8;
+      const mistMat = trackMat(
+        new THREE.SpriteMaterial({
+          map: clearingSoftTex,
+          color: 0x9bbbd4,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        })
+      );
+      const mist = new THREE.Sprite(mistMat);
+      mist.position.set(mx, THREE_KEYS_CLEARING.waterLevel + 0.45, mz);
+      mist.scale.set(5.8, 1.65, 1);
+      clearingGroup.add(mist);
+      clearingMistSprites.push({
+        sprite: mist,
+        baseY: THREE_KEYS_CLEARING.waterLevel + 0.45,
+        baseScaleX: 5.8,
+        phase: m * 1.15 + 0.5,
+      });
+    }
+  }
+
+  // Floating glowing spores rising from ground cracks & water surface
+  const CLEARING_SPORE_COUNT = 92;
+  const clearingSporeAnchors = new Float32Array(CLEARING_SPORE_COUNT * 3);
+  const clearingSporePositions = new Float32Array(CLEARING_SPORE_COUNT * 3);
+  const clearingSporeCols = new Float32Array(CLEARING_SPORE_COUNT * 3);
+  const clearingTmpColor = new THREE.Color();
+  for (let i = 0; i < CLEARING_SPORE_COUNT; i++) {
+    const ang = i * 2.39996;
+    const rad = 2.6 + ((i * 17) % 120) * 0.095;
+    const sx = Math.cos(ang) * rad;
+    const sy = 0.45 + ((i * 11) % 34) * 0.08;
+    const sz = Math.sin(ang) * rad;
+    clearingSporeAnchors[i * 3] = sx;
+    clearingSporeAnchors[i * 3 + 1] = sy;
+    clearingSporeAnchors[i * 3 + 2] = sz;
+    clearingSporePositions[i * 3] = sx;
+    clearingSporePositions[i * 3 + 1] = sy;
+    clearingSporePositions[i * 3 + 2] = sz;
+    clearingTmpColor.setHex(i % 3 === 0 ? 0x7ef7e6 : i % 3 === 1 ? 0xb48eff : 0x9ce3ff);
+    clearingSporeCols[i * 3] = clearingTmpColor.r;
+    clearingSporeCols[i * 3 + 1] = clearingTmpColor.g;
+    clearingSporeCols[i * 3 + 2] = clearingTmpColor.b;
+  }
+  const clearingSporeGeo = trackGeo(new THREE.BufferGeometry());
+  clearingSporeGeo.setAttribute('position', new THREE.BufferAttribute(clearingSporePositions, 3));
+  clearingSporeGeo.setAttribute('color', new THREE.BufferAttribute(clearingSporeCols, 3));
+  const clearingSporeMat = trackMat(
+    new THREE.PointsMaterial({
+      size: 0.2,
+      map: clearingSoftTex ?? undefined,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: true,
+    })
+  );
+  const clearingSporesPoints = new THREE.Points(clearingSporeGeo, clearingSporeMat);
+  clearingSporesPoints.frustumCulled = false;
+  clearingGroup.add(clearingSporesPoints);
+
+  const clearingLight = new THREE.PointLight(0x7cd8e8, 2.2, 18, 1.35);
+  clearingLight.position.set(0, 2.4, 0);
+  clearingGroup.add(clearingLight);
+  ambientLights.push(clearingLight);
+  root.add(clearingGroup);
+
   // Vitórias-régias instanciadas (com recorte em V e borda levemente erguida)
   const lilyGeo = trackGeo(new THREE.CylinderGeometry(1.0, 0.96, 0.04, 13, 1, false, 0.22, Math.PI * 1.84));
   lilyGeo.translate(0, 0.015, 0);
@@ -5395,6 +5670,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     townGroups,
     shortcutMarkersGroup,
     syncTownSignsLanguage,
+    updateTownAtmosphere,
   } = buildThreeTowns(
     root,
     mats,
@@ -6401,6 +6677,46 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   dayButterfliesMesh.visible = dayButterflySpecs.length > 0;
   root.add(dayButterfliesGlowPoints);
 
+  const CLEARING_ATMO_DIST_SQ = 64 * 64;
+  const updateLoreAtmosphere = (
+    dt: number,
+    elapsed: number,
+    playerX: number,
+    playerZ: number,
+    nightFactor: number,
+    enableParticles = true
+  ) => {
+    updateTownAtmosphere(dt, elapsed, playerX, playerZ, nightFactor, enableParticles);
+
+    const dxC = playerX - THREE_KEYS_CLEARING.x;
+    const dzC = playerZ - THREE_KEYS_CLEARING.z;
+    if (dxC * dxC + dzC * dzC <= CLEARING_ATMO_DIST_SQ) {
+      for (let i = 0; i < clearingMistSprites.length; i++) {
+        const ms = clearingMistSprites[i];
+        const wave = Math.sin(elapsed * 0.72 + ms.phase);
+        ms.sprite.position.y = ms.baseY + wave * 0.16;
+        ms.sprite.scale.x = ms.baseScaleX + wave * 0.45;
+        ms.sprite.material.opacity = 0.4 + nightFactor * 0.18 + Math.abs(wave) * 0.1;
+      }
+      clearingSporesPoints.visible = enableParticles;
+      if (enableParticles) {
+        for (let i = 0; i < CLEARING_SPORE_COUNT; i++) {
+          const idx = i * 3;
+          const phase = i * 0.63;
+          const lift = ((elapsed * 0.42 + phase) % 2.4) - 0.6;
+          clearingSporePositions[idx] =
+            clearingSporeAnchors[idx] + Math.sin(elapsed * 0.8 + phase) * 0.52;
+          clearingSporePositions[idx + 1] = clearingSporeAnchors[idx + 1] + lift;
+          clearingSporePositions[idx + 2] =
+            clearingSporeAnchors[idx + 2] + Math.cos(elapsed * 0.74 + phase) * 0.52;
+        }
+        clearingSporesPoints.geometry.attributes.position.needsUpdate = true;
+      }
+    } else {
+      clearingSporesPoints.visible = false;
+    }
+  };
+
   return {
     root,
     interactables,
@@ -6505,6 +6821,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     spawnNatureBurst,
     updateFloraEffects,
     syncTownSignsLanguage,
+    updateLoreAtmosphere,
     dispose: () => {
       cabinMirror.dispose();
       potionKit.dispose();

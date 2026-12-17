@@ -5,6 +5,7 @@ import {
   WIZARD_HAT_CAP_RADIUS,
   WIZARD_HAT_PEAK_Y,
   WIZARD_HAT_PENDANT_COUNT,
+  type HatGemGlowParams,
   type ProtagonistPendantKind,
   type ProtagonistPendantSlot,
 } from './protagonistHatBuilder';
@@ -531,6 +532,7 @@ export interface ProtagonistModel {
   mushroomSleeveR: THREE.Group;
   syncEquipment: (wearingRaincoat: boolean, wearingMushroomCoat: boolean) => void;
   updatePose: (input: ProtagonistPoseInput) => void;
+  updateGemGlow: (params: HatGemGlowParams) => void;
   dispose: () => void;
 }
 
@@ -1636,7 +1638,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   headGroup.add(eyeL, eyeR);
 
   // Preserve the updated wizard-mushroom hat seated snugly over the upper forehead (never covering eyes)
-  const { capGroup, pendants } = buildWizardMushroomHat({
+  const { capGroup, pendants, updateGemGlow } = buildWizardMushroomHat({
     trackGeo,
     trackMat,
     makeSurfaceMat: (params, affineScale) => makeSurfaceMat(params, affineScale ?? 0.45),
@@ -2374,6 +2376,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     mushroomSleeveR,
     syncEquipment,
     updatePose,
+    updateGemGlow,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

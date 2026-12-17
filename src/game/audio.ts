@@ -1806,6 +1806,7 @@ export function buildBotanicalHarvestSoundProfile(
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private cutsceneAmbienceDucked = false;
   private volumeSettings: AudioVolumeSettings = {
     masterVolume: 1,
     sfxVolume: 1,
@@ -1996,10 +1997,23 @@ export class GameAudio {
       this.sfxBus.gain.setTargetAtTime(gains.sfxGain, now, 0.04);
     }
     if (this.ambienceBus) {
-      this.ambienceBus.gain.setTargetAtTime(gains.ambienceGain, now, 0.05);
+      const targetAmbience = this.cutsceneAmbienceDucked ? 0 : gains.ambienceGain;
+      this.ambienceBus.gain.setTargetAtTime(targetAmbience, now, 0.08);
     }
     if (this.voicesBus) {
       this.voicesBus.gain.setTargetAtTime(gains.voicesGain, now, 0.04);
+    }
+  }
+
+  public setCutsceneAmbienceDucked(ducked: boolean) {
+    if (this.cutsceneAmbienceDucked === ducked) return;
+    this.cutsceneAmbienceDucked = ducked;
+    if (ducked) {
+      this.stopNightSuspenseAudio();
+      this.silenceDragonflyFlightAudio();
+    }
+    if (this.ctx) {
+      this.applyBusGains(this.ctx);
     }
   }
 

@@ -42,6 +42,12 @@ import {
   updateVillagerRigPose,
   type VillagerRig,
 } from './villagerBuilder';
+import {
+  AMANITA_WORKSHOP_LOCAL,
+  MIRROR_BRIDGE_SIDE_LAKES,
+  MIRROR_MEETING_HALL_LOCAL,
+  WILLOW_ROOT_OVERPASS_ARCHES,
+} from './worldLoreLandmarks';
 
 export type VillagerRoutineState =
   | 'inside_house'
@@ -78,6 +84,7 @@ export interface TownResidentVisual {
   homeX: number;
   homeZ: number;
   homeRotY: number;
+  blockedTimer?: number;
 }
 
 export interface TownPhotoLandmark {
@@ -140,6 +147,14 @@ export interface TownAnimatedRefs {
   townPhotoLandmarks: TownPhotoLandmark[];
   shortcutMarkersGroup: THREE.Group;
   syncTownSignsLanguage: (lang: GameLanguage) => void;
+  updateTownAtmosphere: (
+    dt: number,
+    elapsed: number,
+    playerX: number,
+    playerZ: number,
+    nightFactor: number,
+    enableParticles?: boolean
+  ) => void;
 }
 
 export function syncTownRecipientsForDay(
@@ -185,25 +200,178 @@ export function syncTownVillagerOrders(
   }
 }
 
+export function buildTownStreetWaypoints(
+  side: 'west' | 'east',
+  idxOffset: number,
+  laneOffset = 0
+): Array<{ x: number; z: number }> {
+  const laneX = Math.max(-0.85, Math.min(0.85, laneOffset));
+  const aveOffset = laneX * 0.35;
+  const westSide: Array<{ x: number; z: number }> = [
+    { x: -17.5 + laneX, z: -17.5 + laneX * 0.5 },
+    { x: -2.35 + aveOffset, z: -17.5 + laneX * 0.5 },
+    { x: -2.35 + aveOffset, z: -12.0 },
+    { x: -2.35 + aveOffset, z: 0.0 + laneX * 0.5 },
+    { x: 2.35 + aveOffset, z: 0.0 + laneX * 0.5 },
+    { x: 2.35 + aveOffset, z: 12.0 },
+    { x: -2.35 + aveOffset, z: 12.0 },
+    { x: -2.35 + aveOffset, z: 17.5 + laneX * 0.5 },
+    { x: -17.5 + laneX, z: 17.5 + laneX * 0.5 },
+    { x: -17.5 + laneX, z: 0.0 + laneX * 0.5 },
+  ];
+  const eastSide: Array<{ x: number; z: number }> = [
+    { x: 17.5 + laneX, z: -17.5 + laneX * 0.5 },
+    { x: 2.35 + aveOffset, z: -17.5 + laneX * 0.5 },
+    { x: 2.35 + aveOffset, z: -12.0 },
+    { x: 2.35 + aveOffset, z: 0.0 + laneX * 0.5 },
+    { x: -2.35 + aveOffset, z: 0.0 + laneX * 0.5 },
+    { x: -2.35 + aveOffset, z: 12.0 },
+    { x: 2.35 + aveOffset, z: 12.0 },
+    { x: 2.35 + aveOffset, z: 17.5 + laneX * 0.5 },
+    { x: 17.5 + laneX, z: 17.5 + laneX * 0.5 },
+    { x: 17.5 + laneX, z: 0.0 + laneX * 0.5 },
+  ];
+  const base = side === 'west' ? westSide : eastSide;
+  const shift = ((idxOffset % base.length) + base.length) % base.length;
+  return [...base.slice(shift), ...base.slice(0, shift)];
+}
+
+export const NPC_ARRIVAL_TOLERANCE = 0.2;
+
+function wrapAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function smoothRotateYaw(
+  currentYaw: number,
+  targetYaw: number,
+  dt: number,
+  turnSpeed = 7.5
+): number {
+  const delta = wrapAngleRad(targetYaw - currentYaw);
+  if (Math.abs(delta) <= 0.001 || dt <= 0) {
+    return wrapAngleRad(targetYaw);
+  }
+  const factor = Math.min(1, Math.max(0, turnSpeed * dt));
+  return wrapAngleRad(currentYaw + delta * factor);
+}
+
+function isTownPositionBlocked(
+  res: TownResidentVisual,
+  nextX: number,
+  nextZ: number,
+  townResidents: ReadonlyArray<TownResidentVisual>
+): boolean {
+  // Check other visible NPCs in the same town when closing distance (< 0.85m)
+  for (const other of townResidents) {
+    if (
+      other === res ||
+      other.townId !== res.townId ||
+      !other.group.visible ||
+      other.routineState === 'inside_house'
+    ) {
+      continue;
+    }
+    const curDist = Math.hypot(res.currentX - other.currentX, res.currentZ - other.currentZ);
+    const nextDist = Math.hypot(nextX - other.currentX, nextZ - other.currentZ);
+    if (nextDist < 0.85 && nextDist < curDist - 0.001) {
+      return true;
+    }
+  }
+
+  // Town-local static obstacle checks (skip if coordinates are world-space test mocks)
+  if (Math.abs(nextX) > 36 || Math.abs(nextZ) > 36) {
+    return false;
+  }
+
+  // Mirror Bridge canal water outside bridge decks
+  if (res.townId === 'mirror_bridge' && Math.abs(nextX) < 1.48) {
+    const onBridge = MIRROR_BRIDGE_Z_CENTERS.some((bz) => Math.abs(nextZ - bz) <= 2.65);
+    if (!onBridge) {
+      return true;
+    }
+  }
+
+  // Plaza benches
+  for (const bx of [-3.4, 3.4]) {
+    if (Math.abs(nextX - bx) < 0.72 && Math.abs(nextZ + 1.6) < 1.12) {
+      return true;
+    }
+  }
+
+  // Entrance & plaza signposts
+  if (
+    (Math.abs(nextX + 3.1) < 1.3 && Math.abs(nextZ + 30.5) < 0.7) ||
+    (Math.abs(nextX - 3.1) < 1.15 && Math.abs(nextZ + 3.5) < 0.7)
+  ) {
+    return true;
+  }
+
+  // City blocks (allow proximity right at resident's own front doorway)
+  if (Math.hypot(nextX - res.doorX, nextZ - res.doorZ) <= 1.25) {
+    return false;
+  }
+  const blockPad = 0.36;
+  for (const block of TOWN_BLOCK_SLOTS) {
+    if (
+      nextX > block.minX - blockPad &&
+      nextX < block.maxX + blockPad &&
+      nextZ > block.minZ - blockPad &&
+      nextZ < block.maxZ + blockPad
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+type MoveStepResult = 'arrived' | 'moved' | 'blocked';
+
 function moveTowardPoint(
   res: TownResidentVisual,
   tx: number,
   tz: number,
-  maxDist: number
-): boolean {
+  maxDist: number,
+  dt: number,
+  townResidents?: ReadonlyArray<TownResidentVisual>,
+  checkCollisions = false
+): MoveStepResult {
   const dx = tx - res.currentX;
   const dz = tz - res.currentZ;
   const dist = Math.hypot(dx, dz);
-  if (dist <= Math.max(0.08, maxDist)) {
-    res.currentX = tx;
-    res.currentZ = tz;
-    return true;
+
+  // Stop immediately when within arrival tolerance without snapping or recalculating yaw
+  if (dist < NPC_ARRIVAL_TOLERANCE || dist <= maxDist) {
+    if (dist <= maxDist) {
+      res.currentX = tx;
+      res.currentZ = tz;
+    }
+    return 'arrived';
   }
+
+  if (maxDist <= 0.0005) {
+    return 'blocked';
+  }
+
   const inv = maxDist / dist;
-  res.currentX += dx * inv;
-  res.currentZ += dz * inv;
-  res.group.rotation.y = Math.atan2(dx, dz);
-  return false;
+  const nextX = res.currentX + dx * inv;
+  const nextZ = res.currentZ + dz * inv;
+
+  if (checkCollisions && townResidents && isTownPositionBlocked(res, nextX, nextZ, townResidents)) {
+    return 'blocked';
+  }
+
+  res.currentX = nextX;
+  res.currentZ = nextZ;
+
+  // Smoothly turn only when actually moving a meaningful step outside arrival tolerance
+  const targetYaw = Math.atan2(dx, dz);
+  res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, targetYaw, dt, 7.5);
+  return 'moved';
 }
 
 export function updateTownVillagerRoutines(
@@ -251,6 +419,7 @@ export function updateTownVillagerRoutines(
       res.routineState = 'inside_house';
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
+      res.blockedTimer = 0;
       res.group.visible = true;
       if (nearTown) {
         res.group.position.set(res.homeX, res.baseY, res.homeZ);
@@ -276,6 +445,7 @@ export function updateTownVillagerRoutines(
       res.group.visible = res.role === 'recipient';
       res.currentX = res.homeX;
       res.currentZ = res.homeZ;
+      res.blockedTimer = 0;
       if (nearTown) {
         res.group.position.set(res.homeX, res.baseY, res.homeZ);
         res.group.rotation.y = res.homeRotY;
@@ -301,37 +471,81 @@ export function updateTownVillagerRoutines(
       continue;
     }
 
+    let isMovingNow = false;
+
     if (res.routineState === 'exiting') {
       res.group.visible = true;
       const reachedDoor =
-        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25
-          ? true
-          : moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt);
-      if (reachedDoor) {
-        if (moveTowardPoint(res, res.sidewalkX, res.sidewalkZ, res.speed * clampedDt)) {
+        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25;
+      if (!reachedDoor) {
+        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
+        isMovingNow = step === 'moved';
+      } else {
+        const step = moveTowardPoint(
+          res,
+          res.sidewalkX,
+          res.sidewalkZ,
+          res.speed * clampedDt,
+          clampedDt
+        );
+        isMovingNow = step === 'moved';
+        if (step === 'arrived') {
           res.routineState = 'walking_street';
           res.waypointIndex = 0;
+          res.blockedTimer = 0;
           res.stateTimer = 14 + (res.phase % 7);
         }
       }
     } else if (res.routineState === 'walking_street') {
       res.group.visible = true;
       res.stateTimer -= clampedDt;
-      const wp = res.waypoints[res.waypointIndex % Math.max(1, res.waypoints.length)];
-      if (wp && moveTowardPoint(res, wp.x, wp.z, res.speed * clampedDt)) {
-        if (res.stateTimer <= 0) {
-          res.routineState = 'returning_home';
-        } else if (res.waypointIndex % 3 === 1) {
-          res.routineState = 'plaza_pause';
-          res.stateTimer = Math.max(2.0, 3.2 - (res.phase % 1.2));
+      const wpCount = Math.max(1, res.waypoints.length);
+      const wp = res.waypoints[res.waypointIndex % wpCount];
+      if (!wp) {
+        res.routineState = 'plaza_pause';
+        res.stateTimer = 2.0;
+      } else {
+        const step = moveTowardPoint(
+          res,
+          wp.x,
+          wp.z,
+          res.speed * clampedDt,
+          clampedDt,
+          townResidents,
+          true
+        );
+        if (step === 'arrived') {
+          res.blockedTimer = 0;
+          if (res.stateTimer <= 0) {
+            res.routineState = 'returning_home';
+          } else if (wpCount === 1 || res.waypointIndex % 3 === 1) {
+            res.routineState = 'plaza_pause';
+            res.stateTimer = Math.max(2.0, 3.2 - (res.phase % 1.2));
+          } else {
+            res.waypointIndex = (res.waypointIndex + 1) % wpCount;
+          }
+        } else if (step === 'blocked') {
+          // Pause walk animation immediately on obstacle/NPC contact, then switch waypoint after brief wait
+          isMovingNow = false;
+          res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
+          const waitLimit = 0.85 + (Math.abs(res.phase) % 0.65);
+          if (res.blockedTimer >= waitLimit) {
+            res.blockedTimer = 0;
+            res.waypointIndex = (res.waypointIndex + 1) % wpCount;
+            res.routineState = 'plaza_pause';
+            res.stateTimer = 1.35;
+          }
         } else {
-          res.waypointIndex = (res.waypointIndex + 1) % res.waypoints.length;
+          res.blockedTimer = 0;
+          isMovingNow = true;
         }
       }
     } else if (res.routineState === 'plaza_pause') {
       res.group.visible = true;
       res.stateTimer -= clampedDt;
-      res.group.rotation.y = res.homeRotY + Math.sin(elapsed * 0.8 + res.phase) * 0.45;
+      res.blockedTimer = 0;
+      const lookYaw = res.homeRotY + Math.sin(elapsed * 0.8 + res.phase) * 0.42;
+      res.group.rotation.y = smoothRotateYaw(res.group.rotation.y, lookYaw, clampedDt, 4.5);
       if (res.stateTimer <= 0) {
         res.waypointIndex = (res.waypointIndex + 1) % Math.max(1, res.waypoints.length);
         res.routineState = 'walking_street';
@@ -339,35 +553,56 @@ export function updateTownVillagerRoutines(
       }
     } else if (res.routineState === 'returning_home') {
       res.group.visible = true;
-      if (moveTowardPoint(res, res.sidewalkX, res.sidewalkZ, res.speed * clampedDt)) {
+      const step = moveTowardPoint(
+        res,
+        res.sidewalkX,
+        res.sidewalkZ,
+        res.speed * clampedDt,
+        clampedDt,
+        townResidents,
+        true
+      );
+      if (step === 'arrived') {
+        res.blockedTimer = 0;
         res.routineState = 'entering';
+      } else if (step === 'blocked') {
+        isMovingNow = false;
+        res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
+        if (res.blockedTimer >= 1.1) {
+          res.blockedTimer = 0;
+          res.routineState = 'entering';
+        }
+      } else {
+        res.blockedTimer = 0;
+        isMovingNow = true;
       }
     } else if (res.routineState === 'entering') {
       res.group.visible = true;
       const reachedDoor =
-        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25
-          ? true
-          : moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt);
-      if (reachedDoor && moveTowardPoint(res, res.homeX, res.homeZ, res.speed * clampedDt)) {
-        res.routineState = 'inside_house';
-        res.stateTimer = 7 + (res.phase % 6);
-        res.group.visible = res.role === 'recipient';
+        Math.hypot(res.currentX - res.doorX, res.currentZ - res.doorZ) <= 0.25;
+      if (!reachedDoor) {
+        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
+        isMovingNow = step === 'moved';
+      } else {
+        const step = moveTowardPoint(res, res.homeX, res.homeZ, res.speed * clampedDt, clampedDt);
+        isMovingNow = step === 'moved';
+        if (step === 'arrived') {
+          res.routineState = 'inside_house';
+          res.blockedTimer = 0;
+          res.stateTimer = 7 + (res.phase % 6);
+          res.group.visible = res.role === 'recipient';
+        }
       }
     }
 
     if (nearTown) {
-      const moving =
-        res.routineState === 'exiting' ||
-        res.routineState === 'walking_street' ||
-        res.routineState === 'returning_home' ||
-        res.routineState === 'entering';
       res.group.position.set(res.currentX, res.baseY, res.currentZ);
       if (res.rig) {
         updateVillagerRigPose(res.rig, {
           dt: clampedDt,
           elapsed,
           phase: res.phase,
-          moving,
+          moving: isMovingNow,
           speed: res.speed,
           npcX: res.currentX,
           npcZ: res.currentZ,
@@ -393,6 +628,17 @@ export function buildThreeTowns(
   textures: THREE.Texture[],
   groundSurfaceTargets?: THREE.Object3D[]
 ): TownAnimatedRefs {
+  // Remove any stale villager groups from root before instantiating so reloads never overlap models
+  const staleVillagers: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj !== root && obj.userData?.villagerTownId) {
+      staleVillagers.push(obj);
+    }
+  });
+  for (const stale of staleVillagers) {
+    stale.parent?.remove(stale);
+  }
+
   const townGroups = new Map<TownId, THREE.Group>();
   const townGroundSurfaceSet = new Set<THREE.Object3D>();
   const addTownGroundTarget = (obj: THREE.Object3D) => {
@@ -402,6 +648,7 @@ export function buildThreeTowns(
   const deliveryVisuals = new Map<string, { beacon: THREE.Mesh; parcel: THREE.Object3D }>();
   const npcGroups: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
   const townResidents: TownResidentVisual[] = [];
+  const spawnedResidentKeys = new Set<string>();
   const townPhotoLandmarks: TownPhotoLandmark[] = [];
 
   const sporeGlowMat = mats.makeMat({
@@ -413,6 +660,57 @@ export function buildThreeTowns(
   const shopInteriorWoodMat = mats.makeMat({ color: 0x5c3c24, map: mats.cabinWallMat.map });
   const shopDoorMat = mats.makeMat({ color: 0x3a2313, map: mats.barkMat.map });
   const shopWallTrimMat = mats.makeMat({ color: 0x2c1b10, map: mats.barkMat.map });
+
+  // Node-safe shared radial glow texture for giant mushroom halos, waterfall mist & town spores
+  const makeTownGlowTex = (): THREE.Texture | null => {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(16, 16, 1, 16, 16, 16);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.42, 'rgba(255,255,255,0.42)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 32, 32);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    textures.push(tex);
+    return tex;
+  };
+  const sharedTownGlowTex = makeTownGlowTex();
+
+  // Animated environmental collections (populated per town, updated with distance culling)
+  const mushroomCapGlowSprites: Array<{ sprite: THREE.Sprite; baseOpacity: number; phase: number }> = [];
+  let mushroomSporesPoints: THREE.Points | null = null;
+  let mushroomSporeAnchors: Float32Array | null = null;
+  let mushroomSporePositions: Float32Array | null = null;
+  const waterfallStreamMeshes: Array<{
+    mesh: THREE.Mesh;
+    baseY: number;
+    baseScaleY: number;
+    phase: number;
+  }> = [];
+  const waterfallFoamSprites: Array<{
+    sprite: THREE.Sprite;
+    baseY: number;
+    baseScale: number;
+    phase: number;
+  }> = [];
+  const willowCurtains: Array<{ group: THREE.Group; baseRotZ: number; phase: number }> = [];
+  const willowCritters: Array<{
+    group: THREE.Group;
+    head: THREE.Object3D;
+    baseY: number;
+    baseRotY: number;
+    kind: 'rabbit' | 'fox' | 'owl' | 'squirrel';
+    phase: number;
+  }> = [];
+  let amanitaCauldronBrew: THREE.Mesh | null = null;
 
   const signRefreshers: Array<(lang: GameLanguage) => void> = [];
   let lastSyncedSignsLang: GameLanguage | null = null;
@@ -1323,46 +1621,50 @@ export function buildThreeTowns(
     sg.add(interiorLight);
     ambientLights.push(interiorLight);
 
-    // Shopkeeper NPC standing inside behind the counter
+    // Shopkeeper NPC standing inside behind the counter (deduplicated per town/role/id)
     const keeperId = SHOPKEEPER_BESTIARY_ID_BY_SHOP[shop.id];
-    const keeperRig = makeNpcFigure(
-      keeperId,
-      shop.townId,
-      'shopkeeper',
-      shop.accentHex,
-      centerX * 0.31,
-      shopIdx,
-      0.045
-    );
-    const keeper = keeperRig.group;
-    keeper.position.set(keeperX, 0.045, keeperZ);
-    keeper.rotation.y = keeperRotY;
-    sg.add(keeper);
+    const keeperDedupKey = `${shop.townId}:shopkeeper:${keeperId}`;
+    if (!spawnedResidentKeys.has(keeperDedupKey)) {
+      spawnedResidentKeys.add(keeperDedupKey);
+      const keeperRig = makeNpcFigure(
+        keeperId,
+        shop.townId,
+        'shopkeeper',
+        shop.accentHex,
+        centerX * 0.31,
+        shopIdx,
+        0.045
+      );
+      const keeper = keeperRig.group;
+      keeper.position.set(keeperX, 0.045, keeperZ);
+      keeper.rotation.y = keeperRotY;
+      sg.add(keeper);
 
-    townResidents.push({
-      id: keeperId,
-      townId: shop.townId,
-      name: shop.keeperName,
-      role: 'shopkeeper',
-      routineState: 'inside_house',
-      stateTimer: 0,
-      currentX: keeperX,
-      currentZ: keeperZ,
-      doorX: layout.doorX,
-      doorZ: layout.doorZ,
-      sidewalkX: layout.doorX,
-      sidewalkZ: layout.doorZ - 1.2,
-      waypoints: [],
-      waypointIndex: 0,
-      speed: 0,
-      group: keeper,
-      rig: keeperRig,
-      baseY: 0.045,
-      phase: centerX * 0.31,
-      homeX: keeperX,
-      homeZ: keeperZ,
-      homeRotY: keeperRotY,
-    });
+      townResidents.push({
+        id: keeperId,
+        townId: shop.townId,
+        name: shop.keeperName,
+        role: 'shopkeeper',
+        routineState: 'inside_house',
+        stateTimer: 0,
+        currentX: keeperX,
+        currentZ: keeperZ,
+        doorX: layout.doorX,
+        doorZ: layout.doorZ,
+        sidewalkX: layout.doorX,
+        sidewalkZ: layout.doorZ - 1.2,
+        waypoints: [],
+        waypointIndex: 0,
+        speed: 0,
+        group: keeper,
+        rig: keeperRig,
+        baseY: 0.045,
+        phase: centerX * 0.31,
+        homeX: keeperX,
+        homeZ: keeperZ,
+        homeRotY: keeperRotY,
+      });
+    }
 
     // Interactive counter proxy inside the shop
     const proxy = new THREE.Mesh(
@@ -1663,59 +1965,15 @@ export function buildThreeTowns(
       emissiveIntensity: 1.65,
     });
 
-    const buildStreetLoop = (side: 'west' | 'east', idxOffset: number) => {
-      const westSide: Array<{ x: number; z: number }> = [
-        { x: -17.6, z: -24.0 },
-        { x: -17.6, z: 0.0 },
-        { x: -2.4, z: 0.0 },
-        { x: 2.4, z: 0.0 },
-        { x: -2.4, z: 0.0 },
-        { x: -2.4, z: -12.0 },
-        { x: -2.4, z: -24.0 },
-        { x: -17.6, z: -24.0 },
-        { x: -17.6, z: 17.5 },
-        { x: -2.4, z: 17.5 },
-        { x: -2.4, z: 0.0 },
-        { x: -17.6, z: 0.0 },
-      ];
-      const eastSide: Array<{ x: number; z: number }> = [
-        { x: 17.6, z: -24.0 },
-        { x: 17.6, z: 0.0 },
-        { x: 2.4, z: 0.0 },
-        { x: -2.4, z: 0.0 },
-        { x: 2.4, z: 0.0 },
-        { x: 2.4, z: -12.0 },
-        { x: 2.4, z: -24.0 },
-        { x: 17.6, z: -24.0 },
-        { x: 17.6, z: 17.5 },
-        { x: 2.4, z: 17.5 },
-        { x: 2.4, z: 0.0 },
-        { x: 17.6, z: 0.0 },
-      ];
-      const base = side === 'west' ? westSide : eastSide;
-      const shift = idxOffset % base.length;
-      return [...base.slice(shift), ...base.slice(0, shift)];
-    };
+    const buildStreetLoop = buildTownStreetWaypoints;
 
     spots.forEach((spot, spotIdx) => {
       const phase = cx * 0.09 + spotIdx * 1.15;
       const villagerId = spot.bestiaryResidentId ?? `res_${spot.spotId}`;
-      const villagerRig = makeNpcFigure(
-        villagerId,
-        meta.id,
-        'recipient',
-        spot.hatHex,
-        phase,
-        spotIdx,
-        0.055
-      );
-      const villager = villagerRig.group;
-      villager.position.set(spot.porchX, 0.055, spot.porchZ);
-      villager.rotation.y = spot.rotY;
-      townGroup.add(villager);
-
+      const recipientDedupKey = `${meta.id}:recipient:${villagerId}`;
       const houseLayout = getDeliveryHouseLayout(spot);
       const side: 'west' | 'east' = spot.porchX < 0 ? 'west' : 'east';
+      const laneOffset = ((spotIdx % 3) - 1) * 0.45;
       const sidewalkX =
         houseLayout.facing === 'east'
           ? houseLayout.doorX + 2.0
@@ -1723,37 +1981,64 @@ export function buildThreeTowns(
           ? houseLayout.doorX - 2.0
           : houseLayout.doorX;
       const sidewalkZ = houseLayout.facing === 'south' ? houseLayout.doorZ - 2.2 : houseLayout.doorZ;
+      const interactId = `delivery-${spot.spotId}`;
 
-      townResidents.push({
-        id: villagerId,
-        townId: meta.id,
-        name: spot.bestiaryResidentId
-          ? BESTIARY_ENTRY_BY_ID[spot.bestiaryResidentId].name
-          : spot.recipientName,
-        role: 'recipient',
-        recipientIndex: spotIdx,
-        spotId: spot.spotId,
-        houseNumber: spot.houseNumber,
-        pinnedInside: true,
-        routineState: 'inside_house',
-        stateTimer: 4 + (spotIdx % 4) * 2.5,
-        currentX: spot.porchX,
-        currentZ: spot.porchZ,
-        doorX: houseLayout.doorX,
-        doorZ: houseLayout.doorZ,
-        sidewalkX,
-        sidewalkZ,
-        waypoints: buildStreetLoop(side, spotIdx * 2),
-        waypointIndex: 0,
-        speed: 1.55 + (spotIdx % 3) * 0.14,
-        group: villager,
-        rig: villagerRig,
-        baseY: 0.055,
-        phase,
-        homeX: spot.porchX,
-        homeZ: spot.porchZ,
-        homeRotY: spot.rotY,
-      });
+      if (!spawnedResidentKeys.has(recipientDedupKey)) {
+        spawnedResidentKeys.add(recipientDedupKey);
+        const villagerRig = makeNpcFigure(
+          villagerId,
+          meta.id,
+          'recipient',
+          spot.hatHex,
+          phase,
+          spotIdx,
+          0.055
+        );
+        const villager = villagerRig.group;
+        villager.position.set(spot.porchX, 0.055, spot.porchZ);
+        villager.rotation.y = spot.rotY;
+        townGroup.add(villager);
+
+        townResidents.push({
+          id: villagerId,
+          townId: meta.id,
+          name: spot.bestiaryResidentId
+            ? BESTIARY_ENTRY_BY_ID[spot.bestiaryResidentId].name
+            : spot.recipientName,
+          role: 'recipient',
+          recipientIndex: spotIdx,
+          spotId: spot.spotId,
+          houseNumber: spot.houseNumber,
+          pinnedInside: true,
+          routineState: 'inside_house',
+          stateTimer: 4 + (spotIdx % 4) * 2.5,
+          currentX: spot.porchX,
+          currentZ: spot.porchZ,
+          doorX: houseLayout.doorX,
+          doorZ: houseLayout.doorZ,
+          sidewalkX,
+          sidewalkZ,
+          waypoints: buildStreetLoop(side, spotIdx * 2, laneOffset),
+          waypointIndex: 0,
+          speed: 1.55 + (spotIdx % 3) * 0.14,
+          group: villager,
+          rig: villagerRig,
+          baseY: 0.055,
+          phase,
+          homeX: spot.porchX,
+          homeZ: spot.porchZ,
+          homeRotY: spot.rotY,
+        });
+
+        const villagerHitProxy = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.95, 1.9, 0.95)),
+          hitProxyMat
+        );
+        villagerHitProxy.position.y = 0.95;
+        villager.add(villagerHitProxy);
+        tagInteractable(villager, interactId);
+        interactableTargets.push(villager);
+      }
 
       const postGroup = new THREE.Group();
       postGroup.position.set(spot.standX, 0, spot.standZ);
@@ -1773,16 +2058,6 @@ export function buildThreeTowns(
       postProxy.position.y = 1.1;
       postGroup.add(postProxy);
 
-      const interactId = `delivery-${spot.spotId}`;
-      const villagerHitProxy = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.95, 1.9, 0.95)),
-        hitProxyMat
-      );
-      villagerHitProxy.position.y = 0.95;
-      villager.add(villagerHitProxy);
-      tagInteractable(villager, interactId);
-      interactableTargets.push(villager);
-
       tagInteractable(postGroup, interactId);
       townGroup.add(postGroup);
       interactableTargets.push(postGroup);
@@ -1801,11 +2076,15 @@ export function buildThreeTowns(
       });
     });
 
-    // Ambient neighborhood townsfolk with active street/house routines (some strolling, some resting inside)
+    // Ambient neighborhood townsfolk with active street/house routines (non-overlapping lanes & routes)
     const ambientHats = [0x9bd6a4, 0x8db6ff, 0xf5c87a, 0xd8a6ff, 0x7ee3d2, 0xf2a79b];
     NEIGHBORHOOD_HOUSE_DOORS.slice(0, 6).forEach((door, ambIdx) => {
       const phase = cx * 0.13 + ambIdx * 1.47;
       const townfolkId = `townsfolk_${meta.id}_${door.houseNumber}`;
+      const townfolkDedupKey = `${meta.id}:townsfolk:${townfolkId}`;
+      if (spawnedResidentKeys.has(townfolkDedupKey)) return;
+      spawnedResidentKeys.add(townfolkDedupKey);
+
       const villagerRig = makeNpcFigure(
         townfolkId,
         meta.id,
@@ -1817,12 +2096,15 @@ export function buildThreeTowns(
       );
       const villager = villagerRig.group;
       const startsOutside = ambIdx % 2 === 0;
-      const waypoints = buildStreetLoop(door.side, ambIdx * 2 + 1);
+      const laneOffset = ((ambIdx % 3) - 1) * 0.55;
+      const waypoints = buildStreetLoop(door.side, ambIdx * 3, laneOffset);
       const startWp = waypoints[0] ?? { x: door.sidewalkX, z: door.sidewalkZ };
       const initX = startsOutside ? startWp.x : door.doorX;
       const initZ = startsOutside ? startWp.z : door.doorZ;
+      const nextWp = waypoints[1] ?? startWp;
+      const initYaw = startsOutside ? Math.atan2(nextWp.x - initX, nextWp.z - initZ) : door.rotY;
       villager.position.set(initX, 0.038, initZ);
-      villager.rotation.y = door.rotY;
+      villager.rotation.y = initYaw;
       villager.visible = startsOutside;
       townGroup.add(villager);
 
@@ -1907,11 +2189,793 @@ export function buildThreeTowns(
       });
     }
 
+    // 9. Town-Specific Environmental Storytelling Landmarks & Props
+    if (meta.id === 'mushroom_skylight') {
+      // A) Giant bioluminescent mushrooms taller than houses arching over town like a glowing roof
+      const giantStemMat = mats.makeMat({ color: 0xc2b69d, map: mats.mushroomStemMat.map });
+      const giantCapPalette = [
+        { color: 0x3de8db, emissive: 0x16807c, gill: 0x7ef7eb, light: 0x4ef5ea },
+        { color: 0x8e62f5, emissive: 0x3b1f82, gill: 0xc2a2ff, light: 0xa474ff },
+        { color: 0xf09f42, emissive: 0x7d3f0d, gill: 0xffcf86, light: 0xffb357 },
+      ];
+      const giantMushSpecs: Array<{
+        bx: number;
+        bz: number;
+        cx: number;
+        cz: number;
+        h: number;
+        r: number;
+        pal: number;
+      }> = [
+        { bx: -34.5, bz: -24.5, cx: -14.0, cz: -17.5, h: 14.5, r: 7.4, pal: 0 },
+        { bx: 34.5, bz: -24.5, cx: 14.0, cz: -17.5, h: 15.2, r: 7.8, pal: 1 },
+        { bx: -35.8, bz: 0.0, cx: -16.5, cz: 0.5, h: 16.4, r: 8.2, pal: 1 },
+        { bx: 35.8, bz: 0.0, cx: 16.5, cz: 0.5, h: 16.0, r: 8.0, pal: 0 },
+        { bx: -34.5, bz: 23.5, cx: -14.5, cz: 17.5, h: 14.8, r: 7.5, pal: 2 },
+        { bx: 34.5, bz: 23.5, cx: 14.5, cz: 17.5, h: 15.4, r: 7.6, pal: 0 },
+        { bx: -14.5, bz: 37.5, cx: -5.5, cz: 25.5, h: 13.8, r: 6.8, pal: 1 },
+        { bx: 14.5, bz: 37.5, cx: 5.5, cz: 25.5, h: 14.0, r: 6.9, pal: 2 },
+        { bx: -11.5, bz: -9.5, cx: -4.2, cz: -3.5, h: 12.6, r: 6.1, pal: 0 },
+        { bx: 11.5, bz: 9.5, cx: 4.2, cz: 3.5, h: 12.9, r: 6.2, pal: 1 },
+      ];
+
+      giantMushSpecs.forEach((m, idx) => {
+        const pal = giantCapPalette[m.pal % giantCapPalette.length];
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(m.bx, -0.35, m.bz),
+          new THREE.Vector3((m.bx * 2 + m.cx) / 3, m.h * 0.42, (m.bz * 2 + m.cz) / 3),
+          new THREE.Vector3((m.bx + m.cx * 2) / 3, m.h * 0.82, (m.bz + m.cz * 2) / 3),
+          new THREE.Vector3(m.cx, m.h, m.cz),
+        ]);
+        const stemGeo = trackGeo(new THREE.TubeGeometry(curve, 10, 0.92 + (idx % 3) * 0.14, 7, false));
+        const stemMesh = new THREE.Mesh(stemGeo, giantStemMat);
+        townGroup.add(stemMesh);
+
+        // Bulging mycelial root base
+        const baseBulb = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.75, 0)), giantStemMat);
+        baseBulb.scale.set(1.15, 0.72, 1.15);
+        baseBulb.position.set(m.bx, 0.55, m.bz);
+        townGroup.add(baseBulb);
+
+        // Arched glowing mushroom cap forming a natural skylight roof above houses
+        const capMat = mats.makeMat({
+          color: pal.color,
+          emissive: pal.emissive,
+          emissiveIntensity: 0.95,
+        });
+        const gillMat = mats.makeMat({
+          color: pal.gill,
+          emissive: pal.emissive,
+          emissiveIntensity: 1.2,
+        });
+        const capGroup = new THREE.Group();
+        capGroup.position.set(m.cx, m.h - 0.15, m.cz);
+        capGroup.rotation.set(
+          Math.sin(idx * 1.3) * 0.08,
+          idx * 0.65,
+          Math.cos(idx * 1.7) * 0.08
+        );
+        const capDome = new THREE.Mesh(
+          trackGeo(new THREE.ConeGeometry(m.r, m.r * 0.44, 11)),
+          capMat
+        );
+        capDome.position.y = m.r * 0.18;
+        const capBrim = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(m.r * 0.86, m.r * 1.03, m.r * 0.16, 11)),
+          capMat
+        );
+        capBrim.position.y = 0.02;
+        const gillDisc = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(m.r * 0.94, m.r * 0.82, 0.14, 11)),
+          gillMat
+        );
+        gillDisc.position.y = -0.14;
+        capGroup.add(capDome, capBrim, gillDisc);
+
+        // Luminescent spots dotted over giant cap
+        const spotMat = mats.makeMat({
+          color: 0xf4fcff,
+          emissive: pal.light,
+          emissiveIntensity: 1.4,
+        });
+        for (let s = 0; s < 5; s++) {
+          const ang = (s / 5) * Math.PI * 2 + idx * 0.4;
+          const sr = m.r * (0.42 + (s % 2) * 0.24);
+          const spot = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.45, 0)), spotMat);
+          spot.scale.set(1.2, 0.45, 1.2);
+          spot.position.set(Math.cos(ang) * sr, m.r * 0.22 - (s % 2) * 0.45, Math.sin(ang) * sr);
+          capGroup.add(spot);
+        }
+        townGroup.add(capGroup);
+
+        if (sharedTownGlowTex) {
+          const haloMat = _trackMat(
+            new THREE.SpriteMaterial({
+              map: sharedTownGlowTex,
+              color: pal.light,
+              transparent: true,
+              opacity: 0.46,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          const halo = new THREE.Sprite(haloMat);
+          halo.position.set(m.cx, m.h - 0.8, m.cz);
+          halo.scale.set(m.r * 2.35, m.r * 1.45, 1);
+          halo.userData.noMerge = true;
+          townGroup.add(halo);
+          mushroomCapGlowSprites.push({ sprite: halo, baseOpacity: 0.44, phase: idx * 0.9 });
+        }
+      });
+
+      // Soft canopy PointLights bathing Clarabóia in cyan/violet glow
+      const canopyLightA = new THREE.PointLight(0x4ef5ea, 3.8, 52, 1.15);
+      canopyLightA.position.set(-10, 12.2, -6);
+      const canopyLightB = new THREE.PointLight(0xa474ff, 3.8, 52, 1.15);
+      canopyLightB.position.set(10, 12.5, 12);
+      townGroup.add(canopyLightA, canopyLightB);
+      ambientLights.push(canopyLightA, canopyLightB);
+
+      // B) Mestra Amanita's Apothecary Workshop (local z = 36.4, facing South -Z down Central Ave)
+      const wsGroup = new THREE.Group();
+      wsGroup.position.set(AMANITA_WORKSHOP_LOCAL.centerX, 0, AMANITA_WORKSHOP_LOCAL.centerZ);
+      const wsW = AMANITA_WORKSHOP_LOCAL.width;
+      const wsD = AMANITA_WORKSHOP_LOCAL.depth;
+      const wsH = AMANITA_WORKSHOP_LOCAL.wallHeight;
+      const wsFloor = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(wsW + 0.6, 0.16, wsD + 0.8)),
+        mats.wetStoneMat
+      );
+      wsFloor.position.set(0, 0.08, 0);
+      addTownGroundTarget(wsFloor);
+
+      const wsWallMat = mats.makeMat({ color: 0x4c3323, map: mats.cabinWallMat.map });
+      const wsBackWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wsW, wsH, 0.42)), wsWallMat);
+      wsBackWall.position.set(0, wsH * 0.5, wsD * 0.5 - 0.21);
+      const wsLeftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, wsH, wsD)), wsWallMat);
+      wsLeftWall.position.set(-wsW * 0.5 + 0.21, wsH * 0.5, 0);
+      const wsRightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, wsH, wsD)), wsWallMat);
+      wsRightWall.position.set(wsW * 0.5 - 0.21, wsH * 0.5, 0);
+
+      // Front timber posts framing the wide open workshop archway
+      const pillarGeo = trackGeo(new THREE.BoxGeometry(0.44, wsH, 0.44));
+      const pFL = new THREE.Mesh(pillarGeo, mats.barkMat);
+      pFL.position.set(-wsW * 0.5 + 0.24, wsH * 0.5, -wsD * 0.5 + 0.24);
+      const pFR = new THREE.Mesh(pillarGeo, mats.barkMat);
+      pFR.position.set(wsW * 0.5 - 0.24, wsH * 0.5, -wsD * 0.5 + 0.24);
+      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wsW, 0.48, 0.46)), mats.barkMat);
+      lintel.position.set(0, wsH - 0.2, -wsD * 0.5 + 0.24);
+      const wsRoof = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(wsW * 0.68, 2.35, 6)),
+        mats.mushroomCapPurpleMat
+      );
+      wsRoof.position.set(0, wsH + 1.1, 0);
+      wsRoof.rotation.y = Math.PI / 6;
+      wsGroup.add(wsFloor, wsBackWall, wsLeftWall, wsRightWall, pFL, pFR, lintel, wsRoof);
+
+      // Large iron/copper brewing cauldron at center-left (-1.6, 0, 0.3)
+      const ironMat = mats.makeMat({ color: 0x25272e });
+      const wsCauldron = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.86, 10, 8)),
+        ironMat
+      );
+      wsCauldron.scale.set(1.05, 0.85, 1.05);
+      wsCauldron.position.set(-1.6, 0.72, 0.3);
+      const wsCauldronRim = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.68, 0.08, 6, 10)),
+        mats.brassMat
+      );
+      wsCauldronRim.rotation.x = Math.PI / 2;
+      wsCauldronRim.position.set(-1.6, 1.18, 0.3);
+      const wsBrewMat = mats.makeMat({
+        color: 0x54f0d8,
+        emissive: 0x1ea89a,
+        emissiveIntensity: 1.45,
+      });
+      const wsBrew = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.64, 0.64, 0.08, 10)), wsBrewMat);
+      wsBrew.position.set(-1.6, 1.15, 0.3);
+      wsBrew.userData.noMerge = true;
+      amanitaCauldronBrew = wsBrew;
+      const wsLadle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.035, 0.95, 5)), mats.cabinWallMat);
+      wsLadle.position.set(-1.32, 1.42, 0.36);
+      wsLadle.rotation.z = -0.38;
+      wsGroup.add(wsCauldron, wsCauldronRim, wsBrew, wsLadle);
+
+      // Shelves stocked with apothecary flasks along the back wall
+      for (const sy of [1.15, 1.88, 2.55]) {
+        const shelf = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(wsW - 1.6, 0.1, 0.56)),
+          mats.cabinWallMat
+        );
+        shelf.position.set(0, sy, wsD * 0.5 - 0.68);
+        wsGroup.add(shelf);
+        for (let fx = -3.2; fx <= 3.2; fx += 0.68) {
+          const flaskCols = [0x59f0db, 0xc37bff, 0xf5b858, 0x72c8ff, 0xf07898];
+          const col = flaskCols[Math.abs(Math.round((fx + sy) * 3)) % flaskCols.length];
+          const fMat = mats.makeMat({ color: col, emissive: col, emissiveIntensity: 0.48 });
+          const flask = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.09, 0.13, 0.34, 6)),
+            fMat
+          );
+          flask.position.set(fx, sy + 0.22, wsD * 0.5 - 0.68);
+          const cork = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.055, 0.08, 5)), mats.barkMat);
+          cork.position.set(fx, sy + 0.41, wsD * 0.5 - 0.68);
+          wsGroup.add(flask, cork);
+        }
+      }
+
+      // Work counter with apothecary balance scale at center-right (+1.75, 0, +0.75)
+      const wsCounter = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(2.35, 0.96, 1.05)),
+        wsWallMat
+      );
+      wsCounter.position.set(1.75, 0.48, 0.75);
+      const wsScalePost = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 0.52, 6)), mats.brassMat);
+      wsScalePost.position.set(1.6, 1.22, 0.72);
+      const wsScaleBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.03, 0.04)), mats.brassMat);
+      wsScaleBeam.position.set(1.6, 1.46, 0.72);
+      wsScaleBeam.rotation.z = 0.05;
+      for (const sSide of [-0.27, 0.27]) {
+        const pan = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.08, 0.03, 7)), mats.brassMat);
+        pan.position.set(1.6 + sSide, 1.21, 0.72);
+        wsGroup.add(pan);
+      }
+      wsGroup.add(wsCounter, wsScalePost, wsScaleBeam);
+
+      // Plump burlap sacks overflowing with gnarled roots around counter & entrance
+      const sackMat = mats.makeMat({ color: 0x9c7b52, map: mats.cabinWallMat.map });
+      for (const [sx, sz] of [
+        [3.35, 0.4],
+        [3.25, -0.55],
+        [-3.3, -1.2],
+        [-2.75, -1.55],
+      ] as Array<[number, number]>) {
+        const sack = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.46, 0)), sackMat);
+        sack.scale.set(1.0, 1.18, 0.92);
+        sack.position.set(sx, 0.44, sz);
+        wsGroup.add(sack);
+        for (let r = 0; r < 2; r++) {
+          const root = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.04, 0.07, 0.48, 5)),
+            mats.willowRootMat
+          );
+          root.position.set(sx + (r === 0 ? -0.1 : 0.12), 0.92, sz);
+          root.rotation.set(0.35 * (r + 1), r, (r === 0 ? -1 : 1) * 0.42);
+          wsGroup.add(root);
+        }
+      }
+
+      const wsLight = new THREE.PointLight(0x63f2dc, 3.2, 16, 1.3);
+      wsLight.position.set(-0.5, 2.7, 0.2);
+      wsGroup.add(wsLight);
+      ambientLights.push(wsLight);
+      townGroup.add(wsGroup);
+    } else if (meta.id === 'mirror_bridge') {
+      // A) Flanking calm reflective lakes, stone embankments, and outer arched wood/stone bridges
+      for (const lake of MIRROR_BRIDGE_SIDE_LAKES) {
+        const water = new THREE.Mesh(
+          trackGeo(new THREE.PlaneGeometry(lake.width, lake.depth, 4, 8)),
+          mats.darkMirrorWaterMat
+        );
+        water.rotation.x = -Math.PI / 2;
+        water.position.set(lake.localX, lake.waterY, lake.localZ);
+        townGroup.add(water);
+        addTownGroundTarget(water);
+
+        // Wet stone embankment walls framing each side lake
+        const rimX = lake.localX < 0 ? lake.localX + lake.width * 0.5 : lake.localX - lake.width * 0.5;
+        if (Math.abs(lake.localZ) < 12) {
+          const rim = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(0.85, 0.55, lake.depth)),
+            mats.wetStoneMat
+          );
+          rim.position.set(rimX, 0.05, lake.localZ);
+          townGroup.add(rim);
+        }
+      }
+
+      // West & East stone-and-timber arched bridges crossing over the side lakes at z = 0
+      for (const bx of [-41.5, 41.5]) {
+        const archDeck = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(15.2, 0.42, 4.6)),
+          mats.cabinWallMat
+        );
+        archDeck.position.set(bx, 0.22, 0);
+        const railN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.2, 0.58, 0.28)), mats.wetStoneMat);
+        railN.position.set(bx, 0.65, -2.15);
+        const railS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.2, 0.58, 0.28)), mats.wetStoneMat);
+        railS.position.set(bx, 0.65, 2.15);
+        townGroup.add(archDeck, railN, railS);
+        addTownGroundTarget(archDeck);
+      }
+
+      // B) Giant rocky waterfalls taller than houses (13m-17.5m tall) feeding the lakes
+      const fallSpecs: Array<{ x: number; z: number; rotY: number; h: number; w: number }> = [
+        { x: -49.5, z: 0, rotY: Math.PI / 2, h: 15.6, w: 7.4 },
+        { x: 49.5, z: 0, rotY: -Math.PI / 2, h: 16.2, w: 7.4 },
+        { x: -20.5, z: 47.8, rotY: Math.PI, h: 14.8, w: 6.4 },
+        { x: 20.5, z: 47.8, rotY: Math.PI, h: 15.0, w: 6.4 },
+      ];
+      const waterfallWaterMat = mats.makeMat({
+        color: 0x73d8f2,
+        emissive: 0x1d5d7a,
+        emissiveIntensity: 0.72,
+        transparent: true,
+        opacity: 0.84,
+      });
+      fallSpecs.forEach((wf, idx) => {
+        const wfGroup = new THREE.Group();
+        wfGroup.position.set(wf.x, 0, wf.z);
+        wfGroup.rotation.y = wf.rotY;
+        const cliffMain = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(wf.w * 0.56, wf.w * 0.82, wf.h, 7)),
+          mats.wetStoneMat
+        );
+        cliffMain.position.set(0, wf.h * 0.5 - 0.3, -1.6);
+        const cliffL = new THREE.Mesh(
+          trackGeo(new THREE.DodecahedronGeometry(wf.w * 0.45, 0)),
+          mats.wetStoneMat
+        );
+        cliffL.scale.set(0.95, wf.h * 0.24, 0.9);
+        cliffL.position.set(-wf.w * 0.48, wf.h * 0.38, -0.4);
+        const cliffR = new THREE.Mesh(
+          trackGeo(new THREE.DodecahedronGeometry(wf.w * 0.45, 0)),
+          mats.wetStoneMat
+        );
+        cliffR.scale.set(0.95, wf.h * 0.22, 0.9);
+        cliffR.position.set(wf.w * 0.48, wf.h * 0.36, -0.4);
+        const crestPool = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(wf.w * 0.74, 0.35, 2.2)),
+          mats.darkMirrorWaterMat
+        );
+        crestPool.position.set(0, wf.h - 0.5, -0.6);
+        wfGroup.add(cliffMain, cliffL, cliffR, crestPool);
+        townGroup.add(wfGroup);
+
+        // Animated waterfall curtain & splash foam added with noMerge=true
+        const streamGroup = new THREE.Group();
+        streamGroup.position.set(wf.x, 0, wf.z);
+        streamGroup.rotation.y = wf.rotY;
+        streamGroup.userData.noMerge = true;
+        const stream = new THREE.Mesh(
+          trackGeo(new THREE.PlaneGeometry(wf.w * 0.62, wf.h - 0.4, 2, 8)),
+          waterfallWaterMat
+        );
+        stream.position.set(0, wf.h * 0.5 - 0.1, 0.75);
+        streamGroup.add(stream);
+        townGroup.add(streamGroup);
+        waterfallStreamMeshes.push({
+          mesh: stream,
+          baseY: wf.h * 0.5 - 0.1,
+          baseScaleY: 1,
+          phase: idx * 1.35,
+        });
+
+        if (sharedTownGlowTex) {
+          const foamMat = _trackMat(
+            new THREE.SpriteMaterial({
+              map: sharedTownGlowTex,
+              color: 0xcff8ff,
+              transparent: true,
+              opacity: 0.55,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          const foam = new THREE.Sprite(foamMat);
+          foam.position.set(0, 0.65, 1.35);
+          foam.scale.set(wf.w * 0.95, 2.1, 1);
+          streamGroup.add(foam);
+          waterfallFoamSprites.push({
+            sprite: foam,
+            baseY: 0.65,
+            baseScale: wf.w * 0.95,
+            phase: idx * 1.1,
+          });
+        }
+      });
+
+      // C) Ancient Meeting Hall & Main Gate Arch (local z = 36.6) with 3-chair table + open empty crate with broken wax seal
+      const hall = new THREE.Group();
+      hall.position.set(MIRROR_MEETING_HALL_LOCAL.centerX, 0, MIRROR_MEETING_HALL_LOCAL.centerZ);
+      const hw = MIRROR_MEETING_HALL_LOCAL.width;
+      const hd = MIRROR_MEETING_HALL_LOCAL.depth;
+      const hh = MIRROR_MEETING_HALL_LOCAL.wallHeight;
+      const dais = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(hw + 0.8, 0.18, hd + 0.8)),
+        mats.wetStoneMat
+      );
+      dais.position.set(0, 0.09, 0);
+      addTownGroundTarget(dais);
+
+      // Stone colonnade pillars & weathered main gate arch
+      const colGeo = trackGeo(new THREE.BoxGeometry(0.65, hh, 0.65));
+      for (const [px, pz] of [
+        [-hw * 0.5 + 0.32, -hd * 0.5 + 0.32],
+        [hw * 0.5 - 0.32, -hd * 0.5 + 0.32],
+        [-hw * 0.5 + 0.32, 0],
+        [hw * 0.5 - 0.32, 0],
+        [-hw * 0.5 + 0.32, hd * 0.5 - 0.32],
+        [hw * 0.5 - 0.32, hd * 0.5 - 0.32],
+      ] as Array<[number, number]>) {
+        const col = new THREE.Mesh(colGeo, mats.stoneMat);
+        col.position.set(px, hh * 0.5, pz);
+        hall.add(col);
+      }
+      const hallBackWall = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(hw - 0.6, hh * 0.72, 0.48)),
+        mats.stoneMat
+      );
+      hallBackWall.position.set(0, hh * 0.36, hd * 0.5 - 0.25);
+      const gateArchTop = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(hw + 0.4, 0.72, 0.74)),
+        mats.wetStoneMat
+      );
+      gateArchTop.position.set(0, hh - 0.22, -hd * 0.5 + 0.32);
+      const gateGable = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(hw + 0.2, 0.45, hd + 0.2)),
+        mats.stoneMat
+      );
+      gateGable.position.set(0, hh + 0.22, 0);
+      hall.add(dais, hallBackWall, gateArchTop, gateGable);
+
+      // Large ancient council table + 3 carved high-backed chairs (1 head + 2 side seats)
+      const tableWoodMat = mats.makeMat({ color: 0x3b2518, map: mats.barkMat.map });
+      const tableTop = new THREE.Mesh(
+        trackGeo(
+          new THREE.BoxGeometry(
+            MIRROR_MEETING_HALL_LOCAL.tableWidth,
+            0.14,
+            MIRROR_MEETING_HALL_LOCAL.tableDepth
+          )
+        ),
+        tableWoodMat
+      );
+      tableTop.position.set(0, 0.86, 0);
+      const tableLegGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.8, 1.35));
+      const tLegL = new THREE.Mesh(tableLegGeo, tableWoodMat);
+      tLegL.position.set(-1.55, 0.4, 0);
+      const tLegR = new THREE.Mesh(tableLegGeo, tableWoodMat);
+      tLegR.position.set(1.55, 0.4, 0);
+      hall.add(tableTop, tLegL, tLegR);
+
+      const buildCouncilChair = (cx: number, cz: number, rotY: number) => {
+        const ch = new THREE.Group();
+        ch.position.set(cx, 0, cz);
+        ch.rotation.y = rotY;
+        const seat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.1, 0.58)), tableWoodMat);
+        seat.position.y = 0.52;
+        const back = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.96, 0.1)), tableWoodMat);
+        back.position.set(0, 1.0, -0.25);
+        const legGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.52, 0.08));
+        for (const [lx, lz] of [
+          [-0.24, -0.22],
+          [0.24, -0.22],
+          [-0.24, 0.22],
+          [0.24, 0.22],
+        ]) {
+          const leg = new THREE.Mesh(legGeo, tableWoodMat);
+          leg.position.set(lx, 0.26, lz);
+          ch.add(leg);
+        }
+        ch.add(seat, back);
+        hall.add(ch);
+      };
+      // Strictly 3 council chairs around the grand meeting table
+      buildCouncilChair(-1.15, -1.25, Math.PI);
+      buildCouncilChair(1.15, -1.25, Math.PI);
+      buildCouncilChair(0, 1.25, 0);
+
+      // Discreet back-right corner: open empty wooden crate with broken crimson wax seal
+      const brokenCrate = new THREE.Group();
+      brokenCrate.position.set(hw * 0.5 - 1.3, 0.18, hd * 0.5 - 1.2);
+      brokenCrate.rotation.y = -0.35;
+      const bcWoodMat = mats.makeMat({ color: 0x5c3c24, map: mats.cabinWallMat.map });
+      const bcShadowMat = mats.makeMat({ color: 0x120d0a });
+      const bcWaxMat = mats.makeMat({ color: 0x8f1d1d, emissive: 0x330707, emissiveIntensity: 0.3 });
+      const bcBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.06, 0.68)), bcWoodMat);
+      bcBase.position.y = 0.03;
+      const bcInterior = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.74, 0.36, 0.58)), bcShadowMat);
+      bcInterior.position.y = 0.22;
+      const bcWallF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.44, 0.05)), bcWoodMat);
+      bcWallF.position.set(0, 0.24, 0.315);
+      const bcWallB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.44, 0.05)), bcWoodMat);
+      bcWallB.position.set(0, 0.24, -0.315);
+      const bcWallL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.44, 0.58)), bcWoodMat);
+      bcWallL.position.set(-0.395, 0.24, 0);
+      const bcWallR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.44, 0.58)), bcWoodMat);
+      bcWallR.position.set(0.395, 0.24, 0);
+      // Hinged open lid leaning back against the corner wall, revealing empty crate interior
+      const bcOpenLid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.05, 0.68)), bcWoodMat);
+      bcOpenLid.position.set(0, 0.72, -0.45);
+      bcOpenLid.rotation.x = -1.18;
+      // Split broken wax seal halves on front rim & floor beside crate
+      const sealHalfA = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.025, 6, 1, false, 0, Math.PI)), bcWaxMat);
+      sealHalfA.rotation.x = Math.PI / 2;
+      sealHalfA.position.set(-0.04, 0.41, 0.35);
+      const sealHalfB = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.025, 6, 1, false, Math.PI, Math.PI)), bcWaxMat);
+      sealHalfB.rotation.set(0.4, 0.3, 0.5);
+      sealHalfB.position.set(0.14, 0.03, 0.44);
+      brokenCrate.add(bcBase, bcInterior, bcWallF, bcWallB, bcWallL, bcWallR, bcOpenLid, sealHalfA, sealHalfB);
+      hall.add(brokenCrate);
+
+      const hallLight = new THREE.PointLight(0x9bc8ff, 2.8, 18, 1.35);
+      hallLight.position.set(0, 3.1, 0);
+      hall.add(hallLight);
+      ambientLights.push(hallLight);
+      townGroup.add(hall);
+    } else {
+      // Raiz Oca do Salgueiro:
+      // A) 8 Giant weeping willow trees taller than houses (14.5m-19m) around the perimeter
+      const giantWillows: Array<[number, number, number]> = [
+        [-36.5, -24, 15.8],
+        [36.5, -24, 16.4],
+        [-37.0, 6, 17.5],
+        [37.0, 6, 17.8],
+        [-35.5, 34, 16.6],
+        [35.5, 34, 16.9],
+        [-16.5, 37.5, 15.5],
+        [16.5, 37.5, 15.9],
+      ];
+      giantWillows.forEach(([wx, wz, wh], idx) => {
+        const wGroup = new THREE.Group();
+        wGroup.position.set(wx, 0, wz);
+        const trunkCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, -0.3, 0),
+          new THREE.Vector3(Math.sin(idx) * 0.65, wh * 0.36, Math.cos(idx) * 0.65),
+          new THREE.Vector3(-Math.sin(idx) * 0.45, wh * 0.72, -Math.cos(idx) * 0.45),
+        ]);
+        const trunk = new THREE.Mesh(
+          trackGeo(new THREE.TubeGeometry(trunkCurve, 8, 1.55, 7, false)),
+          mats.willowRootMat
+        );
+        wGroup.add(trunk);
+
+        // Buttress surface roots radiating into perimeter soil
+        for (let r = 0; r < 4; r++) {
+          const ang = (r / 4) * Math.PI * 2 + idx * 0.5;
+          const rCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(Math.cos(ang) * 0.8, 2.2, Math.sin(ang) * 0.8),
+            new THREE.Vector3(Math.cos(ang) * 2.8, 0.75, Math.sin(ang) * 2.8),
+            new THREE.Vector3(Math.cos(ang) * 4.6, -0.2, Math.sin(ang) * 4.6),
+          ]);
+          const bRoot = new THREE.Mesh(
+            trackGeo(new THREE.TubeGeometry(rCurve, 6, 0.42, 5, false)),
+            mats.willowRootMat
+          );
+          wGroup.add(bRoot);
+        }
+
+        // Massive high canopy boughs & domes
+        for (let c = 0; c < 4; c++) {
+          const cAng = (c / 4) * Math.PI * 2 + idx * 0.7;
+          const rad = c === 0 ? 0 : 4.2;
+          const crown = new THREE.Mesh(
+            trackGeo(new THREE.DodecahedronGeometry(c === 0 ? 5.6 : 4.4, 0)),
+            mats.foliageMat
+          );
+          crown.scale.set(1.25, 0.72, 1.25);
+          crown.position.set(
+            Math.cos(cAng) * rad,
+            wh * 0.78 + (c === 0 ? 1.8 : 0.4),
+            Math.sin(cAng) * rad
+          );
+          wGroup.add(crown);
+        }
+
+        // Swaying hanging willow vine curtains around the canopy rim
+        const vinePivot = new THREE.Group();
+        vinePivot.position.set(0, wh * 0.76, 0);
+        vinePivot.userData.noMerge = true;
+        for (let v = 0; v < 7; v++) {
+          const vAng = (v / 7) * Math.PI * 2 + idx * 0.3;
+          const vDist = 4.6 + (v % 2) * 1.4;
+          const vLen = 7.2 + (v % 3) * 1.4;
+          const vine = new THREE.Mesh(
+            trackGeo(new THREE.PlaneGeometry(0.92, vLen)),
+            mats.willowVineMat
+          );
+          vine.position.set(Math.cos(vAng) * vDist, -vLen * 0.5, Math.sin(vAng) * vDist);
+          vine.rotation.y = vAng + Math.PI / 2;
+          vinePivot.add(vine);
+        }
+        wGroup.add(vinePivot);
+        willowCurtains.push({ group: vinePivot, baseRotZ: 0, phase: idx * 0.85 });
+        townGroup.add(wGroup);
+      });
+
+      // B) Thick twisted roots arching high over avenues & draping over houses (high clearance!)
+      for (const arch of WILLOW_ROOT_OVERPASS_ARCHES) {
+        const midX = (arch.startX + arch.endX) * 0.5;
+        const midZ = (arch.startZ + arch.endZ) * 0.5;
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(arch.startX, -0.35, arch.startZ),
+          new THREE.Vector3(
+            arch.startX * 0.65 + midX * 0.35,
+            arch.peakY * 0.78,
+            arch.startZ * 0.65 + midZ * 0.35
+          ),
+          new THREE.Vector3(midX, arch.peakY, midZ),
+          new THREE.Vector3(
+            arch.endX * 0.65 + midX * 0.35,
+            arch.peakY * 0.76,
+            arch.endZ * 0.65 + midZ * 0.35
+          ),
+          new THREE.Vector3(arch.endX, -0.35, arch.endZ),
+        ]);
+        const archMesh = new THREE.Mesh(
+          trackGeo(new THREE.TubeGeometry(curve, 14, arch.radius, 6, false)),
+          mats.willowRootMat
+        );
+        townGroup.add(archMesh);
+      }
+
+      // Roots hugging outer blocks/roofs of Willow Root buildings
+      for (const [hx, hz] of [
+        [-23.5, -24],
+        [23.5, -24],
+        [-23.5, 24],
+        [23.5, 24],
+      ] as Array<[number, number]>) {
+        const roofRootCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(hx + (hx < 0 ? -4.5 : 4.5), -0.2, hz - 2.5),
+          new THREE.Vector3(hx + (hx < 0 ? -2.2 : 2.2), 4.2, hz - 0.5),
+          new THREE.Vector3(hx, 6.2, hz + 1.2),
+          new THREE.Vector3(hx + (hx < 0 ? 1.8 : -1.8), 3.6, hz + 3.2),
+        ]);
+        const roofRoot = new THREE.Mesh(
+          trackGeo(new THREE.TubeGeometry(roofRootCurve, 9, 0.32, 5, false)),
+          mats.willowRootMat
+        );
+        townGroup.add(roofRoot);
+      }
+
+      // C) Sheltered forest animals resting/hopping along roots and perimeter boughs
+      const rabbitMat = mats.makeMat({ color: 0xc9b49a });
+      const squirrelMat = mats.makeMat({ color: 0x9c552c });
+      const foxMat = mats.makeMat({ color: 0xc75c28 });
+      const owlMat = mats.makeMat({ color: 0x7d6552 });
+      const creamMat = mats.makeMat({ color: 0xefe3ce });
+
+      const shelterSpecs: Array<{
+        x: number;
+        y: number;
+        z: number;
+        rotY: number;
+        kind: 'rabbit' | 'fox' | 'owl' | 'squirrel';
+      }> = [
+        { x: -33.0, y: 0.05, z: -21.0, rotY: 0.8, kind: 'rabbit' },
+        { x: 32.8, y: 0.05, z: -20.5, rotY: -1.1, kind: 'rabbit' },
+        { x: -33.4, y: 0.05, z: 4.5, rotY: 1.4, kind: 'fox' },
+        { x: 33.2, y: 0.05, z: 7.2, rotY: -1.7, kind: 'fox' },
+        { x: -13.5, y: 0.05, z: 33.8, rotY: 2.5, kind: 'rabbit' },
+        { x: 13.8, y: 0.05, z: 33.5, rotY: -2.4, kind: 'squirrel' },
+        { x: -7.2, y: 0.05, z: -28.0, rotY: 0.6, kind: 'squirrel' },
+        { x: 7.2, y: 0.05, z: 18.2, rotY: -0.9, kind: 'squirrel' },
+        { x: -34.2, y: 7.2, z: -22.2, rotY: 0.7, kind: 'owl' },
+        { x: 34.4, y: 7.8, z: 5.5, rotY: -1.5, kind: 'owl' },
+        { x: -15.5, y: 6.4, z: 35.8, rotY: 2.9, kind: 'owl' },
+        { x: 15.6, y: 6.6, z: 35.6, rotY: -2.8, kind: 'owl' },
+      ];
+
+      shelterSpecs.forEach((sp, idx) => {
+        const grp = new THREE.Group();
+        grp.position.set(sp.x, sp.y, sp.z);
+        grp.rotation.y = sp.rotY;
+        grp.userData.noMerge = true;
+        const head = new THREE.Group();
+
+        if (sp.kind === 'rabbit') {
+          const body = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.22, 0)), rabbitMat);
+          body.scale.set(0.9, 0.85, 1.25);
+          body.position.y = 0.2;
+          head.position.set(0, 0.34, 0.2);
+          const hMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.16, 0.18)), rabbitMat);
+          const earGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.18, 0.05));
+          const earL = new THREE.Mesh(earGeo, rabbitMat);
+          earL.position.set(-0.05, 0.14, -0.02);
+          const earR = new THREE.Mesh(earGeo, rabbitMat);
+          earR.position.set(0.05, 0.14, -0.02);
+          head.add(hMesh, earL, earR);
+          grp.add(body, head);
+        } else if (sp.kind === 'squirrel') {
+          const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.18, 0.28)), squirrelMat);
+          body.position.y = 0.14;
+          const tail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.34, 0.14)), squirrelMat);
+          tail.position.set(0, 0.28, -0.18);
+          tail.rotation.x = -0.35;
+          head.position.set(0, 0.24, 0.16);
+          head.add(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.13, 0.14)), squirrelMat));
+          grp.add(body, tail, head);
+        } else if (sp.kind === 'fox') {
+          const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.28, 0.56)), foxMat);
+          body.position.y = 0.24;
+          const tail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.42)), foxMat);
+          tail.position.set(0, 0.24, -0.4);
+          tail.rotation.x = 0.25;
+          const tip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.14)), creamMat);
+          tip.position.set(0, 0.28, -0.58);
+          head.position.set(0, 0.38, 0.32);
+          const snout = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.18, 0.24)), foxMat);
+          const earGeo = trackGeo(new THREE.ConeGeometry(0.055, 0.12, 4));
+          const earL = new THREE.Mesh(earGeo, foxMat);
+          earL.position.set(-0.07, 0.13, -0.02);
+          const earR = new THREE.Mesh(earGeo, foxMat);
+          earR.position.set(0.07, 0.13, -0.02);
+          head.add(snout, earL, earR);
+          grp.add(body, tail, tip, head);
+        } else {
+          const body = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 0.42, 6)), owlMat);
+          body.position.y = 0.22;
+          const chest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.24, 0.08)), creamMat);
+          chest.position.set(0, 0.2, 0.14);
+          head.position.set(0, 0.48, 0.02);
+          head.add(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.2, 0.22)), owlMat));
+          grp.add(body, chest, head);
+        }
+
+        townGroup.add(grp);
+        willowCritters.push({
+          group: grp,
+          head,
+          baseY: sp.y,
+          baseRotY: sp.rotY,
+          kind: sp.kind,
+          phase: idx * 1.27,
+        });
+      });
+    }
+
     mergeStaticGroupMeshes(townGroup, {
       trackGeo,
       groundSurfaceSet: townGroundSurfaceSet,
       groundSurfaceTargets,
     });
+
+    // Attach floating bioluminescent spores under Clarabóia's giant mushroom roof after merge
+    if (meta.id === 'mushroom_skylight') {
+      const sporeCount = 88;
+      mushroomSporeAnchors = new Float32Array(sporeCount * 3);
+      mushroomSporePositions = new Float32Array(sporeCount * 3);
+      const sporeCols = new Float32Array(sporeCount * 3);
+      const tmpC = new THREE.Color();
+      for (let i = 0; i < sporeCount; i++) {
+        const sAng = i * 2.39996;
+        const sRad = 4 + ((i * 19) % 31);
+        const sx = Math.cos(sAng) * sRad;
+        const sy = 2.4 + ((i * 13) % 105) * 0.1;
+        const sz = Math.sin(sAng) * sRad;
+        mushroomSporeAnchors[i * 3] = sx;
+        mushroomSporeAnchors[i * 3 + 1] = sy;
+        mushroomSporeAnchors[i * 3 + 2] = sz;
+        mushroomSporePositions[i * 3] = sx;
+        mushroomSporePositions[i * 3 + 1] = sy;
+        mushroomSporePositions[i * 3 + 2] = sz;
+        tmpC.setHex(i % 3 === 0 ? 0x52f7ea : i % 3 === 1 ? 0xb484ff : 0xffcb6e);
+        sporeCols[i * 3] = tmpC.r;
+        sporeCols[i * 3 + 1] = tmpC.g;
+        sporeCols[i * 3 + 2] = tmpC.b;
+      }
+      const sporeGeo = trackGeo(new THREE.BufferGeometry());
+      sporeGeo.setAttribute('position', new THREE.BufferAttribute(mushroomSporePositions, 3));
+      sporeGeo.setAttribute('color', new THREE.BufferAttribute(sporeCols, 3));
+      const sporeMat = _trackMat(
+        new THREE.PointsMaterial({
+          size: 0.24,
+          map: sharedTownGlowTex ?? undefined,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: true,
+        })
+      );
+      mushroomSporesPoints = new THREE.Points(sporeGeo, sporeMat);
+      mushroomSporesPoints.frustumCulled = false;
+      townGroup.add(mushroomSporesPoints);
+    }
+
     townGroups.set(meta.id, townGroup);
     root.add(townGroup);
   }
@@ -1943,6 +3007,93 @@ export function buildThreeTowns(
     }
   };
 
+  const townCenterA = TOWN_CENTER_BY_ID.mushroom_skylight;
+  const townCenterB = TOWN_CENTER_BY_ID.mirror_bridge;
+  const townCenterC = TOWN_CENTER_BY_ID.willow_root;
+  const TOWN_ATMO_DIST_SQ = 88 * 88;
+
+  const updateTownAtmosphere = (
+    _dt: number,
+    elapsed: number,
+    playerX: number,
+    playerZ: number,
+    nightFactor: number,
+    enableParticles = true
+  ) => {
+    const dxA = playerX - townCenterA.x;
+    const dzA = playerZ - townCenterA.z;
+    if (dxA * dxA + dzA * dzA <= TOWN_ATMO_DIST_SQ) {
+      const glowMult = 0.82 + nightFactor * 0.42;
+      for (let i = 0; i < mushroomCapGlowSprites.length; i++) {
+        const entry = mushroomCapGlowSprites[i];
+        const pulse = 0.86 + 0.14 * Math.sin(elapsed * 1.35 + entry.phase);
+        entry.sprite.material.opacity = entry.baseOpacity * glowMult * pulse;
+      }
+      if (amanitaCauldronBrew) {
+        amanitaCauldronBrew.position.y = 1.15 + Math.sin(elapsed * 2.8) * 0.018;
+      }
+      if (mushroomSporesPoints && mushroomSporeAnchors && mushroomSporePositions) {
+        mushroomSporesPoints.visible = enableParticles;
+        if (enableParticles) {
+          const count = mushroomSporeAnchors.length / 3;
+          for (let i = 0; i < count; i++) {
+            const idx = i * 3;
+            const phase = i * 0.71;
+            const driftY = ((elapsed * 0.55 + phase) % 3.2) - 1.2;
+            mushroomSporePositions[idx] =
+              mushroomSporeAnchors[idx] + Math.sin(elapsed * 0.7 + phase) * 0.85;
+            mushroomSporePositions[idx + 1] = mushroomSporeAnchors[idx + 1] + driftY;
+            mushroomSporePositions[idx + 2] =
+              mushroomSporeAnchors[idx + 2] + Math.cos(elapsed * 0.62 + phase) * 0.85;
+          }
+          mushroomSporesPoints.geometry.attributes.position.needsUpdate = true;
+        }
+      }
+    } else if (mushroomSporesPoints) {
+      mushroomSporesPoints.visible = false;
+    }
+
+    const dxB = playerX - townCenterB.x;
+    const dzB = playerZ - townCenterB.z;
+    if (dxB * dxB + dzB * dzB <= TOWN_ATMO_DIST_SQ) {
+      for (let i = 0; i < waterfallStreamMeshes.length; i++) {
+        const wf = waterfallStreamMeshes[i];
+        const ripple = Math.sin(elapsed * 5.2 + wf.phase) * 0.08;
+        wf.mesh.position.y = wf.baseY + ripple;
+        wf.mesh.scale.x = 1 + Math.sin(elapsed * 3.8 + wf.phase) * 0.025;
+      }
+      for (let i = 0; i < waterfallFoamSprites.length; i++) {
+        const fm = waterfallFoamSprites[i];
+        const puff = Math.sin(elapsed * 3.4 + fm.phase);
+        fm.sprite.position.y = fm.baseY + puff * 0.14;
+        fm.sprite.scale.set(fm.baseScale * (1 + puff * 0.08), 2.1 + puff * 0.25, 1);
+        fm.sprite.material.opacity = 0.45 + Math.abs(puff) * 0.18;
+      }
+    }
+
+    const dxC = playerX - townCenterC.x;
+    const dzC = playerZ - townCenterC.z;
+    if (dxC * dxC + dzC * dzC <= TOWN_ATMO_DIST_SQ) {
+      for (let i = 0; i < willowCurtains.length; i++) {
+        const wc = willowCurtains[i];
+        wc.group.rotation.z = wc.baseRotZ + Math.sin(elapsed * 0.95 + wc.phase) * 0.045;
+      }
+      for (let i = 0; i < willowCritters.length; i++) {
+        const cr = willowCritters[i];
+        if (cr.kind === 'rabbit') {
+          const hop = Math.max(0, Math.sin(elapsed * 2.6 + cr.phase));
+          cr.group.position.y = cr.baseY + Math.pow(hop, 3) * 0.14;
+          cr.head.rotation.y = Math.sin(elapsed * 1.4 + cr.phase) * 0.28;
+        } else if (cr.kind === 'owl') {
+          cr.head.rotation.y = Math.sin(elapsed * 0.85 + cr.phase) * 0.65;
+        } else {
+          cr.head.rotation.y = Math.sin(elapsed * 1.9 + cr.phase) * 0.36;
+          cr.head.rotation.x = Math.sin(elapsed * 2.4 + cr.phase) * 0.12;
+        }
+      }
+    }
+  };
+
   return {
     townGroups,
     deliveryVisuals,
@@ -1951,6 +3102,7 @@ export function buildThreeTowns(
     townPhotoLandmarks,
     shortcutMarkersGroup,
     syncTownSignsLanguage,
+    updateTownAtmosphere,
   };
 }
 

@@ -39,11 +39,54 @@ export interface WizardHatBuildContext {
   pendantCordMat: THREE.MeshLambertMaterial;
 }
 
+export interface HatGemGlowParams {
+  nightFactor: number;
+  fogFactor: number;
+  inDenseMist: boolean;
+  elapsed: number;
+}
+
+export interface HatGemGlowProfile {
+  boost: number;
+  emissiveIntensity: number;
+  gemColorHex: number;
+  emissiveHex: number;
+  glintColorHex: number;
+  haloOpacity: number;
+  haloScale: number;
+}
+
+export function computeHatGemGlowProfile(params: HatGemGlowParams): HatGemGlowProfile {
+  const night = Math.max(0, Math.min(1, params.nightFactor));
+  const fog = Math.max(0, Math.min(1, params.fogFactor));
+  const mistBoost = params.inDenseMist ? 1 : 0;
+  const ambientTrigger = Math.max(night, fog * 0.95, mistBoost);
+  const pulse = 0.5 + 0.5 * Math.sin(params.elapsed * (1.8 + ambientTrigger * 1.4));
+
+  // Constant gentle violet sheen during clear day -> crisp bright violet radiance in dense fog or at night
+  const emissiveIntensity = 0.72 + ambientTrigger * 1.75 + pulse * (0.1 + ambientTrigger * 0.28);
+  const haloOpacity = 0.22 + ambientTrigger * 0.52 + pulse * (0.04 + ambientTrigger * 0.08);
+  const haloScale = 0.145 + ambientTrigger * 0.135 + pulse * (0.012 + ambientTrigger * 0.022);
+
+  return {
+    boost: ambientTrigger,
+    emissiveIntensity: Number(emissiveIntensity.toFixed(3)),
+    gemColorHex: ambientTrigger > 0.35 ? 0xd058df : 0xb23aa3,
+    emissiveHex: ambientTrigger > 0.35 ? 0x9b22cc : 0x6b145c,
+    glintColorHex: ambientTrigger > 0.35 ? 0xffffff : 0xffe4fb,
+    haloOpacity: Number(haloOpacity.toFixed(3)),
+    haloScale: Number(haloScale.toFixed(4)),
+  };
+}
+
 export interface WizardHatBuildResult {
   capGroup: THREE.Group;
   pendants: ProtagonistPendantSlot[];
   broochGroup: THREE.Group;
   ropeGroup: THREE.Group;
+  gemMesh: THREE.Mesh;
+  gemHaloSprite: THREE.Sprite;
+  updateGemGlow: (params: HatGemGlowParams) => void;
 }
 
 // Parametric profile rings [u, radius, y, centerX, centerZ]:
@@ -683,7 +726,33 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     gemGlintMat
   );
   gemGlint.position.set(-0.012, 0.012, 0.032);
-  broochGroup.add(bezelBack, bezelRing, gemMesh, gemGlint);
+  const gemHaloTex = ctx.createPixelTexture(32, 32, (c, w, h) => {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const grad = c.createRadialGradient(cx, cy, 1, cx, cy, w * 0.5);
+    grad.addColorStop(0, 'rgba(255, 224, 255, 1.0)');
+    grad.addColorStop(0.28, 'rgba(216, 118, 255, 0.82)');
+    grad.addColorStop(0.62, 'rgba(146, 52, 214, 0.34)');
+    grad.addColorStop(1, 'rgba(110, 26, 170, 0.0)');
+    c.fillStyle = grad;
+    c.fillRect(0, 0, w, h);
+  });
+  const gemHaloMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: gemHaloTex ?? undefined,
+      color: 0xd57dff,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+  const gemHaloSprite = new THREE.Sprite(gemHaloMat);
+  gemHaloSprite.name = 'protagonist_hat_gem_halo';
+  gemHaloSprite.position.set(0, 0, 0.026);
+  gemHaloSprite.scale.set(0.15, 0.15, 1);
+  broochGroup.add(bezelBack, bezelRing, gemMesh, gemGlint, gemHaloSprite);
 
   const studGeo = trackGeo(new THREE.BoxGeometry(0.011, 0.011, 0.011));
   for (let s = 0; s < 6; s++) {
@@ -880,10 +949,23 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     });
   }
 
+  const updateGemGlow = (params: HatGemGlowParams) => {
+    const profile = computeHatGemGlowProfile(params);
+    gemMat.emissiveIntensity = profile.emissiveIntensity;
+    gemMat.color.setHex(profile.gemColorHex);
+    gemMat.emissive.setHex(profile.emissiveHex);
+    gemGlintMat.color.setHex(profile.glintColorHex);
+    gemHaloMat.opacity = profile.haloOpacity;
+    gemHaloSprite.scale.set(profile.haloScale, profile.haloScale, 1);
+  };
+
   return {
     capGroup,
     pendants,
     broochGroup,
     ropeGroup,
+    gemMesh,
+    gemHaloSprite,
+    updateGemGlow,
   };
 }

@@ -2,6 +2,7 @@ import type { AchievementAccountState, BadgeId } from './achievements';
 import type { DailyTutorialHudView } from './tutorialSystem';
 import type { WellBucketState } from './dragonflyCare';
 import type { GameLanguage } from './i18n';
+import type { BlackCutsceneHudView } from './narrativeCutscenes';
 import type { WakeCutsceneHudState } from './wakeCutscene';
 export type TimePhase = 'Manhã' | 'Tarde' | 'Anoitecer' | 'Noite' | 'Madrugada';
 
@@ -606,6 +607,7 @@ export interface HudSnapshot {
     unlockSeq: number;
   } | null;
   wakeCutscene: WakeCutsceneHudState;
+  narrativeCutscene?: BlackCutsceneHudView | null;
   jumpscare: {
     active: boolean;
     seq: number;

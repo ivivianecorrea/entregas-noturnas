@@ -9,6 +9,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
+import { NarrativeCutsceneOverlay } from './components/NarrativeCutsceneOverlay';
 import { OrderStampCutscene } from './components/OrderStampCutscene';
 import { PhotoGalleryModal } from './components/PhotoGalleryModal';
 import { RetroOverlayModal } from './components/RetroOverlayModal';
@@ -272,6 +273,7 @@ const INITIAL_HUD: HudSnapshot = {
   achievements: createInitialAchievementState(),
   recentBadgeUnlock: null,
   wakeCutscene: createInactiveWakeCutsceneHud(),
+  narrativeCutscene: null,
   jumpscare: {
     active: false,
     seq: 0,
@@ -797,7 +799,9 @@ export default function App() {
           />
         )}
 
-        {hud.mode === 'playing' && hud.activeOrderStampEvent && (
+        {hud.mode === 'playing' &&
+          hud.activeOrderStampEvent &&
+          !hud.narrativeCutscene?.active && (
           <OrderStampCutscene
             event={hud.activeOrderStampEvent}
             upgrades={hud.upgrades}
@@ -805,6 +809,13 @@ export default function App() {
             lang={hud.settings.language}
             onStampHit={(success) => engineRef.current?.playStampSfx(success)}
             onComplete={(eventId) => engineRef.current?.dismissOrderStampCutscene(eventId)}
+          />
+        )}
+
+        {hud.mode === 'playing' && (
+          <NarrativeCutsceneOverlay
+            cutscene={hud.narrativeCutscene}
+            onAdvance={() => engineRef.current?.advanceNarrativeCutscene()}
           />
         )}
 

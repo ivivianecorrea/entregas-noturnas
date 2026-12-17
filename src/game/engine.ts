@@ -146,6 +146,7 @@ import {
   type RouteEncounterPlan,
   type RouteEncounterSlot,
 } from './nightMonsters';
+import { isPointInThreeKeysMist } from './worldLoreLandmarks';
 import {
   advanceDragonflyHydrationNight,
   canDragonflySprint,
@@ -459,6 +460,35 @@ import {
   type RoadGiantState,
   type RoadGiantStepOutput,
 } from './roadGiantEncounter';
+import {
+  advanceBlackCutsceneInput,
+  buildBlackCutsceneHudView,
+  canTriggerBreathRevelation,
+  createInitialAmanitaStagingState,
+  createInitialBlackCutsceneState,
+  createInitialHardNightTracker,
+  createInitialSkyTitleState,
+  getSkyTitleText,
+  hasSeenNarrativeCutscene,
+  isPointAtThreeKeysAltar,
+  isPointInAmanitaWorkshop,
+  isPointInMirrorMeetingHall,
+  markNarrativeCutsceneSeen,
+  NARRATIVE_CUTSCENE_SCRIPTS,
+  sanitizeNarrativeCutsceneFlags,
+  startAmanitaStaging,
+  startBlackCutscene,
+  startSkyTitleCutscene,
+  stepAmanitaStaging,
+  stepBlackCutscene,
+  stepSkyTitleCutscene,
+  type AmanitaStagingState,
+  type BlackCutsceneState,
+  type HardNightTracker,
+  type NarrativeCutsceneFlags,
+  type NarrativeCutsceneId,
+  type SkyTitleState,
+} from './narrativeCutscenes';
 import { buildWorld } from './worldBuilder';
 
 const BEST_SCORE_KEY = 'vespera_best_score_v1';
@@ -645,6 +675,20 @@ export class VesperaEngine {
   private readonly roadGiantLookVec = new THREE.Vector3();
   private roadGiantLastHudWarning = false;
   private roadGiantLastHudBlackout = false;
+
+  private narrativeCutscenesSeen: NarrativeCutsceneFlags = {};
+  private monsterPhotosTaken = 0;
+  private blackCutscene: BlackCutsceneState = createInitialBlackCutsceneState();
+  private skyTitleState: SkyTitleState = createInitialSkyTitleState();
+  private amanitaStaging: AmanitaStagingState = createInitialAmanitaStagingState();
+  private hardNightTracker: HardNightTracker = createInitialHardNightTracker();
+  private pendingBestiary10Cutscene = false;
+  private bestiary10DelayTimer = 0;
+  private readonly skyTitleCanvas: HTMLCanvasElement;
+  private readonly skyTitleTex: THREE.CanvasTexture;
+  private readonly skyTitleGeo: THREE.PlaneGeometry;
+  private readonly skyTitleMat: THREE.MeshBasicMaterial;
+  private readonly skyTitleMesh: THREE.Mesh;
 
   private cabinDoorCollider = createCabinDoorCollider();
   private campfireColliders: AabbCollider[] = Array.from({ length: CAMPFIRE_COUNT }, () => ({
@@ -1319,6 +1363,36 @@ export class VesperaEngine {
     this.boltLines.visible = false;
     this.scene.add(this.boltLines);
 
+    // 3D pixelated night-sky title ("Entregas Noturnas" / "Night Deliveries")
+    this.skyTitleCanvas = document.createElement('canvas');
+    this.skyTitleCanvas.width = 512;
+    this.skyTitleCanvas.height = 128;
+    this.skyTitleTex = new THREE.CanvasTexture(this.skyTitleCanvas);
+    this.skyTitleTex.colorSpace = THREE.SRGBColorSpace;
+    this.skyTitleTex.minFilter = THREE.NearestFilter;
+    this.skyTitleTex.magFilter = THREE.NearestFilter;
+    this.skyTitleTex.generateMipmaps = false;
+    this.skyTitleGeo = new THREE.PlaneGeometry(24, 6);
+    this.skyTitleMat = new THREE.MeshBasicMaterial({
+      map: this.skyTitleTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    this.skyTitleMesh = new THREE.Mesh(this.skyTitleGeo, this.skyTitleMat);
+    this.skyTitleMesh.visible = false;
+    this.scene.add(this.skyTitleMesh);
+    this.updateSkyTitleTexture();
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready
+        .then(() => {
+          if (!this.disposed) this.updateSkyTitleTexture();
+        })
+        .catch(() => {});
+    }
+
     this.syncAllGardenVisuals();
     const initialQuality = this.settings.graphicsQuality ?? 'high';
     this.ps1Uniforms.uMaxWorldLights.value =
@@ -1408,6 +1482,7 @@ export class VesperaEngine {
       this.resetTouchInputs();
       this.isDraggingLook = false;
       this.audio.silenceDragonflyFlightAudio();
+      this.audio.setCutsceneAmbienceDucked(false);
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
@@ -1427,6 +1502,11 @@ export class VesperaEngine {
   public startNewGame() {
     this.clearPendingTimeouts();
     this.resetRoadGiantEncounter(true);
+    this.narrativeCutscenesSeen = {};
+    this.monsterPhotosTaken = 0;
+    this.hardNightTracker = createInitialHardNightTracker();
+    this.resetTransientNarrativeCutscenes();
+    this.updateSkyTitleTexture();
     this.day = 1;
     syncTownRecipientsForDay(this.world.townResidents, this.day);
     this.score = 0;
@@ -1577,6 +1657,7 @@ export class VesperaEngine {
     this.captureDayStartSnapshot();
     this.wakeCutsceneToastOverride = null;
     this.startWakeCutscene();
+    this.triggerNarrativeCutscene('opening');
     this.setMode('playing');
     this.audio.startAmbience();
     this.notifyProgressChanged(true);
@@ -1584,6 +1665,7 @@ export class VesperaEngine {
 
   public startNextDay() {
     this.cancelWakeCutscene();
+    this.resetTransientNarrativeCutscenes();
     const gotTutorialReward = this.tutorialRewardGranted;
     const rewardSummary = this.lastTutorialDayRewardText;
     this.tutorialRewardGranted = false;
@@ -1707,6 +1789,7 @@ export class VesperaEngine {
 
   public restartCurrentDay(options?: { playWakeCutscene?: boolean; deathRespawn?: boolean }) {
     this.cancelWakeCutscene();
+    this.resetTransientNarrativeCutscenes();
     this.resetRoadGiantEncounter(true);
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
@@ -2088,6 +2171,12 @@ export class VesperaEngine {
     this.jumpscareTimer = 0;
     this.jumpscarePendingDeath = false;
     this.resetRoadGiantEncounter(!advanceNightGrowth);
+    if (advanceNightGrowth) {
+      this.hardNightTracker = createInitialHardNightTracker();
+      this.skyTitleState = createInitialSkyTitleState();
+      this.skyTitleMesh.visible = false;
+      this.amanitaStaging = createInitialAmanitaStagingState();
+    }
     this.audio.stopJumpscareScreamCry();
     this.world.droppedParcelGroup.visible = false;
     this.activeOrderBoardTarget = null;
@@ -3578,6 +3667,9 @@ export class VesperaEngine {
     this.syncPackingCrateVisual(false);
     this.audio.playDelivery();
     this.triggerOrderStampCutscene('completed', [completedOrderSnapshot], 'delivered', false);
+    if (order.townId === 'mushroom_skylight') {
+      this.triggerNarrativeCutscene('claraboia_first_delivery');
+    }
 
     const bonusStr = reward.bonusNote ? ` (${reward.bonusNote})` : '';
     const dlgLines = getRecipientDialogue(order, lang);
@@ -4715,6 +4807,8 @@ export class VesperaEngine {
           flags: { ...this.tutorialProgress.flags },
           lastRewardDay: this.tutorialProgress.lastRewardDay,
         },
+        narrativeCutscenes: { ...this.narrativeCutscenesSeen },
+        monsterPhotosTaken: this.monsterPhotosTaken,
       },
     };
   }
@@ -4724,8 +4818,19 @@ export class VesperaEngine {
     options?: { enterGame?: boolean; toast?: string }
   ) {
     this.cancelWakeCutscene();
+    this.resetTransientNarrativeCutscenes();
+    this.hardNightTracker = createInitialHardNightTracker();
     const snap = sanitizeSerializableProgress(raw);
     if (!snap) return;
+
+    this.narrativeCutscenesSeen = sanitizeNarrativeCutsceneFlags(
+      snap.bestiary?.narrativeCutscenes
+    );
+    this.monsterPhotosTaken =
+      typeof snap.bestiary?.monsterPhotosTaken === 'number' &&
+      Number.isFinite(snap.bestiary.monsterPhotosTaken)
+        ? Math.max(0, Math.floor(snap.bestiary.monsterPhotosTaken))
+        : 0;
 
     this.day = snap.day;
     syncTownRecipientsForDay(this.world.townResidents, this.day);
@@ -4969,6 +5074,7 @@ export class VesperaEngine {
 
   public returnToTitle() {
     this.cancelWakeCutscene();
+    this.resetTransientNarrativeCutscenes();
     this.resetRoadGiantEncounter(true);
     this.notifyProgressChanged(true);
     this.setMode('title');
@@ -4977,6 +5083,9 @@ export class VesperaEngine {
   public togglePause() {
     if (
       this.wakeCutscene.active ||
+      this.blackCutscene.active ||
+      this.amanitaStaging.active ||
+      this.skyTitleState.movementLocked ||
       this.jumpscareTimer > 0 ||
       this.roadGiantState.phase === 'crush_cutscene'
     ) {
@@ -5146,6 +5255,17 @@ export class VesperaEngine {
       document.documentElement.lang = lang === 'en' ? 'en' : 'pt-BR';
     }
     this.viewmodel.setLanguage(lang);
+    this.updateSkyTitleTexture();
+    if (this.blackCutscene.active && this.blackCutscene.id) {
+      const script = NARRATIVE_CUTSCENE_SCRIPTS[this.blackCutscene.id];
+      const slide = script.slides[this.blackCutscene.slideIndex] ?? script.slides[0];
+      const updatedText = lang === 'en' ? slide.en : slide.pt;
+      this.blackCutscene = {
+        ...this.blackCutscene,
+        language: lang,
+        fullText: updatedText,
+      };
+    }
     this.syncRecipePoster();
     this.syncPhotoGalleryBoard();
     if (this.leftHandItem === 'recipe_book') {
@@ -6397,6 +6517,23 @@ export class VesperaEngine {
       this.bestiaryAlertText =
         reg.alertMessage ?? this.t('Foto adicionada ao Bestiário', 'Photo added to Bestiary');
       this.bestiaryAlertTimer = 3.2;
+      const monsterShotHits = capturedIds.filter(
+        (id) => BESTIARY_ENTRY_BY_ID[id]?.kind === 'monster'
+      ).length;
+      if (monsterShotHits > 0) {
+        this.monsterPhotosTaken += monsterShotHits;
+      }
+      const discoveredMonsterCount = this.bestiaryDiscoveredIds.filter(
+        (id) => BESTIARY_ENTRY_BY_ID[id]?.kind === 'monster'
+      ).length;
+      if (
+        monsterShotHits > 0 &&
+        !this.hasSeenNarrative('bestiary_10_monsters') &&
+        Math.max(this.monsterPhotosTaken, discoveredMonsterCount) >= 10
+      ) {
+        this.pendingBestiary10Cutscene = true;
+        this.bestiary10DelayTimer = 0.85;
+      }
       this.notifyProgressChanged(false);
     } else {
       const locLabel = this.isCameraInsideCabin()
@@ -6680,6 +6817,10 @@ export class VesperaEngine {
       return;
     }
 
+    if (this.mode === 'playing' && this.blackCutscene.active) {
+      return;
+    }
+
     if (this.mode === 'playing' && this.wakeCutscene.active) {
       if (!e.repeat && (code === 'Space' || code === 'KeyE' || code === 'Enter' || code === 'Escape')) {
         e.preventDefault();
@@ -6690,7 +6831,8 @@ export class VesperaEngine {
 
     if (
       this.mode === 'playing' &&
-      (this.roadGiantState.phase === 'pass_cutscene' ||
+      (this.amanitaStaging.active ||
+        this.roadGiantState.phase === 'pass_cutscene' ||
         this.roadGiantState.phase === 'crush_cutscene')
     ) {
       return;
@@ -7046,6 +7188,8 @@ export class VesperaEngine {
     this.notifyControlActivity('touch');
     if (
       this.mode !== 'playing' ||
+      this.blackCutscene.active ||
+      this.amanitaStaging.active ||
       this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
@@ -7190,6 +7334,8 @@ export class VesperaEngine {
   private handleWheel = (e: WheelEvent) => {
     if (
       this.mode !== 'playing' ||
+      this.blackCutscene.active ||
+      this.amanitaStaging.active ||
       this.wakeCutscene.active ||
       this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
@@ -7229,6 +7375,8 @@ export class VesperaEngine {
     this.notifyControlActivity('pc');
     if (
       this.mode !== 'playing' ||
+      this.blackCutscene.active ||
+      this.amanitaStaging.active ||
       this.studyPickupAnimTimer > 0 ||
       this.activeStation !== 'none' ||
       this.activeDialogue !== null ||
@@ -7657,10 +7805,16 @@ export class VesperaEngine {
     }
     const quality = this.settings.graphicsQuality ?? 'high';
     const qualityPreset = GRAPHICS_QUALITY_PRESETS[quality];
-    const targetFogNear = Math.max(1.8, atmo.fogNear - stormDarken * 0.6);
+    const inThreeKeysMist =
+      this.mode === 'playing' && isPointInThreeKeysMist(this.body.x, this.body.z);
+    if (inThreeKeysMist) {
+      this._flashColor.setHex(0x6e8599);
+      this._targetFogColor.lerp(this._flashColor, 0.28);
+    }
+    const targetFogNear = Math.max(1.4, atmo.fogNear - stormDarken * 0.6 - (inThreeKeysMist ? 0.55 : 0));
     const targetFogFar = Math.max(
-      12.5,
-      atmo.fogFar * qualityPreset.fogFarScale - stormDarken * 4.5
+      11.5,
+      (atmo.fogFar * qualityPreset.fogFarScale - stormDarken * 4.5) * (inThreeKeysMist ? 0.68 : 1)
     );
 
     this._targetSkyColor.setHex(atmo.skyHex);
@@ -8000,6 +8154,14 @@ export class VesperaEngine {
       this.elapsed,
       this.body.x,
       this.body.z,
+      qualityPreset.secondaryParticles
+    );
+    this.world.updateLoreAtmosphere(
+      dt,
+      this.elapsed,
+      this.body.x,
+      this.body.z,
+      Math.min(1, Math.max(0, atmoForCampfires.starAlpha)),
       qualityPreset.secondaryParticles
     );
     if (this.packingSealedFlashTimer > 0) {
@@ -8447,6 +8609,19 @@ export class VesperaEngine {
     }
 
     this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
+    const gemAtmo = computeAtmosphere(this.hourFloat);
+    const gemNightFactor = Math.min(1, Math.max(0, gemAtmo.starAlpha));
+    const gemFogFactor = Math.min(1, Math.max(0, (85 - this.fog.far) / 60));
+    const gemInDenseMist =
+      isInCrossroadsFog(this.body.x, this.body.z) ||
+      isPointInThreeKeysMist(this.body.x, this.body.z) ||
+      this.weatherState.rainIntensity > 0.45;
+    this.protagonist.updateGemGlow({
+      nightFactor: gemNightFactor,
+      fogFactor: gemFogFactor,
+      inDenseMist: gemInDenseMist,
+      elapsed: this.elapsed,
+    });
     const jumpAnticipation = this.protagonistJumpPrepTimer / 0.11;
     let targetYaw: number;
     if (isInspecting) {
@@ -8802,7 +8977,118 @@ export class VesperaEngine {
     }
   }
 
+  private hasSeenNarrative(id: NarrativeCutsceneId): boolean {
+    return hasSeenNarrativeCutscene(this.narrativeCutscenesSeen, id);
+  }
+
+  private updateSkyTitleTexture() {
+    const ctx = this.skyTitleCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, this.skyTitleCanvas.width, this.skyTitleCanvas.height);
+    const title = getSkyTitleText(this.settings.language);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 46px "Silkscreen", "VT323", "Courier New", monospace';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillText(title, 259, 67);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(title, 256, 64);
+    this.skyTitleTex.needsUpdate = true;
+  }
+
+  private resetTransientNarrativeCutscenes() {
+    this.blackCutscene = createInitialBlackCutsceneState();
+    this.skyTitleState = createInitialSkyTitleState();
+    this.amanitaStaging = createInitialAmanitaStagingState();
+    this.pendingBestiary10Cutscene = false;
+    this.bestiary10DelayTimer = 0;
+    this.skyTitleMesh.visible = false;
+    this.skyTitleMat.opacity = 0;
+    this.audio.setCutsceneAmbienceDucked(false);
+  }
+
+  private triggerNarrativeCutscene(
+    id: Exclude<NarrativeCutsceneId, 'title_sky'>,
+    options?: { allowAlreadyMarked?: boolean }
+  ): boolean {
+    if (!options?.allowAlreadyMarked && this.hasSeenNarrative(id)) {
+      return false;
+    }
+    if (this.blackCutscene.active) {
+      return false;
+    }
+    this.narrativeCutscenesSeen = markNarrativeCutsceneSeen(this.narrativeCutscenesSeen, id);
+    this.blackCutscene = startBlackCutscene(id, this.settings.language);
+    this.keysHeld.clear();
+    this.jumpJustPressed = false;
+    this.interactJustPressed = false;
+    this.struggleJustPressed = false;
+    this.useOilFlaskJustPressed = false;
+    this.useSoundFlaskJustPressed = false;
+    this.useSweetJustPressed = false;
+    this.useSprintTonicJustPressed = false;
+    this.useHotTeaJustPressed = false;
+    this.useWarmElixirJustPressed = false;
+    this.pendingYawDelta = 0;
+    this.pendingPitchDelta = 0;
+    this.resetTouchInputs();
+    this.isDraggingLook = false;
+    this.activePrompt = null;
+    this.body.vx = 0;
+    this.body.vz = 0;
+    if (this.body.isMounted) {
+      this.body.vy = 0;
+    }
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.audio.silenceDragonflyFlightAudio();
+    this.audio.stopNightSuspenseAudio();
+    this.audio.setCutsceneAmbienceDucked(true);
+    this.notifyProgressChanged(false);
+    this.emitHud(true);
+    return true;
+  }
+
+  public advanceNarrativeCutscene() {
+    if (!this.blackCutscene.active) return;
+    this.blackCutscene = advanceBlackCutsceneInput(this.blackCutscene);
+    this.emitHud(true);
+  }
+
   private stepGameplay(dt: number) {
+    if (this.blackCutscene.active) {
+      this.keysHeld.clear();
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.struggleJustPressed = false;
+      this.pendingYawDelta = 0;
+      this.pendingPitchDelta = 0;
+      this.activePrompt = null;
+      this.body.vx = 0;
+      this.body.vz = 0;
+      if (this.body.isMounted) {
+        this.body.vy = 0;
+      }
+      this.audio.silenceDragonflyFlightAudio();
+      this.audio.stopNightSuspenseAudio();
+      this.audio.setCutsceneAmbienceDucked(true);
+
+      const step = stepBlackCutscene(this.blackCutscene, dt);
+      this.blackCutscene = step.next;
+      if (step.finished) {
+        this.audio.setCutsceneAmbienceDucked(false);
+        this.hudEmitTimer = 0;
+        this.emitHud(true);
+        return;
+      }
+      this.hudEmitTimer += dt;
+      if (this.hudEmitTimer >= 0.025) {
+        this.hudEmitTimer = 0;
+        this.emitHud();
+      }
+      return;
+    }
     if (this.wakeCutscene.active) {
       this.stepWakeCutsceneFrame(dt);
       return;
@@ -8912,6 +9198,11 @@ export class VesperaEngine {
         this.mirrorFocusProgress = Math.min(1, this.mirrorFocusProgress + dt / 0.34);
         if (this.mirrorFocusProgress >= 1) {
           this.mirrorFocusPhase = 'inspecting';
+          if (!this.hasSeenNarrative('mirror_1')) {
+            this.triggerNarrativeCutscene('mirror_1');
+          } else if (this.day > 4 && !this.hasSeenNarrative('mirror_2')) {
+            this.triggerNarrativeCutscene('mirror_2');
+          }
           this.emitHud(true);
         }
       } else if (this.mirrorFocusPhase === 'zooming_out') {
@@ -9494,6 +9785,9 @@ export class VesperaEngine {
     const nextAtmo = computeAtmosphere(this.hourFloat);
     const prevSeason = getSeasonForDay(this.day);
     if (nextAtmo.phase !== prevPhase) {
+      if (nextAtmo.phase === 'Anoitecer' && prevPhase === 'Tarde') {
+        this.hardNightTracker = createInitialHardNightTracker();
+      }
       if (nextAtmo.phase === 'Manhã' && prevPhase === 'Madrugada') {
         this.day += 1;
         const nextSeason = getSeasonForDay(this.day);
@@ -9655,12 +9949,77 @@ export class VesperaEngine {
     if (this.keysHeld.has('ArrowLeft')) yawDelta += 1.9 * dt;
     if (this.keysHeld.has('ArrowRight')) yawDelta -= 1.9 * dt;
 
+    let amanitaTriggeredThisFrame = false;
+    if (this.amanitaStaging.active) {
+      const staged = stepAmanitaStaging(this.amanitaStaging, dt);
+      this.amanitaStaging = staged.next;
+      if (staged.completed) {
+        amanitaTriggeredThisFrame = this.triggerNarrativeCutscene('amanita_workshop', {
+          allowAlreadyMarked: true,
+        });
+      }
+    }
+
+    if (this.skyTitleState.active) {
+      this.skyTitleState = stepSkyTitleCutscene(this.skyTitleState, dt);
+      this.skyTitleMat.opacity = this.skyTitleState.opacity;
+      this.skyTitleMesh.visible = this.skyTitleState.active && this.skyTitleState.opacity > 0.005;
+      if (this.skyTitleMesh.visible) {
+        this.skyTitleMesh.lookAt(
+          this.camera.position.x,
+          this.skyTitleMesh.position.y,
+          this.camera.position.z
+        );
+      }
+    }
+
+    const skyTitleLocked = this.skyTitleState.active && this.skyTitleState.movementLocked;
     const roadGiantCutsceneLocked =
       this.roadGiantState.phase === 'pass_cutscene' ||
       this.roadGiantState.phase === 'crush_cutscene';
-    const freezeInputForScriptedScene = pickingUpStudyKit || roadGiantCutsceneLocked;
+    const freezeInputForScriptedScene =
+      pickingUpStudyKit ||
+      roadGiantCutsceneLocked ||
+      this.amanitaStaging.active ||
+      amanitaTriggeredThisFrame ||
+      skyTitleLocked;
 
-    if (pickingUpStudyKit) {
+    if (this.amanitaStaging.active) {
+      yawDelta = 0;
+      pitchDelta = 0;
+      this.body.yaw = this.amanitaStaging.baseYaw + this.amanitaStaging.yawOffset;
+      this.body.pitch = THREE.MathUtils.clamp(
+        this.amanitaStaging.basePitch + this.amanitaStaging.pitchOffset,
+        -1.25,
+        1.25
+      );
+      this.body.vx = 0;
+      this.body.vz = 0;
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.struggleJustPressed = false;
+      this.useOilFlaskJustPressed = false;
+      this.useSoundFlaskJustPressed = false;
+      this.useSweetJustPressed = false;
+      this.useSprintTonicJustPressed = false;
+      this.useHotTeaJustPressed = false;
+      this.useWarmElixirJustPressed = false;
+    } else if (skyTitleLocked) {
+      yawDelta = 0;
+      pitchDelta = 0;
+      this.body.pitch += (0.19 - this.body.pitch) * (1 - Math.exp(-3.4 * dt));
+      this.body.vx = 0;
+      this.body.vz = 0;
+      this.jumpJustPressed = false;
+      this.interactJustPressed = false;
+      this.struggleJustPressed = false;
+      this.useOilFlaskJustPressed = false;
+      this.useSoundFlaskJustPressed = false;
+      this.useSweetJustPressed = false;
+      this.useSprintTonicJustPressed = false;
+      this.useHotTeaJustPressed = false;
+      this.useWarmElixirJustPressed = false;
+    } else if (pickingUpStudyKit) {
       yawDelta = 0;
       pitchDelta = 0;
       this.body.pitch += (-0.04 - this.body.pitch) * (1 - Math.exp(-3.2 * dt));
@@ -9931,6 +10290,110 @@ export class VesperaEngine {
       (t) => Math.hypot(this.body.x - t.center.x, this.body.z - t.center.z) < 35.0
     );
     const isNightNow = isNightPeriod(this.hourFloat);
+    if (isNightNow && !inCabin) {
+      this.hardNightTracker.spentNightOutsideSeconds += dt;
+      if (
+        this.weatherState.rainIntensity > 0.1 ||
+        (this.weatherState.snowIntensity ?? 0) > 0.1 ||
+        this.coldState.exposure > 8 ||
+        this.coldState.hasCold
+      ) {
+        this.hardNightTracker.facedColdOrRain = true;
+      }
+    }
+    if (
+      this.activeEncounter !== null ||
+      this.isBeingDragged ||
+      this.roadGiantState.phase !== 'idle'
+    ) {
+      this.hardNightTracker.encounteredMonster = true;
+    }
+
+    if (this.pendingBestiary10Cutscene) {
+      this.bestiary10DelayTimer = Math.max(0, this.bestiary10DelayTimer - dt);
+      if (
+        this.bestiary10DelayTimer <= 0 &&
+        this.mode === 'playing' &&
+        !this.wakeCutscene.active &&
+        !this.blackCutscene.active &&
+        !this.amanitaStaging.active &&
+        this.activeStation === 'none' &&
+        this.activeDialogue === null &&
+        this.activeOverlay === 'none' &&
+        !this.polaroidViewfinderActive &&
+        !this.isBeingDragged &&
+        this.jumpscareTimer <= 0
+      ) {
+        this.pendingBestiary10Cutscene = false;
+        this.triggerNarrativeCutscene('bestiary_10_monsters');
+      }
+    }
+
+    const canEvaluateWorldNarrative =
+      this.mode === 'playing' &&
+      !this.wakeCutscene.active &&
+      !this.blackCutscene.active &&
+      !this.amanitaStaging.active &&
+      this.activeStation === 'none' &&
+      this.activeDialogue === null &&
+      this.activeOverlay === 'none' &&
+      this.backpackPhase === 'closed' &&
+      this.mirrorFocusPhase === 'idle' &&
+      this.crystalFocusPhase === 'idle' &&
+      this.roadGiantState.phase === 'idle' &&
+      !this.isBeingDragged &&
+      this.jumpscareTimer <= 0;
+
+    if (canEvaluateWorldNarrative) {
+      if (!inCabin && isNightNow && !this.hasSeenNarrative('title_sky') && !this.skyTitleState.active) {
+        this.narrativeCutscenesSeen = markNarrativeCutsceneSeen(
+          this.narrativeCutscenesSeen,
+          'title_sky'
+        );
+        this.skyTitleState = startSkyTitleCutscene();
+        const fx = -Math.sin(this.body.yaw);
+        const fz = -Math.cos(this.body.yaw);
+        this.skyTitleMesh.position.set(this.body.x + fx * 42, 14.8, this.body.z + fz * 42);
+        this.skyTitleMesh.lookAt(this.body.x, 14.8, this.body.z);
+        this.skyTitleMat.opacity = 0;
+        this.skyTitleMesh.visible = true;
+        this.notifyProgressChanged(false);
+      } else if (
+        !this.body.isMounted &&
+        isPointInAmanitaWorkshop(this.body.x, this.body.z) &&
+        !this.hasSeenNarrative('amanita_workshop')
+      ) {
+        this.narrativeCutscenesSeen = markNarrativeCutsceneSeen(
+          this.narrativeCutscenesSeen,
+          'amanita_workshop'
+        );
+        this.amanitaStaging = startAmanitaStaging(this.body.yaw, this.body.pitch);
+        this.keysHeld.clear();
+        this.notifyProgressChanged(false);
+      } else if (
+        isPointAtThreeKeysAltar(this.body.x, this.body.z) &&
+        !this.hasSeenNarrative('three_keys_altar')
+      ) {
+        this.triggerNarrativeCutscene('three_keys_altar');
+      } else if (
+        !this.body.isMounted &&
+        isPointInMirrorMeetingHall(this.body.x, this.body.z) &&
+        !this.hasSeenNarrative('mirror_meeting_hall')
+      ) {
+        this.triggerNarrativeCutscene('mirror_meeting_hall');
+      } else if (
+        this.day === 2 &&
+        isNightNow &&
+        !inCabinSafeZone &&
+        !inTownSanctuary &&
+        !this.skyTitleState.active &&
+        Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) >= 16.5 &&
+        !this.hasSeenNarrative('forest_night_day2')
+      ) {
+        this.triggerNarrativeCutscene('forest_night_day2');
+      }
+    }
+
     const nightFactor = isNightNow
       ? Math.min(1, Math.max(nextAtmo.starAlpha, computeNightEscalation(this.hourFloat, 1)))
       : 0;
@@ -10164,7 +10627,12 @@ export class VesperaEngine {
       dt,
       speed,
       lookDelta,
-      inCabinSafeZone || inTownSanctuary || this.roadGiantState.phase !== 'idle',
+      inCabinSafeZone ||
+        inTownSanctuary ||
+        this.roadGiantState.phase !== 'idle' ||
+        this.blackCutscene.active ||
+        this.amanitaStaging.active ||
+        skyTitleLocked,
       lightProfile.effectiveState,
       struggleInput
     );
@@ -10375,7 +10843,13 @@ export class VesperaEngine {
       this.world.dragonflyReinsGroup.visible = false;
     }
 
-    if (pickingUpStudyKit || roadGiantCutsceneLocked) {
+    if (
+      pickingUpStudyKit ||
+      roadGiantCutsceneLocked ||
+      this.amanitaStaging.active ||
+      skyTitleLocked ||
+      this.blackCutscene.active
+    ) {
       this.activePrompt = null;
       this.interactJustPressed = false;
     } else {
@@ -11306,6 +11780,10 @@ export class VesperaEngine {
               hasParcelBox: false,
               recoverParcelInput: false,
               playerAltitude: Math.max(0, this.body.y - floorHeightAt(this.body.x, this.body.z)),
+              crouching: Boolean(
+                this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep'
+              ),
+              breathRevelationSeen: this.hasSeenNarrative('breath_revelation'),
             },
             dt
           );
@@ -11655,6 +12133,10 @@ export class VesperaEngine {
         hasParcelBox: this.getPackedTownIds().length > 0 && !this.thiefStolenTownId,
         recoverParcelInput: false,
         playerAltitude,
+        crouching: Boolean(
+          this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep'
+        ),
+        breathRevelationSeen: this.hasSeenNarrative('breath_revelation'),
       },
       dt
     );
@@ -13231,6 +13713,20 @@ export class VesperaEngine {
       this.world.cabinDecor.getDoorOpenProgress()
     );
     this.audio.playCabinDoorToggle(isOpen);
+    if (
+      isOpen &&
+      canTriggerBreathRevelation({
+        completedDeliveriesCount: this.completedDeliveriesCount,
+        alreadySeen: this.hasSeenNarrative('breath_revelation'),
+        tracker: this.hardNightTracker,
+        healthRatio: this.health / Math.max(1, this.maxHealth),
+        staminaRatio: this.stamina / Math.max(1, this.maxStamina),
+        oilRatio: this.lanternOil / Math.max(1, this.maxLanternOil),
+        openingDoorFromOutside: this.body.z > CABIN_CENTER.z + 3.55,
+      })
+    ) {
+      this.triggerNarrativeCutscene('breath_revelation');
+    }
     this.emitHud();
   }
 
@@ -14689,6 +15185,9 @@ export class VesperaEngine {
         .join(''),
       this.lastTutorialDayRewardText ?? '',
       tutorialDayView ? `${tutorialDayView.stepId}:${tutorialDayView.body}` : '',
+      this.blackCutscene.active
+        ? `${this.blackCutscene.id}:${this.blackCutscene.phase}:${this.blackCutscene.slideIndex}:${this.blackCutscene.visibleUnits}:${Math.round(this.blackCutscene.backdropAlpha * 100)}:${Math.round(this.blackCutscene.textAlpha * 100)}`
+        : '',
     ].join('|');
 
     if (!force && fp === this.lastHudFingerprint) {
@@ -14944,6 +15443,7 @@ export class VesperaEngine {
       },
       roadGiantWarning: this.roadGiantState.showWarning,
       roadGiantBlackout: this.roadGiantState.blackoutScreen,
+      narrativeCutscene: buildBlackCutsceneHudView(this.blackCutscene),
     });
   }
 
@@ -14986,6 +15486,9 @@ export class VesperaEngine {
     this.snowTex.dispose();
     this.boltGeo.dispose();
     this.boltMat.dispose();
+    this.skyTitleGeo.dispose();
+    this.skyTitleMat.dispose();
+    this.skyTitleTex.dispose();
     this.photoCaptureRT.dispose();
     this.mirrorRT.dispose();
     this.ps1RenderTarget.dispose();

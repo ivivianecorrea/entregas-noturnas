@@ -1155,6 +1155,8 @@ export interface MonsterSimState {
   activeTimer?: number;
   dissolveTimer?: number;
   fleeGraceTimer?: number;
+  crouchNoticeTimer?: number;
+  crouchNoticeCooldown?: number;
 }
 
 export function createMonsterSimState(
@@ -1189,6 +1191,8 @@ export function createMonsterSimState(
     activeTimer: 0,
     dissolveTimer: 0,
     fleeGraceTimer: 0,
+    crouchNoticeTimer: 0,
+    crouchNoticeCooldown: 0,
   };
 }
 
@@ -1213,6 +1217,8 @@ export interface PlayerObserveContext {
   hasParcelBox?: boolean;
   recoverParcelInput?: boolean;
   playerAltitude?: number;
+  crouching?: boolean;
+  breathRevelationSeen?: boolean;
 }
 
 export interface MonsterStepEvents {
@@ -1429,6 +1435,32 @@ export function stepMonsterAI(
     m.z,
     0.58 // ~54 deg half cone matches 70deg FOV perspective cleanly
   );
+
+  // Post-revelation detail: when Muscimol crouches near a fog creature, it briefly
+  // pauses its attack/chase and turns its head toward Muscimol for an instant before resuming.
+  m.crouchNoticeCooldown = Math.max(0, (m.crouchNoticeCooldown ?? 0) - dt);
+  if (
+    player.breathRevelationSeen &&
+    player.crouching &&
+    !player.isMounted &&
+    m.state !== 'pulling' &&
+    m.state !== 'passing' &&
+    m.state !== 'retreating' &&
+    m.state !== 'scared' &&
+    m.state !== 'fleeing'
+  ) {
+    if ((m.crouchNoticeTimer ?? 0) > 0) {
+      m.crouchNoticeTimer = Math.max(0, (m.crouchNoticeTimer ?? 0) - dt);
+      return events;
+    }
+    if ((m.crouchNoticeCooldown ?? 0) <= 0 && view.dist < 18.0 && view.dist > 1.35) {
+      m.crouchNoticeTimer = 0.72;
+      m.crouchNoticeCooldown = 14.0;
+      return events;
+    }
+  } else if ((m.crouchNoticeTimer ?? 0) > 0) {
+    m.crouchNoticeTimer = 0;
+  }
 
   // =========================================================================
   // ENTREGA 1: VULTO DISTANTE NA NÉVOA (Zero danger, pure atmosphere)

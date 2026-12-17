@@ -16,6 +16,10 @@ import { addTownStaticColliders } from './townLayout';
 import { CABIN_MIRROR_COLLIDER } from './cabinMirror';
 import { WOOD_SHED_POS } from './cabinFireCold';
 import { computeDragonflyGroundRunBlend } from './dragonflyCare';
+import {
+  addLoreStaticColliders,
+  sampleThreeKeysClearingTerrainY,
+} from './worldLoreLandmarks';
 import type { AabbCollider, DeliveryOrder } from './types';
 
 export const LAKE_AQUATIC_FLORA = generateLakeAquaticFlora(2026);
@@ -166,7 +170,8 @@ export function groundHeightAt(x: number, z: number): number {
   const rimLift = Math.max(0, distOrigin - (WORLD_RADIUS - 36)) * 0.35;
 
   const baseTerrain = Math.max(0, rolling * flatness + rimLift) + bridgeRavineOffsetAt(x, z);
-  return sampleLakeBathymetryElevation(x, z, baseTerrain).bedY;
+  const withLakes = sampleLakeBathymetryElevation(x, z, baseTerrain).bedY;
+  return sampleThreeKeysClearingTerrainY(x, z, withLakes);
 }
 
 /**
@@ -281,6 +286,7 @@ export function createStaticColliders(): AabbCollider[] {
   addTownStaticColliders(colliders, 'mushroom_skylight');
   addTownStaticColliders(colliders, 'mirror_bridge');
   addTownStaticColliders(colliders, 'willow_root');
+  addLoreStaticColliders(colliders);
 
   return colliders;
 }

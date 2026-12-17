@@ -2530,6 +2530,19 @@ export function animateNightMonsterVisual(
   m.group.position.set(m.sim.x, floorY + hoverY, m.sim.z);
   m.group.rotation.y = m.sim.yaw;
 
+  if ((m.sim.crouchNoticeTimer ?? 0) > 0 && m.headGroup) {
+    const dx = playerEyeX - m.group.position.x;
+    const dz = playerEyeZ - m.group.position.z;
+    const worldTargetYaw = Math.atan2(dx, dz);
+    const relHeadYaw = THREE.MathUtils.clamp(
+      normalizeAngle(worldTargetYaw - m.group.rotation.y - (m.torsoGroup?.rotation.y ?? 0)),
+      -1.05,
+      1.05
+    );
+    m.headGroup.rotation.y = relHeadYaw;
+    m.headGroup.rotation.z = 0.24;
+  }
+
   // Player-locking eye tracking for unsettling gaze lock (especially Vulto Preto de Olhos Vermelhos)
   if (m.eyeTrackGroup && state !== 'retreating') {
     const dx = playerEyeX - m.group.position.x;

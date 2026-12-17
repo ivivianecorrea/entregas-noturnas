@@ -24,6 +24,18 @@ import {
   sampleProtagonistFlatPanelZ,
   sampleProtagonistSurfaceRadius,
 } from './protagonistBuilder';
+import { computeHatGemGlowProfile } from './protagonistHatBuilder';
+import {
+  AMANITA_WORKSHOP_LOCAL,
+  isPointInThreeKeysClearing,
+  isPointInThreeKeysMist,
+  isPointInThreeKeysWater,
+  MIRROR_BRIDGE_SIDE_LAKES,
+  MIRROR_MEETING_HALL_LOCAL,
+  sampleThreeKeysClearingTerrainY,
+  THREE_KEYS_CLEARING,
+  WILLOW_ROOT_OVERPASS_ARCHES,
+} from './worldLoreLandmarks';
 import {
   CABIN_MIRROR_COLLIDER,
   CABIN_MIRROR_GLASS_BOUNDS,
@@ -126,6 +138,8 @@ import {
   stepRoadGiantEncounter,
 } from './roadGiantEncounter';
 import {
+  buildTownStreetWaypoints,
+  NPC_ARRIVAL_TOLERANCE,
   syncTownVillagerOrders,
   updateTownVillagerRoutines,
   type TownResidentVisual,
@@ -15279,5 +15293,593 @@ test('stylized PS1 villagers feature articulated limbs, distinct town outfits, b
     textures.forEach((t) => t.dispose());
   }
 });
+
+test('Environmental storytelling: hat purple gem has subtle constant day glow and intensifies at night or in dense fog', () => {
+  const clearDay = computeHatGemGlowProfile({
+    nightFactor: 0,
+    fogFactor: 0,
+    inDenseMist: false,
+    elapsed: 1.2,
+  });
+  const denseFogDay = computeHatGemGlowProfile({
+    nightFactor: 0,
+    fogFactor: 0.85,
+    inDenseMist: true,
+    elapsed: 1.2,
+  });
+  const clearNight = computeHatGemGlowProfile({
+    nightFactor: 1,
+    fogFactor: 0.4,
+    inDenseMist: false,
+    elapsed: 1.2,
+  });
+
+  assert.ok(clearDay.emissiveIntensity >= 0.65 && clearDay.emissiveIntensity <= 0.95);
+  assert.ok(clearDay.haloOpacity > 0.12 && clearDay.haloOpacity < 0.35);
+  assert.ok(denseFogDay.emissiveIntensity > clearDay.emissiveIntensity * 2.0);
+  assert.ok(denseFogDay.haloOpacity > clearDay.haloOpacity * 2.0);
+  assert.ok(clearNight.emissiveIntensity > clearDay.emissiveIntensity * 2.0);
+  assert.ok(clearNight.haloScale > clearDay.haloScale);
+});
+
+test('Environmental storytelling: Three-Keys Clearing sits off-road with dark shallow basin, carved central island, and tree exclusion', () => {
+  assert.ok(distanceToAnyRoad(THREE_KEYS_CLEARING.x, THREE_KEYS_CLEARING.z) > 20);
+  assert.equal(isPointInThreeKeysClearing(THREE_KEYS_CLEARING.x, THREE_KEYS_CLEARING.z), true);
+  assert.equal(isPointInThreeKeysWater(THREE_KEYS_CLEARING.x + 5.0, THREE_KEYS_CLEARING.z), true);
+  assert.equal(isPointInThreeKeysWater(THREE_KEYS_CLEARING.x, THREE_KEYS_CLEARING.z), false);
+  assert.equal(isPointInThreeKeysMist(THREE_KEYS_CLEARING.x + 12.0, THREE_KEYS_CLEARING.z), true);
+
+  const islandY = groundHeightAt(THREE_KEYS_CLEARING.x, THREE_KEYS_CLEARING.z);
+  const waterBedY = groundHeightAt(THREE_KEYS_CLEARING.x + 5.0, THREE_KEYS_CLEARING.z);
+  assert.ok(islandY > THREE_KEYS_CLEARING.waterLevel, 'Central altar island rises above water surface');
+  assert.ok(waterBedY < THREE_KEYS_CLEARING.waterLevel, 'Water basin lies below water level');
+  assert.ok(
+    Math.abs(
+      sampleThreeKeysClearingTerrainY(THREE_KEYS_CLEARING.x + 40, THREE_KEYS_CLEARING.z + 40, 2.5) - 2.5
+    ) < 1e-6
+  );
+
+  const forest = generateFullMapForestLayout();
+  for (const pine of forest.treeCoords) {
+    const dClearing = Math.hypot(pine.x - THREE_KEYS_CLEARING.x, pine.z - THREE_KEYS_CLEARING.z);
+    assert.ok(dClearing > THREE_KEYS_CLEARING.plateauInnerRadius, 'No pine trees inside Three-Keys Clearing');
+  }
+  for (const twisted of forest.twistedCoords) {
+    const dClearing = Math.hypot(twisted.x - THREE_KEYS_CLEARING.x, twisted.z - THREE_KEYS_CLEARING.z);
+    assert.ok(dClearing > THREE_KEYS_CLEARING.plateauInnerRadius, 'No twisted trees inside Three-Keys Clearing');
+  }
+});
+
+test('Environmental storytelling: town landmarks include safe static colliders, high willow root street clearance, and side lakes', () => {
+  const colliders = createStaticColliders();
+  const altarCollider = colliders.find(
+    (c) =>
+      c.minX <= THREE_KEYS_CLEARING.x &&
+      c.maxX >= THREE_KEYS_CLEARING.x &&
+      c.minZ <= THREE_KEYS_CLEARING.z &&
+      c.maxZ >= THREE_KEYS_CLEARING.z
+  );
+  assert.ok(altarCollider, 'Three-Keys Clearing central altar has a static collider');
+
+  const amanitaCenterX = TOWN_CENTER_BY_ID.mushroom_skylight.x + AMANITA_WORKSHOP_LOCAL.centerX;
+  const amanitaCenterZ = TOWN_CENTER_BY_ID.mushroom_skylight.z + AMANITA_WORKSHOP_LOCAL.centerZ;
+  const amanitaCauldron = colliders.find(
+    (c) => amanitaCenterX - 1.6 >= c.minX && amanitaCenterX - 1.6 <= c.maxX && amanitaCenterZ + 0.3 >= c.minZ && amanitaCenterZ + 0.3 <= c.maxZ
+  );
+  assert.ok(amanitaCauldron, 'Mestra Amanita workshop cauldron has a static collider');
+
+  const hallCenterX = TOWN_CENTER_BY_ID.mirror_bridge.x + MIRROR_MEETING_HALL_LOCAL.centerX;
+  const hallCenterZ = TOWN_CENTER_BY_ID.mirror_bridge.z + MIRROR_MEETING_HALL_LOCAL.centerZ;
+  const councilTable = colliders.find(
+    (c) => hallCenterX >= c.minX && hallCenterX <= c.maxX && hallCenterZ >= c.minZ && hallCenterZ <= c.maxZ
+  );
+  assert.ok(councilTable, 'Mirror Bridge council meeting table has a static collider');
+
+  assert.equal(MIRROR_BRIDGE_SIDE_LAKES.length, 4);
+  for (const arch of WILLOW_ROOT_OVERPASS_ARCHES) {
+    assert.ok(arch.peakY >= 4.8, 'Overhead willow root arches keep high street/flight clearance');
+  }
+});
+
+test('Villager routines enforce 0.2m arrival tolerance, smooth yaw interpolation, and obstacle/NPC collision pause-to-idle', () => {
+  assert.ok(NPC_ARRIVAL_TOLERANCE >= 0.2);
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const mockMatSet = {
+    makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+      const m = new THREE.MeshLambertMaterial(params);
+      mats.push(m);
+      return m;
+    },
+  } as unknown as Ps1MaterialSet;
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const pool = createVillagerAssetPool(mockMatSet, trackGeo, textures);
+    const centerA = TOWN_CENTER_BY_ID.mushroom_skylight;
+
+    // 1. Arrival tolerance & smooth yaw (no 180-deg snap on a single frame or close-target jitter)
+    const profileA = createVillagerAppearanceProfile({
+      seedKey: 'townsfolk_test_a',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      variantIndex: 1,
+    });
+    const rigA = buildVillagerModel(pool, profileA, 0.1);
+    rigA.group.rotation.y = Math.PI; // initially facing South (-Z)
+    rigA.group.visible = true;
+
+    const npcClose: TownResidentVisual = {
+      id: 'townsfolk_test_a',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      name: 'Teste A',
+      group: rigA.group,
+      rig: rigA,
+      baseY: 0,
+      phase: 0.1,
+      homeX: -17.5,
+      homeZ: -17.5,
+      homeRotY: 0,
+      doorX: -19.5,
+      doorZ: -17.5,
+      sidewalkX: -17.5,
+      sidewalkZ: -17.5,
+      currentX: -2.35,
+      currentZ: -0.15, // 0.15m away (< 0.2m tolerance) from target (-2.35, 0)
+      routineState: 'walking_street',
+      stateTimer: 12,
+      waypointIndex: 0,
+      speed: 1.5,
+      waypoints: [{ x: -2.35, z: 0.0 }],
+    };
+
+    const initialYaw = rigA.group.rotation.y;
+    updateTownVillagerRoutines([npcClose], 0.05, 0.05, centerA.x, centerA.z);
+    // Should pause into plaza_pause without snapping rotation when already within 0.2m tolerance
+    assert.equal(npcClose.routineState, 'plaza_pause');
+    assert.ok(
+      Math.abs(rigA.group.rotation.y - initialYaw) < 0.8,
+      'Yaw turns smoothly instead of snapping 180 degrees in a single frame'
+    );
+
+    // 2. Smooth yaw turning while walking far target (target North, starting yaw South = PI)
+    const npcTurn: TownResidentVisual = {
+      ...npcClose,
+      id: 'townsfolk_test_turn',
+      group: new THREE.Group(),
+      rig: undefined,
+      currentX: -2.35,
+      currentZ: -10.0,
+      routineState: 'walking_street',
+      stateTimer: 12,
+      waypointIndex: 0,
+      waypoints: [
+        { x: -2.35, z: 0.0 },
+        { x: 2.35, z: 0.0 },
+      ],
+    };
+    npcTurn.group.visible = true;
+    npcTurn.group.rotation.y = Math.PI;
+    updateTownVillagerRoutines([npcTurn], 0.05, 0.05, centerA.x, centerA.z);
+    assert.ok(
+      Math.abs(npcTurn.group.rotation.y) > 0.5,
+      'Walking yaw interpolates smoothly across frames rather than snapping to 0 immediately'
+    );
+
+    // 3. NPC-to-NPC collision stops movement & pauses walking legs to idle, then switches waypoint after wait
+    const rigB = buildVillagerModel(pool, profileA, 0.2);
+    rigB.group.visible = true;
+    const npcWalker: TownResidentVisual = {
+      id: 'walker_1',
+      townId: 'mushroom_skylight',
+      role: 'townsfolk',
+      name: 'Walker',
+      group: rigB.group,
+      rig: rigB,
+      baseY: 0,
+      phase: 0.2,
+      homeX: -17.5,
+      homeZ: -17.5,
+      homeRotY: 0,
+      doorX: -19.5,
+      doorZ: -17.5,
+      sidewalkX: -17.5,
+      sidewalkZ: -17.5,
+      currentX: -2.35,
+      currentZ: -0.75, // 0.75m south of blocker (< 0.85m clearance) moving North
+      routineState: 'walking_street',
+      stateTimer: 12,
+      waypointIndex: 0,
+      speed: 1.6,
+      waypoints: [
+        { x: -2.35, z: 12.0 },
+        { x: -17.5, z: 17.5 },
+      ],
+    };
+    const blockerGroup = new THREE.Group();
+    blockerGroup.visible = true;
+    const npcBlocker: TownResidentVisual = {
+      ...npcWalker,
+      id: 'blocker_2',
+      group: blockerGroup,
+      rig: undefined,
+      currentX: -2.35,
+      currentZ: 0.0,
+      routineState: 'plaza_pause',
+      stateTimer: 5.0,
+    };
+
+    updateTownVillagerRoutines([npcWalker, npcBlocker], 0.05, 0.5, centerA.x, centerA.z);
+    assert.equal(npcWalker.currentZ, -0.75, 'Blocked NPC stops instead of overlapping another NPC');
+    assert.equal(rigB.legLPivot.rotation.x, 0, 'Blocked NPC pauses walk cycle in idle pose');
+
+    // Waiting past blocked timeout advances waypoint cleanly into pause
+    for (let i = 0; i < 16; i++) {
+      updateTownVillagerRoutines([npcWalker, npcBlocker], 0.1, 0.6 + i * 0.1, centerA.x, centerA.z);
+    }
+    assert.equal(npcWalker.routineState, 'plaza_pause');
+    assert.equal(npcWalker.waypointIndex, 1);
+
+    // 4. Street waypoints have zero 180-deg ping-pong reversals, stay off building blocks, and cross canals only on bridges
+    for (const side of ['west', 'east'] as const) {
+      for (const lane of [-0.55, 0, 0.55]) {
+        const loop = buildTownStreetWaypoints(side, 0, lane);
+        for (let i = 0; i < loop.length; i++) {
+          const prev = loop[(i - 1 + loop.length) % loop.length];
+          const cur = loop[i];
+          const next = loop[(i + 1) % loop.length];
+          const d1x = cur.x - prev.x;
+          const d1z = cur.z - prev.z;
+          const d2x = next.x - cur.x;
+          const d2z = next.z - cur.z;
+          const len1 = Math.hypot(d1x, d1z);
+          const len2 = Math.hypot(d2x, d2z);
+          assert.ok(len1 > 1.0 && len2 > 1.0, 'Waypoints are spaced cleanly along street grid');
+          const cosTurn = (d1x * d2x + d1z * d2z) / (len1 * len2);
+          assert.ok(cosTurn > -0.95, `Street loop must not ping-pong 180 degrees (cos=${cosTurn})`);
+
+          // Sample midpoint against building blocks and canal bridges
+          const midX = (cur.x + next.x) * 0.5;
+          const midZ = (cur.z + next.z) * 0.5;
+          for (const block of TOWN_BLOCK_SLOTS) {
+            const insideBlock =
+              midX > block.minX && midX < block.maxX && midZ > block.minZ && midZ < block.maxZ;
+            assert.equal(insideBlock, false, `Street segment (${midX},${midZ}) stays outside block ${block.id}`);
+          }
+          if (Math.abs(midX) < 1.48) {
+            const onBridge = MIRROR_BRIDGE_Z_CENTERS.some((bz) => Math.abs(midZ - bz) <= 2.65);
+            assert.equal(onBridge, true, `Canal crossing at (${midX},${midZ}) uses a real bridge`);
+          }
+        }
+      }
+    }
+
+    // 5. Outer garment anti-z-fighting clearances & swing clamping
+    for (const role of ['recipient', 'townsfolk', 'shopkeeper'] as const) {
+      for (let v = 0; v < 4; v++) {
+        const prof = createVillagerAppearanceProfile({
+          seedKey: `garment_check_${role}_${v}`,
+          townId: 'mushroom_skylight',
+          role,
+          variantIndex: v,
+        });
+        const rig = buildVillagerModel(pool, prof, 0.3 * v);
+        updateVillagerRigPose(rig, {
+          dt: 0.05,
+          elapsed: 1.1,
+          phase: 0.3 * v,
+          moving: true,
+          speed: 1.6,
+          npcX: 0,
+          npcZ: 0,
+          npcYaw: 0,
+        });
+        if (rig.garmentSwingPivot) {
+          if (prof.garmentStyle === 'cape') {
+            assert.ok(rig.garmentSwingPivot.rotation.x >= 0.08, 'Cape swings strictly outward away from back torso');
+          } else if (prof.garmentStyle === 'apron' || prof.garmentStyle === 'shawl') {
+            assert.ok(rig.garmentSwingPivot.rotation.x <= -0.04, 'Front garment swings strictly outward away from chest');
+          }
+        }
+      }
+    }
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+import {
+  advanceBlackCutsceneInput,
+  AMANITA_STAGING_DURATION_SEC,
+  buildBlackCutsceneHudView,
+  canTriggerBreathRevelation,
+  createInitialHardNightTracker,
+  getNarrativeContinuePrompt,
+  getSkyTitleText,
+  hasSeenNarrativeCutscene,
+  isPointAtThreeKeysAltar,
+  isPointInAmanitaWorkshop,
+  isPointInMirrorMeetingHall,
+  markNarrativeCutsceneSeen,
+  NARRATIVE_CUTSCENE_IDS,
+  NARRATIVE_CUTSCENE_SCRIPTS,
+  sanitizeNarrativeCutsceneFlags,
+  SKY_TITLE_FADE_IN_SEC,
+  SKY_TITLE_FADE_OUT_SEC,
+  SKY_TITLE_LOCK_HOLD_SEC,
+  startAmanitaStaging,
+  startBlackCutscene,
+  startSkyTitleCutscene,
+  stepAmanitaStaging,
+  stepBlackCutscene,
+  stepSkyTitleCutscene,
+} from './narrativeCutscenes';
+
+test('narrative cutscene scripts cover all 11 cutscenes in PT-BR & EN with proper reveal modes and timing', () => {
+  assert.equal(NARRATIVE_CUTSCENE_IDS.length, 11);
+  assert.equal(getSkyTitleText('pt-BR'), 'Entregas Noturnas');
+  assert.equal(getSkyTitleText('en'), 'Night Deliveries');
+  assert.equal(getNarrativeContinuePrompt('pt-BR'), 'Clique qualquer botão para continuar');
+  assert.equal(getNarrativeContinuePrompt('en'), 'Click or press any key to continue');
+
+  for (const id of NARRATIVE_CUTSCENE_IDS) {
+    if (id === 'title_sky') continue;
+    const script = NARRATIVE_CUTSCENE_SCRIPTS[id];
+    assert.ok(script, `Missing script for ${id}`);
+    assert.ok(script.slides.length >= 1);
+    assert.ok(script.fadeOutSec > script.fadeInSec, `${id} fade-out must be slower than fade-in`);
+    for (const slide of script.slides) {
+      assert.ok(slide.pt.trim().length > 0);
+      assert.ok(slide.en.trim().length > 0);
+    }
+    if (id === 'amanita_workshop') {
+      assert.equal(script.revealMode, 'char');
+    } else {
+      assert.equal(script.revealMode, 'word');
+    }
+  }
+  assert.equal(NARRATIVE_CUTSCENE_SCRIPTS.breath_revelation.slides.length, 3);
+});
+
+test('black screen cutscenes reveal progressively, fast-complete on input, chain breath_revelation continuously, and support letter-by-letter for amanita_workshop', () => {
+  let state = startBlackCutscene('breath_revelation', 'pt-BR');
+  assert.equal(state.active, true);
+  assert.equal(state.phase, 'fade_in');
+
+  state = advanceBlackCutsceneInput(state);
+  assert.equal(state.phase, 'fade_in');
+
+  for (let i = 0; i < 20; i++) {
+    state = stepBlackCutscene(state, 0.1).next;
+  }
+  assert.equal(state.phase, 'revealing');
+  assert.equal(state.backdropAlpha, 1);
+
+  state = stepBlackCutscene(state, 0.5).next;
+  const partialView = buildBlackCutsceneHudView(state);
+  assert.ok(partialView && partialView.visibleText.length > 0);
+  assert.equal(partialView.showContinuePrompt, false);
+
+  state = advanceBlackCutsceneInput(state);
+  assert.equal(state.phase, 'waiting');
+  const waitingView = buildBlackCutsceneHudView(state);
+  assert.equal(waitingView?.showContinuePrompt, true);
+  assert.equal(waitingView?.continuePromptText, 'Clique qualquer botão para continuar');
+
+  for (let slide = 1; slide < 3; slide++) {
+    state = advanceBlackCutsceneInput(state);
+    assert.equal(state.phase, 'slide_gap');
+    for (let i = 0; i < 12; i++) {
+      state = stepBlackCutscene(state, 0.1).next;
+      assert.equal(state.backdropAlpha, 1, 'Backdrop stays pure black between chained slides');
+    }
+    assert.equal(state.slideIndex, slide);
+    state = advanceBlackCutsceneInput(state);
+    assert.equal(state.phase, 'waiting');
+  }
+
+  state = advanceBlackCutsceneInput(state);
+  assert.equal(state.phase, 'fade_out');
+  let finished = false;
+  for (let i = 0; i < 30; i++) {
+    const res = stepBlackCutscene(state, 0.1);
+    state = res.next;
+    if (res.finished) {
+      finished = true;
+      break;
+    }
+  }
+  assert.equal(finished, true);
+  assert.equal(state.active, false);
+
+  let charState = startBlackCutscene('amanita_workshop', 'en');
+  for (let i = 0; i < 12; i++) {
+    charState = stepBlackCutscene(charState, 0.1).next;
+  }
+  assert.equal(charState.phase, 'revealing');
+  charState = stepBlackCutscene(charState, 0.05).next;
+  const charView = buildBlackCutsceneHudView(charState);
+  assert.ok(charView && charView.visibleText.length >= 1 && charView.visibleText.length <= 5);
+});
+
+test('sky title cutscene locks movement initially then unlocks while fading out slowly', () => {
+  let sky = startSkyTitleCutscene();
+  assert.equal(sky.active, true);
+  assert.equal(sky.movementLocked, true);
+
+  const lockDuration = SKY_TITLE_FADE_IN_SEC + SKY_TITLE_LOCK_HOLD_SEC;
+  let elapsed = 0;
+  while (elapsed < lockDuration - 0.15) {
+    sky = stepSkyTitleCutscene(sky, 0.1);
+    elapsed += 0.1;
+    assert.equal(sky.movementLocked, true);
+  }
+  for (let i = 0; i < 5; i++) {
+    sky = stepSkyTitleCutscene(sky, 0.1);
+  }
+  assert.equal(sky.phase, 'fade_out');
+  assert.equal(sky.movementLocked, false);
+  assert.ok(sky.opacity > 0.5 && sky.opacity <= 1);
+
+  for (let i = 0; i < Math.ceil(SKY_TITLE_FADE_OUT_SEC / 0.1) + 2; i++) {
+    sky = stepSkyTitleCutscene(sky, 0.1);
+  }
+  assert.equal(sky.active, false);
+  assert.equal(sky.opacity, 0);
+});
+
+test('amanita staging, landmark zone detectors, breath_revelation gate, and save persistence work properly', () => {
+  let staging = startAmanitaStaging(0.5, -0.1);
+  let sawPositiveYaw = false;
+  let sawNegativeYaw = false;
+  let completed = false;
+  for (let i = 0; i < Math.ceil(AMANITA_STAGING_DURATION_SEC / 0.05) + 2; i++) {
+    const res = stepAmanitaStaging(staging, 0.05);
+    staging = res.next;
+    if (staging.yawOffset > 0.15) sawPositiveYaw = true;
+    if (staging.yawOffset < -0.15) sawNegativeYaw = true;
+    if (res.completed) {
+      completed = true;
+      break;
+    }
+  }
+  assert.equal(sawPositiveYaw, true);
+  assert.equal(sawNegativeYaw, true);
+  assert.equal(completed, true);
+
+  assert.equal(
+    isPointInAmanitaWorkshop(
+      TOWN_A.x + AMANITA_WORKSHOP_LOCAL.centerX,
+      TOWN_A.z + AMANITA_WORKSHOP_LOCAL.centerZ
+    ),
+    true
+  );
+  assert.equal(
+    isPointInMirrorMeetingHall(
+      TOWN_B.x + MIRROR_MEETING_HALL_LOCAL.centerX,
+      TOWN_B.z + MIRROR_MEETING_HALL_LOCAL.centerZ
+    ),
+    true
+  );
+  assert.equal(isPointAtThreeKeysAltar(THREE_KEYS_CLEARING.x, THREE_KEYS_CLEARING.z), true);
+
+  const tracker = createInitialHardNightTracker();
+  tracker.spentNightOutsideSeconds = 45;
+  tracker.facedColdOrRain = true;
+
+  assert.equal(
+    canTriggerBreathRevelation({
+      completedDeliveriesCount: 14,
+      alreadySeen: false,
+      tracker,
+      healthRatio: 0.4,
+      staminaRatio: 0.4,
+      oilRatio: 0.2,
+      openingDoorFromOutside: true,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerBreathRevelation({
+      completedDeliveriesCount: 15,
+      alreadySeen: false,
+      tracker,
+      healthRatio: 0.9,
+      staminaRatio: 0.9,
+      oilRatio: 0.9,
+      openingDoorFromOutside: true,
+    }),
+    false
+  );
+  assert.equal(
+    canTriggerBreathRevelation({
+      completedDeliveriesCount: 15,
+      alreadySeen: false,
+      tracker,
+      healthRatio: 0.5,
+      staminaRatio: 0.9,
+      oilRatio: 0.9,
+      openingDoorFromOutside: true,
+    }),
+    true
+  );
+  assert.equal(
+    canTriggerBreathRevelation({
+      completedDeliveriesCount: 15,
+      alreadySeen: true,
+      tracker,
+      healthRatio: 0.3,
+      staminaRatio: 0.3,
+      oilRatio: 0.2,
+      openingDoorFromOutside: true,
+    }),
+    false
+  );
+
+  let flags = sanitizeNarrativeCutsceneFlags({ opening: true, unknown_id: true });
+  assert.equal(hasSeenNarrativeCutscene(flags, 'opening'), true);
+  assert.equal(hasSeenNarrativeCutscene(flags, 'mirror_1'), false);
+  flags = markNarrativeCutsceneSeen(flags, 'mirror_1');
+  assert.equal(hasSeenNarrativeCutscene(flags, 'mirror_1'), true);
+
+  const saved = sanitizeSerializableProgress({
+    version: 1,
+    day: 5,
+    hourFloat: 20,
+    score: 100,
+    bestScore: 200,
+    barkCoins: 50,
+    bestiary: {
+      unlocked: true,
+      discoveredIds: [],
+      lastPage: 0,
+      narrativeCutscenes: flags,
+      monsterPhotosTaken: 10,
+    },
+  });
+  assert.ok(saved);
+  assert.ok(Object.keys(saved).length <= 40);
+  assert.equal(saved.bestiary?.narrativeCutscenes?.opening, true);
+  assert.equal(saved.bestiary?.narrativeCutscenes?.mirror_1, true);
+  assert.equal(saved.bestiary?.monsterPhotosTaken, 10);
+});
+
+test('after breath_revelation is seen, crouched Muscimol causes nearby fog monsters to pause momentarily before acting', () => {
+  const m = createMonsterSimState('crouch-notice-test', 'tall_big_eyes', 0, 10);
+  const ev = stepMonsterAI(
+    m,
+    {
+      x: 0,
+      z: 0,
+      forwardX: 0,
+      forwardZ: 1,
+      speed: 0.8,
+      lookDelta: 0,
+      lanternState: 'low',
+      isMounted: false,
+      inCabin: false,
+      speedMult: 1,
+      crouching: true,
+      breathRevelationSeen: true,
+    },
+    0.05
+  );
+  assert.ok(
+    (m.crouchNoticeTimer ?? 0) > 0.5,
+    'Monster briefly pauses and turns head when noticing crouched Muscimol post-revelation'
+  );
+  assert.equal(Boolean(ev.triggeredJumpscare), false);
+});
+
+
+
 
 

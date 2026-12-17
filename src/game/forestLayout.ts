@@ -16,6 +16,7 @@ import {
   sampleRoutePoint,
 } from './routes';
 import { TOWN_HALF_EXTENT } from './townLayout';
+import { THREE_KEYS_CLEARING } from './worldLoreLandmarks';
 import type { TownId } from './types';
 
 export interface PineTreePlacement {
@@ -45,7 +46,7 @@ export interface FullMapForestLayout {
 }
 
 const TOWN_CENTERS = [TOWN_A, TOWN_B, TOWN_C];
-const TOWN_CLEAR_HALF = TOWN_HALF_EXTENT + 6.5; // 37.5m clean clearing around 62x62m towns
+const TOWN_CLEAR_HALF = TOWN_HALF_EXTENT + 11.5; // 42.5m clearing covers Amanita workshop, giant willows & town edge lakes
 
 export function isForestPointClearOfLandmarks(
   tx: number,
@@ -55,11 +56,21 @@ export function isForestPointClearOfLandmarks(
   if (Math.hypot(tx, tz) > WORLD_RADIUS - 14) return false;
   if (Math.hypot(tx - CABIN_CENTER.x, tz - CABIN_CENTER.z) < 12.8) return false;
   if (Math.hypot(tx - PIER_CENTER.x, tz - PIER_CENTER.z) < 11.8) return false;
+  if (
+    Math.hypot(tx - THREE_KEYS_CLEARING.x, tz - THREE_KEYS_CLEARING.z) <
+    THREE_KEYS_CLEARING.plateauInnerRadius + 1.5
+  ) {
+    return false;
+  }
 
   for (const town of TOWN_CENTERS) {
+    const extraX = town === TOWN_B ? 10.0 : 0;
+    const extraZPos = town === TOWN_B ? 9.0 : 2.5;
     if (
-      Math.abs(tx - town.x) < TOWN_CLEAR_HALF &&
-      Math.abs(tz - town.z) < TOWN_CLEAR_HALF
+      tx > town.x - TOWN_CLEAR_HALF - extraX &&
+      tx < town.x + TOWN_CLEAR_HALF + extraX &&
+      tz > town.z - TOWN_CLEAR_HALF &&
+      tz < town.z + TOWN_CLEAR_HALF + extraZPos
     ) {
       return false;
     }

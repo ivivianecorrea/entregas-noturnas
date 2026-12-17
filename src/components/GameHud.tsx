@@ -578,6 +578,9 @@ const GameHudInner: React.FC<GameHudProps> = ({
   if (hud.mirrorFocusActive) {
     return null;
   }
+  if (hud.narrativeCutscene?.active && !hud.wakeCutscene.active) {
+    return null;
+  }
 
   if (hud.wakeCutscene.active) {
     const {
@@ -602,7 +605,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
 
     return (
       <div
-        className="pointer-events-auto fixed inset-0 z-20 flex cursor-pointer flex-col justify-between select-none"
+        className={`${hud.narrativeCutscene?.active ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} fixed inset-0 z-20 flex flex-col justify-between select-none`}
         role="button"
         tabIndex={0}
         aria-label={en ? 'Skip intro cutscene' : 'Pular cena inicial'}

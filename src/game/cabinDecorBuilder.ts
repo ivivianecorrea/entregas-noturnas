@@ -1307,6 +1307,36 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
   brassStand.position.set(-0.45, 0.785, 0.15);
 
+  // Apothecary balance scale (balança simples) at back-center of desk, clear of collectible items
+  const deskScaleGroup = new THREE.Group();
+  deskScaleGroup.position.set(0.04, 0.772, -0.21);
+  deskScaleGroup.rotation.y = -0.14;
+  const scaleBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.022, 0.085)), deskDarkMat);
+  scaleBase.position.y = 0.011;
+  const scalePillar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.016, 0.22, 6)), mats.brassMat);
+  scalePillar.position.y = 0.132;
+  const scaleFinial = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.018, 0)), mats.brassMat);
+  scaleFinial.position.y = 0.248;
+  const scaleBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.012, 0.014)), mats.brassMat);
+  scaleBeam.position.y = 0.228;
+  scaleBeam.rotation.z = 0.04;
+  const scalePanGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.036, 0.012, 8));
+  const scaleCordGeo = trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.115, 4));
+  for (const side of [-1, 1] as const) {
+    const px = side * 0.105;
+    const py = 0.116 + side * 0.004;
+    const cordL = new THREE.Mesh(scaleCordGeo, mats.brassMat);
+    cordL.position.set(px - 0.018, py + 0.056, 0);
+    cordL.rotation.z = -0.18;
+    const cordR = new THREE.Mesh(scaleCordGeo, mats.brassMat);
+    cordR.position.set(px + 0.018, py + 0.056, 0);
+    cordR.rotation.z = 0.18;
+    const pan = new THREE.Mesh(scalePanGeo, mats.brassMat);
+    pan.position.set(px, py, 0);
+    deskScaleGroup.add(cordL, cordR, pan);
+  }
+  deskScaleGroup.add(scaleBase, scalePillar, scaleFinial, scaleBeam);
+
   studyDeskGroup.add(
     deskTop,
     deskApron,
@@ -1326,7 +1356,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     quill,
     researchVial,
     researchVialHalo,
-    brassStand
+    brassStand,
+    deskScaleGroup
   );
 
   // Wooden study chair slightly angled in front of desk
@@ -1835,6 +1866,57 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   buildFloorBasket(1.42, 0.2, -2.92, 0.18);
   // Back-left tucked between cauldron bench & back wall
   buildCornerCrate(-1.26, 0.2, -2.95, 0.42, 0.34, 0.38, -0.1);
+
+  // Discreet corner (East wall nook between oil barrel & study desk): old sealed empty crate
+  const oldSealedCrate = new THREE.Group();
+  oldSealedCrate.position.set(2.88, 0.2, -1.49);
+  oldSealedCrate.rotation.y = -0.22;
+  const oldCrateWoodMat = mats.makeMat({ color: 0x4f3524, map: mats.barkMat.map });
+  const oldCrateDarkMat = mats.makeMat({ color: 0x15100d });
+  const oldWaxSealMat = mats.makeMat({ color: 0x7a1c1a, emissive: 0x260606, emissiveIntensity: 0.28 });
+  const oldIronMat = mats.makeMat({ color: 0x2c2b30 });
+  // Hollow box walls so any peep through the slatted top shows dark empty interior
+  const ocBottom = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.03, 0.34)), oldCrateWoodMat);
+  ocBottom.position.y = 0.015;
+  const ocHollow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.22, 0.28)), oldCrateDarkMat);
+  ocHollow.position.y = 0.14;
+  const ocWallFBGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.26, 0.03));
+  const ocWallF = new THREE.Mesh(ocWallFBGeo, oldCrateWoodMat);
+  ocWallF.position.set(0, 0.145, 0.155);
+  const ocWallB = new THREE.Mesh(ocWallFBGeo, oldCrateWoodMat);
+  ocWallB.position.set(0, 0.145, -0.155);
+  const ocWallLRGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.26, 0.28));
+  const ocWallL = new THREE.Mesh(ocWallLRGeo, oldCrateWoodMat);
+  ocWallL.position.set(-0.165, 0.145, 0);
+  const ocWallR = new THREE.Mesh(ocWallLRGeo, oldCrateWoodMat);
+  ocWallR.position.set(0.165, 0.145, 0);
+  // Slatted lid boards leaving dark empty seam visible + strapped iron/wax seal across center
+  const ocLidSlatGeo = trackGeo(new THREE.BoxGeometry(0.38, 0.028, 0.13));
+  const ocLidBack = new THREE.Mesh(ocLidSlatGeo, oldCrateWoodMat);
+  ocLidBack.position.set(0, 0.285, -0.095);
+  const ocLidFront = new THREE.Mesh(ocLidSlatGeo, oldCrateWoodMat);
+  ocLidFront.position.set(0, 0.285, 0.095);
+  const ocStrap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.034, 0.36)), oldIronMat);
+  ocStrap.position.set(0, 0.292, 0);
+  const ocFrontClasp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.095, 0.018)), oldIronMat);
+  ocFrontClasp.position.set(0, 0.24, 0.175);
+  const ocSealDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.016, 8)), oldWaxSealMat);
+  ocSealDisc.rotation.x = Math.PI / 2;
+  ocSealDisc.position.set(0, 0.228, 0.186);
+  oldSealedCrate.add(
+    ocBottom,
+    ocHollow,
+    ocWallF,
+    ocWallB,
+    ocWallL,
+    ocWallR,
+    ocLidBack,
+    ocLidFront,
+    ocStrap,
+    ocFrontClasp,
+    ocSealDisc
+  );
+  interiorDetailGroup.add(oldSealedCrate);
 
   // =========================================================================
   // 5. WARM HEARTH BRAZIER, STOVE GRATE, CANDLES & LUMINOUS ACCENTS

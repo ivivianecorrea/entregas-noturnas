@@ -41,6 +41,10 @@ import {
   sanitizeTownReputation,
 } from './townReputation';
 import {
+  sanitizeNarrativeCutsceneFlags,
+  type NarrativeCutsceneFlags,
+} from './narrativeCutscenes';
+import {
   sanitizeTutorialProgress,
   type TutorialProgressState,
 } from './tutorialSystem';
@@ -103,6 +107,8 @@ export interface SerializableBestiaryProgress {
   tutorialProgress?: TutorialProgressState;
   hasMushroomCoat?: boolean;
   wearingMushroomCoat?: boolean;
+  narrativeCutscenes?: NarrativeCutsceneFlags;
+  monsterPhotosTaken?: number;
 }
 
 export interface SerializableGameProgress {
@@ -591,6 +597,8 @@ export function sanitizeSerializableProgress(
       }),
       hasMushroomCoat,
       wearingMushroomCoat,
+      narrativeCutscenes: sanitizeNarrativeCutsceneFlags(src.bestiary?.narrativeCutscenes),
+      monsterPhotosTaken: Math.min(9999, intNonNeg(src.bestiary?.monsterPhotosTaken, 0)),
     },
   };
 }
