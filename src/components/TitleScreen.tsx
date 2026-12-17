@@ -9,7 +9,6 @@ import type { ActiveControlMode, DifficultyId } from '../game/types';
 import { PixelGearIcon } from './PixelGearIcon';
 
 interface TitleScreenProps {
-  bestScore: number;
   difficulty: DifficultyId;
   language: GameLanguage;
   activeControlMode: ActiveControlMode;
@@ -84,7 +83,6 @@ const PixelGlobeIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 );
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
-  bestScore,
   difficulty,
   language,
   activeControlMode,
@@ -249,12 +247,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               >
                 &gt; {en ? 'Start Shift' : 'Iniciar Turno'}
               </button>
-            )}
-
-            {bestScore > 0 && (
-              <span className="text-sm font-bold text-white sm:text-lg">
-                {en ? 'Best:' : 'Recorde:'} {bestScore} pts
-              </span>
             )}
           </div>
         </div>

@@ -1161,7 +1161,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
       {/* TOP BAR (Totally Transparent, White Text + Hard Black Shadow) */}
       <div className="flex items-start justify-between gap-6">
         {/* Top-Left: 1. Day/Time -> 2. Weather/Temp -> 3. Urgent Orders (only when active) */}
-        <div className="ps1-hud-text flex max-w-sm flex-col items-start gap-1.5 text-left lg:max-w-md">
+        <div className="ps1-hud-text flex min-w-0 max-w-[calc(100vw-13rem)] flex-col items-start gap-1.5 text-left sm:max-w-xl lg:max-w-2xl">
           {/* 1. Horário e Dia */}
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xl font-bold leading-normal">
             <div className="flex items-center gap-2">
@@ -1278,49 +1278,53 @@ const GameHudInner: React.FC<GameHudProps> = ({
             </div>
           )}
           {hud.hasRaincoat && hud.wearingRaincoat && (
-            <div className="coat-equip-settle flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold leading-snug text-[#ffe885]">
-              <span className="inline-flex items-center gap-1.5">
+            <div className="coat-equip-settle flex items-start gap-1.5 text-sm font-bold leading-snug text-[#ffe885]">
+              <span className="mt-[2px] inline-flex shrink-0">
                 <PixelRaincoatIcon size={15} worn />
+              </span>
+              <span className="min-w-0 leading-snug">
                 <span>
                   {en ? 'Raincoat · Rain Protection' : 'Capa de Chuva · Proteção contra Chuva'}
                 </span>
+                {!isTouch && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onUnequipRaincoat();
+                    }}
+                    className="ps1-hud-btn pointer-events-auto ml-2 inline cursor-pointer whitespace-nowrap !p-0 align-baseline text-sm font-bold leading-snug text-white"
+                  >
+                    {en ? '[V] Remove' : '[V] Tirar'}
+                  </button>
+                )}
               </span>
-              {!isTouch && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onUnequipRaincoat();
-                  }}
-                  className="ps1-hud-btn pointer-events-auto cursor-pointer whitespace-nowrap text-sm font-bold leading-snug"
-                >
-                  {en ? '[V] Remove' : '[V] Tirar'}
-                </button>
-              )}
             </div>
           )}
           {hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (
-            <div className="coat-equip-settle flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold leading-snug text-[#f6d0a4]">
-              <span className="inline-flex items-center gap-1.5">
+            <div className="coat-equip-settle flex items-start gap-1.5 text-sm font-bold leading-snug text-[#f6d0a4]">
+              <span className="mt-[2px] inline-flex shrink-0">
                 <PixelMushroomCoatIcon size={15} worn />
+              </span>
+              <span className="min-w-0 leading-snug">
                 <span>
                   {en ? 'Mushroom Coat · Thermal Warmth' : 'Casaco de Cogumelos · Isolamento Térmico'}
                 </span>
+                {!isTouch && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onUnequipMushroomCoat();
+                    }}
+                    className="ps1-hud-btn pointer-events-auto ml-2 inline cursor-pointer whitespace-nowrap !p-0 align-baseline text-sm font-bold leading-snug text-white"
+                  >
+                    {en ? '[V] Remove' : '[V] Tirar'}
+                  </button>
+                )}
               </span>
-              {!isTouch && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onUnequipMushroomCoat();
-                  }}
-                  className="ps1-hud-btn pointer-events-auto cursor-pointer whitespace-nowrap text-sm font-bold leading-snug"
-                >
-                  {en ? '[V] Remove' : '[V] Tirar'}
-                </button>
-              )}
             </div>
           )}
           {hud.hasCold ? (
@@ -1368,7 +1372,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
         </div>
 
         {/* Top-Right: Achievements + Pause Button + Bark Coins */}
-        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+        <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-1.5">
           <div className="flex items-center gap-2.5">
             <button
               type="button"

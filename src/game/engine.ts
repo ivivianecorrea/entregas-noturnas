@@ -464,6 +464,7 @@ import {
   advanceBlackCutsceneInput,
   buildBlackCutsceneHudView,
   canTriggerBreathRevelation,
+  computeSkyTitleFraming,
   computeSkyTitleWorldDimensions,
   createInitialAmanitaStagingState,
   createInitialBlackCutsceneState,
@@ -480,6 +481,7 @@ import {
   isSpeakableCutsceneToken,
   markNarrativeCutsceneSeen,
   NARRATIVE_CUTSCENE_SCRIPTS,
+  normalizeAngleRad,
   sanitizeNarrativeCutsceneFlags,
   SKY_TITLE_CANVAS_HEIGHT,
   SKY_TITLE_CANVAS_WIDTH,
@@ -1388,9 +1390,21 @@ export class VesperaEngine {
       opacity: 0,
       depthWrite: false,
       depthTest: true,
-      fog: false,
+      fog: true,
       side: THREE.DoubleSide,
     });
+    this.skyTitleMat.customProgramCacheKey = () => 'sky-title-mist-v1';
+    this.skyTitleMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <fog_fragment>',
+        `
+        #ifdef USE_FOG
+          float titleFogFactor = smoothstep(fogNear, max(fogFar * 2.75, 56.0), vFogDepth) * 0.4;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, titleFogFactor);
+        #endif
+        `
+      );
+    };
     this.skyTitleMesh = new THREE.Mesh(this.skyTitleGeo, this.skyTitleMat);
     this.skyTitleMesh.visible = false;
     this.skyTitleMesh.frustumCulled = false;
@@ -7856,7 +7870,7 @@ export class VesperaEngine {
     this.fog.near = this._baseFogNear;
     this.fog.far = this._baseFogFar + flash * (isNearFlash ? 28 : 11);
     const desiredCamFar = Math.max(
-      this.skyTitleState.active ? 46 : 24,
+      this.skyTitleState.active ? SKY_TITLE_DISTANCE + 30 : 24,
       this.fog.far + 8
     );
     if (Math.abs(this.camera.far - desiredCamFar) > 0.25) {
@@ -10096,7 +10110,12 @@ export class VesperaEngine {
     } else if (skyTitleLocked) {
       yawDelta = 0;
       pitchDelta = 0;
-      this.body.pitch += (0.24 - this.body.pitch) * (1 - Math.exp(-3.4 * dt));
+      this.pendingYawDelta = 0;
+      this.pendingPitchDelta = 0;
+      const yawDiff = normalizeAngleRad(this.skyTitleState.targetYaw - this.body.yaw);
+      this.body.yaw += yawDiff * (1 - Math.exp(-3.8 * dt));
+      this.body.pitch +=
+        (this.skyTitleState.targetPitch - this.body.pitch) * (1 - Math.exp(-3.4 * dt));
       this.body.vx = 0;
       this.body.vz = 0;
       this.jumpJustPressed = false;
@@ -10439,16 +10458,33 @@ export class VesperaEngine {
           this.narrativeCutscenesSeen,
           'title_sky'
         );
-        this.skyTitleState = startSkyTitleCutscene();
-        const fx = -Math.sin(this.body.yaw);
-        const fz = -Math.cos(this.body.yaw);
+        const dfPos = this.world.dragonflyGroup.position;
+        const dx = dfPos.x - this.body.x;
+        const dz = dfPos.z - this.body.z;
+        const horizDist = Math.hypot(dx, dz);
+        const dirX = horizDist > 0.25 ? dx / horizDist : -Math.sin(this.body.yaw);
+        const dirZ = horizDist > 0.25 ? dz / horizDist : -Math.cos(this.body.yaw);
+        const prelimTitleX = this.body.x + dirX * SKY_TITLE_DISTANCE;
+        const prelimTitleZ = this.body.z + dirZ * SKY_TITLE_DISTANCE;
+        const framing = computeSkyTitleFraming({
+          playerX: this.body.x,
+          playerEyeY: this.body.y + PLAYER_EYE_HEIGHT,
+          playerZ: this.body.z,
+          dragonflyX: dfPos.x,
+          dragonflyY: dfPos.y,
+          dragonflyZ: dfPos.z,
+          fallbackYaw: this.body.yaw,
+          titleGroundY: groundHeightAt(prelimTitleX, prelimTitleZ),
+        });
+        this.skyTitleState = startSkyTitleCutscene({
+          targetYaw: framing.targetYaw,
+          targetPitch: framing.targetPitch,
+        });
+        this.body.vx = 0;
+        this.body.vz = 0;
         this.updateSkyTitleTexture();
-        this.skyTitleMesh.position.set(
-          this.body.x + fx * SKY_TITLE_DISTANCE,
-          SKY_TITLE_HEIGHT_Y,
-          this.body.z + fz * SKY_TITLE_DISTANCE
-        );
-        this.skyTitleMesh.lookAt(this.body.x, SKY_TITLE_HEIGHT_Y, this.body.z);
+        this.skyTitleMesh.position.set(framing.titleX, framing.titleY, framing.titleZ);
+        this.skyTitleMesh.lookAt(this.body.x, framing.titleY, this.body.z);
         this.syncSkyTitleScale();
         this.skyTitleMat.opacity = 0;
         this.skyTitleMesh.visible = true;

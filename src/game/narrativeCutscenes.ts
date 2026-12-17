@@ -207,8 +207,70 @@ export function getSkyTitleText(language: GameLanguage): string {
 
 export const SKY_TITLE_CANVAS_WIDTH = 1024;
 export const SKY_TITLE_CANVAS_HEIGHT = 256;
-export const SKY_TITLE_DISTANCE = 28;
-export const SKY_TITLE_HEIGHT_Y = 12.8;
+export const SKY_TITLE_DISTANCE = 44;
+export const SKY_TITLE_HEIGHT_Y = 9.4;
+
+export interface SkyTitleFramingInput {
+  playerX: number;
+  playerEyeY: number;
+  playerZ: number;
+  dragonflyX: number;
+  dragonflyY: number;
+  dragonflyZ: number;
+  fallbackYaw: number;
+  titleGroundY?: number;
+}
+
+export interface SkyTitleFramingResult {
+  titleX: number;
+  titleY: number;
+  titleZ: number;
+  targetYaw: number;
+  targetPitch: number;
+}
+
+export function normalizeAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+export function computeSkyTitleFraming(
+  input: SkyTitleFramingInput
+): SkyTitleFramingResult {
+  const dx = input.dragonflyX - input.playerX;
+  const dz = input.dragonflyZ - input.playerZ;
+  const horizDist = Math.hypot(dx, dz);
+  let dirX: number;
+  let dirZ: number;
+  let targetYaw: number;
+  if (horizDist > 0.25) {
+    dirX = dx / horizDist;
+    dirZ = dz / horizDist;
+    targetYaw = Math.atan2(-dx, -dz);
+  } else {
+    dirX = -Math.sin(input.fallbackYaw);
+    dirZ = -Math.cos(input.fallbackYaw);
+    targetYaw = input.fallbackYaw;
+  }
+
+  const groundY = Number.isFinite(input.titleGroundY) ? (input.titleGroundY as number) : 0;
+  const titleX = input.playerX + dirX * SKY_TITLE_DISTANCE;
+  const titleZ = input.playerZ + dirZ * SKY_TITLE_DISTANCE;
+  const titleY = Math.max(input.playerEyeY + 7.2, groundY + SKY_TITLE_HEIGHT_Y);
+
+  const titlePitch = Math.atan2(titleY - input.playerEyeY, SKY_TITLE_DISTANCE);
+  const targetPitch = Math.min(0.24, Math.max(0.11, titlePitch - 0.04));
+
+  return {
+    titleX,
+    titleY,
+    titleZ,
+    targetYaw,
+    targetPitch,
+  };
+}
 
 export interface SkyTitleWorldDimensions {
   width: number;
@@ -979,6 +1041,8 @@ export interface SkyTitleState {
   timer: number;
   opacity: number;
   movementLocked: boolean;
+  targetYaw: number;
+  targetPitch: number;
 }
 
 export const SKY_TITLE_FADE_IN_SEC = 1.6;
@@ -992,16 +1056,23 @@ export function createInitialSkyTitleState(): SkyTitleState {
     timer: 0,
     opacity: 0,
     movementLocked: false,
+    targetYaw: 0,
+    targetPitch: 0.14,
   };
 }
 
-export function startSkyTitleCutscene(): SkyTitleState {
+export function startSkyTitleCutscene(framing?: {
+  targetYaw?: number;
+  targetPitch?: number;
+}): SkyTitleState {
   return {
     active: true,
     phase: 'fade_in',
     timer: 0,
     opacity: 0,
     movementLocked: true,
+    targetYaw: Number.isFinite(framing?.targetYaw) ? (framing!.targetYaw as number) : 0,
+    targetPitch: Number.isFinite(framing?.targetPitch) ? (framing!.targetPitch as number) : 0.14,
   };
 }
 
@@ -1017,6 +1088,7 @@ export function stepSkyTitleCutscene(
     const t = Math.min(1, nextTimer / SKY_TITLE_FADE_IN_SEC);
     if (t >= 1) {
       return {
+        ...state,
         active: true,
         phase: 'hold',
         timer: 0,
@@ -1025,6 +1097,7 @@ export function stepSkyTitleCutscene(
       };
     }
     return {
+      ...state,
       active: true,
       phase: 'fade_in',
       timer: nextTimer,
@@ -1036,6 +1109,7 @@ export function stepSkyTitleCutscene(
   if (state.phase === 'hold') {
     if (nextTimer >= SKY_TITLE_LOCK_HOLD_SEC) {
       return {
+        ...state,
         active: true,
         phase: 'fade_out',
         timer: 0,
@@ -1044,6 +1118,7 @@ export function stepSkyTitleCutscene(
       };
     }
     return {
+      ...state,
       active: true,
       phase: 'hold',
       timer: nextTimer,
@@ -1058,6 +1133,7 @@ export function stepSkyTitleCutscene(
     return createInitialSkyTitleState();
   }
   return {
+    ...state,
     active: true,
     phase: 'fade_out',
     timer: nextTimer,

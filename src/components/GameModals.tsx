@@ -289,21 +289,28 @@ export const GameModals: React.FC<GameModalsProps> = ({
               : 'As criaturas da mata arrastaram você para longe da estrada e sua vitalidade zerou.'}
           </p>
 
-          <div
-            className={`mt-5 grid grid-cols-3 gap-3 border-y-2 ${dividerClass} py-4 text-center`}
-          >
-            <div className={`${boxClass} p-3`}>
-              <div className="text-base text-white">{en ? 'Deliveries' : 'Entregas'}</div>
-              <div className="mt-1 text-xl font-bold text-white">{deliveredCount}</div>
-            </div>
-            <div className={`${boxClass} p-3`}>
-              <div className="text-base text-white">{en ? 'Score' : 'Pontuação'}</div>
-              <div className="mt-1 text-xl font-bold text-white">{hud.score}</div>
-            </div>
-            <div className={`${boxClass} p-3`}>
-              <div className="text-base text-white">{en ? 'Best' : 'Recorde'}</div>
-              <div className="mt-1 text-xl font-bold text-white">{hud.bestScore}</div>
-            </div>
+          <div className={`mt-5 border-y-2 ${dividerClass} py-4 text-center`}>
+            {isVictory ? (
+              <div className={`${boxClass} w-full px-4 py-3.5 text-center`}>
+                <div className="text-base text-white">{en ? 'Deliveries' : 'Entregas'}</div>
+                <div className="mt-1 text-2xl font-bold text-white">{deliveredCount}</div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-3">
+                <div className={`${boxClass} p-3`}>
+                  <div className="text-base text-white">{en ? 'Deliveries' : 'Entregas'}</div>
+                  <div className="mt-1 text-xl font-bold text-white">{deliveredCount}</div>
+                </div>
+                <div className={`${boxClass} p-3`}>
+                  <div className="text-base text-white">{en ? 'Score' : 'Pontuação'}</div>
+                  <div className="mt-1 text-xl font-bold text-white">{hud.score}</div>
+                </div>
+                <div className={`${boxClass} p-3`}>
+                  <div className="text-base text-white">{en ? 'Best' : 'Recorde'}</div>
+                  <div className="mt-1 text-xl font-bold text-white">{hud.bestScore}</div>
+                </div>
+              </div>
+            )}
           </div>
 
           {isVictory && (hud.lastTutorialDayRewardText || hud.tutorialRewardGranted) && (

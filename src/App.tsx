@@ -692,7 +692,6 @@ export default function App() {
 
         {hud.mode === 'title' && (
           <TitleScreen
-            bestScore={hud.bestScore}
             difficulty={hud.settings.difficulty}
             language={hud.settings.language}
             activeControlMode={hud.activeControlMode}

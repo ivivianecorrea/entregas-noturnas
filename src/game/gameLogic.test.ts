@@ -15610,6 +15610,7 @@ import {
   buildBlackCutsceneHudView,
   canTriggerBreathRevelation,
   canTriggerForestNightDay7,
+  computeSkyTitleFraming,
   computeSkyTitleWorldDimensions,
   createInitialHardNightTracker,
   fitSkyTitleCanvasLines,
@@ -15624,6 +15625,7 @@ import {
   markNarrativeCutsceneSeen,
   NARRATIVE_CUTSCENE_IDS,
   NARRATIVE_CUTSCENE_SCRIPTS,
+  normalizeAngleRad,
   sanitizeNarrativeCutsceneFlags,
   SKY_TITLE_CANVAS_HEIGHT,
   SKY_TITLE_CANVAS_WIDTH,
@@ -16065,7 +16067,10 @@ test('Night sky title fits both languages inside safe canvas margins without cli
   const expectedVisibleWidth = 2 * SKY_TITLE_DISTANCE * Math.tan((70 * Math.PI) / 360) * (16 / 9);
   assert.ok(Math.abs(dims.width - expectedVisibleWidth * 0.9) < 0.01);
   assert.ok(Math.abs(dims.width / dims.height - 4) < 0.001);
-  assert.ok(SKY_TITLE_HEIGHT_Y >= 12 && SKY_TITLE_DISTANCE < 35);
+  assert.ok(
+    SKY_TITLE_HEIGHT_Y >= 8.5 && SKY_TITLE_HEIGHT_Y <= 11.2 && SKY_TITLE_DISTANCE >= 40,
+    `Sky title sits at treetop height (${SKY_TITLE_HEIGHT_Y}m) behind foreground trees (${SKY_TITLE_DISTANCE}m)`
+  );
 });
 
 test('All 3 town citizens displace along real street routes without getting stuck walking in place', () => {
@@ -16860,6 +16865,135 @@ test('black-screen narrative cutscenes emit 1 muffled 8-bit typewriter cue per l
   assert.ok(overlaySrc.includes('onStopAudioRef'));
 });
 
+test('Equipped raincoat and mushroom coat HUD badges share inline [V] Tirar layout beside the icon', () => {
+  const hudSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url)),
+    'utf8'
+  );
 
+  const rainStart = hudSrc.indexOf('{hud.hasRaincoat && hud.wearingRaincoat && (');
+  const mushStart = hudSrc.indexOf('{hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (');
+  assert.ok(rainStart !== -1 && mushStart !== -1);
 
+  const rainBlock = hudSrc.slice(rainStart, mushStart);
+  const mushBlock = hudSrc.slice(mushStart, mushStart + 1150);
 
+  for (const [name, block] of [
+    ['raincoat', rainBlock],
+    ['mushroomCoat', mushBlock],
+  ] as const) {
+    assert.ok(block.includes('flex items-start gap-1.5'), `${name} anchors icon on left`);
+    assert.ok(block.includes('shrink-0'), `${name} protects icon width from text overlap`);
+    assert.ok(block.includes('min-w-0 leading-snug'), `${name} places label + [V] Tirar in shared inline text block`);
+    assert.ok(block.includes('inline cursor-pointer whitespace-nowrap !p-0 align-baseline'), `${name} keeps [V] Tirar inline without detached bottom line`);
+    assert.ok(!block.includes('flex-wrap items-center gap-x-2'), `${name} must not flex-wrap button onto detached bottom row`);
+  }
+});
+
+test('Night exit sky title frames dragonfly + treetops regardless of exit direction and blends with forest mist behind trees', () => {
+  // 1. Player exits cabin facing sideways/backwards; framing still centers title directly behind dragonfly
+  const framing = computeSkyTitleFraming({
+    playerX: 0,
+    playerEyeY: 1.72,
+    playerZ: 4.5,
+    dragonflyX: 0,
+    dragonflyY: 0.85,
+    dragonflyZ: 14.4,
+    fallbackYaw: 0.4,
+    titleGroundY: 0,
+  });
+
+  // Direction from player (0, 4.5) through dragonfly (0, 14.4) points along +Z (yaw = PI)
+  assert.ok(Math.abs(normalizeAngleRad(framing.targetYaw - Math.PI)) < 0.001);
+  assert.ok(Math.abs(framing.titleX - 0) < 0.01);
+  assert.ok(Math.abs(framing.titleZ - (4.5 + SKY_TITLE_DISTANCE)) < 0.01);
+  assert.ok(framing.titleY >= 9.0 && framing.titleY <= 11.0);
+  assert.ok(framing.targetPitch > 0.1 && framing.targetPitch < 0.25);
+
+  // Shortest-angle normalization always picks <= PI magnitude turn
+  assert.ok(Math.abs(normalizeAngleRad(Math.PI * 1.9)) < 0.4);
+  assert.ok(Math.abs(normalizeAngleRad(-Math.PI * 1.9)) < 0.4);
+
+  // 2. SkyTitleState carries framing targetYaw/targetPitch and releases lock during fade_out
+  let sky = startSkyTitleCutscene({
+    targetYaw: framing.targetYaw,
+    targetPitch: framing.targetPitch,
+  });
+  assert.equal(sky.targetYaw, framing.targetYaw);
+  assert.equal(sky.targetPitch, framing.targetPitch);
+  assert.equal(sky.movementLocked, true);
+  for (let i = 0; i < 30; i++) {
+    sky = stepSkyTitleCutscene(sky, 0.1);
+  }
+  assert.equal(sky.phase, 'fade_out');
+  assert.equal(sky.movementLocked, false);
+  assert.equal(sky.targetYaw, framing.targetYaw);
+
+  // 3. Engine wires camera yaw+pitch smoothing, far plane expansion, and depth-tested mist shader
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(engineSrc.includes('computeSkyTitleFraming({'));
+  assert.ok(engineSrc.includes('normalizeAngleRad(this.skyTitleState.targetYaw - this.body.yaw)'));
+  assert.ok(engineSrc.includes('SKY_TITLE_DISTANCE + 30'));
+  assert.ok(engineSrc.includes("shader.fragmentShader.replace(\n        '#include <fog_fragment>'"));
+  assert.ok(engineSrc.includes('depthTest: true'));
+});
+
+test('Day Complete modal removes Score/Best cards and renders full-width centered Deliveries card', () => {
+  const modalsSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/GameModals.tsx', import.meta.url)),
+    'utf8'
+  );
+  const victoryBranchStart = modalsSrc.indexOf('{isVictory ? (');
+  const nonVictoryStart = modalsSrc.indexOf(') : (', victoryBranchStart);
+  assert.ok(victoryBranchStart !== -1 && nonVictoryStart !== -1);
+  const victoryMetricsSlice = modalsSrc.slice(victoryBranchStart, nonVictoryStart);
+
+  assert.ok(victoryMetricsSlice.includes('w-full'));
+  assert.ok(victoryMetricsSlice.includes('{deliveredCount}'));
+  assert.ok(victoryMetricsSlice.includes('Entregas'));
+  assert.equal(victoryMetricsSlice.includes('Pontuação'), false);
+  assert.equal(victoryMetricsSlice.includes('Recorde'), false);
+  assert.equal(victoryMetricsSlice.includes('hud.score'), false);
+  assert.equal(victoryMetricsSlice.includes('hud.bestScore'), false);
+  assert.ok(modalsSrc.includes('Acordar na Tarde Seguinte'));
+  assert.ok(modalsSrc.includes('Voltar ao Título'));
+  assert.ok(modalsSrc.includes('lastTutorialDayRewardText'));
+});
+
+test('TitleScreen omits Recorde / Best pts indicator while preserving buttons, translations, and bestScore persistence', () => {
+  const titleSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/TitleScreen.tsx', import.meta.url)),
+    'utf8'
+  );
+  const appSrc = fs.readFileSync(
+    fileURLToPath(new URL('../App.tsx', import.meta.url)),
+    'utf8'
+  );
+  const saveSrc = fs.readFileSync(
+    fileURLToPath(new URL('./saveData.ts', import.meta.url)),
+    'utf8'
+  );
+
+  assert.equal(titleSrc.includes('Recorde:'), false);
+  assert.equal(titleSrc.includes('Best:'), false);
+  assert.equal(titleSrc.includes('bestScore'), false);
+  assert.equal(titleSrc.includes(' pts'), false);
+
+  assert.ok(titleSrc.includes('Continuar (Dia'));
+  assert.ok(titleSrc.includes('Novo Turno'));
+  assert.ok(titleSrc.includes('Iniciar Turno'));
+  assert.ok(titleSrc.includes('Start Shift'));
+  assert.ok(titleSrc.includes('Difficulty'));
+  assert.ok(titleSrc.includes('Dificuldade'));
+
+  const titleUsageStart = appSrc.indexOf('<TitleScreen');
+  const titleUsageEnd = appSrc.indexOf('/>', titleUsageStart);
+  assert.ok(titleUsageStart !== -1 && titleUsageEnd !== -1);
+  const titleUsageSlice = appSrc.slice(titleUsageStart, titleUsageEnd);
+  assert.equal(titleUsageSlice.includes('bestScore'), false);
+
+  assert.ok(saveSrc.includes('bestScore'));
+});
