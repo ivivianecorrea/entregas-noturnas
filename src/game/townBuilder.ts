@@ -35,6 +35,13 @@ import {
   type TownDeliverySpot,
 } from './townLayout';
 import type { DeliveryOrder, InteractableInfo, ShopId, TownId } from './types';
+import {
+  buildVillagerModel,
+  createVillagerAppearanceProfile,
+  createVillagerAssetPool,
+  updateVillagerRigPose,
+  type VillagerRig,
+} from './villagerBuilder';
 
 export type VillagerRoutineState =
   | 'inside_house'
@@ -65,6 +72,7 @@ export interface TownResidentVisual {
   waypointIndex: number;
   speed: number;
   group: THREE.Group;
+  rig?: VillagerRig;
   baseY: number;
   phase: number;
   homeX: number;
@@ -208,8 +216,6 @@ export function updateTownVillagerRoutines(
   const clampedDt = Math.max(0, Math.min(0.1, dt));
   const nearTownDistSq = 78 * 78;
   for (const res of townResidents) {
-    if (res.role === 'shopkeeper') continue;
-
     // Distance gate so far-away city villagers stay cheap, while still advancing logical timer
     const center = TOWN_CENTER_BY_ID[res.townId];
     const nearTown =
@@ -218,6 +224,27 @@ export function updateTownVillagerRoutines(
       ((playerX - center.x) * (playerX - center.x) +
         (playerZ - center.z) * (playerZ - center.z) <=
         nearTownDistSq);
+    const localPlayerX = playerX !== undefined ? playerX - center.x : undefined;
+    const localPlayerZ = playerZ !== undefined ? playerZ - center.z : undefined;
+
+    if (res.role === 'shopkeeper') {
+      if (nearTown && res.rig) {
+        res.group.position.set(res.homeX, res.baseY, res.homeZ);
+        res.group.rotation.y = res.homeRotY;
+        updateVillagerRigPose(res.rig, {
+          dt: clampedDt,
+          elapsed,
+          phase: res.phase,
+          moving: false,
+          npcX: res.homeX,
+          npcZ: res.homeZ,
+          npcYaw: res.homeRotY,
+          playerX: localPlayerX,
+          playerZ: localPlayerZ,
+        });
+      }
+      continue;
+    }
 
     // Pinned delivery recipients ALWAYS stay inside their numbered house waiting for delivery
     if (res.role === 'recipient' && res.pinnedInside !== false) {
@@ -226,12 +253,21 @@ export function updateTownVillagerRoutines(
       res.currentZ = res.homeZ;
       res.group.visible = true;
       if (nearTown) {
-        res.group.position.set(
-          res.homeX,
-          res.baseY + Math.sin(elapsed * 2.2 + res.phase) * 0.04,
-          res.homeZ
-        );
+        res.group.position.set(res.homeX, res.baseY, res.homeZ);
         res.group.rotation.y = res.homeRotY;
+        if (res.rig) {
+          updateVillagerRigPose(res.rig, {
+            dt: clampedDt,
+            elapsed,
+            phase: res.phase,
+            moving: false,
+            npcX: res.homeX,
+            npcZ: res.homeZ,
+            npcYaw: res.homeRotY,
+            playerX: localPlayerX,
+            playerZ: localPlayerZ,
+          });
+        }
       }
       continue;
     }
@@ -243,6 +279,19 @@ export function updateTownVillagerRoutines(
       if (nearTown) {
         res.group.position.set(res.homeX, res.baseY, res.homeZ);
         res.group.rotation.y = res.homeRotY;
+        if (res.rig && res.group.visible) {
+          updateVillagerRigPose(res.rig, {
+            dt: clampedDt,
+            elapsed,
+            phase: res.phase,
+            moving: false,
+            npcX: res.homeX,
+            npcZ: res.homeZ,
+            npcYaw: res.homeRotY,
+            playerX: localPlayerX,
+            playerZ: localPlayerZ,
+          });
+        }
       }
       res.stateTimer -= clampedDt;
       if (res.stateTimer <= 0) {
@@ -312,10 +361,21 @@ export function updateTownVillagerRoutines(
         res.routineState === 'walking_street' ||
         res.routineState === 'returning_home' ||
         res.routineState === 'entering';
-      const bob = moving
-        ? Math.abs(Math.sin(elapsed * 8.5 + res.phase)) * 0.08
-        : Math.sin(elapsed * 2.2 + res.phase) * 0.03;
-      res.group.position.set(res.currentX, res.baseY + bob, res.currentZ);
+      res.group.position.set(res.currentX, res.baseY, res.currentZ);
+      if (res.rig) {
+        updateVillagerRigPose(res.rig, {
+          dt: clampedDt,
+          elapsed,
+          phase: res.phase,
+          moving,
+          speed: res.speed,
+          npcX: res.currentX,
+          npcZ: res.currentZ,
+          npcYaw: res.group.rotation.y,
+          playerX: localPlayerX,
+          playerZ: localPlayerZ,
+        });
+      }
     }
   }
 }
@@ -349,10 +409,7 @@ export function buildThreeTowns(
     emissive: 0x36c9a7,
     emissiveIntensity: 1.45,
   });
-  const npcCloakMatA = mats.makeMat({ color: 0x3f6e5c, map: mats.townWallMat.map });
-  const npcCloakMatB = mats.makeMat({ color: 0x3f4e7a, map: mats.townWallMat.map });
-  const npcCloakMatC = mats.makeMat({ color: 0x6e4438, map: mats.townWallMat.map });
-  const skinMat = mats.makeMat({ color: 0xe6c3a5 });
+  const villagerPool = createVillagerAssetPool(mats, trackGeo, textures);
   const shopInteriorWoodMat = mats.makeMat({ color: 0x5c3c24, map: mats.cabinWallMat.map });
   const shopDoorMat = mats.makeMat({ color: 0x3a2313, map: mats.barkMat.map });
   const shopWallTrimMat = mats.makeMat({ color: 0x2c1b10, map: mats.barkMat.map });
@@ -416,21 +473,25 @@ export function buildThreeTowns(
     );
   };
 
-  const makeNpcFigure = (cloakMat: THREE.Material, hatColorHex: number, phaseOffset: number) => {
-    const g = new THREE.Group();
-    g.userData.noMerge = true;
-    const cloak = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.36, 1.05, 6)), cloakMat);
-    cloak.position.y = 0.54;
-    const head = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.22, 0)), skinMat);
-    head.position.y = 1.24;
-    const hatMat = mats.makeMat({ color: hatColorHex });
-    const hatBrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 7)), hatMat);
-    hatBrim.position.y = 1.42;
-    const hatTop = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.24, 0.38, 6)), hatMat);
-    hatTop.position.y = 1.62;
-    g.add(cloak, head, hatBrim, hatTop);
-    npcGroups.push({ group: g, baseY: 0, phase: phaseOffset });
-    return g;
+  const makeNpcFigure = (
+    seedKey: string,
+    townId: TownId,
+    role: 'shopkeeper' | 'recipient' | 'townsfolk',
+    hatColorHex: number,
+    phaseOffset: number,
+    variantIndex: number,
+    baseY = 0.04
+  ) => {
+    const profile = createVillagerAppearanceProfile({
+      seedKey,
+      townId,
+      role,
+      hintHatHex: hatColorHex,
+      variantIndex,
+    });
+    const rig = buildVillagerModel(villagerPool, profile, phaseOffset);
+    npcGroups.push({ group: rig.group, baseY, phase: phaseOffset });
+    return rig;
   };
 
   const createHouseNumberMaterial = (houseNumber: number) => {
@@ -1063,7 +1124,7 @@ export function buildThreeTowns(
     townCenter: { x: number; z: number },
     ty: number,
     layout: ShopInteriorLayout,
-    cloakMat: THREE.Material
+    shopIdx: number
   ) => {
     const shop = SHOP_CATALOG[layout.shopId];
     const sg = new THREE.Group();
@@ -1176,7 +1237,10 @@ export function buildThreeTowns(
       shopInteriorWoodMat
     );
     ceilingSlab.position.set(centerX, wallHeight - 0.1, centerZ);
-    const canopyMat = mats.makeMat({ color: shop.accentHex, map: mats.roofMat.map });
+    const canopyMat = mats.makeMat(
+      { color: shop.accentHex, map: mats.roofMat.map },
+      { seasonRole: 'roof' }
+    );
     const frontAwning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(width - 0.4, 0.16, 1.45)), canopyMat);
     frontAwning.position.set(centerX, doorHeight + 0.35, doorZ - 0.58);
     frontAwning.rotation.x = -0.2;
@@ -1260,12 +1324,21 @@ export function buildThreeTowns(
     ambientLights.push(interiorLight);
 
     // Shopkeeper NPC standing inside behind the counter
-    const keeper = makeNpcFigure(cloakMat, shop.accentHex, centerX * 0.31);
-    keeper.position.set(keeperX, 0, keeperZ);
+    const keeperId = SHOPKEEPER_BESTIARY_ID_BY_SHOP[shop.id];
+    const keeperRig = makeNpcFigure(
+      keeperId,
+      shop.townId,
+      'shopkeeper',
+      shop.accentHex,
+      centerX * 0.31,
+      shopIdx,
+      0.045
+    );
+    const keeper = keeperRig.group;
+    keeper.position.set(keeperX, 0.045, keeperZ);
     keeper.rotation.y = keeperRotY;
     sg.add(keeper);
 
-    const keeperId = SHOPKEEPER_BESTIARY_ID_BY_SHOP[shop.id];
     townResidents.push({
       id: keeperId,
       townId: shop.townId,
@@ -1283,7 +1356,8 @@ export function buildThreeTowns(
       waypointIndex: 0,
       speed: 0,
       group: keeper,
-      baseY: 0,
+      rig: keeperRig,
+      baseY: 0.045,
       phase: centerX * 0.31,
       homeX: keeperX,
       homeZ: keeperZ,
@@ -1320,15 +1394,14 @@ export function buildThreeTowns(
 
   const townSpecs: Array<{
     meta: (typeof TOWN_METADATA)[number];
-    cloakMat: THREE.Material;
   }> = [
-    { meta: TOWN_METADATA[0], cloakMat: npcCloakMatA },
-    { meta: TOWN_METADATA[1], cloakMat: npcCloakMatB },
-    { meta: TOWN_METADATA[2], cloakMat: npcCloakMatC },
+    { meta: TOWN_METADATA[0] },
+    { meta: TOWN_METADATA[1] },
+    { meta: TOWN_METADATA[2] },
   ];
 
   for (const spec of townSpecs) {
-    const { meta, cloakMat } = spec;
+    const { meta } = spec;
     const cx = meta.center.x;
     const cz = meta.center.z;
     const townGroup = new THREE.Group();
@@ -1626,8 +1699,18 @@ export function buildThreeTowns(
 
     spots.forEach((spot, spotIdx) => {
       const phase = cx * 0.09 + spotIdx * 1.15;
-      const villager = makeNpcFigure(cloakMat, spot.hatHex, phase);
-      villager.position.set(spot.porchX, 0, spot.porchZ);
+      const villagerId = spot.bestiaryResidentId ?? `res_${spot.spotId}`;
+      const villagerRig = makeNpcFigure(
+        villagerId,
+        meta.id,
+        'recipient',
+        spot.hatHex,
+        phase,
+        spotIdx,
+        0.055
+      );
+      const villager = villagerRig.group;
+      villager.position.set(spot.porchX, 0.055, spot.porchZ);
       villager.rotation.y = spot.rotY;
       townGroup.add(villager);
 
@@ -1642,7 +1725,7 @@ export function buildThreeTowns(
       const sidewalkZ = houseLayout.facing === 'south' ? houseLayout.doorZ - 2.2 : houseLayout.doorZ;
 
       townResidents.push({
-        id: spot.bestiaryResidentId ?? `res_${spot.spotId}`,
+        id: villagerId,
         townId: meta.id,
         name: spot.bestiaryResidentId
           ? BESTIARY_ENTRY_BY_ID[spot.bestiaryResidentId].name
@@ -1664,7 +1747,8 @@ export function buildThreeTowns(
         waypointIndex: 0,
         speed: 1.55 + (spotIdx % 3) * 0.14,
         group: villager,
-        baseY: 0,
+        rig: villagerRig,
+        baseY: 0.055,
         phase,
         homeX: spot.porchX,
         homeZ: spot.porchZ,
@@ -1721,19 +1805,29 @@ export function buildThreeTowns(
     const ambientHats = [0x9bd6a4, 0x8db6ff, 0xf5c87a, 0xd8a6ff, 0x7ee3d2, 0xf2a79b];
     NEIGHBORHOOD_HOUSE_DOORS.slice(0, 6).forEach((door, ambIdx) => {
       const phase = cx * 0.13 + ambIdx * 1.47;
-      const villager = makeNpcFigure(cloakMat, ambientHats[ambIdx % ambientHats.length], phase);
+      const townfolkId = `townsfolk_${meta.id}_${door.houseNumber}`;
+      const villagerRig = makeNpcFigure(
+        townfolkId,
+        meta.id,
+        'townsfolk',
+        ambientHats[ambIdx % ambientHats.length],
+        phase,
+        ambIdx + 6,
+        0.038
+      );
+      const villager = villagerRig.group;
       const startsOutside = ambIdx % 2 === 0;
       const waypoints = buildStreetLoop(door.side, ambIdx * 2 + 1);
       const startWp = waypoints[0] ?? { x: door.sidewalkX, z: door.sidewalkZ };
       const initX = startsOutside ? startWp.x : door.doorX;
       const initZ = startsOutside ? startWp.z : door.doorZ;
-      villager.position.set(initX, 0, initZ);
+      villager.position.set(initX, 0.038, initZ);
       villager.rotation.y = door.rotY;
       villager.visible = startsOutside;
       townGroup.add(villager);
 
       townResidents.push({
-        id: `townsfolk_${meta.id}_${door.houseNumber}`,
+        id: townfolkId,
         townId: meta.id,
         name: `Morador da Casa Nº ${door.houseNumber}`,
         role: 'townsfolk',
@@ -1751,7 +1845,8 @@ export function buildThreeTowns(
         waypointIndex: startsOutside ? 1 : 0,
         speed: 1.45 + (ambIdx % 3) * 0.16,
         group: villager,
-        baseY: 0,
+        rig: villagerRig,
+        baseY: 0.038,
         phase,
         homeX: door.doorX,
         homeZ: door.doorZ,
@@ -1761,8 +1856,8 @@ export function buildThreeTowns(
 
     // 6. Build the 2 Walkable Enclosed Shops in the Inner South Blocks
     const [westShop, eastShop] = SHOPS_BY_TOWN[meta.id];
-    buildWalkableTownShop(townGroup, meta.center, ty, westShop, cloakMat);
-    buildWalkableTownShop(townGroup, meta.center, ty, eastShop, cloakMat);
+    buildWalkableTownShop(townGroup, meta.center, ty, westShop, 0);
+    buildWalkableTownShop(townGroup, meta.center, ty, eastShop, 1);
 
     // 7. Distributed Street & Avenue Lights across the expanded 62x62m blocks
     const plazaLight = new THREE.PointLight(0xffb463, 4.2, 34, 1.3);

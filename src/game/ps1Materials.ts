@@ -2,6 +2,16 @@ import * as THREE from 'three';
 
 export const PS1_WORLD_LIGHT_COUNT = 10;
 
+export type Ps1SeasonRole =
+  | 'none'
+  | 'ground'
+  | 'road'
+  | 'roof'
+  | 'foliage'
+  | 'shrub'
+  | 'flower'
+  | 'water';
+
 export interface Ps1Uniforms {
   uTime: { value: number };
   uPs1Jitter: { value: number };
@@ -23,6 +33,8 @@ export interface Ps1Uniforms {
   uWorldLightIntensities: { value: number[] };
   uWorldLightRadii: { value: number[] };
   uMaxWorldLights: { value: number };
+  uSeasonWeights: { value: THREE.Vector4 };
+  uSnowCoverage: { value: number };
 }
 
 export function createPs1Uniforms(): Ps1Uniforms {
@@ -47,6 +59,8 @@ export function createPs1Uniforms(): Ps1Uniforms {
     uWorldLightIntensities: { value: Array.from({ length: PS1_WORLD_LIGHT_COUNT }, () => 0) },
     uWorldLightRadii: { value: Array.from({ length: PS1_WORLD_LIGHT_COUNT }, () => 0) },
     uMaxWorldLights: { value: PS1_WORLD_LIGHT_COUNT },
+    uSeasonWeights: { value: new THREE.Vector4(1, 0, 0, 0) },
+    uSnowCoverage: { value: 0 },
   };
 }
 
@@ -91,6 +105,7 @@ export interface Ps1ShaderOptions {
   flatFacet?: boolean;
   facetAmbient?: [number, number, number];
   neutralLightBlend?: number;
+  seasonRole?: Ps1SeasonRole;
 }
 
 /**
@@ -98,6 +113,7 @@ export interface Ps1ShaderOptions {
  * 1. Clip-space integer grid vertex snapping (GTE precision jitter)
  * 2. Perspective-uncorrected affine texture UV interpolation (noperspective equivalent)
  * 3. Per-vertex Gouraud diffuse lighting (hemisphere + directional + flickering lantern point light + town lights)
+ * 4. Optional seasonal tint & procedural snow accumulation driven by uSeasonWeights / uSnowCoverage
  */
 export function applyPs1Shader(
   material: THREE.MeshLambertMaterial,
@@ -114,6 +130,8 @@ export function applyPs1Shader(
   const facetAmbient = options.facetAmbient;
   const neutralLightBlend = Math.max(0, Math.min(1, options.neutralLightBlend ?? 0));
   const cutoutHole = options.cutoutHole;
+  const seasonRole: Ps1SeasonRole = options.seasonRole ?? 'none';
+  const hasSeason = seasonRole !== 'none';
   const cutoutKey = cutoutHole
     ? `-${cutoutHole.x.toFixed(2)}-${cutoutHole.z.toFixed(2)}-${cutoutHole.radius.toFixed(2)}`
     : '';
@@ -122,7 +140,7 @@ export function applyPs1Shader(
     : '';
   material.dithering = false;
   material.customProgramCacheKey = () =>
-    `ps1-x-v4-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}${cutoutKey}${facetKey}`;
+    `ps1-x-v5-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}-${seasonRole}${cutoutKey}${facetKey}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
@@ -145,6 +163,8 @@ export function applyPs1Shader(
     shader.uniforms.uWorldLightIntensities = uniforms.uWorldLightIntensities;
     shader.uniforms.uWorldLightRadii = uniforms.uWorldLightRadii;
     shader.uniforms.uMaxWorldLights = uniforms.uMaxWorldLights;
+    shader.uniforms.uSeasonWeights = uniforms.uSeasonWeights;
+    shader.uniforms.uSnowCoverage = uniforms.uSnowCoverage;
 
     shader.vertexShader =
       `
@@ -179,6 +199,7 @@ export function applyPs1Shader(
       ${flatFacet ? 'attribute vec3 aFacetCenter;' : ''}
       ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
       ${cutoutHole ? 'varying vec2 vPs1CutoutXZ;' : ''}
+      ${hasSeason ? 'varying vec3 vSeasonWorldPos;\nvarying float vSeasonWorldUp;' : ''}
       ` + shader.vertexShader;
 
     if (windAmp > 0 || isLakeWater || glowAmp > 0) {
@@ -229,6 +250,20 @@ export function applyPs1Shader(
       `
       #include <project_vertex>
       ${cutoutHole ? 'vPs1CutoutXZ = (modelMatrix * vec4(transformed, 1.0)).xz;' : ''}
+      ${
+        hasSeason
+          ? `
+          vec4 ps1SeasonWorld = vec4(transformed, 1.0);
+          vec3 ps1SeasonObjN = normal;
+          #ifdef USE_INSTANCING
+            ps1SeasonWorld = instanceMatrix * ps1SeasonWorld;
+            ps1SeasonObjN = mat3(instanceMatrix) * ps1SeasonObjN;
+          #endif
+          vSeasonWorldPos = (modelMatrix * ps1SeasonWorld).xyz;
+          vSeasonWorldUp = normalize(mat3(modelMatrix) * ps1SeasonObjN).y;
+          `
+          : ''
+      }
 
       // 1. Per-vertex Gouraud (or uniform per-facet centroid when flatFacet) lighting in view space
       vec3 gNormal = normalize(transformedNormal);
@@ -313,6 +348,8 @@ export function applyPs1Shader(
     shader.fragmentShader =
       `
       uniform float uPs1Affine;
+      uniform vec4 uSeasonWeights;
+      uniform float uSnowCoverage;
       varying vec3 vPs1Gouraud;
       varying float vPs1ClipW;
       #ifdef USE_MAP
@@ -324,7 +361,91 @@ export function applyPs1Shader(
       ${isLakeWater ? 'varying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
       ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
       ${cutoutHole ? 'varying vec2 vPs1CutoutXZ;' : ''}
+      ${hasSeason ? 'varying vec3 vSeasonWorldPos;\nvarying float vSeasonWorldUp;' : ''}
       ` + shader.fragmentShader;
+
+    const seasonFragmentSnippet = (() => {
+      if (!hasSeason) return '';
+      const baseNoise = `
+        vec2 sCell = floor(vSeasonWorldPos.xz * 2.2);
+        float sNoise = fract(sin(dot(sCell, vec2(12.9898, 78.233))) * 43758.5453);
+        float sPatch = fract(sin(dot(floor(vSeasonWorldPos.xz * 0.24), vec2(37.17, 91.53))) * 24634.6345);
+        vec3 snowTone = mix(vec3(0.84, 0.90, 0.97), vec3(0.97, 0.985, 1.0), 0.4 + 0.6 * sNoise);
+        float snowRamp = smoothstep(0.05, 0.85, uSnowCoverage);
+      `;
+      if (seasonRole === 'ground') {
+        return `
+          ${baseNoise}
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.07, 1.18, 0.92), uSeasonWeights.x * 0.72);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.94, 1.05, 0.78), uSeasonWeights.y * 0.68);
+          vec3 autumnGround = mix(vec3(0.46, 0.30, 0.16), vec3(0.66, 0.38, 0.15), sPatch);
+          diffuseColor.rgb = mix(diffuseColor.rgb, autumnGround * (0.72 + 0.45 * sNoise), uSeasonWeights.z * 0.64);
+          float gUp = smoothstep(-0.18, 0.26, vSeasonWorldUp);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowTone, snowRamp * gUp * 0.93);
+        `;
+      }
+      if (seasonRole === 'road') {
+        return `
+          ${baseNoise}
+          vec3 autumnRoadTint = mix(vec3(0.68, 0.48, 0.28), vec3(0.56, 0.36, 0.20), sPatch);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * autumnRoadTint * 1.45, uSeasonWeights.z * 0.28);
+          float rUp = smoothstep(0.04, 0.55, vSeasonWorldUp);
+          float roadSnowMask = snowRamp * rUp * (0.64 + 0.24 * sPatch);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowTone, clamp(roadSnowMask, 0.0, 0.88));
+        `;
+      }
+      if (seasonRole === 'roof') {
+        return `
+          ${baseNoise}
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.04, 0.92, 0.78), uSeasonWeights.z * 0.22);
+          float roofUp = smoothstep(0.14, 0.58, vSeasonWorldUp);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowTone, snowRamp * roofUp * 0.94);
+        `;
+      }
+      if (seasonRole === 'foliage') {
+        return `
+          ${baseNoise}
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 1.18, 0.90), uSeasonWeights.x * 0.66);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.88, 1.08, 0.74), uSeasonWeights.y * 0.62);
+          vec3 autA = vec3(0.88, 0.39, 0.12);
+          vec3 autB = vec3(0.92, 0.64, 0.16);
+          vec3 autC = vec3(0.68, 0.22, 0.12);
+          vec3 autTone = sPatch < 0.34 ? autA : (sPatch < 0.68 ? autB : autC);
+          float lumF = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 autColored = autTone * (0.58 + lumF * 0.92);
+          diffuseColor.rgb = mix(diffuseColor.rgb, autColored, uSeasonWeights.z * 0.88);
+          float fUp = smoothstep(-0.02, 0.52, vSeasonWorldUp);
+          vec3 winterNeedle = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.35))) * vec3(0.68, 0.78, 0.86), uSeasonWeights.w * 0.55);
+          diffuseColor.rgb = mix(winterNeedle, snowTone, snowRamp * fUp * 0.91);
+        `;
+      }
+      if (seasonRole === 'shrub') {
+        return `
+          ${baseNoise}
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.08, 1.18, 0.92), uSeasonWeights.x * 0.64);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.90, 1.06, 0.75), uSeasonWeights.y * 0.58);
+          vec3 autShrub = mix(vec3(0.76, 0.36, 0.14), vec3(0.84, 0.56, 0.18), sPatch);
+          float lumS = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = mix(diffuseColor.rgb, autShrub * (0.62 + lumS * 0.85), uSeasonWeights.z * 0.80);
+          float shUp = smoothstep(-0.05, 0.50, vSeasonWorldUp);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowTone, snowRamp * shUp * 0.88);
+        `;
+      }
+      if (seasonRole === 'flower') {
+        return `
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.14, 1.12, 1.06), uSeasonWeights.x * 0.65);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.98, 0.78, 0.56), uSeasonWeights.z * 0.38);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 0.98), clamp(uSnowCoverage * 0.65, 0.0, 0.75));
+        `;
+      }
+      if (seasonRole === 'water') {
+        return `
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 1.08, 0.96), uSeasonWeights.y * 0.25);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.84, 0.96), clamp(uSnowCoverage * 0.44, 0.0, 0.52));
+        `;
+      }
+      return '';
+    })();
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -362,6 +483,7 @@ export function applyPs1Shader(
           `
           : ''
       }
+      ${seasonFragmentSnippet}
       `
     );
 
@@ -964,32 +1086,44 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     return m;
   };
 
-  const terrainMat = makeMat({ color: 0xffffff, map: mossTex }, { affineScale: 0.75 });
-  const roadMat = makeMat({
-    color: 0xffffff,
-    map: cobbleTex,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const terrainMat = makeMat(
+    { color: 0xffffff, map: mossTex },
+    { affineScale: 0.75, seasonRole: 'ground' }
+  );
+  const roadMat = makeMat(
+    {
+      color: 0xffffff,
+      map: cobbleTex,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    },
+    { seasonRole: 'road' }
+  );
   const cabinWallMat = makeMat({ color: 0xffffff, map: woodTex });
   const cabinFloorMat = makeMat({ color: 0xd8c2b2, map: woodTex });
-  const roofMat = makeMat({ color: 0xffffff, map: roofTex });
+  const roofMat = makeMat({ color: 0xffffff, map: roofTex }, { seasonRole: 'roof' });
   const stoneMat = makeMat({ color: 0xffffff, map: stoneTex });
   const barkMat = makeMat({ color: 0xffffff, map: barkTex });
-  const foliageMat = makeMat({ color: 0xffffff, map: foliageTex });
-  const foliageCrossMat = makeMat({
-    color: 0xffffff,
-    map: foliageCrossTex,
-    alphaTest: 0.5,
-    side: THREE.DoubleSide,
-  });
-  const fernTuftMat = makeMat({
-    color: 0xffffff,
-    map: fernTuftTex,
-    alphaTest: 0.5,
-    side: THREE.DoubleSide,
-  });
+  const foliageMat = makeMat({ color: 0xffffff, map: foliageTex }, { seasonRole: 'foliage' });
+  const foliageCrossMat = makeMat(
+    {
+      color: 0xffffff,
+      map: foliageCrossTex,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+    },
+    { seasonRole: 'foliage' }
+  );
+  const fernTuftMat = makeMat(
+    {
+      color: 0xffffff,
+      map: fernTuftTex,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+    },
+    { seasonRole: 'shrub' }
+  );
   const townWallMat = makeMat({ color: 0xffffff, map: townTex });
   const brassMat = makeMat({ color: 0xffffff, map: brassTex });
   const warmWindowMat = makeMat({
@@ -997,7 +1131,7 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     emissive: 0xff8b2e,
     emissiveIntensity: 1.35,
   });
-  const waterMat = makeMat({ color: 0xffffff, map: waterTex });
+  const waterMat = makeMat({ color: 0xffffff, map: waterTex }, { seasonRole: 'water' });
   const lakeWaterMat = makeMat(
     {
       color: 0xffffff,
@@ -1006,10 +1140,13 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
       depthWrite: false,
       side: THREE.DoubleSide,
     },
-    { isLakeWater: true, affineScale: 0.65 }
+    { isLakeWater: true, affineScale: 0.65, seasonRole: 'water' }
   );
   const lakeBedMat = makeMat({ color: 0xffffff, map: lakeBedTex, vertexColors: true });
-  const lilyPadMat = makeMat({ color: 0xffffff, map: lilyPadTex, side: THREE.DoubleSide });
+  const lilyPadMat = makeMat(
+    { color: 0xffffff, map: lilyPadTex, side: THREE.DoubleSide },
+    { seasonRole: 'shrub' }
+  );
   const aquaticFlowerMat = makeMat(
     {
       color: 0xffffff,
@@ -1018,7 +1155,7 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
       vertexColors: true,
       side: THREE.DoubleSide,
     },
-    { windSwayAmp: 0.025, windSwaySpeed: 1.45 }
+    { windSwayAmp: 0.025, windSwaySpeed: 1.45, seasonRole: 'flower' }
   );
   const flowerMeadowMat = makeMat(
     {
@@ -1026,7 +1163,7 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
       vertexColors: true,
       side: THREE.DoubleSide,
     },
-    { windSwayAmp: 0.048, windSwaySpeed: 2.05 }
+    { windSwayAmp: 0.048, windSwaySpeed: 2.05, seasonRole: 'flower' }
   );
   const flowerForestMat = makeMat(
     {
@@ -1036,11 +1173,11 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
       vertexColors: true,
       side: THREE.DoubleSide,
     },
-    { windSwayAmp: 0.042, windSwaySpeed: 1.55, glowPulseAmp: 0.32 }
+    { windSwayAmp: 0.042, windSwaySpeed: 1.55, glowPulseAmp: 0.32, seasonRole: 'flower' }
   );
   const shrubMat = makeMat(
     { color: 0xffffff, map: shrubTex },
-    { windSwayAmp: 0.024, windSwaySpeed: 1.35 }
+    { windSwayAmp: 0.024, windSwaySpeed: 1.35, seasonRole: 'shrub' }
   );
   const berryMat = makeMat(
     { color: 0xffffff, emissive: 0x240f19, emissiveIntensity: 0.25 },
@@ -1050,23 +1187,35 @@ export function createPs1MaterialSet(uniforms: Ps1Uniforms): Ps1MaterialSet {
     { color: 0xffffff, emissive: 0x261409, emissiveIntensity: 0.22 },
     { windSwayAmp: 0.018, windSwaySpeed: 1.4 }
   );
-  const wetStoneMat = makeMat({ color: 0xffffff, map: wetStoneTex });
-  const darkMirrorWaterMat = makeMat({
-    color: 0xffffff,
-    map: mirrorWaterTex,
-    emissive: 0x0b1530,
-    emissiveIntensity: 0.45,
-  });
+  const wetStoneMat = makeMat({ color: 0xffffff, map: wetStoneTex }, { seasonRole: 'road' });
+  const darkMirrorWaterMat = makeMat(
+    {
+      color: 0xffffff,
+      map: mirrorWaterTex,
+      emissive: 0x0b1530,
+      emissiveIntensity: 0.45,
+    },
+    { seasonRole: 'water' }
+  );
   const mushroomStemMat = makeMat({ color: 0xffffff, map: mushroomStemTex });
-  const mushroomCapRedMat = makeMat({ color: 0xffffff, map: mushroomCapRedTex });
-  const mushroomCapPurpleMat = makeMat({ color: 0xffffff, map: mushroomCapPurpleTex });
+  const mushroomCapRedMat = makeMat(
+    { color: 0xffffff, map: mushroomCapRedTex },
+    { seasonRole: 'roof' }
+  );
+  const mushroomCapPurpleMat = makeMat(
+    { color: 0xffffff, map: mushroomCapPurpleTex },
+    { seasonRole: 'roof' }
+  );
   const willowRootMat = makeMat({ color: 0xffffff, map: willowRootTex });
-  const willowVineMat = makeMat({
-    color: 0xffffff,
-    map: willowVineTex,
-    alphaTest: 0.5,
-    side: THREE.DoubleSide,
-  });
+  const willowVineMat = makeMat(
+    {
+      color: 0xffffff,
+      map: willowVineTex,
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+    },
+    { seasonRole: 'foliage' }
+  );
   const dragonflyBodyMat = makeMat({ color: 0xffffff, map: dragonflyBodyTex });
   const dragonflyWingMat = makeMat({
     color: 0xffffff,

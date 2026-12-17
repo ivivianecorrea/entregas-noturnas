@@ -194,8 +194,11 @@ import {
   computeTitleOrbitCameraPose,
   createCabinDoorCollider,
   createStaticColliders,
+  CROUCH_WALK_SPEED_MULT,
   floorHeightAt,
+  GRAVITY,
   groundHeightAt,
+  JUMP_VELOCITY,
   PIER_CENTER,
   PLAYER_CROUCH_EYE_HEIGHT,
   PLAYER_EYE_HEIGHT,
@@ -338,12 +341,19 @@ import type {
   PolaroidGalleryItem,
   PotionId,
   RecipeId,
+  SeasonId,
   ShelfSlotItem,
   ShopId,
   TownCrystalScreenBounds,
   TownId,
   TownReputationMap,
 } from './types';
+import {
+  evaluateSeasonState,
+  evaluateSeasonalFaunaBehavior,
+  getSeasonForDay,
+  getSeasonLabel,
+} from './seasons';
 import {
   adjustTownReputation,
   createInitialTownReputation,
@@ -479,13 +489,23 @@ export function computeRaincoatReminderMessage(input: {
   hasRaincoat: boolean;
   isTouchControl: boolean;
   cooldownRemaining: number;
+  season?: SeasonId;
   lang?: GameLanguage;
 }): { message: string | null; resetCooldown: boolean } {
   const en = input.lang === 'en';
-  if (input.inCabin || input.rainIntensity < 0.25 || input.wearingRaincoat) {
+  if (
+    input.season === 'winter' ||
+    input.inCabin ||
+    input.rainIntensity < 0.25 ||
+    input.wearingRaincoat
+  ) {
     return {
       message: null,
-      resetCooldown: input.inCabin || input.rainIntensity < 0.15 || input.wearingRaincoat,
+      resetCooldown:
+        input.season === 'winter' ||
+        input.inCabin ||
+        input.rainIntensity < 0.15 ||
+        input.wearingRaincoat,
     };
   }
   if (input.cooldownRemaining > 0) {
@@ -561,6 +581,14 @@ export class VesperaEngine {
   private rainGeo: THREE.BufferGeometry;
   private rainMat: THREE.LineBasicMaterial;
   private rainLines: THREE.LineSegments;
+  private readonly snowCount = 340;
+  private snowWorldPos = new Float32Array(340 * 3);
+  private snowSpeedScale = new Float32Array(340);
+  private snowFlakePositions = new Float32Array(340 * 3);
+  private snowGeo: THREE.BufferGeometry;
+  private snowMat: THREE.PointsMaterial;
+  private snowTex: THREE.CanvasTexture;
+  private snowPoints: THREE.Points;
   private readonly maxBoltSegments = 48;
   private boltPositions = new Float32Array(48 * 2 * 3);
   private boltGeo: THREE.BufferGeometry;
@@ -676,6 +704,15 @@ export class VesperaEngine {
   private mirrorCrouchPreview = false;
   private mirrorCrouchProgress = 0;
   private mirrorWalkDistance = 0;
+  private mirrorWalkSpeed = 0;
+  private mirrorJumpY = 0;
+  private mirrorJumpVy = 0;
+  private mirrorJumpGrounded = true;
+  private protagonistJumpPrepTimer = 0;
+  private protagonistLandingImpact = 0;
+  private protagonistJumpParity: 1 | -1 = 1;
+  private prevProtagonistGrounded = true;
+  private prevProtagonistAirVy = 0;
   private prevProtagonistYaw = 0;
   private cabinFloorCamLift = 0;
   private readonly mirrorBaseCamPos = new THREE.Vector3();
@@ -1223,6 +1260,49 @@ export class VesperaEngine {
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
+    // Pooled PS1 winter snow particles (Points for 1 draw call, zero allocs)
+    for (let i = 0; i < this.snowCount; i++) {
+      const idx = i * 3;
+      this.snowWorldPos[idx] = (Math.random() - 0.5) * 34;
+      this.snowWorldPos[idx + 1] = (Math.random() - 0.5) * 22 + 4;
+      this.snowWorldPos[idx + 2] = (Math.random() - 0.5) * 34;
+      this.snowSpeedScale[i] = 0.72 + Math.random() * 0.55;
+    }
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.width = 8;
+    snowCanvas.height = 8;
+    const snowCtx = snowCanvas.getContext('2d')!;
+    snowCtx.clearRect(0, 0, 8, 8);
+    snowCtx.fillStyle = '#ffffff';
+    snowCtx.fillRect(3, 1, 2, 6);
+    snowCtx.fillRect(1, 3, 6, 2);
+    snowCtx.fillStyle = '#d6e9ff';
+    snowCtx.fillRect(2, 2, 1, 1);
+    snowCtx.fillRect(5, 2, 1, 1);
+    snowCtx.fillRect(2, 5, 1, 1);
+    snowCtx.fillRect(5, 5, 1, 1);
+    this.snowTex = new THREE.CanvasTexture(snowCanvas);
+    this.snowTex.minFilter = THREE.NearestFilter;
+    this.snowTex.magFilter = THREE.NearestFilter;
+    this.snowTex.generateMipmaps = false;
+
+    this.snowGeo = new THREE.BufferGeometry();
+    this.snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowFlakePositions, 3));
+    this.snowGeo.setDrawRange(0, 0);
+    this.snowMat = new THREE.PointsMaterial({
+      color: 0xf4f9ff,
+      map: this.snowTex,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      alphaTest: 0.2,
+    });
+    this.snowPoints = new THREE.Points(this.snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+    this.scene.add(this.snowPoints);
+
     // Pooled 3D jagged lightning bolt (fog: false so distant horizon bolts shine through night fog)
     this.boltGeo = new THREE.BufferGeometry();
     this.boltGeo.setAttribute('position', new THREE.BufferAttribute(this.boltPositions, 3));
@@ -1306,6 +1386,12 @@ export class VesperaEngine {
         this.mirrorSpinOffset = 0;
         this.mirrorCrouchPreview = false;
         this.mirrorCrouchProgress = 0;
+        this.mirrorWalkSpeed = 0;
+        this.mirrorJumpY = 0;
+        this.mirrorJumpVy = 0;
+        this.mirrorJumpGrounded = true;
+        this.protagonistJumpPrepTimer = 0;
+        this.protagonistLandingImpact = 0;
         this.camera.position.copy(this.mirrorBaseCamPos);
         this.camera.quaternion.copy(this.mirrorBaseCamQuat);
         if (Math.abs(this.camera.fov - 70) > 0.01) {
@@ -1465,6 +1551,15 @@ export class VesperaEngine {
     this.mirrorCrouchPreview = false;
     this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
+    this.mirrorWalkSpeed = 0;
+    this.mirrorJumpY = 0;
+    this.mirrorJumpVy = 0;
+    this.mirrorJumpGrounded = true;
+    this.protagonistJumpPrepTimer = 0;
+    this.protagonistLandingImpact = 0;
+    this.protagonistJumpParity = 1;
+    this.prevProtagonistGrounded = true;
+    this.prevProtagonistAirVy = 0;
     this.syncTownCrystalsVisual();
     this.tutorialCompleted = false;
     this.tutorialReturnedToCabin = false;
@@ -1493,7 +1588,18 @@ export class VesperaEngine {
     const rewardSummary = this.lastTutorialDayRewardText;
     this.tutorialRewardGranted = false;
     this.lastTutorialDayRewardText = null;
+    const prevSeason = getSeasonForDay(this.day);
     this.day += 1;
+    const nextSeason = getSeasonForDay(this.day);
+    if (nextSeason !== prevSeason) {
+      const seasonTitle = getSeasonLabel(nextSeason, this.settings.language);
+      this.showToast(
+        this.t(
+          `Uma nova estação começou: ${seasonTitle}!`,
+          `A new season has begun: ${seasonTitle}!`
+        )
+      );
+    }
     syncTownRecipientsForDay(this.world.townResidents, this.day);
     const fireNight = advanceCabinFireNight(this.cabinFireState);
     this.cabinFireState = fireNight.nextState;
@@ -1859,6 +1965,14 @@ export class VesperaEngine {
     this.mirrorCrouchPreview = false;
     this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
+    this.mirrorWalkSpeed = 0;
+    this.mirrorJumpY = 0;
+    this.mirrorJumpVy = 0;
+    this.mirrorJumpGrounded = true;
+    this.protagonistJumpPrepTimer = 0;
+    this.protagonistLandingImpact = 0;
+    this.prevProtagonistGrounded = true;
+    this.prevProtagonistAirVy = 0;
     this.activeDialogue = null;
     this.activeOverlay = 'none';
     this.activeGalleryPinId = null;
@@ -2072,8 +2186,10 @@ export class VesperaEngine {
     this.activeLightningFlash = 0;
     this.lightningKind = 'distant';
     this.rainGeo.setDrawRange(0, 0);
+    this.snowGeo.setDrawRange(0, 0);
     this.boltGeo.setDrawRange(0, 0);
     this.rainLines.visible = false;
+    this.snowPoints.visible = false;
     this.boltLines.visible = false;
     this.soakedIntensity = 0;
     this.raincoatReminderCooldown = 0;
@@ -4673,6 +4789,14 @@ export class VesperaEngine {
     this.mirrorCrouchPreview = false;
     this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
+    this.mirrorWalkSpeed = 0;
+    this.mirrorJumpY = 0;
+    this.mirrorJumpVy = 0;
+    this.mirrorJumpGrounded = true;
+    this.protagonistJumpPrepTimer = 0;
+    this.protagonistLandingImpact = 0;
+    this.prevProtagonistGrounded = true;
+    this.prevProtagonistAirVy = 0;
     this.syncTownCrystalsVisual();
     this.cabinColdToastCooldown = 0;
     this.activeGalleryPinId = null;
@@ -6576,9 +6700,12 @@ export class VesperaEngine {
       if (!e.repeat && (code === 'Escape' || code === 'KeyE')) {
         e.preventDefault();
         this.closeMirrorInspect();
-      } else if (!e.repeat && (code === 'ControlLeft' || code === 'ControlRight')) {
+      } else if (!e.repeat && (code === 'ControlLeft' || code === 'ControlRight' || code === 'KeyC')) {
         e.preventDefault();
         this.toggleMirrorCrouchPreview();
+      } else if (!e.repeat && code === 'Space') {
+        e.preventDefault();
+        this.triggerMirrorJumpPreview();
       } else if (!e.repeat && code === 'KeyV') {
         e.preventDefault();
         this.unequipActiveCoat();
@@ -6586,7 +6713,11 @@ export class VesperaEngine {
         code === 'KeyA' ||
         code === 'ArrowLeft' ||
         code === 'KeyD' ||
-        code === 'ArrowRight'
+        code === 'ArrowRight' ||
+        code === 'KeyW' ||
+        code === 'ArrowUp' ||
+        code === 'KeyS' ||
+        code === 'ArrowDown'
       ) {
         e.preventDefault();
         this.keysHeld.add(code);
@@ -7493,9 +7624,26 @@ export class VesperaEngine {
   }
 
   private updateAtmosphere(dt: number) {
-    // Neblina azulada automática controlada pelo ciclo dia/noite (desativada durante dia/tarde; sem gatilho de círculo no chão)
-    const atmo = computeAtmosphere(this.hourFloat);
-    const stormDarken = this.mode === 'playing' ? this.weatherState.rainIntensity * 0.25 : 0;
+    // Neblina e iluminação do ciclo dia/noite combinadas com as 4 estações do ano
+    const seasonState = evaluateSeasonState(this.day, this.hourFloat);
+    this.ps1Uniforms.uSeasonWeights.value.set(
+      seasonState.weights.spring,
+      seasonState.weights.summer,
+      seasonState.weights.autumn,
+      seasonState.weights.winter
+    );
+    this.ps1Uniforms.uSnowCoverage.value = seasonState.snowCoverage;
+    this.world.syncSeasonalWorldVisuals(
+      seasonState,
+      this.elapsed,
+      this.body.x,
+      this.body.z
+    );
+
+    const atmo = computeAtmosphere(this.hourFloat, seasonState);
+    const rainActive = this.mode === 'playing' ? this.weatherState.rainIntensity : 0;
+    const snowActive = this.mode === 'playing' ? (this.weatherState.snowIntensity ?? 0) : 0;
+    const stormDarken = rainActive * 0.25;
     const flash = this.mode === 'playing' ? this.activeLightningFlash : 0;
     const isNearFlash = this.lightningKind === 'near';
 
@@ -7503,6 +7651,9 @@ export class VesperaEngine {
     if (stormDarken > 0.01) {
       this._flashColor.setHex(0x060a16);
       this._targetFogColor.lerp(this._flashColor, stormDarken);
+    } else if (snowActive > 0.02) {
+      this._flashColor.setHex(0xc2d3e8);
+      this._targetFogColor.lerp(this._flashColor, Math.min(0.42, snowActive * 0.42));
     }
     const quality = this.settings.graphicsQuality ?? 'high';
     const qualityPreset = GRAPHICS_QUALITY_PRESETS[quality];
@@ -7680,19 +7831,26 @@ export class VesperaEngine {
 
     const nightFactor = Math.min(1, Math.max(atmo.starAlpha, computeNightEscalation(this.hourFloat, 1)));
     const particlesOn = qualityPreset.secondaryParticles;
-    this.world.firefliesUniforms.uTime.value = this.elapsed;
-    this.world.firefliesUniforms.uNightFactor.value = nightFactor;
-    this.world.firefliesUniforms.uPixelRatio.value = 1;
-    this.world.firefliesPoints.visible = particlesOn && nightFactor > 0.015;
+    const fireflySeason = evaluateSeasonalFaunaBehavior('fireflies', seasonState, this.hourFloat);
+    const butterflySeason = evaluateSeasonalFaunaBehavior('dayButterflies', seasonState, this.hourFloat);
 
-    const dayButterflyVisibility = computeDayButterflyVisibility(
-      nightFactor,
-      this.mode === 'playing' ? this.weatherState.rainIntensity : 0
-    );
+    this.world.firefliesUniforms.uTime.value = this.elapsed;
+    this.world.firefliesUniforms.uNightFactor.value = nightFactor * fireflySeason.activeFactor;
+    this.world.firefliesUniforms.uPixelRatio.value = 1;
+    this.world.firefliesPoints.visible =
+      particlesOn && fireflySeason.visible && nightFactor > 0.015;
+
+    const precipIntensity =
+      this.mode === 'playing'
+        ? Math.max(this.weatherState.rainIntensity, this.weatherState.snowIntensity ?? 0)
+        : 0;
+    const dayButterflyVisibility =
+      computeDayButterflyVisibility(nightFactor, precipIntensity) * butterflySeason.activeFactor;
     this.world.dayButterfliesUniforms.uTime.value = this.elapsed;
     this.world.dayButterfliesUniforms.uDayFactor.value = dayButterflyVisibility;
     this.world.dayButterfliesUniforms.uPixelRatio.value = 1;
-    const butterfliesVisible = particlesOn && dayButterflyVisibility > 0.015;
+    const butterfliesVisible =
+      particlesOn && butterflySeason.visible && dayButterflyVisibility > 0.015;
     this.world.dayButterfliesMesh.visible = butterfliesVisible;
     this.world.dayButterfliesGlowPoints.visible = butterfliesVisible;
     this.particlePoints.visible = particlesOn;
@@ -7795,8 +7953,9 @@ export class VesperaEngine {
     this.world.updateDragonflyEffects(dt);
 
     const qualityPreset = GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'];
+    const seasonState = evaluateSeasonState(this.day, this.hourFloat);
 
-    // Forest wildlife roaming, hopping, owl head-swivels, and zone respawn lifecycle
+    // Forest wildlife roaming, hopping, owl head-swivels, and seasonal winter sheltering
     updateForestFaunaAnimations(
       this.world.critters,
       this.elapsed,
@@ -7805,16 +7964,15 @@ export class VesperaEngine {
       this.world.sampleTerrainSurfaceY,
       this.body.x,
       this.body.z,
-      this.camera.far + 10
+      this.camera.far + 10,
+      seasonState,
+      this.hourFloat
     );
     // [Morcegos Noturnos] Atualiza voo circular e bater de asas dos morcegos na floresta
     this.updateWorldBatsAnimation(dt);
 
     this.world.deliveryVisuals.forEach((vis) => {
       vis.beacon.rotation.y += dt * 1.8;
-    });
-    this.world.npcGroups.forEach((npc) => {
-      npc.group.position.y = npc.baseY + Math.sin(this.elapsed * 2.1 + npc.phase) * 0.04;
     });
     updateTownVillagerRoutines(
       this.world.townResidents,
@@ -7830,7 +7988,7 @@ export class VesperaEngine {
       ? baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015
       : baseBrewY;
     this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex, hearthLit);
-    const atmoForCampfires = computeAtmosphere(this.hourFloat);
+    const atmoForCampfires = computeAtmosphere(this.hourFloat, seasonState);
     this.world.updateCampfiresAnimation(
       dt,
       this.elapsed,
@@ -7852,8 +8010,10 @@ export class VesperaEngine {
     }
   }
 
-  // [Morcegos Noturnos] Mantém morcegos sobrevoando clareiras e respawnando após cooldown
+  // [Morcegos Noturnos] Mantém morcegos sobrevoando clareiras e hibernando no Inverno
   private updateWorldBatsAnimation(dt: number) {
+    const seasonState = evaluateSeasonState(this.day, this.hourFloat);
+    const batSeason = evaluateSeasonalFaunaBehavior('bat', seasonState, this.hourFloat);
     const duskOrNight = isNightPeriod(this.hourFloat) || this.hourFloat >= 17.5 || this.hourFloat < 6.5;
     const maxBatDist = this.camera.far + 10;
     const maxBatDistSq = maxBatDist * maxBatDist;
@@ -7865,14 +8025,18 @@ export class VesperaEngine {
         if (bat.cooldown === 0 && bat.captured) {
           bat.captured = false;
           bat.scaredTimer = 0;
-          bat.group.visible = true;
+          bat.group.visible = batSeason.visible;
         }
+      }
+      if (!batSeason.visible) {
+        bat.group.visible = false;
+        continue;
       }
       if (bat.captured || bat.cooldown > 0) continue;
       if (bat.scaredTimer > 0) {
         bat.scaredTimer = Math.max(0, bat.scaredTimer - dt);
       }
-      const speedMult = bat.scaredTimer > 0 ? 2.4 : duskOrNight ? 1.05 : 0.65;
+      const speedMult = (bat.scaredTimer > 0 ? 2.4 : duskOrNight ? 1.05 : 0.65) * batSeason.speedMult;
       bat.phase += dt * speedMult * 0.9;
       bat.x = bat.homeX + Math.cos(bat.phase) * bat.orbitRadius;
       bat.z = bat.homeZ + Math.sin(bat.phase) * bat.orbitRadius;
@@ -8190,6 +8354,12 @@ export class VesperaEngine {
     this.mirrorCrouchPreview = Boolean(this.body.isCrouching);
     this.mirrorCrouchProgress = this.body.isCrouching ? 1 : 0;
     this.mirrorWalkDistance = this.body.walkDistance;
+    this.mirrorWalkSpeed = 0;
+    this.mirrorJumpY = 0;
+    this.mirrorJumpVy = 0;
+    this.mirrorJumpGrounded = true;
+    this.protagonistJumpPrepTimer = 0;
+    this.protagonistLandingImpact = 0;
     this.prevProtagonistYaw = CABIN_MIRROR_LOCAL.rotY;
     this.mirrorFocusPhase = 'zooming_in';
     this.activePrompt = null;
@@ -8220,6 +8390,16 @@ export class VesperaEngine {
     if (this.mirrorFocusPhase === 'idle') return;
     this.mirrorCrouchPreview = !this.mirrorCrouchPreview;
     this.audio.playInteract();
+  }
+
+  public triggerMirrorJumpPreview() {
+    if (this.mirrorFocusPhase === 'idle' || !this.mirrorJumpGrounded) return;
+    this.mirrorJumpVy = JUMP_VELOCITY;
+    this.mirrorJumpGrounded = false;
+    this.protagonistJumpPrepTimer = 0.11;
+    this.protagonistLandingImpact = 0;
+    this.protagonistJumpParity = this.protagonistJumpParity === 1 ? -1 : 1;
+    this.audio.playJump();
   }
 
   private renderMirrorReflectionPass() {
@@ -8267,6 +8447,7 @@ export class VesperaEngine {
     }
 
     this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
+    const jumpAnticipation = this.protagonistJumpPrepTimer / 0.11;
     let targetYaw: number;
     if (isInspecting) {
       const baseY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
@@ -8276,7 +8457,11 @@ export class VesperaEngine {
         this._v1,
         this._mirrorLookTarget
       );
-      this.protagonist.group.position.copy(this._mirrorAvatarPos);
+      this.protagonist.group.position.set(
+        this._mirrorAvatarPos.x,
+        this._mirrorAvatarPos.y + this.mirrorJumpY,
+        this._mirrorAvatarPos.z
+      );
       targetYaw = CABIN_MIRROR_LOCAL.rotY + this.mirrorSpinOffset;
       const rawDelta = Math.atan2(
         Math.sin(targetYaw - this.prevProtagonistYaw),
@@ -8287,12 +8472,17 @@ export class VesperaEngine {
       this.protagonist.updatePose({
         elapsed: this.elapsed,
         walkDistance: this.mirrorWalkDistance,
-        horizontalSpeed: 0,
+        horizontalSpeed: this.mirrorWalkSpeed,
         sprinting: false,
         crouching: this.mirrorCrouchPreview,
         crouchAmount: this.mirrorCrouchProgress,
         wearingCoat,
         turnDeltaYaw: rawDelta * 1.5,
+        grounded: this.mirrorJumpGrounded,
+        verticalVelocity: this.mirrorJumpVy,
+        jumpAnticipation,
+        landingImpact: this.protagonistLandingImpact,
+        airborneLegParity: this.protagonistJumpParity,
       });
     } else {
       const cabinFloorY =
@@ -8318,6 +8508,11 @@ export class VesperaEngine {
         crouchAmount: this.body.isMounted ? 0 : this.crouchProgress,
         wearingCoat,
         turnDeltaYaw: rawDelta * 1.5,
+        grounded: this.body.grounded || this.body.isMounted,
+        verticalVelocity: this.body.isMounted ? 0 : this.body.vy,
+        jumpAnticipation: this.body.isMounted ? 0 : jumpAnticipation,
+        landingImpact: this.body.isMounted ? 0 : this.protagonistLandingImpact,
+        airborneLegParity: this.protagonistJumpParity,
       });
     }
     this.prevProtagonistYaw = targetYaw;
@@ -8678,6 +8873,36 @@ export class VesperaEngine {
         if (spinDir !== 0) {
           this.mirrorSpinOffset += spinDir * 2.35 * dt;
         }
+        const walkFwd = this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp');
+        const walkBack = this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown');
+        const walkDir = (walkFwd ? 1 : 0) - (walkBack ? 1 : 0);
+        if (walkDir !== 0 && this.mirrorJumpGrounded) {
+          const previewSpeed = this.mirrorCrouchPreview
+            ? WALK_SPEED * CROUCH_WALK_SPEED_MULT
+            : WALK_SPEED;
+          this.mirrorWalkSpeed = previewSpeed;
+          this.mirrorWalkDistance += previewSpeed * dt * walkDir;
+        } else {
+          this.mirrorWalkSpeed = 0;
+        }
+      } else {
+        this.mirrorWalkSpeed = 0;
+      }
+      if (!this.mirrorJumpGrounded) {
+        this.mirrorJumpVy -= GRAVITY * dt;
+        this.mirrorJumpY += this.mirrorJumpVy * dt;
+        if (this.mirrorJumpY <= 0) {
+          this.mirrorJumpY = 0;
+          this.mirrorJumpVy = 0;
+          this.mirrorJumpGrounded = true;
+          this.protagonistLandingImpact = 0.92;
+          this.audio.playFootstep('wood', 1.15);
+        }
+      }
+      this.protagonistJumpPrepTimer = Math.max(0, this.protagonistJumpPrepTimer - dt);
+      this.protagonistLandingImpact *= Math.exp(-9.5 * dt);
+      if (this.protagonistLandingImpact < 0.004) {
+        this.protagonistLandingImpact = 0;
       }
       const targetMirrorCrouch = this.mirrorCrouchPreview ? 1 : 0;
       this.mirrorCrouchProgress +=
@@ -9267,9 +9492,20 @@ export class VesperaEngine {
     this.hourFloat = stepped.hourFloat;
     this.checkUrgentOrderExpirations();
     const nextAtmo = computeAtmosphere(this.hourFloat);
+    const prevSeason = getSeasonForDay(this.day);
     if (nextAtmo.phase !== prevPhase) {
       if (nextAtmo.phase === 'Manhã' && prevPhase === 'Madrugada') {
         this.day += 1;
+        const nextSeason = getSeasonForDay(this.day);
+        if (nextSeason !== prevSeason) {
+          const seasonTitle = getSeasonLabel(nextSeason, this.settings.language);
+          this.showToast(
+            this.t(
+              `Uma nova estação começou: ${seasonTitle}!`,
+              `A new season has begun: ${seasonTitle}!`
+            )
+          );
+        }
         syncTownRecipientsForDay(this.world.townResidents, this.day);
         this.recordAchievementUpdate((s) => {
           s.daysCompleted += 1;
@@ -9514,10 +9750,12 @@ export class VesperaEngine {
     const prevWaterZone = this.waterZone;
     const inCabinBefore =
       Math.hypot(this.body.x - CABIN_CENTER.x, this.body.z - CABIN_CENTER.z) < 4.5;
+    const currentSeason = getSeasonForDay(this.day);
     const rainExposurePre = computeRainExposureModifiers(
       this.weatherState.rainIntensity,
       inCabinBefore,
-      this.wearingRaincoat
+      this.wearingRaincoat,
+      currentSeason
     );
     syncCabinDoorCollider(
       this.cabinDoorCollider,
@@ -9533,6 +9771,7 @@ export class VesperaEngine {
       this.waterZone !== 'deep' &&
       (this.crouchToggled || (ctrlHeld && !this.ctrlConsumedUntoggle));
 
+    const wasGroundedPreStep = this.body.grounded;
     const moveRes = stepPlayerMovement(
       this.body,
       {
@@ -9572,6 +9811,25 @@ export class VesperaEngine {
       this.body.isCrouching && !this.body.isMounted && this.waterZone !== 'deep' ? 1 : 0;
     this.crouchProgress +=
       (targetCrouchProgress - this.crouchProgress) * (1 - Math.exp(-12 * dt));
+    if (moveRes.jumped && !this.body.isMounted) {
+      this.protagonistJumpPrepTimer = 0.11;
+      this.protagonistLandingImpact = 0;
+      this.protagonistJumpParity = this.protagonistJumpParity === 1 ? -1 : 1;
+    }
+    this.protagonistJumpPrepTimer = Math.max(0, this.protagonistJumpPrepTimer - dt);
+    if (!wasGroundedPreStep && this.body.grounded && !this.body.isMounted) {
+      const impactVy = Math.max(-preStepVy, -this.prevProtagonistAirVy);
+      if (impactVy > 1.5) {
+        this.protagonistLandingImpact = Math.min(1, Math.max(0.42, impactVy / 7.2));
+      }
+    } else {
+      this.protagonistLandingImpact *= Math.exp(-9.5 * dt);
+      if (this.protagonistLandingImpact < 0.004) {
+        this.protagonistLandingImpact = 0;
+      }
+    }
+    this.prevProtagonistGrounded = this.body.grounded;
+    this.prevProtagonistAirVy = this.body.grounded ? 0 : this.body.vy;
     if (prevWaterZone === 'dry' && moveRes.waterZone !== 'dry' && !this.body.isMounted) {
       this.audio.playFootstep('water', 1.15);
     }
@@ -9687,10 +9945,12 @@ export class VesperaEngine {
 
     this.updateWeather(dt, isDragonflyFlightWindow(this.hourFloat), !inCabin);
 
+    const activeSeason = getSeasonForDay(this.day);
     const rainExposure = computeRainExposureModifiers(
       this.weatherState.rainIntensity,
       inCabin,
-      this.wearingRaincoat
+      this.wearingRaincoat,
+      activeSeason
     );
     const targetSoaked = rainExposure.soakedIntensity;
     this.soakedIntensity +=
@@ -9741,11 +10001,14 @@ export class VesperaEngine {
       this.coldState,
       {
         rainIntensity: this.weatherState.rainIntensity,
+        snowIntensity: this.weatherState.snowIntensity ?? 0,
+        season: activeSeason,
         isInsideCabin: inCabin,
         wearingRaincoat: this.wearingRaincoat,
         wearingMushroomCoat: this.wearingMushroomCoat,
         coldImmune: this.coldImmunityTimer > 0,
         cabinHearthLit: hearthLitNow,
+        nearCampfire: this.nearCampfireWarmth,
         isNight: isNightNow,
       },
       dt
@@ -9757,6 +10020,11 @@ export class VesperaEngine {
           ? this.t(
               'A cabana esfriou sem fogueira e você pegou friagem! Reacenda com gravetos.',
               'The cabin froze without a hearth fire and you caught a chill! Relight with sticks.'
+            )
+          : activeSeason === 'winter'
+          ? this.t(
+              'O frio cortante do inverno congelou você! Use o Casaco de Cogumelos ou fogueiras.',
+              'The biting winter frost chilled you through! Wear the Mushroom Coat or warm up by a fire.'
             )
           : this.wearingRaincoat
           ? this.t(
@@ -10410,7 +10678,7 @@ export class VesperaEngine {
     // [Morcegos Noturnos] Susto por corrida e vocalizações espaciais 3D na floresta
     if (!this.body.isMounted && !inCabin && this.waterZone !== 'deep' && isMovingFast) {
       for (const b of this.world.bats) {
-        if (b.captured || b.cooldown > 0 || b.scaredTimer > 0.8) continue;
+        if (!b.group.visible || b.captured || b.cooldown > 0 || b.scaredTimer > 0.8) continue;
         if (Math.hypot(b.x - this.body.x, b.z - this.body.z) <= 8.2) {
           b.scaredTimer = 4.8;
           if (this.sprintStartleCooldown <= 0) {
@@ -10427,7 +10695,7 @@ export class VesperaEngine {
     }
     if (outdoors) {
       for (const b of this.world.bats) {
-        if (b.captured || b.cooldown > 0) continue;
+        if (!b.group.visible || b.captured || b.cooldown > 0) continue;
         b.soundCooldown -= dt;
         if (b.soundCooldown <= 0) {
           b.soundCooldown = (nightFactor > 0.2 ? 4.8 : 9.2) + Math.random() * 5.0;
@@ -10465,9 +10733,15 @@ export class VesperaEngine {
   }
 
   private updateWeather(dt: number, isNight: boolean, outdoors: boolean) {
+    const seasonState = evaluateSeasonState(this.day, this.hourFloat);
     const res = stepWeatherDirector(
       this.weatherState,
-      { isNight, isMounted: this.body.isMounted },
+      {
+        isNight,
+        isMounted: this.body.isMounted,
+        season: seasonState.season,
+        seasonState,
+      },
       dt
     );
 
@@ -10488,6 +10762,7 @@ export class VesperaEngine {
       hasRaincoat: this.hasRaincoat,
       isTouchControl: this.getActiveControlMode() === 'touch',
       cooldownRemaining: this.raincoatReminderCooldown,
+      season: seasonState.season,
       lang: this.settings.language,
     });
     if (raincoatCheck.resetCooldown) {
@@ -10590,11 +10865,63 @@ export class VesperaEngine {
       }
     }
 
-    // Update rain audio
-    this.audio.updateRainAudio(this.weatherState.rainIntensity, outdoors, true);
+    // Update rain audio (silenced completely during winter snow)
+    const activeRainAudio =
+      seasonState.season === 'winter' ? 0 : this.weatherState.rainIntensity;
+    this.audio.updateRainAudio(activeRainAudio, outdoors, true);
 
-    // Update pooled 3D rain streaks around the camera
-    const r = this.weatherState.rainIntensity;
+    const wrap = (val: number, min: number, span: number) => {
+      const m = ((val - min) % span + span) % span;
+      return min + m;
+    };
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+
+    // Update pooled 3D snow particles during winter snowfall/blizzards
+    const s = this.weatherState.snowIntensity ?? 0;
+    if (s <= 0.02) {
+      this.snowPoints.visible = false;
+    } else {
+      this.snowPoints.visible = true;
+      const activeFlakes = Math.max(36, Math.round(s * this.snowCount));
+      this.snowGeo.setDrawRange(0, activeFlakes);
+      this.snowMat.opacity = 0.48 + s * 0.44;
+      this.snowMat.size = 0.18 + s * 0.08;
+      const halfSnowXZ = 17;
+      const spanSnowXZ = 34;
+      const halfSnowY = 11;
+      const spanSnowY = 22;
+      const snowWindX = (0.45 + s * 2.1) * Math.sin(this.elapsed * 0.25);
+      const snowWindZ = 0.35 + s * 1.8;
+      const snowFallY = -(1.45 + s * 1.85);
+      for (let i = 0; i < activeFlakes; i++) {
+        const idx = i * 3;
+        const sp = this.snowSpeedScale[i];
+        const wx = wrap(
+          this.snowWorldPos[idx] + (snowWindX * sp + Math.sin(this.elapsed * 1.4 + i) * 0.35) * dt,
+          camX - halfSnowXZ,
+          spanSnowXZ
+        );
+        const wy = wrap(this.snowWorldPos[idx + 1] + snowFallY * sp * dt, camY - halfSnowY, spanSnowY);
+        const wz = wrap(
+          this.snowWorldPos[idx + 2] + (snowWindZ * sp + Math.cos(this.elapsed * 1.1 + i) * 0.35) * dt,
+          camZ - halfSnowXZ,
+          spanSnowXZ
+        );
+        this.snowWorldPos[idx] = wx;
+        this.snowWorldPos[idx + 1] = wy;
+        this.snowWorldPos[idx + 2] = wz;
+        const insideCabinRoof = Math.abs(wx) < 3.85 && Math.abs(wz) < 3.85 && wy < 5.6;
+        this.snowFlakePositions[idx] = wx;
+        this.snowFlakePositions[idx + 1] = insideCabinRoof ? camY - 999 : wy;
+        this.snowFlakePositions[idx + 2] = wz;
+      }
+      this.snowGeo.attributes.position.needsUpdate = true;
+    }
+
+    // Update pooled 3D rain streaks around the camera (never active in winter)
+    const r = seasonState.season === 'winter' ? 0 : this.weatherState.rainIntensity;
     if (r <= 0.02) {
       this.rainLines.visible = false;
       return;
@@ -10614,9 +10941,6 @@ export class VesperaEngine {
       );
     }
 
-    const camX = this.camera.position.x;
-    const camY = this.camera.position.y;
-    const camZ = this.camera.position.z;
     const halfXZ = 18;
     const spanXZ = 36;
     const halfY = 12;
@@ -10626,11 +10950,6 @@ export class VesperaEngine {
     const windZ = 1.2 + r * 3.4;
     const baseFallY = -(16 + r * 12);
     const streakTime = 0.036 + r * 0.018;
-
-    const wrap = (val: number, min: number, span: number) => {
-      const m = ((val - min) % span + span) % span;
-      return min + m;
-    };
 
     for (let i = 0; i < activeDrops; i++) {
       const idx = i * 3;
@@ -14313,6 +14632,8 @@ export class VesperaEngine {
       this.submergedEye ? 1 : 0,
       this.weatherState.kind,
       Math.round(this.weatherState.rainIntensity * 20),
+      Math.round((this.weatherState.snowIntensity ?? 0) * 20),
+      getSeasonForDay(this.day),
       Math.round(this.soakedIntensity * 20),
       inCrossroadsFog ? 1 : 0,
       onSafeShortcut ? 1 : 0,
@@ -14408,6 +14729,8 @@ export class VesperaEngine {
       hourFloat: this.hourFloat,
       clockText,
       phase: atmo.phase,
+      season: evaluateSeasonState(this.day, this.hourFloat).season,
+      dayInSeason: evaluateSeasonState(this.day, this.hourFloat).dayInSeason,
       health: roundedHealth,
       maxHealth: this.maxHealth,
       baseMaxHealth: this.getBaseMaxHealth(),
@@ -14547,6 +14870,7 @@ export class VesperaEngine {
       nightEscalation: escalation,
       weatherState: this.weatherState.kind,
       rainIntensity: this.weatherState.rainIntensity,
+      snowIntensity: this.weatherState.snowIntensity ?? 0,
       soakedIntensity: Number(this.soakedIntensity.toFixed(3)),
       inCrossroadsFog,
       onSafeShortcut: this.isOnSafeShortcut(),
@@ -14657,6 +14981,9 @@ export class VesperaEngine {
     this.particleMat.dispose();
     this.rainGeo.dispose();
     this.rainMat.dispose();
+    this.snowGeo.dispose();
+    this.snowMat.dispose();
+    this.snowTex.dispose();
     this.boltGeo.dispose();
     this.boltMat.dispose();
     this.photoCaptureRT.dispose();

@@ -113,6 +113,7 @@ import {
   resolveSunToneForElevation,
   type SunToneId,
 } from './celestialArt';
+import type { SeasonBlendState } from './seasons';
 import type {
   AabbCollider,
   DeliveryOrder,
@@ -465,6 +466,12 @@ export interface WorldRefs {
     uDayFactor: { value: number };
     uPixelRatio: { value: number };
   };
+  syncSeasonalWorldVisuals: (
+    seasonState: SeasonBlendState,
+    elapsed: number,
+    playerX: number,
+    playerZ: number
+  ) => void;
   sampleTerrainSurfaceY: (x: number, z: number) => number;
   ambientLights: THREE.PointLight[];
   treeColliders: AabbCollider[];
@@ -614,6 +621,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     {
       affineScale: 0.75,
       cutoutHole: { x: WELL_POS.x, z: WELL_POS.z, radius: 0.63 },
+      seasonRole: 'ground',
     }
   );
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainWellCutoutMat);
@@ -4458,10 +4466,74 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     return mesh;
   };
 
-  buildInstancedFlowers(floraLayout.meadowDaisies, daisyGeo, mats.flowerMeadowMat);
-  buildInstancedFlowers(floraLayout.meadowSpikes, spikeGeo, mats.flowerMeadowMat);
-  buildInstancedFlowers(floraLayout.forestBells, bellGeo, mats.flowerForestMat);
-  buildInstancedFlowers(floraLayout.forestOrchids, orchidGeo, mats.flowerForestMat);
+  const daisyMesh = buildInstancedFlowers(floraLayout.meadowDaisies, daisyGeo, mats.flowerMeadowMat);
+  const spikeMesh = buildInstancedFlowers(floraLayout.meadowSpikes, spikeGeo, mats.flowerMeadowMat);
+  const bellMesh = buildInstancedFlowers(floraLayout.forestBells, bellGeo, mats.flowerForestMat);
+  const orchidMesh = buildInstancedFlowers(floraLayout.forestOrchids, orchidGeo, mats.flowerForestMat);
+
+  const seasonalFlowerGroups = [
+    { mesh: daisyMesh, list: floraLayout.meadowDaisies },
+    { mesh: spikeMesh, list: floraLayout.meadowSpikes },
+    { mesh: bellMesh, list: floraLayout.forestBells },
+    { mesh: orchidMesh, list: floraLayout.forestOrchids },
+  ];
+
+  // Folhas secas de outono espalhadas pelo chão perto de caminhos e árvores
+  const groundLeafGeo = trackGeo(new THREE.PlaneGeometry(0.42, 0.34));
+  groundLeafGeo.rotateX(-Math.PI / 2);
+  const autumnLeafMat = trackMat(
+    new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+    })
+  );
+  const groundLeafCount = 460;
+  const autumnGroundLeavesMesh = new THREE.InstancedMesh(groundLeafGeo, autumnLeafMat, groundLeafCount);
+  const autumnPalette = [0xc95a24, 0xd98c2b, 0xa83b1e, 0x8f5629, 0xdf9f32];
+  let leafPlaced = 0;
+  for (let i = 0; i < groundLeafCount * 2 && leafPlaced < groundLeafCount; i++) {
+    const angle = rand() * Math.PI * 2;
+    const dist = 6 + Math.pow(rand(), 0.72) * (WORLD_RADIUS - 18);
+    const lx = Math.cos(angle) * dist;
+    const lz = Math.sin(angle) * dist;
+    if (sampleLakeStateAt(lx, lz).inLake) continue;
+    const gy = groundHeightAt(lx, lz);
+    dummy.position.set(lx, gy + 0.025, lz);
+    dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
+    dummy.scale.set(0.65 + rand() * 0.85, 1, 0.65 + rand() * 0.85);
+    dummy.updateMatrix();
+    autumnGroundLeavesMesh.setMatrixAt(leafPlaced, dummy.matrix);
+    tintColor.setHex(autumnPalette[leafPlaced % autumnPalette.length]);
+    autumnGroundLeavesMesh.setColorAt(leafPlaced, tintColor);
+    leafPlaced++;
+  }
+  autumnGroundLeavesMesh.count = leafPlaced;
+  autumnGroundLeavesMesh.visible = false;
+  autumnGroundLeavesMesh.computeBoundingSphere();
+  root.add(autumnGroundLeavesMesh);
+
+  // Partículas de folhas caindo lentamente ao vento no Outono
+  const fallingLeafGeo = trackGeo(new THREE.PlaneGeometry(0.16, 0.11));
+  const fallingLeafMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+    })
+  );
+  const fallingLeafCount = 150;
+  const fallingLeavesMesh = new THREE.InstancedMesh(fallingLeafGeo, fallingLeafMat, fallingLeafCount);
+  fallingLeavesMesh.frustumCulled = false;
+  fallingLeavesMesh.visible = false;
+  const fallingLeafOffsets = new Float32Array(fallingLeafCount * 4); // dx, dz, phase, fallSpeed
+  for (let i = 0; i < fallingLeafCount; i++) {
+    fallingLeafOffsets[i * 4] = (rand() - 0.5) * 34;
+    fallingLeafOffsets[i * 4 + 1] = (rand() - 0.5) * 34;
+    fallingLeafOffsets[i * 4 + 2] = rand() * Math.PI * 2;
+    fallingLeafOffsets[i * 4 + 3] = 0.85 + rand() * 0.85;
+    tintColor.setHex(autumnPalette[i % autumnPalette.length]);
+    fallingLeavesMesh.setColorAt(i, tintColor);
+  }
+  root.add(fallingLeavesMesh);
 
   // Arbustos decorativos (sub-bosque variado instanciado)
   const shrubLobeA = new THREE.DodecahedronGeometry(0.55, 0);
@@ -5069,6 +5141,137 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     textures,
     rand
   );
+
+  // Abrigos naturais de margem (troncos ocos e montes de folhas) perto dos sapos para proteção no Inverno
+  const frogList = critters.filter((c) => c.kind === 'frog');
+  if (frogList.length > 0) {
+    const shelterLogGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.72, 6, 1, false, 0, Math.PI));
+    shelterLogGeo.rotateZ(Math.PI / 2);
+    const shelterHollowGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.66, 6));
+    shelterHollowGeo.rotateZ(Math.PI / 2);
+    const shelterMoundGeo = trackGeo(new THREE.DodecahedronGeometry(0.32, 0));
+    shelterMoundGeo.scale(1.15, 0.55, 1.05);
+
+    const shelterHollowMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x0b0b0d }));
+    const shelterLogsMesh = new THREE.InstancedMesh(shelterLogGeo, mats.barkMat, frogList.length);
+    const shelterHollowsMesh = new THREE.InstancedMesh(shelterHollowGeo, shelterHollowMat, frogList.length);
+    const shelterMoundsMesh = new THREE.InstancedMesh(shelterMoundGeo, mats.shrubMat, frogList.length);
+
+    frogList.forEach((frog, idx) => {
+      let nearestLake = FOREST_LAKES[0];
+      let nearestLakeDist = Infinity;
+      for (const fl of FOREST_LAKES) {
+        const d = Math.hypot(frog.homeX - fl.x, frog.homeZ - fl.z);
+        if (d < nearestLakeDist) {
+          nearestLakeDist = d;
+          nearestLake = fl;
+        }
+      }
+      const lake = sampleLakeStateAt(frog.homeX, frog.homeZ);
+      const useLakeDir = lake.edgeDist < 12 && Boolean(nearestLake);
+      const outDirX = useLakeDir && nearestLake ? frog.homeX - nearestLake.x : 0.7;
+      const outDirZ = useLakeDir && nearestLake ? frog.homeZ - nearestLake.z : 0.7;
+      const len = Math.max(0.01, Math.hypot(outDirX, outDirZ));
+      let sx = frog.homeX + (outDirX / len) * 0.95;
+      let sz = frog.homeZ + (outDirZ / len) * 0.95;
+      if (sampleLakeStateAt(sx, sz).inLake) {
+        sx += (outDirX / len) * 1.1;
+        sz += (outDirZ / len) * 1.1;
+      }
+      const sy = sampleTerrainSurfaceY(sx, sz);
+      const yaw = Math.atan2(outDirX, outDirZ) + 0.35;
+      frog.shelterX = sx;
+      frog.shelterZ = sz;
+
+      dummy.position.set(sx, sy + 0.04, sz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      shelterLogsMesh.setMatrixAt(idx, dummy.matrix);
+      shelterHollowsMesh.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(sx - Math.sin(yaw) * 0.25, sy + 0.06, sz - Math.cos(yaw) * 0.25);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      shelterMoundsMesh.setMatrixAt(idx, dummy.matrix);
+    });
+    shelterLogsMesh.computeBoundingSphere();
+    shelterHollowsMesh.computeBoundingSphere();
+    shelterMoundsMesh.computeBoundingSphere();
+    root.add(shelterLogsMesh, shelterHollowsMesh, shelterMoundsMesh);
+  }
+
+  let lastAppliedFlowerScale = 1;
+  const leafDummy = new THREE.Object3D();
+  const syncSeasonalWorldVisuals = (
+    seasonState: SeasonBlendState,
+    elapsed: number,
+    playerX: number,
+    playerZ: number
+  ) => {
+    const winter = seasonState.weights.winter;
+    const hideFlowersInWinter = winter >= 0.55;
+    const targetFlowerScale = hideFlowersInWinter
+      ? 0
+      : Math.max(
+          0.35,
+          1.16 * seasonState.weights.spring +
+            1.0 * seasonState.weights.summer +
+            0.72 * seasonState.weights.autumn +
+            0.25 * winter
+        );
+
+    for (const fg of seasonalFlowerGroups) {
+      fg.mesh.visible = !hideFlowersInWinter;
+    }
+
+    if (!hideFlowersInWinter && Math.abs(targetFlowerScale - lastAppliedFlowerScale) > 0.025) {
+      lastAppliedFlowerScale = targetFlowerScale;
+      for (const fg of seasonalFlowerGroups) {
+        fg.list.forEach((fl, idx) => {
+          const gy = groundHeightAt(fl.x, fl.z);
+          leafDummy.position.set(fl.x, gy - 0.02, fl.z);
+          leafDummy.rotation.set(0, fl.rotY, 0);
+          leafDummy.scale.setScalar(fl.scale * targetFlowerScale);
+          leafDummy.updateMatrix();
+          fg.mesh.setMatrixAt(idx, leafDummy.matrix);
+        });
+        fg.mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    autumnGroundLeavesMesh.visible = seasonState.autumnLeafFactor > 0.08;
+
+    const driftWeight = seasonState.weights.autumn;
+    if (driftWeight > 0.08) {
+      fallingLeavesMesh.visible = true;
+      const activeCount = Math.max(12, Math.floor(fallingLeafCount * Math.min(1, driftWeight * 1.1)));
+      fallingLeavesMesh.count = activeCount;
+      for (let i = 0; i < activeCount; i++) {
+        const dx = fallingLeafOffsets[i * 4];
+        const dz = fallingLeafOffsets[i * 4 + 1];
+        const phase = fallingLeafOffsets[i * 4 + 2];
+        const speed = fallingLeafOffsets[i * 4 + 3];
+        const px = playerX + dx + Math.sin(elapsed * 0.65 + phase) * 1.8;
+        const pz = playerZ + dz + Math.cos(elapsed * 0.55 + phase * 1.3) * 1.8;
+        const gy = groundHeightAt(px, pz);
+        const dropFrac = ((elapsed * speed * 0.16 + phase * 0.159) % 1 + 1) % 1;
+        const py = gy + 0.15 + (1 - dropFrac) * 9.5;
+        leafDummy.position.set(px, py, pz);
+        leafDummy.rotation.set(
+          elapsed * 1.7 + phase,
+          elapsed * 1.2 + phase * 0.7,
+          Math.sin(elapsed * 2.1 + phase) * 0.8
+        );
+        leafDummy.scale.setScalar(0.8 + 0.4 * Math.sin(phase));
+        leafDummy.updateMatrix();
+        fallingLeavesMesh.setMatrixAt(i, leafDummy.matrix);
+      }
+      fallingLeavesMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      fallingLeavesMesh.visible = false;
+    }
+  };
 
   // 7D. Morcegos Noturnos na floresta (fornecem Asa de Morcego ao abordar com cuidado e emitem som 3D)
   const batBodyMat = mats.makeMat({ color: 0x3a2a4d });
@@ -6284,6 +6487,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dayButterfliesMesh,
     dayButterfliesGlowPoints,
     dayButterfliesUniforms,
+    syncSeasonalWorldVisuals,
     sampleTerrainSurfaceY,
     ambientLights,
     treeColliders,

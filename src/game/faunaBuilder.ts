@@ -15,6 +15,10 @@ import {
   computeFaunaVocalizationIntervalSec,
   computeWorldAnimalMaxDistance,
 } from './audio';
+import {
+  evaluateSeasonalFaunaBehavior,
+  type SeasonBlendState,
+} from './seasons';
 import type { FaunaSpecies, IngredientId, InteractableInfo, PlantIngredientId, TownId } from './types';
 
 export type { FaunaSpecies };
@@ -554,10 +558,13 @@ export interface ForestCritterRig {
   hindLegs: THREE.Object3D[];
   homeX: number;
   homeZ: number;
+  shelterX?: number;
+  shelterZ?: number;
   roamRadius: number;
   phase: number;
   cooldown: number;
   captured: boolean;
+  seasonalActive?: boolean;
   scaredTimer: number;
   scareReason?: 'sneeze' | 'sprint' | 'approach';
   soundCooldown: number;
@@ -2340,7 +2347,7 @@ export function stepFaunaStealthDetection(
   let closestHintDist = Infinity;
 
   for (const c of critters) {
-    if (c.captured) continue;
+    if (c.captured || (c as { seasonalActive?: boolean }).seasonalActive === false) continue;
     const dx = c.interactable.x - params.playerX;
     const dz = c.interactable.z - params.playerZ;
     const dist = Math.hypot(dx, dz);
@@ -2380,7 +2387,7 @@ export function scareFaunaOnSprint(
 ): FaunaVocalTarget[] {
   const startled: FaunaVocalTarget[] = [];
   for (const c of critters) {
-    if (c.captured || c.scaredTimer > 0.8) continue;
+    if (c.captured || (c as { seasonalActive?: boolean }).seasonalActive === false || c.scaredTimer > 0.8) continue;
     const dx = c.interactable.x - originX;
     const dz = c.interactable.z - originZ;
     const dist = Math.hypot(dx, dz);
@@ -2426,7 +2433,7 @@ export function stepForestFaunaSounds(
   } | null = null;
 
   for (const c of critters) {
-    if (c.captured) continue;
+    if (c.captured || (c as { seasonalActive?: boolean }).seasonalActive === false) continue;
     c.soundCooldown = Math.max(0, c.soundCooldown - params.dt);
     if (c.soundCooldown > 0) continue;
 
@@ -2520,25 +2527,37 @@ export function updateForestFaunaAnimations(
   groundHeightAt: (x: number, z: number) => number,
   playerX = Infinity,
   playerZ = Infinity,
-  maxVisibleDist = 75
+  maxVisibleDist = 75,
+  seasonState?: SeasonBlendState,
+  hourFloat = 13.5
 ) {
   void isNightWindow;
   stepFaunaRespawns(critters, playerX, playerZ, dt);
   const hasPlayerPos = Number.isFinite(playerX) && Number.isFinite(playerZ);
   const cullRadiusSq = maxVisibleDist * maxVisibleDist;
 
-  for (const c of critters) {
+  for (let critterIdx = 0; critterIdx < critters.length; critterIdx++) {
+    const c = critters[critterIdx];
     c.phase += dt;
 
-    // Keep wildlife active and visible day and night; only hide specimens currently captured awaiting respawn
-    const activeVisible = !c.captured;
+    const seasonalBehavior = seasonState
+      ? evaluateSeasonalFaunaBehavior(c.kind, seasonState, hourFloat, critterIdx * 1.13)
+      : null;
+
+    // Keep wildlife active across day and night; hide specimens awaiting respawn or sheltered for Winter
+    const activeVisible = !c.captured && (!seasonalBehavior || seasonalBehavior.visible);
     if (!activeVisible) {
+      c.seasonalActive = false;
       c.group.visible = false;
       c.scaredTimer = 0;
       c.fleeOffsetX = 0;
       c.fleeOffsetZ = 0;
       continue;
     }
+    c.seasonalActive = true;
+
+    const seasonalRoam = c.roamRadius * (seasonalBehavior?.roamMult ?? 1);
+    const seasonalSpeed = seasonalBehavior?.speedMult ?? 1;
 
     const isScared = c.scaredTimer > 0;
     if (isScared) {
@@ -2614,8 +2633,8 @@ export function updateForestFaunaAnimations(
       const pose = computeSquirrelClimbPose(
         c.homeX,
         c.homeZ,
-        c.roamRadius,
-        c.phase,
+        seasonalRoam,
+        c.phase * seasonalSpeed,
         c.anchorTree,
         groundHeightAt
       );
@@ -2712,11 +2731,11 @@ export function updateForestFaunaAnimations(
         hindExtend = -squash * 0.12;
       }
 
-      const orbitAngle = c.phase * 0.28;
-      const cx = c.homeX + Math.sin(orbitAngle) * c.roamRadius + c.fleeOffsetX;
-      const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * c.roamRadius * 0.8 + c.fleeOffsetZ;
-      const dx = Math.cos(orbitAngle) * c.roamRadius * 0.28;
-      const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.28;
+      const orbitAngle = c.phase * 0.28 * seasonalSpeed;
+      const cx = c.homeX + Math.sin(orbitAngle) * seasonalRoam + c.fleeOffsetX;
+      const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * seasonalRoam * 0.8 + c.fleeOffsetZ;
+      const dx = Math.cos(orbitAngle) * seasonalRoam * 0.28 * seasonalSpeed;
+      const dz = -Math.sin(orbitAngle * 0.85) * seasonalRoam * 0.8 * 0.85 * 0.28 * seasonalSpeed;
 
       let sacHeadLift = 0;
       let sacBodyLift = 0;
@@ -2790,15 +2809,15 @@ export function updateForestFaunaAnimations(
         }
       }
       // Periodic hop wave with extended hind legs during airborne arc
-      const hopRate = 1.9 * (isScared ? 2.1 : 1);
+      const hopRate = 1.9 * seasonalSpeed * (isScared ? 2.1 : 1);
       const cycle = (c.phase * hopRate) % (Math.PI * 2);
       const rawHop = Math.max(0, Math.sin(cycle));
       const hopHeight = rawHop * 0.42 * (isScared ? 1.35 : 1);
-      const orbitAngle = c.phase * 0.65;
-      const cx = c.homeX + Math.sin(orbitAngle) * c.roamRadius + c.fleeOffsetX;
-      const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * c.roamRadius * 0.8 + c.fleeOffsetZ;
-      const dx = Math.cos(orbitAngle) * c.roamRadius * 0.65;
-      const dz = -Math.sin(orbitAngle * 0.85) * c.roamRadius * 0.8 * 0.85 * 0.65;
+      const orbitAngle = c.phase * 0.65 * seasonalSpeed;
+      const cx = c.homeX + Math.sin(orbitAngle) * seasonalRoam + c.fleeOffsetX;
+      const cz = c.homeZ + Math.cos(orbitAngle * 0.85) * seasonalRoam * 0.8 + c.fleeOffsetZ;
+      const dx = Math.cos(orbitAngle) * seasonalRoam * 0.65 * seasonalSpeed;
+      const dz = -Math.sin(orbitAngle * 0.85) * seasonalRoam * 0.8 * 0.85 * 0.65 * seasonalSpeed;
 
       const gy = sampleCritterGroundY(c, cx, cz, groundHeightAt);
       c.group.position.set(cx, gy + hopHeight, cz);
@@ -2830,12 +2849,12 @@ export function updateForestFaunaAnimations(
     }
 
     // Quadruped / 6-legged gait roaming around clearing home coordinate
-    const speedRate = c.kind === 'fox' ? 0.58 : c.kind === 'beetle' ? 0.55 : 0.36;
+    const speedRate = (c.kind === 'fox' ? 0.58 : c.kind === 'beetle' ? 0.55 : 0.36) * seasonalSpeed;
     const t = c.phase * speedRate;
-    const cx = c.homeX + Math.cos(t) * c.roamRadius + c.fleeOffsetX;
-    const cz = c.homeZ + Math.sin(t * 1.25) * c.roamRadius * 0.75 + c.fleeOffsetZ;
-    const vx = -Math.sin(t) * c.roamRadius * speedRate;
-    const vz = Math.cos(t * 1.25) * 1.25 * c.roamRadius * 0.75 * speedRate;
+    const cx = c.homeX + Math.cos(t) * seasonalRoam + c.fleeOffsetX;
+    const cz = c.homeZ + Math.sin(t * 1.25) * seasonalRoam * 0.75 + c.fleeOffsetZ;
+    const vx = -Math.sin(t) * seasonalRoam * speedRate;
+    const vz = Math.cos(t * 1.25) * 1.25 * seasonalRoam * 0.75 * speedRate;
 
     const gy = sampleCritterGroundY(c, cx, cz, groundHeightAt);
     c.group.position.set(cx, gy, cz);

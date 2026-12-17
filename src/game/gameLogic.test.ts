@@ -131,6 +131,13 @@ import {
   type TownResidentVisual,
 } from './townBuilder';
 import {
+  buildVillagerModel,
+  createVillagerAppearanceProfile,
+  createVillagerAssetPool,
+  updateVillagerRigPose,
+} from './villagerBuilder';
+import type { Ps1MaterialSet } from './ps1Materials';
+import {
   CAMPFIRE_COUNT,
   CAMPFIRE_PROXIMITY_IMMUNITY_CAP,
   CAMPFIRE_WARMTH_RADIUS,
@@ -479,6 +486,7 @@ import {
   createInitialWeatherState,
   getEffectiveColdMaxHealth,
   getEffectiveColdMaxStamina,
+  getTargetSnowIntensity,
   interactCoatRackGarment,
   interactRaincoatRack,
   loadPersistedColdState,
@@ -492,6 +500,7 @@ import {
   resolveDayTransitionCold,
   rollNextSneezeDelay,
   rollRainWeatherKind,
+  rollSnowWeatherKind,
   savePersistedColdState,
   savePersistedMushroomCoatState,
   savePersistedRaincoatState,
@@ -502,6 +511,17 @@ import {
   writeLightningBoltSegments,
   type StorageLike,
 } from './weather';
+import {
+  DAYS_PER_SEASON,
+  evaluateSeasonalFaunaBehavior,
+  evaluateSeasonState,
+  getBlendedSeasonClimateProfile,
+  getNextSeason,
+  getSeasonClimateProfile,
+  getSeasonForDay,
+  getSeasonLabel,
+  SEASON_ORDER,
+} from './seasons';
 import { DIFFICULTY_ORDER, DIFFICULTY_PROFILES, isValidDifficultyId } from './difficulty';
 import { GAME_HOURS_PER_SECOND } from './timeCycle';
 import {
@@ -14716,4 +14736,548 @@ test('cabin mirror interaction, reflection pass, minimal overlay, and disposal a
   assert.ok(hudSrc.includes('if (hud.mirrorFocusActive)'), 'GameHud hides clutter during mirror inspection');
   assert.ok(touchSrc.includes('Boolean(hud.mirrorFocusActive)'), 'TouchControls hides during mirror inspection');
   assert.ok(appSrc.includes('data-mirror-inspect-bar="true"'), 'App renders minimal mirror inspect hint bar');
+  assert.ok(engineSrc.includes('triggerMirrorJumpPreview'), 'engine supports mirror jump preview');
+  assert.ok(engineSrc.includes('protagonistLandingImpact'), 'engine tracks soft landing impact cushion');
+  assert.ok(engineSrc.includes('verticalVelocity: this.body.isMounted ? 0 : this.body.vy'), 'live mirror reflection passes protagonist verticalVelocity');
 });
+
+test('protagonist jump phases, crouch squat, sneaky walk, and hat/pendant/coat clearances match reference kinematics', () => {
+  const model = buildProtagonistModel();
+  try {
+    const idle = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: true,
+    });
+
+    // 1. JUMP: Preparação -> Subida -> Ápice -> Queda -> Landing cushion
+    const prep = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: true,
+      jumpAnticipation: 1,
+    });
+    assert.ok(prep.bodyOffsetY < idle.bodyOffsetY, 'Jump prep lowers torso');
+    assert.ok(prep.torsoPitch < -0.15, 'Jump prep pitches torso forward');
+    assert.ok(prep.legLRotX > 0.45 && prep.kneeLRotX < -0.9, 'Jump prep bends knees');
+    assert.ok(prep.armLRotX < -0.5, 'Jump prep sweeps arms back and down');
+
+    const subida = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: false,
+      verticalVelocity: 5.5,
+      jumpAnticipation: 0,
+    });
+    assert.ok(subida.armSpreadZ > 1.5, 'Ascent raises arms high and outward');
+    assert.ok(subida.elbowSpreadZ > 0.4, 'Ascent bends forearms upward at elbows');
+    assert.ok(Math.abs(subida.kneeLRotX) < 0.35 && subida.ankleLRotX < -0.1, 'Ascent extends legs and points toes downward');
+
+    const apexLeft = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: false,
+      verticalVelocity: 0.2,
+      airborneLegParity: 1,
+    });
+    assert.ok(apexLeft.armSpreadZ > 1.1 && apexLeft.armSpreadZ < subida.armSpreadZ, 'Apex spreads arms wide for mid-air balance');
+    assert.ok(apexLeft.kneeLRotX < apexLeft.kneeRRotX - 0.5, 'Apex tucks one knee asymmetrically while other hangs lower');
+
+    const queda = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: false,
+      verticalVelocity: -5.5,
+    });
+    assert.ok(queda.armSpreadZ < apexLeft.armSpreadZ - 0.4, 'Fall pulls arms closer to sides/front');
+    assert.ok(queda.kneeLRotX < -0.3 && queda.legLRotX > 0.1, 'Fall prepares legs for touchdown');
+
+    const landing = evaluateProtagonistPose({
+      elapsed: 0.2,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      grounded: true,
+      landingImpact: 1,
+    });
+    assert.ok(landing.bodyOffsetY < -0.02 && landing.kneeLRotX < -0.5, 'Landing impact applies soft knee/body cushion');
+
+    // 2. CROUCH & SNEAKY WALK: hip turnout, arms near knees, reduced stride
+    const crouchStill = evaluateProtagonistPose({
+      elapsed: 0.3,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: true,
+      grounded: true,
+    });
+    assert.ok(crouchStill.torsoPitch < -0.25, 'Crouch leans torso forward');
+    assert.ok(crouchStill.legTurnoutY > 0.2, 'Crouch splays hips/knees slightly outward');
+    assert.ok(crouchStill.armLRotX > 0.3 && crouchStill.elbowSpreadZ < -0.1, 'Crouch brings arms/hands forward & inward near knees');
+
+    const crouchWalk = evaluateProtagonistPose({
+      elapsed: 0.3,
+      walkDistance: 0.6,
+      horizontalSpeed: 2.35,
+      sprinting: false,
+      crouching: true,
+      grounded: true,
+    });
+    const normalWalk = evaluateProtagonistPose({
+      elapsed: 0.3,
+      walkDistance: 0.6,
+      horizontalSpeed: 4.2,
+      sprinting: false,
+      crouching: false,
+      grounded: true,
+    });
+    assert.ok(
+      Math.abs(crouchWalk.legLRotX - crouchWalk.legRRotX) > 0.08 &&
+        Math.abs(crouchWalk.legLRotX - crouchWalk.legRRotX) <
+          Math.abs(normalWalk.legLRotX - normalWalk.legRRotX) * 0.65,
+      'Sneaky crouched walk uses shorter discrete steps than upright walking'
+    );
+
+    // 3. Real 3D bounding-box & ellipsoid clearances across jump, crouch, and coats (zero hat/eye/coat clipping)
+    const headMesh = model.group.getObjectByName('protagonist_head_mesh') as THREE.Mesh;
+    const capGills = model.capGroup.getObjectByName('protagonist_cap_gills') as THREE.Mesh;
+    const capDome = model.capGroup.getObjectByName('protagonist_cap_dome') as THREE.Mesh;
+    const rcShell = model.raincoatGroup.getObjectByName('protagonist_raincoat_shell') as THREE.Mesh;
+    const mcShell = model.mushroomCoatGroup.getObjectByName('protagonist_mushroom_coat_shell') as THREE.Mesh;
+    const footL = model.kneeLPivot.getObjectByName('protagonist_foot_l') as THREE.Mesh;
+    const headCenterWorld = new THREE.Vector3();
+    const headInvMat = new THREE.Matrix4();
+    const tmpVert = new THREE.Vector3();
+    const testPoses: Array<[string, Parameters<typeof model.updatePose>[0]]> = [
+      ['prep', { elapsed: 0.2, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false, grounded: true, jumpAnticipation: 1 }],
+      ['subida', { elapsed: 0.2, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false, grounded: false, verticalVelocity: 5.8 }],
+      ['apex', { elapsed: 0.2, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false, grounded: false, verticalVelocity: 0.1, airborneLegParity: 1 }],
+      ['queda', { elapsed: 0.2, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false, grounded: false, verticalVelocity: -5.8 }],
+      ['landing', { elapsed: 0.2, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false, grounded: true, landingImpact: 1 }],
+      ['crouch_sneak', { elapsed: 0.3, walkDistance: 0.7, horizontalSpeed: 2.35, sprinting: false, crouching: true, grounded: true }],
+    ];
+    for (const coatMode of ['bare', 'raincoat', 'mushroom'] as const) {
+      model.syncEquipment(coatMode === 'raincoat', coatMode === 'mushroom');
+      for (const [label, poseInput] of testPoses) {
+        model.updatePose(poseInput);
+        model.group.updateMatrixWorld(true);
+        const armLBox = new THREE.Box3().setFromObject(model.armLPivot);
+        const armRBox = new THREE.Box3().setFromObject(model.armRPivot);
+        const capBox = new THREE.Box3().setFromObject(capDome);
+        const gillBox = new THREE.Box3().setFromObject(capGills);
+        headMesh.getWorldPosition(headCenterWorld);
+        headInvMat.copy(headMesh.matrixWorld).invert();
+        for (const armPivot of [model.armLPivot, model.armRPivot]) {
+          armPivot.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+            const pos = obj.geometry.attributes.position;
+            for (let vi = 0; vi < pos.count; vi += 3) {
+              tmpVert.fromBufferAttribute(pos, vi).applyMatrix4(obj.matrixWorld).applyMatrix4(headInvMat);
+              const ellipsoidD = Math.hypot(
+                tmpVert.x / PROTAGONIST_HEAD_RADII.x,
+                tmpVert.y / PROTAGONIST_HEAD_RADII.y,
+                tmpVert.z / PROTAGONIST_HEAD_RADII.z
+              );
+              assert.ok(
+                ellipsoidD > 0.98,
+                `${coatMode}/${label}: ${obj.name || 'arm'} clears head ellipsoid (d=${ellipsoidD.toFixed(3)})`
+              );
+            }
+          });
+        }
+        assert.ok(
+          !armLBox.intersectsBox(capBox) &&
+            !armRBox.intersectsBox(capBox) &&
+            !armLBox.intersectsBox(gillBox) &&
+            !armRBox.intersectsBox(gillBox),
+          `${coatMode}/${label}: raised/crouched arms stay clear of wizard hat dome & gills`
+        );
+        if (poseInput.grounded) {
+          const footBox = new THREE.Box3().setFromObject(footL);
+          assert.ok(
+            footBox.min.y > -0.04 && footBox.min.y < 0.06,
+            `${coatMode}/${label}: grounded feet stay near floor level (minY=${footBox.min.y.toFixed(4)})`
+          );
+          if (coatMode !== 'bare') {
+            const activeShell = coatMode === 'raincoat' ? rcShell : mcShell;
+            const hemBox = new THREE.Box3().setFromObject(activeShell);
+            assert.ok(
+              hemBox.min.y > 0.02,
+              `${coatMode}/${label}: coat hem stays clear of floor (minY=${hemBox.min.y.toFixed(4)})`
+            );
+          }
+        }
+        // Yellow eyes stay unobstructed above/clear of pendants in every jump & crouch pose
+        const eyeBoxL = new THREE.Box3().setFromObject(model.eyeL);
+        const eyeBoxR = new THREE.Box3().setFromObject(model.eyeR);
+        const pendBox = new THREE.Box3();
+        for (const p of model.pendants) {
+          pendBox.setFromObject(p.pivot);
+          assert.ok(
+            !pendBox.intersectsBox(eyeBoxL) && !pendBox.intersectsBox(eyeBoxR),
+            `${coatMode}/${label}: pendant ${p.pivot.name} does not intersect eyes`
+          );
+        }
+      }
+    }
+  } finally {
+    model.dispose();
+  }
+});
+
+test('4-season cycle loops continuously every 10 days with smooth cross-day transitions and localized labels', () => {
+  assert.equal(DAYS_PER_SEASON, 10);
+  assert.deepEqual([...SEASON_ORDER], ['spring', 'summer', 'autumn', 'winter']);
+
+  assert.equal(getSeasonForDay(1), 'spring');
+  assert.equal(getSeasonForDay(10), 'spring');
+  assert.equal(getSeasonForDay(11), 'summer');
+  assert.equal(getSeasonForDay(20), 'summer');
+  assert.equal(getSeasonForDay(21), 'autumn');
+  assert.equal(getSeasonForDay(30), 'autumn');
+  assert.equal(getSeasonForDay(31), 'winter');
+  assert.equal(getSeasonForDay(40), 'winter');
+  assert.equal(getSeasonForDay(41), 'spring');
+
+  assert.equal(getNextSeason('spring'), 'summer');
+  assert.equal(getNextSeason('winter'), 'spring');
+
+  assert.equal(getSeasonLabel('spring', 'pt-BR'), 'Primavera');
+  assert.equal(getSeasonLabel('summer', 'pt-BR'), 'Verão');
+  assert.equal(getSeasonLabel('autumn', 'pt-BR'), 'Outono');
+  assert.equal(getSeasonLabel('winter', 'pt-BR'), 'Inverno');
+  assert.equal(getSeasonLabel('winter', 'en'), 'Winter');
+
+  // Day 1 starts in pure Primavera
+  const day1 = evaluateSeasonState(1, 13.5);
+  assert.equal(day1.season, 'spring');
+  assert.equal(day1.dayInSeason, 1);
+  assert.equal(day1.weights.spring, 1);
+  assert.equal(day1.snowCoverage, 0);
+
+  // Smooth transition between Day 30 evening (Autumn -> Winter) and Day 31 morning (Winter)
+  const day30Late = evaluateSeasonState(30, 22.0);
+  assert.equal(day30Late.season, 'autumn');
+  assert.ok(day30Late.weights.autumn > 0 && day30Late.weights.winter > 0);
+  assert.ok(Math.abs(day30Late.weights.autumn + day30Late.weights.winter - 1) < 1e-3);
+
+  const day31Morning = evaluateSeasonState(31, 6.0);
+  assert.equal(day31Morning.season, 'winter');
+  assert.ok(day31Morning.weights.winter > 0.5 && day31Morning.weights.autumn > 0);
+
+  const day33MidWinter = evaluateSeasonState(33, 14.0);
+  assert.equal(day33MidWinter.season, 'winter');
+  assert.equal(day33MidWinter.weights.winter, 1);
+  assert.equal(day33MidWinter.snowCoverage, 1);
+
+  const blended = getBlendedSeasonClimateProfile(day31Morning);
+  assert.ok(blended.baseMidTempC < getSeasonClimateProfile('autumn').baseMidTempC);
+  assert.ok(blended.baseMidTempC > getSeasonClimateProfile('winter').baseMidTempC);
+});
+
+test('seasonal weather director enforces rainy spring, dry summer, snow-only winter, and mushroom-coat winter protection', () => {
+  const springProfile = getSeasonClimateProfile('spring');
+  const summerProfile = getSeasonClimateProfile('summer');
+  const winterProfile = getSeasonClimateProfile('winter');
+
+  assert.ok(springProfile.dayRainProb > summerProfile.dayRainProb * 3);
+  assert.ok(springProfile.nightRainProb > summerProfile.nightRainProb * 2);
+  assert.equal(winterProfile.dayRainProb, 0);
+  assert.equal(winterProfile.nightRainProb, 0);
+  assert.ok(winterProfile.daySnowProb > 0 && winterProfile.nightSnowProb > 0);
+
+  // Winter weather director never triggers rain or lightning and generates snow
+  const winterState = createInitialWeatherState();
+  winterState.phaseTimer = 0.01;
+  let sawSnow = false;
+  let rngTick = 0;
+  const lowRollRng = () => {
+    rngTick++;
+    return rngTick % 2 === 1 ? 0.05 : 0.65;
+  };
+  for (let i = 0; i < 40; i++) {
+    winterState.phaseTimer = 0.01;
+    const res = stepWeatherDirector(
+      winterState,
+      { isNight: i % 2 === 1, isMounted: false, season: 'winter' },
+      0.5,
+      lowRollRng
+    );
+    assert.equal(res.lightningEvents.length, 0, 'Winter must never generate lightning strikes');
+    assert.notEqual(winterState.targetKind, 'light_rain');
+    assert.notEqual(winterState.targetKind, 'heavy_rain');
+    if (winterState.targetKind === 'light_snow' || winterState.targetKind === 'heavy_snow') {
+      sawSnow = true;
+    }
+  }
+  assert.ok(sawSnow, 'Winter must produce light_snow / heavy_snow phases');
+  assert.equal(rollSnowWeatherKind(() => 0.1, 0.34), 'heavy_snow');
+  assert.equal(rollSnowWeatherKind(() => 0.8, 0.34), 'light_snow');
+  assert.ok(getTargetSnowIntensity('heavy_snow') > getTargetSnowIntensity('light_snow'));
+  assert.equal(getTargetSnowIntensity('clear'), 0);
+
+  // Winter snow keeps player dry and suppresses raincoat warnings
+  const winterExposure = computeRainExposureModifiers(0.9, false, false, 'winter');
+  assert.equal(winterExposure.isRainingOutdoors, false);
+  assert.equal(winterExposure.isExposed, false);
+  assert.equal(winterExposure.soakedIntensity, 0);
+
+  const winterReminder = computeRaincoatReminderMessage({
+    rainIntensity: 0.9,
+    inCabin: false,
+    wearingRaincoat: false,
+    hasRaincoat: false,
+    isTouchControl: false,
+    cooldownRemaining: 0,
+    season: 'winter',
+  });
+  assert.equal(winterReminder.message, null);
+
+  // Winter outdoor freeze builds cold unless wearing Mushroom Coat (raincoat alone does not insulate)
+  const coldRaincoatOnly = createInitialColdExposureState();
+  stepRainColdExposure(
+    coldRaincoatOnly,
+    {
+      rainIntensity: 0,
+      snowIntensity: 0.8,
+      season: 'winter',
+      isInsideCabin: false,
+      wearingRaincoat: true,
+      wearingMushroomCoat: false,
+      isNight: true,
+    },
+    0.25
+  );
+  assert.ok(coldRaincoatOnly.exposure > 0, 'Winter cold penetrates outdoors even with yellow raincoat');
+
+  const warmMushroomCoat = createInitialColdExposureState();
+  warmMushroomCoat.exposure = 20;
+  stepRainColdExposure(
+    warmMushroomCoat,
+    {
+      rainIntensity: 0,
+      snowIntensity: 1.0,
+      season: 'winter',
+      isInsideCabin: false,
+      wearingRaincoat: false,
+      wearingMushroomCoat: true,
+      isNight: true,
+    },
+    0.25
+  );
+  assert.ok(warmMushroomCoat.exposure < 20, 'Mushroom Coat shields and warms player in Winter snow');
+
+  // HUD temperature & labels for Winter snow / blizzard & Summer warmth
+  const blizzardHudPt = computeHudWeatherTemperature(
+    {
+      hourFloat: 23.0,
+      weatherState: 'heavy_snow',
+      rainIntensity: 0,
+      snowIntensity: 0.95,
+      season: 'winter',
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(blizzardHudPt.weatherLabel, 'Nevasca');
+  assert.equal(blizzardHudPt.tone, 'cold');
+  assert.ok(blizzardHudPt.temperatureC < 0);
+
+  const snowHudEn = computeHudWeatherTemperature(
+    {
+      hourFloat: 13.5,
+      weatherState: 'light_snow',
+      rainIntensity: 0,
+      snowIntensity: 0.45,
+      season: 'winter',
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: true,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'en'
+  );
+  assert.equal(snowHudEn.weatherLabel, 'Snow');
+
+  const summerDay = computeHudWeatherTemperature(
+    {
+      hourFloat: 14.0,
+      weatherState: 'clear',
+      rainIntensity: 0,
+      snowIntensity: 0,
+      season: 'summer',
+      inCrossroadsFog: false,
+      inCabin: false,
+      cabinHearthLit: false,
+      nearCampfire: false,
+      coldImmunityTimer: 0,
+      wearingMushroomCoat: false,
+      wearingRaincoat: false,
+    },
+    'pt-BR'
+  );
+  assert.equal(summerDay.weatherLabel, 'Limpo');
+  assert.ok(summerDay.temperatureC >= 28);
+
+  // Seasonal atmosphere modulation
+  const summerAtmo = computeAtmosphere(14.0, 'summer');
+  const winterAtmo = computeAtmosphere(14.0, 'winter');
+  assert.ok(summerAtmo.sunIntensity > winterAtmo.sunIntensity);
+});
+
+test('seasonal fauna behavior hides frogs/insects in winter and preserves HUD seasonal display', () => {
+  const springFrog = evaluateSeasonalFaunaBehavior('frog', 'spring', 14.0, 0.2);
+  assert.equal(springFrog.visible, true);
+  assert.equal(springFrog.sheltered, false);
+  assert.ok(springFrog.vocalMult > 1.0);
+
+  const autumnFrog = evaluateSeasonalFaunaBehavior('frog', 'autumn', 14.0, 0.2);
+  assert.equal(autumnFrog.visible, true);
+  assert.equal(autumnFrog.shelterMode, 'water_edge');
+  assert.ok(autumnFrog.roamMult < springFrog.roamMult);
+
+  const winterFrog = evaluateSeasonalFaunaBehavior('frog', 'winter', 14.0, 0.2);
+  assert.equal(winterFrog.visible, false);
+  assert.equal(winterFrog.sheltered, true);
+  assert.equal(winterFrog.shelterMode, 'hibernating');
+  assert.equal(winterFrog.vocalMult, 0);
+
+  for (const insectOrBat of ['dayButterflies', 'fireflies', 'beetle', 'bat'] as const) {
+    assert.equal(evaluateSeasonalFaunaBehavior(insectOrBat, 'winter', 22.0, 0.5).visible, false);
+    assert.equal(evaluateSeasonalFaunaBehavior(insectOrBat, 'spring', 22.0, 0.5).visible, true);
+  }
+
+  // Owls stay active year-round
+  assert.equal(evaluateSeasonalFaunaBehavior('owl', 'winter', 23.0, 0.5).visible, true);
+
+  // Mammals shrink roaming & shelter deterministically in winter
+  let hiddenSquirrels = 0;
+  for (let i = 0; i < 12; i++) {
+    const sq = evaluateSeasonalFaunaBehavior('squirrel', 'winter', 22.0, i * 0.73);
+    if (!sq.visible && sq.sheltered) hiddenSquirrels++;
+  }
+  assert.ok(hiddenSquirrels > 0 && hiddenSquirrels < 12);
+
+  // HUD Block 1 shows season alongside day & clock while preserving 3-block top-left order
+  const hudPath = fileURLToPath(new URL('../components/GameHud.tsx', import.meta.url));
+  const hudSrc = fs.readFileSync(hudPath, 'utf8');
+  const dayIdx = hudSrc.indexOf('{/* 1. Horário e Dia */}');
+  const weatherIdx = hudSrc.indexOf('{/* 2. Clima e Temperatura */}');
+  const seasonLabelIdx = hudSrc.indexOf('getSeasonLabel(hud.season, lang)');
+  assert.ok(dayIdx > 0 && seasonLabelIdx > dayIdx && weatherIdx > seasonLabelIdx);
+});
+
+test('stylized PS1 villagers feature articulated limbs, distinct town outfits, blinking/look-at faces, and grounded soles', () => {
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const mockMatSet = {
+    makeMat: (params: THREE.MeshLambertMaterialParameters) => {
+      const m = new THREE.MeshLambertMaterial(params);
+      mats.push(m);
+      return m;
+    },
+  } as unknown as Ps1MaterialSet;
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T) => {
+    geos.push(g);
+    return g;
+  };
+
+  try {
+    const pool = createVillagerAssetPool(mockMatSet, trackGeo, textures);
+    const profiles = [
+      createVillagerAppearanceProfile({ seedKey: 'res_elara', townId: 'mushroom_skylight', role: 'recipient', variantIndex: 0 }),
+      createVillagerAppearanceProfile({ seedKey: 'res_milo', townId: 'mushroom_skylight', role: 'recipient', variantIndex: 1 }),
+      createVillagerAppearanceProfile({ seedKey: 'res_bolota', townId: 'mushroom_skylight', role: 'shopkeeper', variantIndex: 0 }),
+      createVillagerAppearanceProfile({ seedKey: 'res_orin', townId: 'mirror_bridge', role: 'recipient', variantIndex: 0 }),
+      createVillagerAppearanceProfile({ seedKey: 'res_selene', townId: 'mirror_bridge', role: 'recipient', variantIndex: 1 }),
+      createVillagerAppearanceProfile({ seedKey: 'res_nori', townId: 'willow_root', role: 'recipient', variantIndex: 0 }),
+      createVillagerAppearanceProfile({ seedKey: 'townsfolk_willow_root_9', townId: 'willow_root', role: 'townsfolk', variantIndex: 8 }),
+    ];
+
+    const distinctTunics = new Set(profiles.map((p) => p.tunicHex));
+    const distinctHats = new Set(profiles.map((p) => p.hatStyle));
+    const distinctGarments = new Set(profiles.map((p) => p.garmentStyle));
+    assert.ok(distinctTunics.size >= 4, 'Villagers use varied cozy-dark tunic colors');
+    assert.ok(distinctHats.size >= 3, 'Villagers vary headgear silhouettes across towns and roles');
+    assert.ok(distinctGarments.size >= 3, 'Villagers vary folk garments (apron, shawl, cape, vest)');
+
+    // Clarabóia residents carry subtle spore brooches
+    assert.equal(profiles[0].hasSporeBrooch, true);
+    assert.equal(profiles[1].hasSporeBrooch, true);
+
+    const rig = buildVillagerModel(pool, profiles[0], 0.25);
+    assert.ok(rig.headPivot && rig.torsoGroup && rig.armLPivot && rig.armRPivot && rig.legLPivot && rig.legRPivot);
+
+    // Grounded boot soles at y = 0
+    rig.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(rig.group);
+    assert.ok(box.min.y > -0.015 && box.min.y < 0.015, `Feet rest cleanly on floor (minY=${box.min.y})`);
+    assert.ok(box.max.y > 1.35 && box.max.y < 1.85, `Villager height matches stylized world scale (maxY=${box.max.y})`);
+
+    // Walking animates legs/arms in opposition and never sinks below y = 0
+    updateVillagerRigPose(rig, {
+      dt: 0.05,
+      elapsed: 0.22,
+      phase: 0,
+      moving: true,
+      speed: 1.55,
+      npcX: 0,
+      npcZ: 0,
+      npcYaw: 0,
+    });
+    assert.ok(rig.bodyRoot.position.y >= 0, 'Walk stride lifts without sinking below ground');
+    assert.ok(Math.abs(rig.legLPivot.rotation.x + rig.legRPivot.rotation.x) < 0.02);
+    assert.ok(Math.abs(rig.armLPivot.rotation.x - rig.armRPivot.rotation.x) > 0.1);
+
+    // Idle look-at tracks nearby player in front (+Z) and blinking squashes eyes cleanly
+    const blinkCycle = 3.6 + rig.blinkSeed * 2.1;
+    const blinkElapsed = ((blinkCycle - ((rig.blinkSeed * 11.3) % blinkCycle)) % blinkCycle) + 0.07;
+    for (let i = 0; i < 15; i++) {
+      updateVillagerRigPose(rig, {
+        dt: 0.05,
+        elapsed: blinkElapsed,
+        phase: 0.25,
+        moving: false,
+        npcX: 0,
+        npcZ: 0,
+        npcYaw: 0,
+        playerX: 2.0,
+        playerZ: 4.0,
+      });
+    }
+    assert.ok(rig.headPivot.rotation.y > 0.15, 'Idle head turns smoothly toward nearby player');
+    assert.ok(rig.eyeLPivot.scale.y < 0.5 && rig.eyeRPivot.scale.y < 0.5, 'Eyes blink smoothly');
+  } finally {
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+  }
+});
+
+

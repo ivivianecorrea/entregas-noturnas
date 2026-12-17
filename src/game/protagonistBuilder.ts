@@ -157,6 +157,11 @@ export interface ProtagonistPoseInput {
   crouchAmount?: number;
   wearingCoat?: boolean;
   turnDeltaYaw?: number;
+  grounded?: boolean;
+  verticalVelocity?: number;
+  jumpAnticipation?: number;
+  landingImpact?: number;
+  airborneLegParity?: 1 | -1;
 }
 
 export interface ProtagonistPoseResult {
@@ -173,16 +178,33 @@ export interface ProtagonistPoseResult {
   armLRotX: number;
   armRRotX: number;
   armSpreadZ: number;
+  elbowLRotX: number;
+  elbowRRotX: number;
+  elbowSpreadZ: number;
   legLRotX: number;
   legRRotX: number;
+  legTurnoutY: number;
+  legSpreadZ: number;
   kneeLRotX: number;
   kneeRRotX: number;
+  ankleLRotX: number;
+  ankleRRotX: number;
   ankleCrouchRotX: number;
   pendantSwingBase: number;
   pendantSideLean: number;
+  pendantAirFlare: number;
   beltItemSwingBase: number;
   stridePhase: number;
   moveWeight: number;
+}
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
 }
 
 export function evaluateProtagonistPose(input: ProtagonistPoseInput): ProtagonistPoseResult {
@@ -191,13 +213,26 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
   const sprintWeight = input.sprinting ? moveWeight : 0;
   const crouchW =
     input.crouchAmount !== undefined
-      ? Math.max(0, Math.min(1, input.crouchAmount))
+      ? clamp01(input.crouchAmount)
       : input.crouching
       ? 1
       : 0;
 
-  // Compact, charming chibi stride matching the ANDANDO FRENTE / DIREITA / ESQUERDA / TRÁS frames
-  const strideFreq = input.sprinting ? 3.55 : 2.95;
+  const grounded = input.grounded ?? true;
+  const vy = input.verticalVelocity ?? 0;
+  const prepW = clamp01(input.jumpAnticipation ?? 0);
+  const landW = grounded ? clamp01(input.landingImpact ?? 0) : 0;
+  const airW = grounded ? 0 : 1;
+  const parity = input.airborneLegParity === -1 ? -1 : 1;
+
+  // Smoothly blend PULANDO (JUMP) across Preparação -> Subida -> Ápice -> Queda -> Pouso
+  const airBlendW = airW * (1 - prepW);
+  const subidaW = airBlendW * smoothstep01(1.1, 4.0, vy);
+  const quedaW = airBlendW * smoothstep01(-1.1, -4.0, vy);
+  const apexW = Math.max(0, airBlendW - subidaW - quedaW);
+
+  // Compact, charming chibi stride + shorter sneaky step while crouched
+  const strideFreq = input.sprinting ? 3.55 : 2.95 - 0.35 * crouchW;
   const stridePhase = input.walkDistance * strideFreq;
   const strideSin = Math.sin(stridePhase);
   const strideAbs = Math.abs(strideSin);
@@ -205,65 +240,223 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
   const breath = Math.sin(input.elapsed * 2.2);
   const breathSlow = Math.cos(input.elapsed * 1.45);
 
-  const idleBounce = breath * 0.007 * (1 - moveWeight * 0.55);
-  const walkBounce = strideAbs * (0.022 + sprintWeight * 0.018) * moveWeight;
+  const groundFactor = Math.max(0, 1 - airW * 0.9 - prepW * 0.85);
+  const idleBounce = breath * 0.007 * (1 - moveWeight * 0.55) * groundFactor;
+  const crouchWalkDamp = 1 - crouchW * 0.72;
+  const walkBounce =
+    strideAbs * (0.022 + sprintWeight * 0.018) * moveWeight * crouchWalkDamp * groundFactor;
 
-  // Analytical crouch drop from bent knee angles keeps foot soles flat at y = 0 for every crouchW
-  // while leaving compact coat hems comfortably clear of the wooden cabin floor.
-  const crouchThigh = 1.05 * crouchW;
-  const crouchKnee = -1.96 * crouchW;
-  const crouchFootSoleY =
+  // Base crouch squat (AGACHANDO) + jump launch prep (PREPARAÇÃO) + soft landing cushion (POUSO)
+  const effectiveCrouchW = crouchW * (1 - airW * 0.65);
+  const crouchThigh = 1.08 * effectiveCrouchW;
+  const crouchKnee = -2.02 * effectiveCrouchW;
+
+  const prepThigh = 0.66 * prepW;
+  const prepKnee = -1.32 * prepW;
+
+  const landThigh = 0.42 * landW * (1 - crouchW * 0.75);
+  const landKnee = -0.84 * landW * (1 - crouchW * 0.75);
+
+  // Airborne leg poses for Subida (extended down), Ápice (one tucked knee), Queda (ready to land)
+  const apexBentThigh = 0.62;
+  const apexBentKnee = -1.28;
+  const apexHangThigh = 0.06;
+  const apexHangKnee = -0.32;
+  const apexThighL = parity > 0 ? apexBentThigh : apexHangThigh;
+  const apexThighR = parity > 0 ? apexHangThigh : apexBentThigh;
+  const apexKneeL = parity > 0 ? apexBentKnee : apexHangKnee;
+  const apexKneeR = parity > 0 ? apexHangKnee : apexBentKnee;
+
+  const subidaThighL = -0.06 * parity;
+  const subidaThighR = 0.08 * parity;
+  const subidaKneeL = -0.10;
+  const subidaKneeR = -0.18;
+
+  const quedaThighL = 0.22;
+  const quedaThighR = 0.14;
+  const quedaKneeL = -0.46;
+  const quedaKneeR = -0.34;
+
+  // Walking stride damped cleanly when crouching (sneaky walk) or airborne
+  const legAmp =
+    (0.58 + sprintWeight * 0.28) *
+    moveWeight *
+    (1 - crouchW * 0.64) *
+    (1 - airW) *
+    (1 - prepW * 0.85);
+  const swingKneeAmp =
+    (0.48 + sprintWeight * 0.34) *
+    moveWeight *
+    (1 - crouchW * 0.58) *
+    (1 - airW) *
+    (1 - prepW * 0.85);
+  const kneeSwingL = Math.max(0, -strideSin) * swingKneeAmp;
+  const kneeSwingR = Math.max(0, strideSin) * swingKneeAmp;
+
+  const baseSquatThigh = crouchThigh + prepThigh + landThigh;
+  const baseSquatKnee = crouchKnee + prepKnee + landKnee;
+
+  const legLRotX =
+    strideSin * legAmp +
+    baseSquatThigh * (1 - airW) +
+    subidaThighL * subidaW +
+    apexThighL * apexW +
+    quedaThighL * quedaW;
+  const legRRotX =
+    -strideSin * legAmp +
+    baseSquatThigh * (1 - airW) +
+    subidaThighR * subidaW +
+    apexThighR * apexW +
+    quedaThighR * quedaW;
+
+  const kneeLRotX =
+    -kneeSwingL +
+    baseSquatKnee * (1 - airW) +
+    subidaKneeL * subidaW +
+    apexKneeL * apexW +
+    quedaKneeL * quedaW;
+  const kneeRRotX =
+    -kneeSwingR +
+    baseSquatKnee * (1 - airW) +
+    subidaKneeR * subidaW +
+    apexKneeR * apexW +
+    quedaKneeR * quedaW;
+
+  // Turnout & slight outward hip splay matching AGACHANDO FRENTE / TRÁS without altering flat sole height
+  const legTurnoutY = 0.32 * effectiveCrouchW + 0.08 * prepW + 0.06 * landW;
+  const legSpreadZ = 0.04 * effectiveCrouchW + 0.04 * apexW + 0.03 * prepW;
+
+  // Exact analytical vertical offset keeping grounded foot soles flush at y = 0 across crouch, prep, and landing
+  const squatSoleY =
     LEG_HIP_Y -
-    LEG_THIGH_LEN * Math.cos(crouchThigh) -
-    LEG_ANKLE_LEN * Math.cos(crouchThigh + crouchKnee) -
+    LEG_THIGH_LEN * Math.cos(baseSquatThigh) * Math.cos(legSpreadZ) -
+    LEG_ANKLE_LEN * Math.cos(baseSquatThigh + baseSquatKnee) * Math.cos(legSpreadZ) -
     LEG_FOOT_H * 0.5;
-  const crouchDropY = -crouchFootSoleY;
-  const bodyOffsetY = crouchDropY + idleBounce + walkBounce;
+  const groundDropY = -squatSoleY * (1 - airW);
+  const airBodyLift = 0.015 * subidaW + 0.025 * apexW;
+  const bodyOffsetY = groundDropY + airBodyLift + idleBounce + walkBounce;
 
-  const torsoSquashY = 1 - 0.14 * crouchW;
-  const torsoSquashXZ = 1 + 0.06 * crouchW;
+  const ankleGroundedRotX = -(baseSquatThigh + baseSquatKnee);
+  const ankleAirLRotX = -0.24 * subidaW - 0.18 * apexW - 0.12 * quedaW;
+  const ankleAirRRotX = -0.24 * subidaW - 0.22 * apexW - 0.10 * quedaW;
+  const ankleLRotX = ankleGroundedRotX * (1 - airW) + ankleAirLRotX;
+  const ankleRRotX = ankleGroundedRotX * (1 - airW) + ankleAirRRotX;
 
-  // Model faces local -Z; legs hang along -Y so +X swings forward (-Z) and -X swings backward (+Z)
-  const legAmp = (0.58 + sprintWeight * 0.28) * moveWeight * (1 - crouchW * 0.52);
-  const legLRotX = strideSin * legAmp + crouchThigh;
-  const legRRotX = -strideSin * legAmp + crouchThigh;
+  const torsoSquashY =
+    1 -
+    0.13 * effectiveCrouchW -
+    0.09 * prepW -
+    0.10 * landW * (1 - crouchW * 0.6) +
+    0.045 * subidaW;
+  const torsoSquashXZ =
+    1 + 0.06 * effectiveCrouchW + 0.04 * prepW + 0.05 * landW - 0.02 * subidaW;
 
-  // Subtle trailing knee bend matching ANDANDO DIREITA / ESQUERDA
-  const kneeSwingL = Math.max(0, -strideSin) * (0.48 + sprintWeight * 0.34) * moveWeight;
-  const kneeSwingR = Math.max(0, strideSin) * (0.48 + sprintWeight * 0.34) * moveWeight;
-  const kneeLRotX = -(kneeSwingL - crouchKnee);
-  const kneeRRotX = -(kneeSwingR - crouchKnee);
+  // Arms: standing swing -> crouch forward/inward resting near knees -> 4-phase jump poses
+  const armAmp =
+    (0.46 + sprintWeight * 0.28) *
+    moveWeight *
+    (1 - crouchW * 0.78) *
+    (1 - airW) *
+    (1 - prepW * 0.9);
+  const crouchArmX = 0.44 * effectiveCrouchW;
+  const crouchElbowX = 0.28 * effectiveCrouchW;
+  const jumpArmX =
+    -0.82 * prepW +
+    0.26 * subidaW +
+    0.16 * apexW +
+    0.22 * quedaW -
+    0.14 * landW * (1 - crouchW);
+  const armLRotX =
+    -strideSin * armAmp +
+    breath * 0.024 * groundFactor +
+    crouchArmX * (1 - airW) +
+    jumpArmX;
+  const armRRotX =
+    strideSin * armAmp -
+    breath * 0.024 * groundFactor +
+    crouchArmX * (1 - airW) +
+    jumpArmX;
 
-  // Subtle opposite arm swing with natural relaxed A-pose clearance
-  const armAmp = (0.46 + sprintWeight * 0.28) * moveWeight * (1 - crouchW * 0.42);
-  const armLRotX = -strideSin * armAmp + breath * 0.024 + 0.28 * crouchW;
-  const armRRotX = strideSin * armAmp - breath * 0.024 + 0.28 * crouchW;
-  const baseSpread = input.wearingCoat ? 0.44 : 0.38;
-  const armSpreadZ = baseSpread + 0.045 * sprintWeight + 0.06 * crouchW;
+  const coat = Boolean(input.wearingCoat);
+  const baseSpread = coat ? 0.44 : 0.38;
+  const subidaSpread = coat ? 1.72 : 1.82;
+  const crouchArmSpreadDelta = coat ? 0.02 : -0.02;
+  const armSpreadZ =
+    baseSpread +
+    0.045 * sprintWeight * (1 - airW) +
+    crouchArmSpreadDelta * effectiveCrouchW * (1 - airW) +
+    0.04 * prepW +
+    (subidaSpread - baseSpread) * subidaW +
+    (1.36 - baseSpread) * apexW +
+    (0.56 - baseSpread) * quedaW +
+    0.09 * landW;
 
-  // Zero static lean in neutral idle so standing yellow eyes align strictly with PROTAGONIST_EYE_HEIGHT
+  const crouchElbowSpread = coat ? -0.18 : -0.24;
+  const elbowLRotX =
+    0.06 * moveWeight * (1 - airW) +
+    crouchElbowX * (1 - airW) +
+    0.32 * prepW +
+    0.18 * subidaW +
+    0.24 * apexW +
+    0.36 * quedaW +
+    0.16 * landW;
+  const elbowRRotX = elbowLRotX;
+  const elbowSpreadZ =
+    crouchElbowSpread * effectiveCrouchW * (1 - airW) +
+    0.04 * prepW +
+    0.68 * subidaW +
+    0.08 * apexW +
+    0.04 * quedaW;
+
+  // Torso pitch & roll: zero static lean in neutral idle so standing yellow eyes align strictly at 1.08m
   const torsoPitch = -(
-    breath * 0.010 +
-    0.06 * moveWeight +
-    0.13 * sprintWeight +
-    0.26 * crouchW
+    breath * 0.010 * groundFactor +
+    0.06 * moveWeight * (1 - airW) +
+    0.13 * sprintWeight * (1 - airW) +
+    0.31 * effectiveCrouchW +
+    0.24 * prepW -
+    0.05 * subidaW +
+    0.04 * apexW +
+    0.09 * quedaW +
+    0.12 * landW * (1 - crouchW * 0.65)
   );
-  // Charming subtle chibi waddle roll and tiny counter-twist when walking
-  const torsoRoll = strideSin * 0.052 * moveWeight;
-  const torsoYaw = -strideSin * 0.045 * moveWeight;
+  const torsoRoll = strideSin * 0.052 * moveWeight * (1 - crouchW * 0.45) * (1 - airW);
+  const torsoYaw = -strideSin * 0.045 * moveWeight * (1 - crouchW * 0.45) * (1 - airW);
 
-  const headPitch = 0.03 * moveWeight + 0.05 * sprintWeight + 0.22 * crouchW;
+  const headPitch =
+    0.03 * moveWeight * (1 - airW) +
+    0.05 * sprintWeight * (1 - airW) +
+    0.25 * effectiveCrouchW +
+    0.16 * prepW +
+    0.02 * subidaW +
+    0.04 * apexW +
+    0.07 * quedaW +
+    0.08 * landW * (1 - crouchW * 0.6);
   const headRoll = -torsoRoll * 0.42;
   const hatPitch =
     breath * 0.022 +
-    0.075 * sprintWeight +
-    Math.cos(stridePhase * 2) * 0.032 * moveWeight;
+    0.075 * sprintWeight * (1 - airW) +
+    Math.cos(stridePhase * 2) * 0.032 * moveWeight * (1 - crouchW * 0.5) * (1 - airW) -
+    0.03 * effectiveCrouchW +
+    0.06 * prepW -
+    0.06 * subidaW +
+    0.03 * apexW +
+    0.05 * quedaW +
+    0.10 * landW;
   const turnLean = Math.max(-0.18, Math.min(0.18, (input.turnDeltaYaw ?? 0) * 1.4));
-  const hatRoll = breathSlow * 0.018 + strideSin * 0.044 * moveWeight + turnLean;
+  const hatRoll = breathSlow * 0.018 + strideSin * 0.044 * moveWeight * (1 - airW) + turnLean;
 
-  const pendantSwingBase = 0.05 + 0.22 * moveWeight + 0.20 * sprintWeight;
+  const pendantSwingBase =
+    0.05 +
+    0.22 * moveWeight * (1 - crouchW * 0.45) +
+    0.20 * sprintWeight +
+    0.14 * airW +
+    0.24 * landW;
   const pendantSideLean = turnLean * 1.25;
-  const beltItemSwingBase = 0.04 + 0.20 * moveWeight + 0.18 * sprintWeight;
+  const pendantAirFlare =
+    0.05 * prepW + 0.14 * subidaW + 0.10 * apexW + 0.22 * quedaW + 0.24 * landW + 0.04 * effectiveCrouchW;
+  const beltItemSwingBase =
+    0.04 + 0.20 * moveWeight * (1 - crouchW * 0.45) + 0.18 * sprintWeight + 0.16 * airW + 0.20 * landW;
 
   return {
     bodyOffsetY,
@@ -279,13 +472,21 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
     armLRotX,
     armRRotX,
     armSpreadZ,
+    elbowLRotX,
+    elbowRRotX,
+    elbowSpreadZ,
     legLRotX,
     legRRotX,
+    legTurnoutY,
+    legSpreadZ,
     kneeLRotX,
     kneeRRotX,
-    ankleCrouchRotX: -(crouchThigh + crouchKnee),
+    ankleLRotX,
+    ankleRRotX,
+    ankleCrouchRotX: ankleGroundedRotX,
     pendantSwingBase,
     pendantSideLean,
+    pendantAirFlare,
     beltItemSwingBase,
     stridePhase,
     moveWeight,
@@ -309,6 +510,8 @@ export interface ProtagonistModel {
   capGroup: THREE.Group;
   armLPivot: THREE.Group;
   armRPivot: THREE.Group;
+  forearmLPivot: THREE.Group;
+  forearmRPivot: THREE.Group;
   legLPivot: THREE.Group;
   legRPivot: THREE.Group;
   kneeLPivot: THREE.Group;
@@ -769,20 +972,17 @@ function buildSculptedTorsoOrCoatGeometry(layer: ProtagonistCoatLayer): THREE.Bu
   });
 }
 
+const ARM_ELBOW_Y = -0.154;
+
 /**
- * Builds a short, compact, quad-faceted chibi arm with subtle volume in the shoulder and forearm,
- * gentle forward elbow contour, and a crisp diamond-tapered mitten hand.
+ * Builds the upper arm segment down to the elbow socket (`y = 0.022 -> -0.168`).
  */
-function buildSculptedArmGeometry(side: -1 | 1): THREE.BufferGeometry {
+function buildSculptedUpperArmGeometry(side: -1 | 1): THREE.BufferGeometry {
   const segs = 6;
   const phiStart = Math.PI / segs; // flat symmetric front facet
-  // [y, rx, rz, xOffset, zOffset] from tapered mitten tip (-0.356) to tucked shoulder (+0.022)
   const profile: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-0.356, 0.010, 0.010, 0.000, -0.008], // crisp faceted mitten point
-    [-0.326, 0.036, 0.032, side * 0.002, -0.009], // palm taper
-    [-0.288, 0.048, 0.042, side * 0.004, -0.008], // defined chunky little hand/wrist
-    [-0.234, 0.052, 0.048, side * 0.005, -0.006], // fuller mid-forearm volume (matches reference!)
-    [-0.154, 0.044, 0.045, side * 0.002, 0.000], // gentle elbow pinch
+    [-0.168, 0.040, 0.041, side * 0.002, 0.000], // elbow overlap cap
+    [-0.154, 0.044, 0.045, side * 0.002, 0.000], // elbow pinch
     [-0.050, 0.046, 0.047, -side * 0.002, 0.000], // soft shoulder volume
     [0.022, 0.028, 0.030, -side * 0.008, 0.000], // tucked inside narrow shoulder socket
   ];
@@ -813,16 +1013,67 @@ function buildSculptedArmGeometry(side: -1 | 1): THREE.BufferGeometry {
     capTop: true,
     aoFn: (_cx, cy, _cz, nx) => {
       let ao = 1.0;
-      // Darken inner arm facet facing the torso (-side * X) for crisp figure-ground separation
       const innerDot = -side * nx;
       if (innerDot > 0.15) {
         ao *= 1.0 - 0.56 * Math.min(1, (innerDot - 0.15) / 0.75);
       }
-      // Subtle under-armpit shadow at top & delicate dark dip at mitten tip
       if (cy > -0.05 && innerDot > 0) {
         ao *= 0.60;
       }
-      if (cy < -0.312) {
+      if (cy < -0.145) {
+        ao *= 0.86;
+      }
+      return ao;
+    },
+  });
+}
+
+/**
+ * Builds the articulated forearm and tapered mitten hand relative to the elbow pivot (`y = -0.154`).
+ */
+function buildSculptedForearmGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const segs = 6;
+  const phiStart = Math.PI / segs;
+  const profile: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [-0.202, 0.010, 0.010, 0.000, -0.008], // crisp faceted mitten point (-0.356 total)
+    [-0.172, 0.036, 0.032, side * 0.002, -0.009], // palm taper
+    [-0.134, 0.048, 0.042, side * 0.004, -0.008], // defined chunky little hand/wrist
+    [-0.080, 0.052, 0.048, side * 0.005, -0.006], // fuller mid-forearm volume
+    [0.000, 0.044, 0.045, side * 0.002, 0.000], // elbow joint
+    [0.016, 0.038, 0.040, side * 0.001, 0.000], // tucked elbow overlap (seamless on bend)
+  ];
+
+  const rings: QuadRingPoint[][] = [];
+  for (let ri = 0; ri < profile.length; ri++) {
+    const [y, rx, rz, ox, oz] = profile[ri];
+    const v = ri / (profile.length - 1);
+    const ring: QuadRingPoint[] = [];
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = phiStart + u * Math.PI * 2;
+      ring.push({
+        x: ox + rx * Math.sin(theta),
+        y,
+        z: oz + rz * Math.cos(theta),
+        u,
+        v,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: true,
+    seed: 13,
+    capBottom: true,
+    capTop: true,
+    aoFn: (_cx, cy, _cz, nx) => {
+      let ao = 1.0;
+      const innerDot = -side * nx;
+      if (innerDot > 0.15) {
+        ao *= 1.0 - 0.56 * Math.min(1, (innerDot - 0.15) / 0.75);
+      }
+      if (cy < -0.158) {
         ao *= 0.78;
       }
       return ao;
@@ -1397,27 +1648,41 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y, 0.01);
   headGroup.add(capGroup);
 
-  // Short, sculpted, quad-faceted arms with soft shoulder/forearm volume & tapered pointed mitten hands
-  const armGeoL = trackGeo(buildSculptedArmGeometry(-1));
-  const armGeoR = trackGeo(buildSculptedArmGeometry(1));
+  // Short, sculpted, quad-faceted arms with articulated elbow pivots & tapered pointed mitten hands
+  const upperArmGeoL = trackGeo(buildSculptedUpperArmGeometry(-1));
+  const upperArmGeoR = trackGeo(buildSculptedUpperArmGeometry(1));
+  const forearmGeoL = trackGeo(buildSculptedForearmGeometry(-1));
+  const forearmGeoR = trackGeo(buildSculptedForearmGeometry(1));
   const shoulderGeo = trackGeo(
     buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.044, 0), true, 13, () => 0.72)
   );
 
-  const buildArm = (side: -1 | 1): THREE.Group => {
+  const buildArm = (side: -1 | 1): { shoulder: THREE.Group; forearm: THREE.Group } => {
     const pivot = new THREE.Group();
+    pivot.rotation.order = 'ZYX';
     pivot.position.set(side * ARM_X_BARE, ARM_PIVOT_Y, ARM_PIVOT_Z);
 
     const shoulderJoint = new THREE.Mesh(shoulderGeo, bodyMat);
     shoulderJoint.position.set(-side * 0.014, -0.006, 0.0);
 
-    const limb = new THREE.Mesh(side < 0 ? armGeoL : armGeoR, bodyMat);
-    pivot.add(shoulderJoint, limb);
+    const upper = new THREE.Mesh(side < 0 ? upperArmGeoL : upperArmGeoR, bodyMat);
+
+    const forearm = new THREE.Group();
+    forearm.rotation.order = 'ZYX';
+    forearm.position.set(0, ARM_ELBOW_Y, 0);
+    const lower = new THREE.Mesh(side < 0 ? forearmGeoL : forearmGeoR, bodyMat);
+    forearm.add(lower);
+
+    pivot.add(shoulderJoint, upper, forearm);
     torsoGroup.add(pivot);
-    return pivot;
+    return { shoulder: pivot, forearm };
   };
-  const armLPivot = buildArm(-1);
-  const armRPivot = buildArm(1);
+  const armL = buildArm(-1);
+  const armR = buildArm(1);
+  const armLPivot = armL.shoulder;
+  const armRPivot = armR.shoulder;
+  const forearmLPivot = armL.forearm;
+  const forearmRPivot = armR.forearm;
 
   // Short, sculpted chibi thighs, calves & defined flat-soled wedge feet (hip 0.345 -> sole 0.000)
   const thighGeoL = trackGeo(buildSculptedThighGeometry(-1));
@@ -1430,6 +1695,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     side: -1 | 1
   ): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } => {
     const hip = new THREE.Group();
+    hip.rotation.order = 'YXZ';
     hip.position.set(side * 0.088, LEG_HIP_Y, 0.0);
 
     const thigh = new THREE.Mesh(side < 0 ? thighGeoL : thighGeoR, bodyMat);
@@ -1775,35 +2041,52 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   }
   torsoSquashGroup.add(raincoatGroup);
 
-  const buildRaincoatSleeve = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.visible = false;
+  const buildRaincoatSleeve = (side: -1 | 1): { upper: THREE.Group; forearm: THREE.Group } => {
+    const upper = new THREE.Group();
+    upper.visible = false;
     const cap = new THREE.Mesh(
       trackGeo(buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.068, 0), false)),
       raincoatMat
     );
     cap.position.set(-side * 0.020, -0.008, 0.0);
     cap.scale.set(1.10, 0.96, 1.0);
-    const sleeveRaw = new THREE.CylinderGeometry(0.056, 0.068, 0.256, 6);
-    sleeveRaw.rotateY(Math.PI / 6);
-    const sleeve = new THREE.Mesh(
-      trackGeo(buildTriFacetedGeometry(sleeveRaw, false)),
+    const upperSleeveRaw = new THREE.CylinderGeometry(0.056, 0.062, 0.160, 6);
+    upperSleeveRaw.rotateY(Math.PI / 6);
+    const upperSleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(upperSleeveRaw, false)),
       raincoatMat
     );
-    sleeve.position.y = -0.136;
+    upperSleeve.position.y = -0.080;
+    upper.add(cap, upperSleeve);
+
+    const forearm = new THREE.Group();
+    forearm.visible = false;
+    const lowerSleeveRaw = new THREE.CylinderGeometry(0.060, 0.068, 0.120, 6);
+    lowerSleeveRaw.rotateY(Math.PI / 6);
+    const lowerSleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(lowerSleeveRaw, false)),
+      raincoatMat
+    );
+    lowerSleeve.position.y = -0.054;
     const cuff = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.036, 6)),
       raincoatTrimMat
     );
     cuff.rotation.y = Math.PI / 6;
-    cuff.position.y = -0.262;
-    g.add(cap, sleeve, cuff);
-    return g;
+    cuff.position.y = -0.108;
+    forearm.add(lowerSleeve, cuff);
+    return { upper, forearm };
   };
-  const raincoatSleeveL = buildRaincoatSleeve(-1);
-  const raincoatSleeveR = buildRaincoatSleeve(1);
+  const rcSleevePartsL = buildRaincoatSleeve(-1);
+  const rcSleevePartsR = buildRaincoatSleeve(1);
+  const raincoatSleeveL = rcSleevePartsL.upper;
+  const raincoatSleeveR = rcSleevePartsR.upper;
+  const raincoatForearmL = rcSleevePartsL.forearm;
+  const raincoatForearmR = rcSleevePartsR.forearm;
   armLPivot.add(raincoatSleeveL);
   armRPivot.add(raincoatSleeveR);
+  forearmLPivot.add(raincoatForearmL);
+  forearmRPivot.add(raincoatForearmR);
 
   // B. Earthy Spotted Mushroom Coat
   const mushroomCoatGroup = new THREE.Group();
@@ -1846,35 +2129,52 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   }
   torsoSquashGroup.add(mushroomCoatGroup);
 
-  const buildMushroomSleeve = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.visible = false;
+  const buildMushroomSleeve = (side: -1 | 1): { upper: THREE.Group; forearm: THREE.Group } => {
+    const upper = new THREE.Group();
+    upper.visible = false;
     const cap = new THREE.Mesh(
       trackGeo(buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.072, 0), false)),
       mushCoatMat
     );
     cap.position.set(-side * 0.022, -0.008, 0.0);
     cap.scale.set(1.12, 0.96, 1.0);
-    const sleeveRaw = new THREE.CylinderGeometry(0.058, 0.072, 0.250, 6);
-    sleeveRaw.rotateY(Math.PI / 6);
-    const sleeve = new THREE.Mesh(
-      trackGeo(buildTriFacetedGeometry(sleeveRaw, false)),
+    const upperSleeveRaw = new THREE.CylinderGeometry(0.058, 0.065, 0.158, 6);
+    upperSleeveRaw.rotateY(Math.PI / 6);
+    const upperSleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(upperSleeveRaw, false)),
       mushCoatMat
     );
-    sleeve.position.y = -0.132;
+    upperSleeve.position.y = -0.079;
+    upper.add(cap, upperSleeve);
+
+    const forearm = new THREE.Group();
+    forearm.visible = false;
+    const lowerSleeveRaw = new THREE.CylinderGeometry(0.063, 0.072, 0.116, 6);
+    lowerSleeveRaw.rotateY(Math.PI / 6);
+    const lowerSleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(lowerSleeveRaw, false)),
+      mushCoatMat
+    );
+    lowerSleeve.position.y = -0.052;
     const cuff = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.076, 0.076, 0.040, 6)),
       mushCuffMat
     );
     cuff.rotation.y = Math.PI / 6;
-    cuff.position.y = -0.258;
-    g.add(cap, sleeve, cuff);
-    return g;
+    cuff.position.y = -0.104;
+    forearm.add(lowerSleeve, cuff);
+    return { upper, forearm };
   };
-  const mushroomSleeveL = buildMushroomSleeve(-1);
-  const mushroomSleeveR = buildMushroomSleeve(1);
+  const mcSleevePartsL = buildMushroomSleeve(-1);
+  const mcSleevePartsR = buildMushroomSleeve(1);
+  const mushroomSleeveL = mcSleevePartsL.upper;
+  const mushroomSleeveR = mcSleevePartsR.upper;
+  const mushroomForearmL = mcSleevePartsL.forearm;
+  const mushroomForearmR = mcSleevePartsR.forearm;
   armLPivot.add(mushroomSleeveL);
   armRPivot.add(mushroomSleeveR);
+  forearmLPivot.add(mushroomForearmL);
+  forearmRPivot.add(mushroomForearmR);
 
   // 6. Dynamic Equipment Fitting & Pose Updates (zero per-frame allocations)
   let activeLayer: ProtagonistCoatLayer = 'torso';
@@ -1937,9 +2237,13 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     raincoatGroup.visible = showRain;
     raincoatSleeveL.visible = showRain;
     raincoatSleeveR.visible = showRain;
+    raincoatForearmL.visible = showRain;
+    raincoatForearmR.visible = showRain;
     mushroomCoatGroup.visible = showMush;
     mushroomSleeveL.visible = showMush;
     mushroomSleeveR.visible = showMush;
+    mushroomForearmL.visible = showMush;
+    mushroomForearmR.visible = showMush;
 
     const nextLayer: ProtagonistCoatLayer = showRain
       ? 'raincoat'
@@ -1964,6 +2268,11 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
             crouchAmount: input.crouchAmount,
             wearingCoat: true,
             turnDeltaYaw: input.turnDeltaYaw,
+            grounded: input.grounded,
+            verticalVelocity: input.verticalVelocity,
+            jumpAnticipation: input.jumpAnticipation,
+            landingImpact: input.landingImpact,
+            airborneLegParity: input.airborneLegParity,
           })
         : evaluateProtagonistPose(input);
 
@@ -1980,19 +2289,23 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     armRPivot.position.y = armY;
     armLPivot.rotation.set(pose.armLRotX, 0, -pose.armSpreadZ);
     armRPivot.rotation.set(pose.armRRotX, 0, pose.armSpreadZ);
+    forearmLPivot.rotation.set(pose.elbowLRotX, 0, -pose.elbowSpreadZ);
+    forearmRPivot.rotation.set(pose.elbowRRotX, 0, pose.elbowSpreadZ);
 
-    legL.hip.rotation.set(pose.legLRotX, 0, 0);
-    legR.hip.rotation.set(pose.legRRotX, 0, 0);
+    legL.hip.rotation.set(pose.legLRotX, pose.legTurnoutY, -pose.legSpreadZ);
+    legR.hip.rotation.set(pose.legRRotX, -pose.legTurnoutY, pose.legSpreadZ);
     legL.knee.rotation.set(pose.kneeLRotX, 0, 0);
     legR.knee.rotation.set(pose.kneeRRotX, 0, 0);
-    legL.ankle.rotation.set(pose.ankleCrouchRotX, 0, 0);
-    legR.ankle.rotation.set(pose.ankleCrouchRotX, 0, 0);
+    legL.ankle.rotation.set(pose.ankleLRotX, 0, pose.legSpreadZ);
+    legR.ankle.rotation.set(pose.ankleRRotX, 0, -pose.legSpreadZ);
 
-    // Subtle breathing, ambient breeze, stride inertia, and turn lean for all hat & brooch pendants
+    // Subtle breathing, ambient breeze, stride inertia, turn lean, and outward jump/land flare for hat & brooch pendants
     const windPhase = input.elapsed * 1.35;
     for (let i = 0; i < pendants.length; i++) {
       const p = pendants[i];
       const sc = p.swayScale;
+      const sinA = Math.sin(p.angle);
+      const cosA = Math.cos(p.angle);
       const windX = Math.sin(windPhase + p.angle * 0.65) * 0.036 * sc;
       const windZ = Math.cos(windPhase * 0.82 + p.phaseOffset * 0.5) * 0.042 * sc;
       const flutter = Math.sin(input.elapsed * 3.1 + p.phaseOffset) * 0.015 * sc;
@@ -2000,10 +2313,11 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
         Math.sin(input.elapsed * 2.5 + p.phaseOffset) * pose.pendantSwingBase * sc;
       const swayB =
         Math.cos(pose.stridePhase + p.phaseOffset) * 0.16 * pose.moveWeight * sc;
+      const radialFlare = pose.pendantAirFlare * sc;
       p.pivot.rotation.set(
-        swayA * Math.sin(p.angle) + swayB * 0.72 + windX + flutter * 0.5,
+        swayA * sinA + swayB * 0.72 + windX + flutter * 0.5 - radialFlare * sinA,
         0,
-        swayA * Math.cos(p.angle) + pose.pendantSideLean * sc + windZ + flutter
+        swayA * cosA + pose.pendantSideLean * sc + windZ + flutter + radialFlare * cosA
       );
     }
 
@@ -2017,7 +2331,11 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
         Math.sin(input.elapsed * 2.9 + item.phaseOffset) * pose.beltItemSwingBase;
       const swayB =
         Math.cos(pose.stridePhase + item.phaseOffset) * 0.13 * pose.moveWeight;
-      const outward = item.baseOutwardTilt + Math.abs(swayA) * 0.35 + Math.abs(swayB) * 0.25;
+      const outward =
+        item.baseOutwardTilt +
+        Math.abs(swayA) * 0.35 +
+        Math.abs(swayB) * 0.25 +
+        pose.pendantAirFlare * 0.45;
       item.pivot.rotation.set(
         -outward * sinA + swayB * 0.45,
         0,
@@ -2035,6 +2353,8 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     capGroup,
     armLPivot,
     armRPivot,
+    forearmLPivot,
+    forearmRPivot,
     legLPivot: legL.hip,
     legRPivot: legR.hip,
     kneeLPivot: legL.knee,

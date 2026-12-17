@@ -1,4 +1,5 @@
-import type { TimePhase } from './types';
+import type { SeasonBlendState } from './seasons';
+import type { SeasonId, TimePhase } from './types';
 
 export interface AtmosphereState {
   phase: TimePhase;
@@ -214,7 +215,136 @@ function blendPalette(a: PhasePalette, b: PhasePalette, t: number): PhasePalette
   };
 }
 
-export function computeAtmosphere(hourFloat: number): AtmosphereState {
+interface SeasonalAtmoMod {
+  daySkyTint: number;
+  dayFogTint: number;
+  nightSkyTint: number;
+  nightFogTint: number;
+  sunTint: number;
+  hemiSkyTint: number;
+  hemiGroundTint: number;
+  tintBlendDay: number;
+  tintBlendNight: number;
+  fogDensityMult: number;
+  sunIntensityMult: number;
+  hemiIntensityMult: number;
+}
+
+const SEASON_ATMO_MODS: Record<SeasonId, SeasonalAtmoMod> = {
+  spring: {
+    daySkyTint: 0x7a908a,
+    dayFogTint: 0x899990,
+    nightSkyTint: 0x162138,
+    nightFogTint: 0x24304c,
+    sunTint: 0xffe4aa,
+    hemiSkyTint: 0xc2d4c2,
+    hemiGroundTint: 0x3b4d2e,
+    tintBlendDay: 0.24,
+    tintBlendNight: 0.2,
+    fogDensityMult: 1.06,
+    sunIntensityMult: 0.96,
+    hemiIntensityMult: 1.04,
+  },
+  summer: {
+    daySkyTint: 0x8a6d4b,
+    dayFogTint: 0x947552,
+    nightSkyTint: 0x131936,
+    nightFogTint: 0x22294a,
+    sunTint: 0xffcf70,
+    hemiSkyTint: 0xd9b37a,
+    hemiGroundTint: 0x334022,
+    tintBlendDay: 0.36,
+    tintBlendNight: 0.14,
+    fogDensityMult: 0.9,
+    sunIntensityMult: 1.14,
+    hemiIntensityMult: 1.08,
+  },
+  autumn: {
+    daySkyTint: 0x785540,
+    dayFogTint: 0x875f44,
+    nightSkyTint: 0x191830,
+    nightFogTint: 0x2a2442,
+    sunTint: 0xff9f52,
+    hemiSkyTint: 0xc98b5b,
+    hemiGroundTint: 0x47331e,
+    tintBlendDay: 0.48,
+    tintBlendNight: 0.25,
+    fogDensityMult: 1.08,
+    sunIntensityMult: 0.94,
+    hemiIntensityMult: 0.98,
+  },
+  winter: {
+    daySkyTint: 0x8b9eb8,
+    dayFogTint: 0xa2b3cb,
+    nightSkyTint: 0x182544,
+    nightFogTint: 0x2a3b61,
+    sunTint: 0xdce8ff,
+    hemiSkyTint: 0xb6cae6,
+    hemiGroundTint: 0x62738c,
+    tintBlendDay: 0.68,
+    tintBlendNight: 0.5,
+    fogDensityMult: 1.14,
+    sunIntensityMult: 0.84,
+    hemiIntensityMult: 1.32,
+  },
+};
+
+function applySeasonalPaletteMod(
+  pal: PhasePalette,
+  seasonOrState: SeasonId | SeasonBlendState,
+  nightFactor: number
+): PhasePalette {
+  const weights =
+    typeof seasonOrState === 'string'
+      ? {
+          spring: seasonOrState === 'spring' ? 1 : 0,
+          summer: seasonOrState === 'summer' ? 1 : 0,
+          autumn: seasonOrState === 'autumn' ? 1 : 0,
+          winter: seasonOrState === 'winter' ? 1 : 0,
+        }
+      : seasonOrState.weights;
+
+  let out = { ...pal };
+  const entries: Array<[SeasonId, number]> = [
+    ['spring', weights.spring],
+    ['summer', weights.summer],
+    ['autumn', weights.autumn],
+    ['winter', weights.winter],
+  ];
+
+  // Weighted accumulate scalar multipliers and progressive color blends
+  let fogDensityMult = 0;
+  let sunIntensityMult = 0;
+  let hemiIntensityMult = 0;
+
+  for (const [id, w] of entries) {
+    if (w <= 0.001) continue;
+    const mod = SEASON_ATMO_MODS[id];
+    fogDensityMult += mod.fogDensityMult * w;
+    sunIntensityMult += mod.sunIntensityMult * w;
+    hemiIntensityMult += mod.hemiIntensityMult * w;
+
+    const skyTarget = lerpColorHex(mod.daySkyTint, mod.nightSkyTint, nightFactor);
+    const fogTarget = lerpColorHex(mod.dayFogTint, mod.nightFogTint, nightFactor);
+    const skyBlend = lerp(mod.tintBlendDay, mod.tintBlendNight, nightFactor) * w;
+
+    out.skyHex = lerpColorHex(out.skyHex, skyTarget, skyBlend);
+    out.fogHex = lerpColorHex(out.fogHex, fogTarget, skyBlend);
+    out.sunColorHex = lerpColorHex(out.sunColorHex, mod.sunTint, (1 - nightFactor * 0.7) * 0.52 * w);
+    out.hemiSkyHex = lerpColorHex(out.hemiSkyHex, mod.hemiSkyTint, (1 - nightFactor * 0.55) * 0.5 * w);
+    out.hemiGroundHex = lerpColorHex(out.hemiGroundHex, mod.hemiGroundTint, 0.55 * w);
+  }
+
+  out.fogDensity *= fogDensityMult || 1;
+  out.sunIntensity *= sunIntensityMult || 1;
+  out.hemiIntensity *= hemiIntensityMult || 1;
+  return out;
+}
+
+export function computeAtmosphere(
+  hourFloat: number,
+  seasonOrState?: SeasonId | SeasonBlendState
+): AtmosphereState {
   const h = normalizeHour(hourFloat);
   const phase = getTimePhase(h);
 
@@ -233,6 +363,10 @@ export function computeAtmosphere(hourFloat: number): AtmosphereState {
     pal = blendPalette(NOITE_PALETTE, MADRUGADA_PALETTE, smoothstep01((h - 2.5) / 3.0));
   } else {
     pal = blendPalette(MADRUGADA_PALETTE, TARDE_PALETTE, smoothstep01((h - 5.5) / 2.0));
+  }
+
+  if (seasonOrState) {
+    pal = applySeasonalPaletteMod(pal, seasonOrState, nightBlueFogFactor);
   }
 
   // Sun/moon elevation angle across 24h cycle

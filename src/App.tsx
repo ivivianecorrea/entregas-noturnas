@@ -90,6 +90,8 @@ const INITIAL_HUD: HudSnapshot = {
   hourFloat: START_HOUR,
   clockText: '13:30',
   phase: 'Tarde',
+  season: 'spring',
+  dayInSeason: 1,
   health: 100,
   maxHealth: 100,
   baseMaxHealth: 100,
@@ -215,6 +217,7 @@ const INITIAL_HUD: HudSnapshot = {
   nightEscalation: 0,
   weatherState: 'clear',
   rainIntensity: 0,
+  snowIntensity: 0,
   soakedIntensity: 0,
   inCrossroadsFog: false,
   onSafeShortcut: false,
@@ -838,6 +841,13 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => engineRef.current?.triggerMirrorJumpPreview()}
+                  className="cursor-pointer border border-white/70 bg-black/70 px-2.5 py-1 text-white active:bg-white active:text-black"
+                >
+                  {hud.settings.language === 'en' ? 'Jump' : 'Pular'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => engineRef.current?.rotateMirrorPreview(Math.PI / 4)}
                   className="cursor-pointer border border-white/70 bg-black/70 px-2.5 py-1 text-white active:bg-white active:text-black"
                   aria-label={hud.settings.language === 'en' ? 'Rotate right' : 'Girar à direita'}
@@ -856,8 +866,8 @@ export default function App() {
               <div className="pointer-events-auto font-pixel flex items-center gap-3 border-2 border-white bg-black/80 px-4 py-1.5 text-xs font-bold tracking-wide text-white shadow-[2px_2px_0px_#000000]">
                 <span className="text-white/90">
                   {hud.settings.language === 'en'
-                    ? '[A/D] Rotate · [Ctrl] Crouch'
-                    : '[A/D] Girar · [Ctrl] Agachar'}
+                    ? '[A/D] Rotate · [W/S] Walk · [Ctrl] Crouch · [Space] Jump'
+                    : '[A/D] Girar · [W/S] Andar · [Ctrl] Agachar · [Espaço] Pular'}
                 </span>
                 <button
                   type="button"

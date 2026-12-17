@@ -1,10 +1,16 @@
 import type { GameLanguage } from './i18n';
-import type { WeatherKind } from './types';
+import {
+  getBlendedSeasonClimateProfile,
+  getSeasonClimateProfile,
+  type SeasonBlendState,
+} from './seasons';
+import type { SeasonId, WeatherKind } from './types';
 
 export interface WeatherState {
   kind: WeatherKind;
   targetKind: WeatherKind;
   rainIntensity: number; // 0..1 smooth current intensity
+  snowIntensity?: number; // 0..1 smooth winter snow intensity
   phaseTimer: number; // seconds remaining in current weather phase
   lightningCooldown: number; // seconds until next lightning check/strike
   nearLightningCooldown: number; // enforces spacing between close strikes
@@ -14,11 +20,15 @@ export interface WeatherState {
   postRainCooldown?: number;
   consecutiveRainyNights?: number;
   consecutiveRainyDays?: number;
+  consecutiveSnowyNights?: number;
+  consecutiveSnowyDays?: number;
 }
 
 export interface WeatherStepInput {
   isNight: boolean;
   isMounted: boolean;
+  season?: SeasonId;
+  seasonState?: SeasonBlendState;
 }
 
 export interface LightningStrikeEvent {
@@ -46,6 +56,7 @@ export function createInitialWeatherState(): WeatherState {
     kind: 'clear',
     targetKind: 'clear',
     rainIntensity: 0,
+    snowIntensity: 0,
     phaseTimer: 32,
     lightningCooldown: 6,
     nearLightningCooldown: 10,
@@ -55,12 +66,14 @@ export function createInitialWeatherState(): WeatherState {
     postRainCooldown: 0,
     consecutiveRainyNights: 0,
     consecutiveRainyDays: 0,
+    consecutiveSnowyNights: 0,
+    consecutiveSnowyDays: 0,
   };
 }
 
 /**
- * Resets active weather for a brand-new morning while preserving multi-day rain streak history
- * so dry/clear days and nights naturally interleave between rainstorms.
+ * Resets active weather for a brand-new morning while preserving multi-day rain/snow streak history
+ * so dry/clear days and nights naturally interleave between storms.
  */
 export function resetWeatherForNewDay(
   prev?: WeatherState | null,
@@ -71,6 +84,8 @@ export function resetWeatherForNewDay(
   if (prev) {
     next.consecutiveRainyNights = prev.consecutiveRainyNights ?? 0;
     next.consecutiveRainyDays = prev.consecutiveRainyDays ?? 0;
+    next.consecutiveSnowyNights = prev.consecutiveSnowyNights ?? 0;
+    next.consecutiveSnowyDays = prev.consecutiveSnowyDays ?? 0;
   }
   return next;
 }
@@ -85,6 +100,7 @@ export function prepareWeatherForBedToNight(
   state.kind = 'clear';
   state.targetKind = 'clear';
   state.rainIntensity = 0;
+  state.snowIntensity = 0;
   state.lastPeriod = 'night';
   state.periodRolled = false;
   state.postRainCooldown = 0;
@@ -98,6 +114,12 @@ export function getTargetRainIntensity(kind: WeatherKind): number {
   return 0.0;
 }
 
+export function getTargetSnowIntensity(kind: WeatherKind): number {
+  if (kind === 'heavy_snow') return 1.0;
+  if (kind === 'light_snow') return 0.48;
+  return 0.0;
+}
+
 export interface RainExposureModifiers {
   isRainingOutdoors: boolean;
   isExposed: boolean;
@@ -108,12 +130,23 @@ export interface RainExposureModifiers {
 
 /**
  * Computes rain penalties on foot/lantern when unprotected vs. wearing the yellow raincoat.
+ * In winter, precipitation falls as dry snow instead of rain, so players never get soaked by rain.
  */
 export function computeRainExposureModifiers(
   rainIntensity: number,
   isInsideCabin: boolean,
-  wearingRaincoat: boolean
+  wearingRaincoat: boolean,
+  season?: SeasonId
 ): RainExposureModifiers {
+  if (season === 'winter') {
+    return {
+      isRainingOutdoors: false,
+      isExposed: false,
+      walkSpeedMult: 1,
+      lanternDrainMult: 1,
+      soakedIntensity: 0,
+    };
+  }
   const intensity = clamp(rainIntensity, 0, 1);
   const isRainingOutdoors = !isInsideCabin && intensity >= 0.15;
   const isExposed = isRainingOutdoors && !wearingRaincoat;
@@ -173,11 +206,14 @@ export interface ColdExposureState {
 
 export interface ColdExposureStepInput {
   rainIntensity: number;
+  snowIntensity?: number;
+  season?: SeasonId;
   isInsideCabin: boolean;
   wearingRaincoat: boolean;
   wearingMushroomCoat?: boolean;
   coldImmune?: boolean;
   cabinHearthLit?: boolean;
+  nearCampfire?: boolean;
   isNight?: boolean;
 }
 
@@ -201,12 +237,14 @@ export function rollNextSneezeDelay(rng: () => number = Math.random): number {
 }
 
 /**
- * Updates cold & dampness exposure from rain and unheated cabin:
+ * Updates cold & dampness exposure from rain, winter freeze, and unheated cabin:
  * - Unprotected outdoors in rain: accumulates quickly (~37–48s to reach threshold).
  * - With yellow raincoat outdoors in rain: slows buildup ~10x to protect normal outings,
  *   yet prolonged/all-night exposure still reaches the threshold.
- * - Inside cabin with hearth extinguished (`cabinHearthLit === false`): player feels cold indoors and chill builds.
- * - Inside warm cabin or after rain stops: gradually decays if threshold has not been crossed yet.
+ * - In Winter outdoors (or unheated cabin): freezing air chills the player unless wearing the
+ *   Mushroom Coat, standing near a campfire, or warm inside by the lit hearth. Raincoat alone does not insulate against winter frost.
+ * - Inside cabin with hearth extinguished (`cabinHearthLit === false`): player feels cold indoors and chill builds (except mild summer).
+ * - Inside warm cabin or after rain/cold stops: gradually decays if threshold has not been crossed yet.
  */
 export function stepRainColdExposure(
   state: ColdExposureState,
@@ -214,11 +252,16 @@ export function stepRainColdExposure(
   dt: number
 ): ColdExposureStepResult {
   const safeDt = Math.max(0, Math.min(dt, 0.25));
-  const intensity = clamp(input.rainIntensity, 0, 1);
-  const rainingOutdoors = !input.isInsideCabin && intensity >= 0.15;
-  const coldUnheatedCabin = input.isInsideCabin && input.cabinHearthLit === false;
+  const isWinter = input.season === 'winter';
+  const isSummer = input.season === 'summer';
+  const intensity = isWinter ? 0 : clamp(input.rainIntensity, 0, 1);
+  const snowIntensity = isWinter ? clamp(input.snowIntensity ?? 0, 0, 1) : 0;
+  const rainingOutdoors = !isWinter && !input.isInsideCabin && intensity >= 0.15;
+  const winterOutdoors = isWinter && !input.isInsideCabin && !input.nearCampfire;
+  const coldUnheatedCabin =
+    !isSummer && input.isInsideCabin && input.cabinHearthLit === false;
 
-  if (input.coldImmune || input.wearingMushroomCoat) {
+  if (input.coldImmune || input.wearingMushroomCoat || (!input.isInsideCabin && input.nearCampfire)) {
     if (state.pendingCold) {
       state.exposure = COLD_EXPOSURE_THRESHOLD;
       return {
@@ -250,8 +293,25 @@ export function stepRainColdExposure(
     };
   }
 
+  if (winterOutdoors) {
+    const nightBoost = input.isNight ? 0.36 : 0;
+    const snowBoost = snowIntensity * 0.45;
+    const coatMitigation = input.wearingRaincoat ? 0.92 : 1.0;
+    const rate = (0.78 + nightBoost + snowBoost) * coatMitigation;
+    const prevPending = state.pendingCold;
+    state.exposure = clamp(state.exposure + rate * safeDt, 0, COLD_EXPOSURE_THRESHOLD);
+    if (state.exposure >= COLD_EXPOSURE_THRESHOLD) {
+      state.pendingCold = true;
+    }
+    return {
+      justCrossedThreshold: !prevPending && state.pendingCold,
+      ratePerSec: rate,
+    };
+  }
+
   if (coldUnheatedCabin) {
-    const rate = input.isNight ? 1.45 : 0.95;
+    const seasonMult = isWinter ? 1.32 : input.season === 'autumn' ? 1.08 : 1.0;
+    const rate = (input.isNight ? 1.45 : 0.95) * seasonMult;
     const prevPending = state.pendingCold;
     state.exposure = clamp(state.exposure + rate * safeDt, 0, COLD_EXPOSURE_THRESHOLD);
     if (state.exposure >= COLD_EXPOSURE_THRESHOLD) {
@@ -651,31 +711,78 @@ export function loadPersistedMushroomCoatState(
   }
 }
 
-export function rollRainWeatherKind(rng: () => number = Math.random): 'light_rain' | 'heavy_rain' {
-  return rng() < NORMAL_RAIN_SHARE ? 'light_rain' : 'heavy_rain';
+export function rollRainWeatherKind(
+  rng: () => number = Math.random,
+  heavyStormShare = 1 - NORMAL_RAIN_SHARE
+): 'light_rain' | 'heavy_rain' {
+  return rng() < heavyStormShare ? 'heavy_rain' : 'light_rain';
+}
+
+export function rollSnowWeatherKind(
+  rng: () => number = Math.random,
+  heavySnowShare = 0.34
+): 'light_snow' | 'heavy_snow' {
+  return rng() < heavySnowShare ? 'heavy_snow' : 'light_snow';
 }
 
 function getEffectivePeriodRainProbability(
   period: 'day' | 'night',
-  state: WeatherState
+  state: WeatherState,
+  input: WeatherStepInput
 ): number {
+  const profile = input.seasonState
+    ? getBlendedSeasonClimateProfile(input.seasonState)
+    : input.season
+    ? getSeasonClimateProfile(input.season)
+    : null;
+
+  if (!profile) {
+    if (period === 'day') {
+      const streak = state.consecutiveRainyDays ?? 0;
+      return streak >= 1 ? 0 : DAY_RAIN_PROBABILITY;
+    }
+    const streak = state.consecutiveRainyNights ?? 0;
+    if (streak >= 2) return 0;
+    if (streak === 1) return NIGHT_CONSECUTIVE_RAIN_PROBABILITY;
+    return NIGHT_RAIN_PROBABILITY;
+  }
+
+  const maxDayStreak = input.season === 'spring' ? 2 : 1;
+  const maxNightStreak = input.season === 'spring' ? 3 : 2;
   if (period === 'day') {
     const streak = state.consecutiveRainyDays ?? 0;
-    return streak >= 1 ? 0 : DAY_RAIN_PROBABILITY;
+    return streak >= maxDayStreak ? 0 : profile.dayRainProb;
   }
   const streak = state.consecutiveRainyNights ?? 0;
-  if (streak >= 2) return 0;
-  if (streak === 1) return NIGHT_CONSECUTIVE_RAIN_PROBABILITY;
-  return NIGHT_RAIN_PROBABILITY;
+  if (streak >= maxNightStreak) return 0;
+  if (streak >= 1) return profile.nightConsecutiveRainProb;
+  return profile.nightRainProb;
+}
+
+function getEffectivePeriodSnowProbability(
+  period: 'day' | 'night',
+  state: WeatherState,
+  input: WeatherStepInput
+): number {
+  const profile = input.seasonState
+    ? getBlendedSeasonClimateProfile(input.seasonState)
+    : input.season
+    ? getSeasonClimateProfile(input.season)
+    : null;
+  if (!profile) return 0;
+  if (period === 'day') {
+    const streak = state.consecutiveSnowyDays ?? 0;
+    return streak >= 2 ? 0.14 : profile.daySnowProb;
+  }
+  const streak = state.consecutiveSnowyNights ?? 0;
+  return streak >= 2 ? 0.18 : profile.nightSnowProb;
 }
 
 /**
- * Steps the balanced day/night weather & lightning director:
- * - Night rain occurs with moderate regularity (~30-40% of nights), keeping dry nights between rains.
- * - Daytime rain can also occur at a noticeably lower probability than night.
- * - When rain happens, normal rain ('light_rain') is much more common than heavy storm ('heavy_rain')
- *   with lightning and thunder.
- * - Prevents rain from immediately restarting or re-triggering within the same day/night period.
+ * Steps the balanced day/night weather, lightning, and seasonal precipitation director:
+ * - Preserves classic balanced rain when `season` is omitted.
+ * - Spring brings frequent showers; Summer is warm and dry; Autumn is mild/breezy;
+ *   Winter produces zero rain and instead generates drifting light snow or heavy blizzards without lightning.
  */
 export function stepWeatherDirector(
   state: WeatherState,
@@ -687,8 +794,35 @@ export function stepWeatherDirector(
   let transitionedTo: WeatherKind | null = null;
   const safeDt = Math.max(0, Math.min(dt, 0.25));
 
+  state.snowIntensity = state.snowIntensity ?? 0;
   state.nearLightningCooldown = Math.max(0, state.nearLightningCooldown - safeDt);
   state.postRainCooldown = Math.max(0, (state.postRainCooldown ?? 0) - safeDt);
+
+  const isWinterDominant =
+    input.season === 'winter' ||
+    Boolean(input.seasonState && input.seasonState.weights.winter >= 0.5);
+
+  const profile = input.seasonState
+    ? getBlendedSeasonClimateProfile(input.seasonState)
+    : input.season
+    ? getSeasonClimateProfile(input.season)
+    : null;
+
+  // Never keep rainstorms active once winter snow settles in
+  if (
+    isWinterDominant &&
+    (state.targetKind === 'light_rain' || state.targetKind === 'heavy_rain')
+  ) {
+    state.targetKind = 'light_snow';
+    transitionedTo = 'light_snow';
+  }
+  if (
+    !isWinterDominant &&
+    (state.targetKind === 'light_snow' || state.targetKind === 'heavy_snow')
+  ) {
+    state.targetKind = 'clear';
+    transitionedTo = 'clear';
+  }
 
   const currentPeriod: 'day' | 'night' = input.isNight ? 'night' : 'day';
   const prevPeriod = state.lastPeriod ?? null;
@@ -714,7 +848,6 @@ export function stepWeatherDirector(
     } else {
       // Transitioning from day to dusk/night
       if (state.targetKind !== 'clear') {
-        // Let active late-afternoon rain finish smoothly without immediately starting a second episode
         state.periodRolled = true;
       } else {
         state.periodRolled = false;
@@ -729,59 +862,107 @@ export function stepWeatherDirector(
   state.phaseTimer -= safeDt;
   if (state.phaseTimer <= 0) {
     if (state.targetKind !== 'clear') {
-      // Rain episode finished -> return smoothly to clear sky and lock out same-period restarts
+      // Precipitation episode finished -> return smoothly to clear sky and lock out same-period restarts
       state.targetKind = 'clear';
       transitionedTo = 'clear';
       state.periodRolled = true;
-      state.postRainCooldown = 140 + rng() * 60;
+      state.postRainCooldown = isWinterDominant || input.season === 'spring'
+        ? 95 + rng() * 55
+        : 140 + rng() * 60;
       state.phaseTimer = 240;
     } else if (!state.periodRolled && (state.postRainCooldown ?? 0) <= 0) {
       state.periodRolled = true;
-      const rainProb = getEffectivePeriodRainProbability(currentPeriod, state);
-      if (rng() < rainProb) {
-        const nextRain = rollRainWeatherKind(rng);
-        state.targetKind = nextRain;
-        transitionedTo = nextRain;
-        if (currentPeriod === 'night') {
-          state.consecutiveRainyNights = (state.consecutiveRainyNights ?? 0) + 1;
-          state.phaseTimer =
-            nextRain === 'heavy_rain' ? 28 + rng() * 16 : 34 + rng() * 20;
+      if (isWinterDominant) {
+        const snowProb = getEffectivePeriodSnowProbability(currentPeriod, state, input);
+        if (rng() < snowProb) {
+          const nextSnow = rollSnowWeatherKind(rng, profile?.heavySnowShare ?? 0.34);
+          state.targetKind = nextSnow;
+          transitionedTo = nextSnow;
+          if (currentPeriod === 'night') {
+            state.consecutiveSnowyNights = (state.consecutiveSnowyNights ?? 0) + 1;
+            state.phaseTimer =
+              nextSnow === 'heavy_snow' ? 32 + rng() * 18 : 38 + rng() * 22;
+          } else {
+            state.consecutiveSnowyDays = (state.consecutiveSnowyDays ?? 0) + 1;
+            state.phaseTimer =
+              nextSnow === 'heavy_snow' ? 28 + rng() * 16 : 34 + rng() * 20;
+          }
         } else {
-          state.consecutiveRainyDays = (state.consecutiveRainyDays ?? 0) + 1;
-          state.phaseTimer =
-            nextRain === 'heavy_rain' ? 22 + rng() * 14 : 26 + rng() * 16;
+          if (currentPeriod === 'night') {
+            state.consecutiveSnowyNights = 0;
+          } else {
+            state.consecutiveSnowyDays = 0;
+          }
+          state.phaseTimer = 240;
         }
-        if (nextRain === 'heavy_rain') {
-          state.lightningCooldown = 0.9 + rng() * 2.1;
-        }
+        state.consecutiveRainyNights = 0;
+        state.consecutiveRainyDays = 0;
       } else {
-        // Stay clear for this period and reset consecutive rain streak
-        if (currentPeriod === 'night') {
-          state.consecutiveRainyNights = 0;
+        const rainProb = getEffectivePeriodRainProbability(currentPeriod, state, input);
+        if (rng() < rainProb) {
+          const heavyShare = profile?.heavyStormShare ?? (1 - NORMAL_RAIN_SHARE);
+          const nextRain = rollRainWeatherKind(rng, heavyShare);
+          state.targetKind = nextRain;
+          transitionedTo = nextRain;
+          if (currentPeriod === 'night') {
+            state.consecutiveRainyNights = (state.consecutiveRainyNights ?? 0) + 1;
+            state.phaseTimer =
+              nextRain === 'heavy_rain' ? 28 + rng() * 16 : 34 + rng() * 20;
+          } else {
+            state.consecutiveRainyDays = (state.consecutiveRainyDays ?? 0) + 1;
+            state.phaseTimer =
+              nextRain === 'heavy_rain' ? 22 + rng() * 14 : 26 + rng() * 16;
+          }
+          if (nextRain === 'heavy_rain') {
+            state.lightningCooldown = 0.9 + rng() * 2.1;
+          }
         } else {
-          state.consecutiveRainyDays = 0;
+          if (currentPeriod === 'night') {
+            state.consecutiveRainyNights = 0;
+          } else {
+            state.consecutiveRainyDays = 0;
+          }
+          state.phaseTimer = 240;
         }
-        state.phaseTimer = 240;
       }
     } else {
-      // Already rolled for this period (or still cooling down): stay clear
       state.phaseTimer = 240;
     }
   }
 
-  // Smooth rain intensity ramp (builds faster into storms, tapers gently)
-  const targetIntensity = getTargetRainIntensity(state.targetKind);
-  const rampRate = targetIntensity > state.rainIntensity ? 0.22 : 0.16;
-  const diff = targetIntensity - state.rainIntensity;
-  const maxStep = rampRate * safeDt;
-  if (Math.abs(diff) <= maxStep) {
-    state.rainIntensity = targetIntensity;
+  // Smooth rain intensity ramp (zeroed out in winter)
+  const targetRain = isWinterDominant ? 0 : getTargetRainIntensity(state.targetKind);
+  const rainRampRate = targetRain > state.rainIntensity ? 0.22 : isWinterDominant ? 0.45 : 0.16;
+  const rainDiff = targetRain - state.rainIntensity;
+  const maxRainStep = rainRampRate * safeDt;
+  if (Math.abs(rainDiff) <= maxRainStep) {
+    state.rainIntensity = targetRain;
   } else {
-    state.rainIntensity += Math.sign(diff) * maxStep;
+    state.rainIntensity += Math.sign(rainDiff) * maxRainStep;
   }
   state.rainIntensity = clamp(state.rainIntensity, 0, 1);
 
-  if (state.rainIntensity < 0.05 && state.targetKind === 'clear') {
+  // Smooth snow intensity ramp
+  const targetSnow = getTargetSnowIntensity(state.targetKind);
+  const snowRampRate = targetSnow > state.snowIntensity ? 0.22 : 0.16;
+  const snowDiff = targetSnow - state.snowIntensity;
+  const maxSnowStep = snowRampRate * safeDt;
+  if (Math.abs(snowDiff) <= maxSnowStep) {
+    state.snowIntensity = targetSnow;
+  } else {
+    state.snowIntensity += Math.sign(snowDiff) * maxSnowStep;
+  }
+  state.snowIntensity = clamp(state.snowIntensity, 0, 1);
+
+  if (isWinterDominant || state.snowIntensity >= 0.15) {
+    if (state.snowIntensity < 0.05 && state.targetKind === 'clear') {
+      state.kind = 'clear';
+    } else if (state.snowIntensity >= 0.65) {
+      state.kind = 'heavy_snow';
+    } else if (state.snowIntensity >= 0.15) {
+      state.kind = 'light_snow';
+    }
+  } else if (state.rainIntensity < 0.05 && state.targetKind === 'clear') {
     state.kind = 'clear';
   } else if (state.rainIntensity >= 0.62) {
     state.kind = 'heavy_rain';
@@ -789,8 +970,8 @@ export function stepWeatherDirector(
     state.kind = 'light_rain';
   }
 
-  // Dynamic lightning & 3D thunder trigger during heavy rainstorms (flying, on foot, or indoors)
-  if (state.targetKind === 'heavy_rain' && state.rainIntensity >= 0.45) {
+  // Dynamic lightning & 3D thunder trigger during heavy rainstorms ONLY (never during winter snow)
+  if (!isWinterDominant && state.targetKind === 'heavy_rain' && state.rainIntensity >= 0.45) {
     state.lightningCooldown -= safeDt;
     if (state.lightningCooldown <= 0) {
       const allowNear = state.nearLightningCooldown <= 0;
@@ -927,6 +1108,8 @@ export interface HudWeatherTempInput {
   hourFloat: number;
   weatherState: WeatherKind;
   rainIntensity: number;
+  snowIntensity?: number;
+  season?: SeasonId;
   inCrossroadsFog: boolean;
   inCabin: boolean;
   cabinHearthLit: boolean;
@@ -949,13 +1132,30 @@ export function computeHudWeatherTemperature(
   const en = lang === 'en';
   const rawHour = Number.isFinite(input.hourFloat) ? input.hourFloat : 13.5;
   const h = ((rawHour % 24) + 24) % 24;
-  const intensity = clamp(input.rainIntensity, 0, 1);
-  const isStorm = input.weatherState === 'heavy_rain' || intensity >= 0.72;
-  const isRain = !isStorm && (input.weatherState === 'light_rain' || intensity >= 0.15);
+  const hasSeason = Boolean(input.season);
+  const seasonProfile = input.season ? getSeasonClimateProfile(input.season) : null;
+  const isWinter = input.season === 'winter';
+  const snowIntensity = clamp(input.snowIntensity ?? 0, 0, 1);
+  const isBlizzard =
+    input.weatherState === 'heavy_snow' || (isWinter && snowIntensity >= 0.65);
+  const isSnow =
+    !isBlizzard &&
+    (input.weatherState === 'light_snow' || (isWinter && snowIntensity >= 0.15));
 
-  let temp = 14.5 + 6.5 * Math.cos(((h - 14.0) / 24) * Math.PI * 2);
+  const intensity = isWinter ? 0 : clamp(input.rainIntensity, 0, 1);
+  const isStorm = !isWinter && (input.weatherState === 'heavy_rain' || intensity >= 0.72);
+  const isRain = !isWinter && !isStorm && (input.weatherState === 'light_rain' || intensity >= 0.15);
 
-  if (isStorm) {
+  const diurnal = Math.cos(((h - 14.0) / 24) * Math.PI * 2);
+  let temp = seasonProfile
+    ? seasonProfile.baseMidTempC + seasonProfile.diurnalSwingC * diurnal
+    : 14.5 + 6.5 * diurnal;
+
+  if (isBlizzard) {
+    temp -= 4.5;
+  } else if (isSnow) {
+    temp -= 2.5;
+  } else if (isStorm) {
     temp -= 4.5;
   } else if (isRain) {
     temp -= 2.5;
@@ -966,25 +1166,39 @@ export function computeHudWeatherTemperature(
 
   if (input.inCabin) {
     if (input.cabinHearthLit) {
-      temp = Math.max(temp + 5, 20);
+      temp = Math.max(temp + (isWinter ? 18 : 5), isWinter ? 18 : 20);
     } else {
-      temp -= 3;
+      temp += seasonProfile ? seasonProfile.warmthPenaltyUnheatedC : -3;
     }
   }
   if (input.nearCampfire) {
-    temp = Math.max(temp + 7, 23);
+    temp = Math.max(temp + (isWinter ? 16 : 7), isWinter ? 16 : 23);
   }
   if (input.coldImmunityTimer > 0) {
-    temp = Math.max(temp + 5, 19);
+    temp = Math.max(temp + (isWinter ? 12 : 5), 19);
   }
   if (input.wearingMushroomCoat) {
-    temp = Math.max(temp + 6, 18);
+    temp = Math.max(temp + (isWinter ? 11 : 6), isWinter ? 13 : 18);
   } else if (input.wearingRaincoat && (isRain || isStorm) && !input.inCabin) {
     temp += 2;
   }
 
-  const temperatureC = Math.round(clamp(temp, 2, 32));
+  const temperatureC = Math.round(clamp(temp, hasSeason ? -12 : 2, hasSeason ? 35 : 32));
 
+  if (isBlizzard) {
+    return {
+      weatherLabel: en ? 'Blizzard' : 'Nevasca',
+      temperatureC,
+      tone: 'cold',
+    };
+  }
+  if (isSnow) {
+    return {
+      weatherLabel: en ? 'Snow' : 'Neve',
+      temperatureC,
+      tone: 'cold',
+    };
+  }
   if (isStorm) {
     return {
       weatherLabel: en ? 'Storm' : 'Tempestade',
@@ -1006,7 +1220,7 @@ export function computeHudWeatherTemperature(
       tone: 'cold',
     };
   }
-  if (temperatureC <= 11) {
+  if (isWinter || temperatureC <= 11) {
     return {
       weatherLabel: en ? 'Cold' : 'Frio',
       temperatureC,

@@ -23,7 +23,14 @@ export type ActiveOverlayScreen = 'none' | 'list' | 'map' | 'backpack' | 'galler
 
 export type LanternMode = 'strong' | 'low' | 'off';
 
-export type WeatherKind = 'clear' | 'light_rain' | 'heavy_rain';
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type WeatherKind =
+  | 'clear'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'light_snow'
+  | 'heavy_snow';
 
 export type MonsterArchetype =
   | 'distant_silhouette'
@@ -418,6 +425,8 @@ export interface HudSnapshot {
   hourFloat: number;
   clockText: string;
   phase: TimePhase;
+  season: SeasonId;
+  dayInSeason: number;
   health: number;
   maxHealth: number;
   baseMaxHealth: number;
@@ -544,6 +553,7 @@ export interface HudSnapshot {
   nightEscalation: number;
   weatherState: WeatherKind;
   rainIntensity: number;
+  snowIntensity: number;
   soakedIntensity: number;
   isBeingDragged: boolean;
   dragIntensity: number;

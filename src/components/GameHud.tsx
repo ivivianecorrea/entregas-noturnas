@@ -18,7 +18,8 @@ import {
   formatUrgentCountdownClock,
 } from '../game/townReputation';
 import { CABIN_CENTER } from '../game/physics';
-import type { HudSnapshot } from '../game/types';
+import { getSeasonLabel } from '../game/seasons';
+import type { HudSnapshot, SeasonId } from '../game/types';
 import { computeHudWeatherTemperature, type HudWeatherTempInfo } from '../game/weather';
 import { BestiaryBookOverlay } from './BestiaryBookOverlay';
 import { PixelBadgeIcon, PixelTrophyIcon } from './PixelBadgeIcon';
@@ -353,6 +354,80 @@ const PixelWeatherIcon: React.FC<{ tone: HudWeatherTempInfo['tone'] }> = React.m
   );
 });
 
+const PixelSeasonIcon: React.FC<{ season: SeasonId }> = React.memo(({ season }) => {
+  if (season === 'spring') {
+    return (
+      <svg
+        width={14}
+        height={14}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="4" y="1" width="4" height="2" fill="#ffb8d9" />
+        <rect x="1" y="4" width="2" height="4" fill="#ffb8d9" />
+        <rect x="9" y="4" width="2" height="4" fill="#ffb8d9" />
+        <rect x="4" y="7" width="4" height="2" fill="#ffb8d9" />
+        <rect x="4" y="4" width="4" height="3" fill="#ffe67a" />
+        <rect x="5" y="9" width="2" height="3" fill="#7be07b" />
+      </svg>
+    );
+  }
+  if (season === 'summer') {
+    return (
+      <svg
+        width={14}
+        height={14}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="4" y="3" width="4" height="6" fill="#ffd23f" />
+        <rect x="3" y="4" width="6" height="4" fill="#ffe885" />
+        <rect x="5" y="1" width="2" height="1" fill="#ffd23f" />
+        <rect x="5" y="10" width="2" height="1" fill="#ffd23f" />
+        <rect x="1" y="5" width="1" height="2" fill="#ffd23f" />
+        <rect x="10" y="5" width="1" height="2" fill="#ffd23f" />
+      </svg>
+    );
+  }
+  if (season === 'autumn') {
+    return (
+      <svg
+        width={14}
+        height={14}
+        viewBox="0 0 12 12"
+        shapeRendering="crispEdges"
+        className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+        aria-hidden="true"
+      >
+        <rect x="5" y="1" width="2" height="2" fill="#e87a38" />
+        <rect x="3" y="3" width="6" height="3" fill="#d95f2b" />
+        <rect x="2" y="5" width="8" height="2" fill="#f09a43" />
+        <rect x="4" y="7" width="4" height="2" fill="#c94b24" />
+        <rect x="5" y="9" width="2" height="2" fill="#8f4f2b" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 12 12"
+      shapeRendering="crispEdges"
+      className="block shrink-0 drop-shadow-[2px_2px_0px_#000000]"
+      aria-hidden="true"
+    >
+      <rect x="5" y="1" width="2" height="10" fill="#d6f0ff" />
+      <rect x="1" y="5" width="10" height="2" fill="#d6f0ff" />
+      <rect x="3" y="3" width="6" height="1" fill="#ffffff" />
+      <rect x="3" y="8" width="6" height="1" fill="#ffffff" />
+    </svg>
+  );
+});
+
 const GameHudInner: React.FC<GameHudProps> = ({
   hud,
   onOpenAchievements,
@@ -415,6 +490,8 @@ const GameHudInner: React.FC<GameHudProps> = ({
       hourFloat: hud.hourFloat,
       weatherState: hud.weatherState,
       rainIntensity: hud.rainIntensity,
+      snowIntensity: hud.snowIntensity,
+      season: hud.season,
       inCrossroadsFog: hud.inCrossroadsFog,
       inCabin: inCabinForWeather,
       cabinHearthLit: hud.cabinHearthLit,
@@ -1083,11 +1160,27 @@ const GameHudInner: React.FC<GameHudProps> = ({
         {/* Top-Left: 1. Day/Time -> 2. Weather/Temp -> 3. Urgent Orders (only when active) */}
         <div className="ps1-hud-text flex max-w-sm flex-col items-start gap-1.5 text-left lg:max-w-md">
           {/* 1. Horário e Dia */}
-          <div className="flex items-center gap-2 text-xl font-bold leading-normal">
-            <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
-            <span>
-              {en ? `Day ${hud.day}` : `Dia ${hud.day}`} · {hud.clockText} ·{' '}
-              {getTimePhaseLabel(hud.phase, lang)}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xl font-bold leading-normal">
+            <div className="flex items-center gap-2">
+              <PixelCelestialIcon hourFloat={hud.hourFloat} day={hud.day} />
+              <span>
+                {en ? `Day ${hud.day}` : `Dia ${hud.day}`} · {hud.clockText} ·{' '}
+                {getTimePhaseLabel(hud.phase, lang)}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 text-sm font-bold leading-none ${
+                hud.season === 'spring'
+                  ? 'text-[#c9f7b5]'
+                  : hud.season === 'summer'
+                  ? 'text-[#ffe68a]'
+                  : hud.season === 'autumn'
+                  ? 'text-[#ffbe7b]'
+                  : 'text-[#cdeeff]'
+              }`}
+            >
+              <PixelSeasonIcon season={hud.season} />
+              <span>{getSeasonLabel(hud.season, lang)}</span>
             </span>
           </div>
 
