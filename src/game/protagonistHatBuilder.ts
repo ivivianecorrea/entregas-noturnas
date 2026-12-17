@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const WIZARD_HAT_CAP_RADIUS = 0.66;
-export const WIZARD_HAT_BASE_Y = 0.240;
+export const WIZARD_HAT_BASE_Y = 0.205;
 export const WIZARD_HAT_PEAK_Y = 0.555;
 export const WIZARD_HAT_PENDANT_COUNT = 13; // 10 wavy-brim pendants + 3 purple-gem brooch strands
 
@@ -99,10 +99,10 @@ const HAT_PROFILE_RINGS: ReadonlyArray<readonly [number, number, number, number,
   [0.10, 0.582, 0.022, 0.000, 0.000],
   [0.22, 0.482, 0.048, 0.000, 0.000],
   [0.34, 0.362, 0.078, 0.000, 0.000],
-  [0.42, 0.282, 0.112, 0.004, 0.002],
-  [0.46, 0.260, 0.142, 0.008, 0.004],
-  [0.56, 0.218, 0.230, 0.026, 0.010],
-  [0.68, 0.160, 0.345, 0.066, 0.025],
+  [0.42, 0.288, 0.118, 0.004, 0.002],
+  [0.46, 0.270, 0.150, 0.008, 0.004],
+  [0.56, 0.224, 0.236, 0.026, 0.010],
+  [0.68, 0.162, 0.348, 0.066, 0.025],
   [0.80, 0.098, 0.460, 0.132, 0.050],
   [0.89, 0.049, 0.538, 0.214, 0.078],
   [0.95, 0.022, WIZARD_HAT_PEAK_Y, 0.280, 0.096],

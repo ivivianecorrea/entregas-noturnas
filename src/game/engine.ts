@@ -212,7 +212,19 @@ import {
   WALK_SPEED,
   type PlayerBodyState,
 } from './physics';
-import { buildProtagonistModel } from './protagonistBuilder';
+import {
+  buildProtagonistModel,
+  PROTAGONIST_EYE_HEIGHT,
+  type ProtagonistHeldItemState,
+} from './protagonistBuilder';
+import {
+  type CameraPerspectiveMode,
+  computeThirdPersonCameraPose,
+  stepThirdPersonZoom,
+  THIRD_PERSON_DEFAULT_DIST,
+  type ThirdPersonCameraPoseResult,
+  toggleCameraPerspectiveMode,
+} from './cameraPerspective';
 import {
   CABIN_MIRROR_LOCAL,
   createMirrorReflectionWorkspace,
@@ -769,7 +781,31 @@ export class VesperaEngine {
   private prevProtagonistGrounded = true;
   private prevProtagonistAirVy = 0;
   private prevProtagonistYaw = 0;
+  private prevMainProtagonistYaw = 0;
   private cabinFloorCamLift = 0;
+  private cameraMode: CameraPerspectiveMode = 'first_person';
+  private thirdPersonTargetDist = THIRD_PERSON_DEFAULT_DIST;
+  private thirdPersonCurrentDist = THIRD_PERSON_DEFAULT_DIST;
+  private thirdPersonClippedDist = THIRD_PERSON_DEFAULT_DIST;
+  private readonly thirdPersonCamOut: ThirdPersonCameraPoseResult = {
+    x: 0,
+    y: 0,
+    z: 0,
+    effectiveDist: THIRD_PERSON_DEFAULT_DIST,
+    clipped: false,
+  };
+  private readonly protagonistHeldItemState: ProtagonistHeldItemState = {
+    kind: 'none',
+    potionId: null,
+    ingredientId: null,
+    waterBucketHasWater: false,
+    wateringCanWater: 0,
+    wateringPourProgress: 0,
+    bucketPourProgress: 0,
+  };
+  private readonly _rayEyeOrigin = new THREE.Vector3();
+  private readonly _rayCamForward = new THREE.Vector3();
+  private readonly _rayHitToEye = new THREE.Vector3();
   private readonly mirrorBaseCamPos = new THREE.Vector3();
   private readonly mirrorBaseCamQuat = new THREE.Quaternion();
   private readonly mirrorTargetCamPos = new THREE.Vector3();
@@ -1666,6 +1702,11 @@ export class VesperaEngine {
     this.protagonistJumpParity = 1;
     this.prevProtagonistGrounded = true;
     this.prevProtagonistAirVy = 0;
+    this.prevMainProtagonistYaw = 0;
+    this.cameraMode = 'first_person';
+    this.thirdPersonTargetDist = THIRD_PERSON_DEFAULT_DIST;
+    this.thirdPersonCurrentDist = THIRD_PERSON_DEFAULT_DIST;
+    this.thirdPersonClippedDist = THIRD_PERSON_DEFAULT_DIST;
     this.syncTownCrystalsVisual();
     this.tutorialCompleted = false;
     this.tutorialReturnedToCabin = false;
@@ -6836,6 +6877,9 @@ export class VesperaEngine {
     }
     this.notifyControlActivity('pc');
     const code = e.code;
+    if (code === 'F5' && (this.mode === 'playing' || this.mode === 'paused')) {
+      e.preventDefault();
+    }
     if (this.mode === 'title') {
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
@@ -7146,6 +7190,14 @@ export class VesperaEngine {
         }
         this.emitHud();
       }
+      if (code === 'F5' && !e.repeat && this.canToggleCameraPerspective()) {
+        this.cameraMode = toggleCameraPerspectiveMode(this.cameraMode);
+        if (this.cameraMode === 'third_person') {
+          this.thirdPersonCurrentDist = this.thirdPersonTargetDist;
+          this.thirdPersonClippedDist = this.thirdPersonTargetDist;
+        }
+        this.audio.playInteract();
+      }
     }
     this.keysHeld.add(code);
   };
@@ -7394,6 +7446,11 @@ export class VesperaEngine {
     ) {
       e.preventDefault();
       this.stepRecipeBookPage(e.deltaY > 0 ? 1 : -1);
+      return;
+    }
+    if (this.isThirdPersonCameraActive()) {
+      e.preventDefault();
+      this.thirdPersonTargetDist = stepThirdPersonZoom(this.thirdPersonTargetDist, e.deltaY);
     }
   };
 
@@ -7714,6 +7771,7 @@ export class VesperaEngine {
 
     this.updateAtmosphere(dt);
     this.renderMirrorReflectionPass();
+    this.prepareProtagonistForMainPass();
     this.syncPs1LightUniforms();
 
     const readingOpenBook =
@@ -7722,13 +7780,12 @@ export class VesperaEngine {
       this.mirrorFocusPhase === 'idle' &&
       this.backpackPhase === 'closed' &&
       !this.polaroidViewfinderActive &&
-      ((this.leftHandItem === 'bestiary' &&
-        (this.bestiaryBookPhase !== 'closed' || this.bestiaryBookOpenProgress > 0.02)) ||
-        (this.leftHandItem === 'recipe_book' &&
-          (this.recipeBookPhase !== 'closed' || this.recipeBookOpenProgress > 0.02)));
+      this.isReadingOpenBookNow();
 
+    const thirdPersonNow = this.isThirdPersonCameraActive();
     const hasViewmodelInPass1 =
       this.mode === 'playing' &&
+      !thirdPersonNow &&
       !this.wakeCutscene.active &&
       this.mirrorFocusPhase === 'idle' &&
       this.backpackPhase !== 'opening' &&
@@ -7753,7 +7810,7 @@ export class VesperaEngine {
             this.leftHandItem === 'bestiary' ||
             this.leftHandItem === 'recipe_book')));
 
-    // Pass 1: Render low-res PS1 3D world + carried item viewmodel
+    // Pass 1: Render low-res PS1 3D world + carried item viewmodel (1st-person only; 3rd-person shows held item in hand)
     this.renderer.setRenderTarget(this.ps1RenderTarget);
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
@@ -8639,20 +8696,18 @@ export class VesperaEngine {
       return;
     }
 
+    this.protagonist.setFirstPersonVisibility(false);
+    this.protagonist.setFirstPersonViewOffsets(false);
     this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
-    const gemAtmo = computeAtmosphere(this.hourFloat);
-    const gemNightFactor = Math.min(1, Math.max(0, gemAtmo.starAlpha));
-    const gemFogFactor = Math.min(1, Math.max(0, (85 - this.fog.far) / 60));
-    const gemInDenseMist =
-      isInCrossroadsFog(this.body.x, this.body.z) ||
-      isPointInThreeKeysMist(this.body.x, this.body.z) ||
-      this.weatherState.rainIntensity > 0.45;
-    this.protagonist.updateGemGlow({
-      nightFactor: gemNightFactor,
-      fogFactor: gemFogFactor,
-      inDenseMist: gemInDenseMist,
-      elapsed: this.elapsed,
-    });
+    const mirrorHeldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
+    this.protagonist.syncHeldItem(mirrorHeldState);
+    const mirrorPourProgress =
+      mirrorHeldState.kind === 'watering_can'
+        ? mirrorHeldState.wateringPourProgress ?? 0
+        : mirrorHeldState.kind === 'water_bucket'
+        ? mirrorHeldState.bucketPourProgress ?? 0
+        : 0;
+    this.syncProtagonistGemGlow();
     const jumpAnticipation = this.protagonistJumpPrepTimer / 0.11;
     let targetYaw: number;
     if (isInspecting) {
@@ -8689,11 +8744,16 @@ export class VesperaEngine {
         jumpAnticipation,
         landingImpact: this.protagonistLandingImpact,
         airborneLegParity: this.protagonistJumpParity,
+        mounted: false,
+        heldItem: mirrorHeldState.kind,
+        pourProgress: mirrorPourProgress,
       });
     } else {
       const cabinFloorY =
         groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + CABIN_MIRROR_LOCAL.y;
-      const avatarY = this.body.isMounted ? this.body.y : Math.max(this.body.y, cabinFloorY);
+      const avatarY = this.body.isMounted
+        ? this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+        : Math.max(this.body.y, cabinFloorY);
       this.protagonist.group.position.set(this.body.x, avatarY, this.body.z);
       targetYaw = this.body.yaw;
       const rawDelta = Math.atan2(
@@ -8719,6 +8779,9 @@ export class VesperaEngine {
         jumpAnticipation: this.body.isMounted ? 0 : jumpAnticipation,
         landingImpact: this.body.isMounted ? 0 : this.protagonistLandingImpact,
         airborneLegParity: this.protagonistJumpParity,
+        mounted: this.body.isMounted,
+        heldItem: mirrorHeldState.kind,
+        pourProgress: mirrorPourProgress,
       });
     }
     this.prevProtagonistYaw = targetYaw;
@@ -8774,6 +8837,253 @@ export class VesperaEngine {
 
     uniforms.uTextureMatrix.value.copy(this.mirrorWorkspace.textureMatrix);
     uniforms.uHasReflection.value = 1.0;
+  }
+
+  private isReadingOpenBookNow(): boolean {
+    return (
+      (this.leftHandItem === 'bestiary' &&
+        (this.bestiaryBookPhase !== 'closed' || this.bestiaryBookOpenProgress > 0.02)) ||
+      (this.leftHandItem === 'recipe_book' &&
+        (this.recipeBookPhase !== 'closed' || this.recipeBookOpenProgress > 0.02))
+    );
+  }
+
+  private canToggleCameraPerspective(): boolean {
+    return (
+      this.mode === 'playing' &&
+      !this.blackCutscene.active &&
+      !this.wakeCutscene.active &&
+      !this.amanitaStaging.active &&
+      this.jumpscareTimer <= 0 &&
+      this.roadGiantState.phase === 'idle' &&
+      this.studyPickupAnimTimer <= 0 &&
+      this.mirrorFocusPhase === 'idle' &&
+      this.crystalFocusPhase === 'idle' &&
+      this.orderBoardFocusPhase === 'idle' &&
+      this.activeDialogue === null &&
+      this.activeStation === 'none' &&
+      this.activeOverlay === 'none' &&
+      this.backpackPhase === 'closed' &&
+      !this.polaroidViewfinderActive &&
+      !this.isReadingOpenBookNow()
+    );
+  }
+
+  private isThirdPersonCameraActive(): boolean {
+    return (
+      this.cameraMode === 'third_person' &&
+      this.mode === 'playing' &&
+      !this.blackCutscene.active &&
+      !this.wakeCutscene.active &&
+      !this.amanitaStaging.active &&
+      this.jumpscareTimer <= 0 &&
+      this.roadGiantState.phase === 'idle' &&
+      this.studyPickupAnimTimer <= 0 &&
+      this.mirrorFocusPhase === 'idle' &&
+      this.crystalFocusPhase === 'idle' &&
+      this.orderBoardFocusPhase === 'idle' &&
+      this.backpackPhase === 'closed' &&
+      !this.polaroidViewfinderActive &&
+      !this.isReadingOpenBookNow()
+    );
+  }
+
+  private shouldRenderProtagonistInMainPass(): boolean {
+    if (
+      this.mode !== 'playing' &&
+      !(this.mode === 'paused' && this.cameraMode === 'third_person')
+    ) {
+      return false;
+    }
+    if (
+      this.blackCutscene.active ||
+      this.wakeCutscene.active ||
+      this.amanitaStaging.active ||
+      this.jumpscareTimer > 0 ||
+      this.roadGiantState.phase !== 'idle' ||
+      this.studyPickupAnimTimer > 0 ||
+      this.mirrorFocusPhase !== 'idle' ||
+      this.crystalFocusPhase !== 'idle' ||
+      this.orderBoardFocusPhase !== 'idle' ||
+      this.backpackPhase !== 'closed' ||
+      this.polaroidViewfinderActive ||
+      this.isReadingOpenBookNow()
+    ) {
+      return false;
+    }
+    const thirdPersonActive =
+      this.isThirdPersonCameraActive() ||
+      (this.mode === 'paused' && this.cameraMode === 'third_person');
+    if (this.body.isMounted && !thirdPersonActive) {
+      return false;
+    }
+    return true;
+  }
+
+  private getActiveProtagonistHeldItemState(
+    out: ProtagonistHeldItemState
+  ): ProtagonistHeldItemState {
+    if (this.body.isMounted) {
+      out.kind = 'none';
+      out.potionId = null;
+      out.ingredientId = null;
+      out.waterBucketHasWater = false;
+      out.wateringCanWater = 0;
+      out.wateringPourProgress = 0;
+      out.bucketPourProgress = 0;
+      return out;
+    }
+
+    const wateringPourProgress =
+      this.wateringAnimTimer > 0
+        ? Math.min(1, Math.max(0, 1 - this.wateringAnimTimer / WATERING_ANIM_DURATION))
+        : 0;
+    const bucketPourProgress =
+      this.bucketPourAnimTimer > 0
+        ? Math.min(1, Math.max(0, 1 - this.bucketPourAnimTimer / 0.7))
+        : 0;
+
+    out.potionId = null;
+    out.ingredientId = null;
+    out.waterBucketHasWater = doesHeldBucketHaveWater(this.dragonflyCare);
+    out.wateringCanWater = this.dragonflyCare.wateringCanWater;
+    out.wateringPourProgress = wateringPourProgress;
+    out.bucketPourProgress = bucketPourProgress;
+
+    if (
+      this.polaroidReloadTimer > 0 ||
+      this.polaroidEquipPhase === 'raising' ||
+      this.polaroidEquipPhase === 'lowering' ||
+      this.polaroidDevelopTimer > 0
+    ) {
+      out.kind = 'polaroid_camera';
+      return out;
+    }
+
+    const cameraFreeForBook =
+      !this.polaroidViewfinderActive && this.polaroidEquipPhase === 'stored';
+    if (cameraFreeForBook && this.leftHandItem === 'bestiary') {
+      out.kind = 'bestiary';
+      return out;
+    }
+    if (cameraFreeForBook && this.leftHandItem === 'recipe_book') {
+      out.kind = 'recipe_book';
+      return out;
+    }
+    if (this.isCarryingBox()) {
+      out.kind = 'parcel_box';
+      return out;
+    }
+    if (this.isHoldingPotion() && this.equippedPotionId) {
+      out.kind = 'potion';
+      out.potionId = this.equippedPotionId;
+      return out;
+    }
+    if (this.isHoldingEmptyFlask()) {
+      out.kind = 'empty_flask';
+      return out;
+    }
+    if (this.isHoldingIngredient() && this.equippedIngredientId) {
+      out.kind = 'ingredient';
+      out.ingredientId = this.equippedIngredientId;
+      return out;
+    }
+    if (this.isHoldingWateringCan()) {
+      out.kind = 'watering_can';
+      return out;
+    }
+    if (this.isHoldingPolaroidFilm()) {
+      out.kind = 'polaroid_film';
+      return out;
+    }
+    if (this.isHoldingWaterBucket()) {
+      out.kind = 'water_bucket';
+      return out;
+    }
+    out.kind = 'none';
+    return out;
+  }
+
+  private syncProtagonistGemGlow() {
+    const gemAtmo = computeAtmosphere(this.hourFloat);
+    const gemNightFactor = Math.min(1, Math.max(0, gemAtmo.starAlpha));
+    const gemFogFactor = Math.min(1, Math.max(0, (85 - this.fog.far) / 60));
+    const gemInDenseMist =
+      isInCrossroadsFog(this.body.x, this.body.z) ||
+      isPointInThreeKeysMist(this.body.x, this.body.z) ||
+      this.weatherState.rainIntensity > 0.45;
+    this.protagonist.updateGemGlow({
+      nightFactor: gemNightFactor,
+      fogFactor: gemFogFactor,
+      inDenseMist: gemInDenseMist,
+      elapsed: this.elapsed,
+    });
+  }
+
+  private syncProtagonistMainPose(thirdPersonActive: boolean, trackTurnDelta = true) {
+    const avatarY = this.body.isMounted
+      ? this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+      : this.body.y + this.cabinFloorCamLift;
+    this.protagonist.group.position.set(this.body.x, avatarY, this.body.z);
+    this.protagonist.group.rotation.set(0, this.body.yaw, 0);
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
+    const heldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
+    this.protagonist.syncHeldItem(heldState);
+    this.syncProtagonistGemGlow();
+
+    const firstPersonOffsets = !thirdPersonActive;
+    this.protagonist.setFirstPersonVisibility(firstPersonOffsets);
+    this.protagonist.setFirstPersonViewOffsets(firstPersonOffsets, this.body.pitch);
+
+    const rawDelta = trackTurnDelta
+      ? Math.atan2(
+          Math.sin(this.body.yaw - this.prevMainProtagonistYaw),
+          Math.cos(this.body.yaw - this.prevMainProtagonistYaw)
+        )
+      : 0;
+    this.prevMainProtagonistYaw = this.body.yaw;
+    const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
+    const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
+    const isSprint = !isCrouch && horizSpeed > WALK_SPEED * 1.18;
+    const wearingCoat = this.wearingRaincoat || this.wearingMushroomCoat;
+    const jumpAnticipation = this.protagonistJumpPrepTimer / 0.11;
+    const pourProgress =
+      heldState.kind === 'watering_can'
+        ? heldState.wateringPourProgress ?? 0
+        : heldState.kind === 'water_bucket'
+        ? heldState.bucketPourProgress ?? 0
+        : 0;
+    this.protagonist.updatePose({
+      elapsed: this.elapsed,
+      walkDistance: this.body.walkDistance,
+      horizontalSpeed: horizSpeed,
+      sprinting: isSprint,
+      crouching: isCrouch,
+      crouchAmount: this.body.isMounted ? 0 : this.crouchProgress,
+      wearingCoat,
+      turnDeltaYaw: rawDelta * 1.5,
+      grounded: this.body.grounded || this.body.isMounted,
+      verticalVelocity: this.body.isMounted ? 0 : this.body.vy,
+      jumpAnticipation: this.body.isMounted ? 0 : jumpAnticipation,
+      landingImpact: this.body.isMounted ? 0 : this.protagonistLandingImpact,
+      airborneLegParity: this.protagonistJumpParity,
+      mounted: this.body.isMounted,
+      heldItem: heldState.kind,
+      pourProgress,
+    });
+    this.protagonist.group.updateMatrixWorld(true);
+  }
+
+  private prepareProtagonistForMainPass() {
+    if (!this.shouldRenderProtagonistInMainPass()) {
+      this.protagonist.group.visible = false;
+      return;
+    }
+    const thirdPersonActive =
+      this.isThirdPersonCameraActive() ||
+      (this.mode === 'paused' && this.cameraMode === 'third_person');
+    this.protagonist.group.visible = true;
+    this.syncProtagonistMainPose(thirdPersonActive, false);
   }
 
   private handleWrongDeliveryAttempt(order: DeliveryOrder) {
@@ -10932,6 +11242,20 @@ export class VesperaEngine {
           )
         : null;
 
+    const thirdPersonActive = !roadGiantStep?.overrideCamera && this.isThirdPersonCameraActive();
+    const camPitch =
+      this.body.pitch +
+      shakePitch +
+      sneezeCamPitch +
+      (deskPickupSway?.pitchOffset ?? 0) +
+      (studyPickupSway?.pitchOffset ?? 0);
+    const camYaw =
+      this.body.yaw +
+      shakeYaw +
+      (deskPickupSway?.yawOffset ?? 0) +
+      (studyPickupSway?.yawOffset ?? 0);
+    const camRoll = (deskPickupSway?.rollOffset ?? 0) + (studyPickupSway?.rollOffset ?? 0);
+
     if (roadGiantStep?.overrideCamera) {
       this.camera.position.set(
         roadGiantStep.camPosX,
@@ -10945,26 +11269,73 @@ export class VesperaEngine {
       );
       this.camera.lookAt(this.roadGiantLookVec);
       this.camera.updateMatrixWorld();
+    } else if (thirdPersonActive) {
+      this.thirdPersonCurrentDist = THREE.MathUtils.damp(
+        this.thirdPersonCurrentDist,
+        this.thirdPersonTargetDist,
+        14,
+        dt
+      );
+      computeThirdPersonCameraPose(
+        {
+          bodyX: this.body.x,
+          bodyY: this.body.y,
+          bodyZ: this.body.z,
+          pivotEyeY: currentEyeY,
+          yaw: camYaw,
+          pitch: camPitch,
+          desiredDist: this.thirdPersonCurrentDist,
+          colliders: this.colliders,
+        },
+        this.thirdPersonCamOut
+      );
+      if (this.thirdPersonCamOut.effectiveDist < this.thirdPersonClippedDist) {
+        this.thirdPersonClippedDist = this.thirdPersonCamOut.effectiveDist;
+      } else {
+        this.thirdPersonClippedDist = THREE.MathUtils.damp(
+          this.thirdPersonClippedDist,
+          this.thirdPersonCamOut.effectiveDist,
+          10,
+          dt
+        );
+        if (this.thirdPersonClippedDist < this.thirdPersonCamOut.effectiveDist - 0.005) {
+          computeThirdPersonCameraPose(
+            {
+              bodyX: this.body.x,
+              bodyY: this.body.y,
+              bodyZ: this.body.z,
+              pivotEyeY: currentEyeY,
+              yaw: camYaw,
+              pitch: camPitch,
+              desiredDist: this.thirdPersonClippedDist,
+              colliders: this.colliders,
+            },
+            this.thirdPersonCamOut
+          );
+        }
+      }
+      this.camera.position.set(
+        this.thirdPersonCamOut.x + bobX * 0.25,
+        this.thirdPersonCamOut.y + bobY * 0.25,
+        this.thirdPersonCamOut.z
+      );
+      this.camera.rotation.set(camPitch, camYaw, camRoll, 'YXZ');
+      this.camera.updateMatrixWorld();
     } else {
       this.camera.position.set(
         this.body.x + bobX,
         currentEyeY + bobY,
         this.body.z
       );
-      this.camera.rotation.set(
-        this.body.pitch +
-          shakePitch +
-          sneezeCamPitch +
-          (deskPickupSway?.pitchOffset ?? 0) +
-          (studyPickupSway?.pitchOffset ?? 0),
-        this.body.yaw +
-          shakeYaw +
-          (deskPickupSway?.yawOffset ?? 0) +
-          (studyPickupSway?.yawOffset ?? 0),
-        (deskPickupSway?.rollOffset ?? 0) + (studyPickupSway?.rollOffset ?? 0),
-        'YXZ'
-      );
+      this.camera.rotation.set(camPitch, camYaw, camRoll, 'YXZ');
       this.camera.updateMatrixWorld();
+    }
+
+    if (this.shouldRenderProtagonistInMainPass()) {
+      this.protagonist.group.visible = true;
+      this.syncProtagonistMainPose(thirdPersonActive, true);
+    } else {
+      this.protagonist.group.visible = false;
     }
 
     if (this.body.isMounted) {
@@ -11059,11 +11430,14 @@ export class VesperaEngine {
 
     const sinY = Math.sin(this.body.yaw);
     const cosY = Math.cos(this.body.yaw);
+    const lanternAnchorX = thirdPersonActive ? this.body.x : this.camera.position.x;
+    const lanternAnchorY = thirdPersonActive ? currentEyeY : this.camera.position.y;
+    const lanternAnchorZ = thirdPersonActive ? this.body.z : this.camera.position.z;
     // Waist-height lantern PointLight only (no 3D lantern viewmodel mesh)
     this.playerLanternLight.position.set(
-      this.camera.position.x - sinY * 0.35 + cosY * 0.22,
-      this.camera.position.y - 0.65,
-      this.camera.position.z - cosY * 0.35 - sinY * 0.22
+      lanternAnchorX - sinY * 0.35 + cosY * 0.22,
+      lanternAnchorY - 0.65,
+      lanternAnchorZ - cosY * 0.35 - sinY * 0.22
     );
     const activeProfile = getLanternLightProfile(
       this.lanternMode,
@@ -11168,7 +11542,8 @@ export class VesperaEngine {
         ? Math.min(1, Math.max(0, 1 - this.bucketPourAnimTimer / 0.7))
         : 0,
       this.wearingMushroomCoat,
-      this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0
+      this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0,
+      this.shouldRenderProtagonistInMainPass() && this.coatEquipAnimTimer <= 0
     );
     this.syncBookPageBounds(true);
 
@@ -11633,10 +12008,12 @@ export class VesperaEngine {
     this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyGroup.updateMatrixWorld(true);
 
-    // Update stretched low-poly rope reins from neck harness rings to lower camera edges (zero hands, zero allocs)
+    // Update stretched low-poly rope reins from neck harness rings to protagonist hands (3rd-person) or lower camera edges (1st-person)
     this.world.dragonflyReinsGroup.visible = true;
     const upAxis = this._reinUpAxis;
     const camRight = this._reinCamRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    const attachReinsToHands =
+      this.isThirdPersonCameraActive() && this.protagonist.group.visible;
     const updateReinChain = (
       anchor: THREE.Object3D,
       segments: THREE.Mesh[],
@@ -11644,9 +12021,16 @@ export class VesperaEngine {
     ) => {
       anchor.getWorldPosition(this._reinStartPt);
       const steerPull = Math.max(-0.04, Math.min(0.04, this.dragonflyBankAngle * side * 0.28));
-      this._reinEndPt
-        .set(side * 0.19, -0.25 - steerPull * 0.4, -0.18 + steerPull)
-        .applyMatrix4(this.camera.matrixWorld);
+      if (attachReinsToHands) {
+        const forearm =
+          side === -1 ? this.protagonist.forearmLPivot : this.protagonist.forearmRPivot;
+        this._reinEndPt.set(side * -0.01, -0.17, -0.025);
+        forearm.localToWorld(this._reinEndPt);
+      } else {
+        this._reinEndPt
+          .set(side * 0.19, -0.25 - steerPull * 0.4, -0.18 + steerPull)
+          .applyMatrix4(this.camera.matrixWorld);
+      }
 
       const sagAmp = Math.max(0.02, 0.055 - steerPull * 0.5);
       const wingFlutter =
@@ -12628,19 +13012,41 @@ export class VesperaEngine {
     return this._forward.dot(this._v1) >= minDot;
   }
 
-  private getCurrentRayOccluderDistance(camX: number, camZ: number): number {
+  private getCurrentRayOccluderDistance(
+    originX: number,
+    originZ: number,
+    minCamDist = 0
+  ): number {
     let nearestOccluderDist = Infinity;
     const groundHits = this.raycaster.intersectObjects(this.world.groundSurfaceTargets, true);
-    if (groundHits.length > 0 && groundHits[0].distance < nearestOccluderDist) {
-      nearestOccluderDist = groundHits[0].distance;
+    for (let i = 0; i < groundHits.length; i++) {
+      if (groundHits[i].distance >= minCamDist) {
+        nearestOccluderDist = groundHits[i].distance;
+        break;
+      }
     }
-    if (camX * camX + camZ * camZ < 225 && this.world.cabinOccluderTargets.length > 0) {
+    if (originX * originX + originZ * originZ < 225 && this.world.cabinOccluderTargets.length > 0) {
       const cabinHits = this.raycaster.intersectObjects(this.world.cabinOccluderTargets, true);
-      if (cabinHits.length > 0 && cabinHits[0].distance < nearestOccluderDist) {
-        nearestOccluderDist = cabinHits[0].distance;
+      for (let i = 0; i < cabinHits.length; i++) {
+        if (cabinHits[i].distance >= minCamDist) {
+          if (cabinHits[i].distance < nearestOccluderDist) {
+            nearestOccluderDist = cabinHits[i].distance;
+          }
+          break;
+        }
       }
     }
     return nearestOccluderDist;
+  }
+
+  private getPlayerEyeReachHeight(): number {
+    return (
+      this.body.y +
+      (this.body.isMounted
+        ? PLAYER_MOUNT_EYE_HEIGHT
+        : this.cabinFloorCamLift +
+          (this.body.isCrouching ? PLAYER_CROUCH_EYE_HEIGHT : PLAYER_EYE_HEIGHT))
+    );
   }
 
   private updateGazeInteractables() {
@@ -12662,29 +13068,39 @@ export class VesperaEngine {
       }
     }
 
+    const thirdPersonActive = this.isThirdPersonCameraActive();
+    this._rayEyeOrigin.set(this.body.x, this.getPlayerEyeReachHeight(), this.body.z);
+    const camToEyeDist = thirdPersonActive
+      ? this._rayEyeOrigin.distanceTo(this.camera.position)
+      : 0;
+    this.camera.getWorldDirection(this._rayCamForward);
+
     // 1. Strict direct center-crosshair raycast (must aim directly at target, within radius, and unobstructed)
     this.raycaster.setFromCamera(this._ndcCenter, this.camera);
-    this.raycaster.far = 4.2;
+    this.raycaster.far = camToEyeDist + 4.2;
     const nearbyTargets = this._nearbyRaycastTargets;
     nearbyTargets.length = 0;
-    const camX = this.camera.position.x;
-    const camY = this.camera.position.y;
-    const camZ = this.camera.position.z;
+    const eyeX = this._rayEyeOrigin.x;
+    const eyeY = this._rayEyeOrigin.y;
+    const eyeZ = this._rayEyeOrigin.z;
     for (let i = 0; i < this.world.interactableTargets.length; i++) {
       const target = this.world.interactableTargets[i];
       if (!target.visible) continue;
       target.getWorldPosition(this._rayWorldPos);
-      const dx = this._rayWorldPos.x - camX;
-      const dy = this._rayWorldPos.y - camY;
-      const dz = this._rayWorldPos.z - camZ;
+      const dx = this._rayWorldPos.x - eyeX;
+      const dy = this._rayWorldPos.y - eyeY;
+      const dz = this._rayWorldPos.z - eyeZ;
       if (dx * dx + dy * dy + dz * dz <= 100) {
         nearbyTargets.push(target);
       }
     }
     const hits =
       nearbyTargets.length > 0 ? this.raycaster.intersectObjects(nearbyTargets, true) : [];
+    const minValidOccluderCamDist = thirdPersonActive ? Math.max(0, camToEyeDist - 0.15) : 0;
     const nearestOccluderDist =
-      hits.length > 0 ? this.getCurrentRayOccluderDistance(camX, camZ) : Infinity;
+      hits.length > 0
+        ? this.getCurrentRayOccluderDistance(eyeX, eyeZ, minValidOccluderCamDist)
+        : Infinity;
 
     this.activeShelfTarget = null;
     this.activeOrderBoardTarget = null;
@@ -12699,11 +13115,24 @@ export class VesperaEngine {
       if (hit.distance > nearestOccluderDist + 0.02) {
         break;
       }
+      if (thirdPersonActive) {
+        this._rayHitToEye.subVectors(hit.point, this._rayEyeOrigin);
+        if (this._rayHitToEye.dot(this._rayCamForward) < -0.15) {
+          continue;
+        }
+      }
+      const reachDist = thirdPersonActive
+        ? this._rayEyeOrigin.distanceTo(hit.point)
+        : hit.distance;
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
 
       if (id.startsWith('order_board_slip_') || id === 'order_board_frame') {
-        if (this.body.isMounted || !isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) {
+        if (
+          this.body.isMounted ||
+          !isDirectInteractableHitValid(reachDist, 2.55, Infinity) ||
+          hit.distance > nearestOccluderDist + 0.02
+        ) {
           break;
         }
         const slotIdx = hit.object.userData.orderBoardSlotIndex as number | undefined;
@@ -12721,7 +13150,11 @@ export class VesperaEngine {
       }
 
       if (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') {
-        if (this.body.isMounted || !isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) {
+        if (
+          this.body.isMounted ||
+          !isDirectInteractableHitValid(reachDist, 2.55, Infinity) ||
+          hit.distance > nearestOccluderDist + 0.02
+        ) {
           break;
         }
 
@@ -12779,7 +13212,10 @@ export class VesperaEngine {
       const candidate = this.getInteractableById(id);
       if (!candidate) continue;
       if (this.isInteractableSkipped(candidate)) continue;
-      if (!isDirectInteractableHitValid(hit.distance, candidate.radius, nearestOccluderDist)) {
+      if (
+        !isDirectInteractableHitValid(reachDist, candidate.radius, Infinity) ||
+        hit.distance > nearestOccluderDist + 0.02
+      ) {
         // Stop raycast on opaque out-of-range objects so targets behind stations/furniture cannot be hit through them
         break;
       }
@@ -13905,33 +14341,45 @@ export class VesperaEngine {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
+    const thirdPersonActive = this.isThirdPersonCameraActive();
+    this._rayEyeOrigin.set(this.body.x, this.getPlayerEyeReachHeight(), this.body.z);
+    const camToEyeDist = thirdPersonActive
+      ? this._rayEyeOrigin.distanceTo(this.camera.position)
+      : 0;
     this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 3.6;
+    this.raycaster.far = camToEyeDist + 3.6;
     const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
     const nearestOccluderDist =
       hits.length > 0
-        ? this.getCurrentRayOccluderDistance(this.camera.position.x, this.camera.position.z)
+        ? this.getCurrentRayOccluderDistance(
+            this.body.x,
+            this.body.z,
+            thirdPersonActive ? Math.max(0, camToEyeDist - 0.15) : 0
+          )
         : Infinity;
     for (const hit of hits) {
       if (hit.distance > nearestOccluderDist + 0.02) break;
+      const reachDist = thirdPersonActive
+        ? this._rayEyeOrigin.distanceTo(hit.point)
+        : hit.distance;
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
       if (!canDirectTapCabinProp(id)) {
         break;
       }
       if (id === 'dragonfly') {
-        if (!isDirectInteractableHitValid(hit.distance, 3.4, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 3.4, Infinity)) break;
         this.petDragonfly();
         return;
       }
       if (id === 'cabin_door') {
-        if (!isDirectInteractableHitValid(hit.distance, 2.45, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.45, Infinity)) break;
         this.toggleCabinDoor();
         return;
       }
       if (!insideCabin) break;
       if (id.startsWith('order_board_slip_')) {
-        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.55, Infinity)) break;
         const slotIdx = hit.object.userData.orderBoardSlotIndex as number | undefined;
         if (slotIdx !== undefined && this.getVisibleOrderForBoardSlot(slotIdx)) {
           this.openOrderBoardSlip(slotIdx);
@@ -13943,12 +14391,12 @@ export class VesperaEngine {
         return;
       }
       if (id === 'cabin_polaroid_camera' && !this.hasPolaroidCamera) {
-        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.35, Infinity)) break;
         this.collectPolaroidCamera();
         return;
       }
       if (id === 'cabin_study_desk' && !this.hasBestiaryKit) {
-        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.35, Infinity)) break;
         if (!this.hasRecipeBook) {
           return;
         }
@@ -13956,7 +14404,7 @@ export class VesperaEngine {
         return;
       }
       if (id === 'photo_gallery_board') {
-        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.55, Infinity)) break;
         const targetPinId = this.resolveGalleryPinIdAtWorldPoint(hit.point);
         this.inspectPhotoGalleryBoard(targetPinId);
         return;
@@ -13965,7 +14413,7 @@ export class VesperaEngine {
         (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') &&
         this.isHoldingPolaroidFilm()
       ) {
-        if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.55, Infinity)) break;
         const slotIdx = hit.object.userData.shelfSlotIndex as number | undefined;
         if (id.startsWith('potion_shelf_slot_') && slotIdx !== undefined) {
           if (this.shelfSlots[slotIdx] === null) {
@@ -13983,7 +14431,7 @@ export class VesperaEngine {
         return;
       }
       if (id === 'dragonfly_plush') {
-        if (!isDirectInteractableHitValid(hit.distance, 2.35, nearestOccluderDist)) break;
+        if (!isDirectInteractableHitValid(reachDist, 2.35, Infinity)) break;
         this.squeezeDragonflyPlush();
         return;
       }
@@ -14001,15 +14449,28 @@ export class VesperaEngine {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
+    const thirdPersonActive = this.isThirdPersonCameraActive();
+    this._rayEyeOrigin.set(this.body.x, this.getPlayerEyeReachHeight(), this.body.z);
+    const camToEyeDist = thirdPersonActive
+      ? this._rayEyeOrigin.distanceTo(this.camera.position)
+      : 0;
     this.raycaster.setFromCamera(this._tapNdc, this.camera);
-    this.raycaster.far = 2.6;
+    this.raycaster.far = camToEyeDist + 2.6;
     const hits = this.raycaster.intersectObjects(this.world.interactableTargets, true);
     const nearestOccluderDist =
       hits.length > 0
-        ? this.getCurrentRayOccluderDistance(this.camera.position.x, this.camera.position.z)
+        ? this.getCurrentRayOccluderDistance(
+            this.body.x,
+            this.body.z,
+            thirdPersonActive ? Math.max(0, camToEyeDist - 0.15) : 0
+          )
         : Infinity;
     for (const hit of hits) {
-      if (!isDirectInteractableHitValid(hit.distance, 2.55, nearestOccluderDist)) return null;
+      if (hit.distance > nearestOccluderDist + 0.02) return null;
+      const reachDist = thirdPersonActive
+        ? this._rayEyeOrigin.distanceTo(hit.point)
+        : hit.distance;
+      if (!isDirectInteractableHitValid(reachDist, 2.55, Infinity)) return null;
       const id = hit.object.userData.interactableId as string | undefined;
       if (!id) continue;
       if (id.startsWith('potion_shelf_slot_') || id === 'potion_shelf_frame') {

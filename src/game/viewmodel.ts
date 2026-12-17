@@ -404,7 +404,8 @@ export interface ViewmodelRig {
     wateringCanWater?: number,
     bucketPourProgress?: number,
     wearingMushroomCoat?: boolean,
-    coatEquipAnim?: number
+    coatEquipAnim?: number,
+    hideCoatLapels?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -1996,7 +1997,8 @@ export function createViewmodelRig(): ViewmodelRig {
     wateringCanWater = 4,
     bucketPourProgress = 0,
     wearingMushroomCoat = false,
-    coatEquipAnim = 0
+    coatEquipAnim = 0,
+    hideCoatLapels = false
   ) => {
     const rawDt = lastElapsed < 0 ? 0.016 : elapsed - lastElapsed;
     lastElapsed = elapsed;
@@ -2124,8 +2126,8 @@ export function createViewmodelRig(): ViewmodelRig {
     waterBucketGroup.visible = showWaterBucket;
     bucketWaterSurface.visible = waterBucketHasWater;
     const showMushroomCoat = Boolean(wearingMushroomCoat && !wearingRaincoat);
-    raincoatGroup.visible = wearingRaincoat;
-    mushroomCoatGroup.visible = showMushroomCoat;
+    raincoatGroup.visible = wearingRaincoat && !hideCoatLapels;
+    mushroomCoatGroup.visible = showMushroomCoat && !hideCoatLapels;
 
     let sneezeDropY = 0;
     let sneezeJoltZ = 0;

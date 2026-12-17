@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Ps1MaterialSet, Ps1ShaderOptions } from './ps1Materials';
 import {
   buildWizardMushroomHat,
+  WIZARD_HAT_BASE_Y,
   WIZARD_HAT_CAP_RADIUS,
   WIZARD_HAT_PEAK_Y,
   WIZARD_HAT_PENDANT_COUNT,
@@ -9,8 +10,15 @@ import {
   type ProtagonistPendantKind,
   type ProtagonistPendantSlot,
 } from './protagonistHatBuilder';
+import {
+  buildProtagonistHeldItemRig,
+  type ProtagonistHeldItemKind,
+  type ProtagonistHeldItemState,
+} from './protagonistHeldItems';
+import { computeFirstPersonAvatarOffsets } from './cameraPerspective';
 
 export type { ProtagonistPendantKind, ProtagonistPendantSlot };
+export type { ProtagonistHeldItemKind, ProtagonistHeldItemState };
 export {
   evalWizardHatCenterline,
   evalWizardHatNormal,
@@ -22,7 +30,7 @@ export {
 // - Slightly elongated, softly plump pear-shaped torso (0.275..0.895m)
 // - Big rounded, quad-faceted chibi head (0.867..1.352m)
 // - Two glowing pixel-oval yellow eyes on the lower half of the front face (1.08m, matching PLAYER_EYE_HEIGHT)
-// - Wizard-mushroom hat seated deeply on the forehead (1.115..1.670m), close above eyes without blocking them
+// - Wizard-mushroom hat seated snugly low on the forehead (1.080..1.635m), close above eyes without blocking them
 export const PROTAGONIST_TORSO_BASE_Y = 0.275;
 export const PROTAGONIST_HEAD_BASE_Y = 0.600;
 export const PROTAGONIST_HEAD_CENTER_Y = 0.240;
@@ -31,14 +39,14 @@ export const PROTAGONIST_HEAD_RADII = { x: 0.258, y: 0.248, z: 0.242 } as const;
 export const PROTAGONIST_EYE_HEIGHT = 1.08;
 const PROTAGONIST_EYE_LOCAL_Y =
   PROTAGONIST_EYE_HEIGHT - PROTAGONIST_TORSO_BASE_Y - PROTAGONIST_HEAD_BASE_Y; // 0.205m
-export const PROTAGONIST_CAP_BASE_Y = 0.240; // world 1.115m (seats upper head deeply inside crown, brim/gills close above eyes)
+export const PROTAGONIST_CAP_BASE_Y = WIZARD_HAT_BASE_Y; // 0.205m -> world 1.080m (snugger low hat fit)
 const PROTAGONIST_CAP_PEAK_Y = WIZARD_HAT_PEAK_Y; // 0.555m
 
 export const PROTAGONIST_HEIGHT =
   PROTAGONIST_TORSO_BASE_Y +
   PROTAGONIST_HEAD_BASE_Y +
   PROTAGONIST_CAP_BASE_Y +
-  PROTAGONIST_CAP_PEAK_Y; // 1.670m
+  PROTAGONIST_CAP_PEAK_Y; // 1.635m
 export const PROTAGONIST_CAP_RADIUS = WIZARD_HAT_CAP_RADIUS; // 0.66m
 export const PROTAGONIST_PENDANT_COUNT = WIZARD_HAT_PENDANT_COUNT; // 13
 export const PROTAGONIST_BELT_ITEM_COUNT = 5;
@@ -163,6 +171,9 @@ export interface ProtagonistPoseInput {
   jumpAnticipation?: number;
   landingImpact?: number;
   airborneLegParity?: 1 | -1;
+  mounted?: boolean;
+  heldItem?: ProtagonistHeldItemKind;
+  pourProgress?: number;
 }
 
 export interface ProtagonistPoseResult {
@@ -179,6 +190,8 @@ export interface ProtagonistPoseResult {
   armLRotX: number;
   armRRotX: number;
   armSpreadZ: number;
+  armSpreadZL: number;
+  armSpreadZR: number;
   elbowLRotX: number;
   elbowRRotX: number;
   elbowSpreadZ: number;
@@ -380,7 +393,7 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
 
   const coat = Boolean(input.wearingCoat);
   const baseSpread = coat ? 0.44 : 0.38;
-  const subidaSpread = coat ? 1.72 : 1.82;
+  const subidaSpread = coat ? 1.54 : 1.62;
   const crouchArmSpreadDelta = coat ? 0.02 : -0.02;
   const armSpreadZ =
     baseSpread +
@@ -388,7 +401,7 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
     crouchArmSpreadDelta * effectiveCrouchW * (1 - airW) +
     0.04 * prepW +
     (subidaSpread - baseSpread) * subidaW +
-    (1.36 - baseSpread) * apexW +
+    (1.28 - baseSpread) * apexW +
     (0.56 - baseSpread) * quedaW +
     0.09 * landW;
 
@@ -405,7 +418,7 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
   const elbowSpreadZ =
     crouchElbowSpread * effectiveCrouchW * (1 - airW) +
     0.04 * prepW +
-    0.68 * subidaW +
+    0.44 * subidaW +
     0.08 * apexW +
     0.04 * quedaW;
 
@@ -459,31 +472,100 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
   const beltItemSwingBase =
     0.04 + 0.20 * moveWeight * (1 - crouchW * 0.45) + 0.18 * sprintWeight + 0.16 * airW + 0.20 * landW;
 
+  const isMounted = Boolean(input.mounted);
+  const heldItem: ProtagonistHeldItemKind = input.heldItem ?? 'none';
+  const holdingLeftHandItem = !isMounted && heldItem !== 'none';
+  const holdingParcelBox = holdingLeftHandItem && heldItem === 'parcel_box';
+  const holdingPolaroid = holdingLeftHandItem && heldItem === 'polaroid_camera';
+  const pourWave =
+    holdingLeftHandItem && (heldItem === 'watering_can' || heldItem === 'water_bucket')
+      ? Math.sin(clamp01(input.pourProgress ?? 0) * Math.PI)
+      : 0;
+
+  let finalLegLRotX = legLRotX;
+  let finalLegRRotX = legRRotX;
+  let finalKneeLRotX = kneeLRotX;
+  let finalKneeRRotX = kneeRRotX;
+  let finalAnkleLRotX = ankleLRotX;
+  let finalAnkleRRotX = ankleRRotX;
+  let finalLegTurnoutY = legTurnoutY;
+  let finalLegSpreadZ = legSpreadZ;
+  let finalBodyOffsetY = bodyOffsetY;
+
+  let finalArmLRotX = armLRotX;
+  let finalArmRRotX = armRRotX;
+  let armSpreadZL = armSpreadZ;
+  let armSpreadZR = armSpreadZ;
+  let finalElbowLRotX = elbowLRotX;
+  let finalElbowRRotX = elbowRRotX;
+  let finalTorsoPitch = torsoPitch;
+
+  if (isMounted) {
+    finalBodyOffsetY = breath * 0.012;
+    finalLegLRotX = 0.56;
+    finalLegRRotX = 0.56;
+    finalKneeLRotX = -0.92;
+    finalKneeRRotX = -0.92;
+    finalAnkleLRotX = -0.22;
+    finalAnkleRRotX = -0.22;
+    finalLegTurnoutY = 0.24;
+    finalLegSpreadZ = 0.34;
+    finalTorsoPitch = -0.09 - 0.04 * moveWeight;
+    const reinBob = Math.sin(input.elapsed * 4.5) * 0.02;
+    finalArmLRotX = 0.46 + reinBob;
+    finalArmRRotX = 0.46 - reinBob;
+    finalElbowLRotX = 0.44;
+    finalElbowRRotX = 0.44;
+    armSpreadZL = coat ? 0.34 : 0.28;
+    armSpreadZR = coat ? 0.34 : 0.28;
+  } else if (holdingParcelBox) {
+    const walkCradle = Math.cos(stridePhase * 2) * 0.03 * moveWeight;
+    finalArmLRotX = 0.72 + walkCradle + crouchArmX * 0.35;
+    finalArmRRotX = 0.72 + walkCradle + crouchArmX * 0.35;
+    finalElbowLRotX = 0.52;
+    finalElbowRRotX = 0.52;
+    armSpreadZL = coat ? 0.30 : 0.22;
+    armSpreadZR = coat ? 0.30 : 0.22;
+  } else if (holdingLeftHandItem) {
+    const leftSwingDamp = -strideSin * armAmp * 0.28;
+    const targetLiftArmX = holdingPolaroid ? 0.92 : 0.52 + pourWave * 0.34;
+    const targetLiftElbowX = holdingPolaroid ? 0.74 : 0.56 + pourWave * 0.22;
+    finalArmLRotX =
+      targetLiftArmX +
+      leftSwingDamp +
+      breath * 0.02 * groundFactor +
+      crouchArmX * 0.35 * (1 - airW);
+    finalElbowLRotX = Math.max(elbowLRotX, targetLiftElbowX);
+    armSpreadZL = Math.max(0.24, baseSpread - (holdingPolaroid ? 0.14 : 0.06));
+  }
+
   return {
-    bodyOffsetY,
+    bodyOffsetY: finalBodyOffsetY,
     torsoSquashY,
     torsoSquashXZ,
-    torsoPitch,
+    torsoPitch: finalTorsoPitch,
     torsoRoll,
     torsoYaw,
     headPitch,
     headRoll,
     hatPitch,
     hatRoll,
-    armLRotX,
-    armRRotX,
+    armLRotX: finalArmLRotX,
+    armRRotX: finalArmRRotX,
     armSpreadZ,
-    elbowLRotX,
-    elbowRRotX,
+    armSpreadZL,
+    armSpreadZR,
+    elbowLRotX: finalElbowLRotX,
+    elbowRRotX: finalElbowRRotX,
     elbowSpreadZ,
-    legLRotX,
-    legRRotX,
-    legTurnoutY,
-    legSpreadZ,
-    kneeLRotX,
-    kneeRRotX,
-    ankleLRotX,
-    ankleRRotX,
+    legLRotX: finalLegLRotX,
+    legRRotX: finalLegRRotX,
+    legTurnoutY: finalLegTurnoutY,
+    legSpreadZ: finalLegSpreadZ,
+    kneeLRotX: finalKneeLRotX,
+    kneeRRotX: finalKneeRRotX,
+    ankleLRotX: finalAnkleLRotX,
+    ankleRRotX: finalAnkleRRotX,
     ankleCrouchRotX: ankleGroundedRotX,
     pendantSwingBase,
     pendantSideLean,
@@ -508,11 +590,14 @@ export interface ProtagonistModel {
   bodyRoot: THREE.Group;
   torsoGroup: THREE.Group;
   headGroup: THREE.Group;
+  headMesh: THREE.Mesh;
+  neckMesh: THREE.Mesh;
   capGroup: THREE.Group;
   armLPivot: THREE.Group;
   armRPivot: THREE.Group;
   forearmLPivot: THREE.Group;
   forearmRPivot: THREE.Group;
+  handItemSocket: THREE.Group;
   legLPivot: THREE.Group;
   legRPivot: THREE.Group;
   kneeLPivot: THREE.Group;
@@ -531,6 +616,10 @@ export interface ProtagonistModel {
   mushroomSleeveL: THREE.Group;
   mushroomSleeveR: THREE.Group;
   syncEquipment: (wearingRaincoat: boolean, wearingMushroomCoat: boolean) => void;
+  syncHeldItem: (state: ProtagonistHeldItemState) => void;
+  getVisibleHeldItemKind: () => ProtagonistHeldItemKind;
+  setFirstPersonVisibility: (hideHeadForFirstPerson: boolean) => void;
+  setFirstPersonViewOffsets: (active: boolean, pitchRad?: number) => void;
   updatePose: (input: ProtagonistPoseInput) => void;
   updateGemGlow: (params: HatGemGlowParams) => void;
   dispose: () => void;
@@ -1686,6 +1775,17 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   const forearmLPivot = armL.forearm;
   const forearmRPivot = armR.forearm;
 
+  // Held-item socket attached to the left forearm/mitten hand for 3rd-person & mirror visibility
+  const heldItemRig = buildProtagonistHeldItemRig({
+    mats,
+    trackGeo,
+    trackMat,
+    makeSurfaceMat,
+    createPixelTexture: (w, h, draw, wrapS, wrapT) =>
+      createPixelTexture(w, h, draw, textures, wrapS, wrapT),
+  });
+  forearmLPivot.add(heldItemRig.handSocket);
+
   // Short, sculpted chibi thighs, calves & defined flat-soled wedge feet (hip 0.345 -> sole 0.000)
   const thighGeoL = trackGeo(buildSculptedThighGeometry(-1));
   const thighGeoR = trackGeo(buildSculptedThighGeometry(1));
@@ -2258,6 +2358,27 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     }
   };
 
+  const setFirstPersonVisibility = (hideHeadForFirstPerson: boolean) => {
+    const showHead = !hideHeadForFirstPerson;
+    headMesh.visible = showHead;
+    eyeL.visible = showHead;
+    eyeR.visible = showHead;
+    neckMesh.visible = showHead;
+    backpackGroup.visible = showHead;
+    heldItemRig.handSocket.visible = showHead;
+  };
+
+  const setFirstPersonViewOffsets = (active: boolean, pitchRad = 0) => {
+    if (!active) {
+      bodyRoot.position.z = 0;
+      capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y, 0.01);
+      return;
+    }
+    const offsets = computeFirstPersonAvatarOffsets(pitchRad);
+    bodyRoot.position.z = offsets.bodyBackOffsetZ;
+    capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y + offsets.capLiftY, offsets.capBackOffsetZ);
+  };
+
   const updatePose = (input: ProtagonistPoseInput) => {
     const pose =
       input.wearingCoat === undefined && activeLayer !== 'torso'
@@ -2275,6 +2396,9 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
             jumpAnticipation: input.jumpAnticipation,
             landingImpact: input.landingImpact,
             airborneLegParity: input.airborneLegParity,
+            mounted: input.mounted,
+            heldItem: input.heldItem,
+            pourProgress: input.pourProgress,
           })
         : evaluateProtagonistPose(input);
 
@@ -2289,8 +2413,8 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     const armY = ARM_PIVOT_Y * pose.torsoSquashY;
     armLPivot.position.y = armY;
     armRPivot.position.y = armY;
-    armLPivot.rotation.set(pose.armLRotX, 0, -pose.armSpreadZ);
-    armRPivot.rotation.set(pose.armRRotX, 0, pose.armSpreadZ);
+    armLPivot.rotation.set(pose.armLRotX, 0, -pose.armSpreadZL);
+    armRPivot.rotation.set(pose.armRRotX, 0, pose.armSpreadZR);
     forearmLPivot.rotation.set(pose.elbowLRotX, 0, -pose.elbowSpreadZ);
     forearmRPivot.rotation.set(pose.elbowRRotX, 0, pose.elbowSpreadZ);
 
@@ -2352,11 +2476,14 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     bodyRoot,
     torsoGroup,
     headGroup,
+    headMesh,
+    neckMesh,
     capGroup,
     armLPivot,
     armRPivot,
     forearmLPivot,
     forearmRPivot,
+    handItemSocket: heldItemRig.handSocket,
     legLPivot: legL.hip,
     legRPivot: legR.hip,
     kneeLPivot: legL.knee,
@@ -2375,6 +2502,10 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     mushroomSleeveL,
     mushroomSleeveR,
     syncEquipment,
+    syncHeldItem: heldItemRig.syncHeldItem,
+    getVisibleHeldItemKind: heldItemRig.getVisibleItemKind,
+    setFirstPersonVisibility,
+    setFirstPersonViewOffsets,
     updatePose,
     updateGemGlow,
     dispose: () => {

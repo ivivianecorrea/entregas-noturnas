@@ -145,11 +145,13 @@ function makePotionPixelTex(
   darkHex: string,
   rimHex: string,
   textures: THREE.Texture[]
-): THREE.CanvasTexture {
+): THREE.CanvasTexture | undefined {
+  if (typeof document === 'undefined') return undefined;
   const cv = document.createElement('canvas');
   cv.width = 16;
   cv.height = 16;
-  const ctx = cv.getContext('2d')!;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return undefined;
   ctx.imageSmoothingEnabled = false;
 
   ctx.fillStyle = darkHex;

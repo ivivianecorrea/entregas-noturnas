@@ -26,6 +26,16 @@ import {
 } from './protagonistBuilder';
 import { computeHatGemGlowProfile } from './protagonistHatBuilder';
 import {
+  clampThirdPersonDistance,
+  computeFirstPersonAvatarOffsets,
+  computeThirdPersonCameraPose,
+  stepThirdPersonZoom,
+  THIRD_PERSON_DEFAULT_DIST,
+  THIRD_PERSON_MAX_DIST,
+  THIRD_PERSON_MIN_DIST,
+  toggleCameraPerspectiveMode,
+} from './cameraPerspective';
+import {
   AMANITA_WORKSHOP_LOCAL,
   isPointInThreeKeysClearing,
   isPointInThreeKeysMist,
@@ -14252,8 +14262,8 @@ test('protagonist model uses compact quad-faceted plum chibi body, eye-level flu
     `Protagonist (${PROTAGONIST_HEIGHT}) fits cleanly inside the cabin and full-body mirror frame`
   );
   assert.ok(
-    PROTAGONIST_CAP_BASE_Y <= 0.25 && PROTAGONIST_CAP_BASE_Y >= 0.22,
-    `Mushroom hat (${PROTAGONIST_CAP_BASE_Y}) seats deeply on the upper head`
+    PROTAGONIST_CAP_BASE_Y <= 0.22 && PROTAGONIST_CAP_BASE_Y >= 0.19,
+    `Mushroom hat (${PROTAGONIST_CAP_BASE_Y}) seats snugly and deeply on the upper head`
   );
 
   const model = buildProtagonistModel();
@@ -14465,7 +14475,7 @@ test('protagonist model uses compact quad-faceted plum chibi body, eye-level flu
     const brimFrontRight = evalWizardHatSurface(0.03, (-46 * Math.PI) / 180);
     assert.ok(brimFrontLeft.y > brimFrontRight.y + 0.04, 'Front-left brim arches higher than dipped front-right brim');
     const capWorldBaseY = PROTAGONIST_TORSO_BASE_Y + PROTAGONIST_HEAD_BASE_Y + PROTAGONIST_CAP_BASE_Y;
-    assert.ok(capWorldBaseY + brimFrontCenter.y > PROTAGONIST_EYE_HEIGHT + 0.10, 'Front brim clears both yellow eyes');
+    assert.ok(capWorldBaseY + brimFrontCenter.y > PROTAGONIST_EYE_HEIGHT + 0.06, 'Front brim clears both yellow eyes');
 
     // Pendant variety, unobstructed eye window, and vertical/box clearance above backpack & folded hood/mantle
     const kinds = new Set(model.pendants.map((p) => p.kind));
@@ -16996,4 +17006,215 @@ test('TitleScreen omits Recorde / Best pts indicator while preserving buttons, t
   assert.equal(titleUsageSlice.includes('bestScore'), false);
 
   assert.ok(saveSrc.includes('bestScore'));
+});
+
+test('F5 1st/3rd-person toggle, wheel zoom clamping, and third-person collider/ground/ceiling avoidance work cleanly', () => {
+  assert.equal(toggleCameraPerspectiveMode('first_person'), 'third_person');
+  assert.equal(toggleCameraPerspectiveMode('third_person'), 'first_person');
+
+  let dist = THIRD_PERSON_DEFAULT_DIST;
+  for (let i = 0; i < 20; i++) {
+    dist = stepThirdPersonZoom(dist, -120);
+  }
+  assert.equal(dist, THIRD_PERSON_MIN_DIST, 'Scroll up clamps cleanly at minimum zoom distance');
+
+  for (let i = 0; i < 30; i++) {
+    dist = stepThirdPersonZoom(dist, 120);
+  }
+  assert.equal(dist, THIRD_PERSON_MAX_DIST, 'Scroll down clamps cleanly at maximum zoom distance');
+  assert.equal(clampThirdPersonDistance(Number.NaN), THIRD_PERSON_DEFAULT_DIST);
+
+  // Open field: camera sits behind player along +Z when yaw = 0
+  const openPose = computeThirdPersonCameraPose({
+    bodyX: 20,
+    bodyY: 0,
+    bodyZ: 20,
+    pivotEyeY: 1.08,
+    yaw: 0,
+    pitch: 0,
+    desiredDist: 3.5,
+    colliders: [],
+    floorSampler: () => 0,
+    ceilingSampler: () => Infinity,
+  });
+  assert.equal(openPose.clipped, false);
+  assert.ok(Math.abs(openPose.x - 20) < 0.01);
+  assert.ok(Math.abs(openPose.z - 23.5) < 0.01);
+  assert.ok(Math.abs(openPose.effectiveDist - 3.5) < 0.01);
+
+  // Wall behind player stops camera before penetrating wall face
+  const wallPose = computeThirdPersonCameraPose({
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 0,
+    pivotEyeY: 1.08,
+    yaw: 0,
+    pitch: 0,
+    desiredDist: 4.5,
+    colliders: [{ minX: -3, maxX: 3, minZ: 1.8, maxZ: 2.3, minY: 0, maxY: 4.0 }],
+    floorSampler: () => 0,
+    ceilingSampler: () => Infinity,
+  });
+  assert.equal(wallPose.clipped, true);
+  assert.ok(wallPose.z < 1.8, `Wall collision stops camera in front of wall (z=${wallPose.z.toFixed(3)})`);
+
+  // Hinged cabin door OBB stops camera cleanly when closed
+  const doorPose = computeThirdPersonCameraPose({
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 2.0,
+    pivotEyeY: 1.08,
+    yaw: 0,
+    pitch: 0,
+    desiredDist: 3.6,
+    colliders: [
+      {
+        minX: -1,
+        maxX: 1,
+        minZ: 3.4,
+        maxZ: 3.8,
+        minY: 0,
+        maxY: 3.2,
+        obb: { centerX: 0, centerZ: 3.6, halfW: 0.7, halfD: 0.1, angleY: 0 },
+      },
+    ],
+    floorSampler: () => 0,
+    ceilingSampler: () => Infinity,
+  });
+  assert.equal(doorPose.clipped, true);
+  assert.ok(doorPose.z < 3.5, `Hinged door OBB prevents camera clipping (z=${doorPose.z.toFixed(3)})`);
+
+  // Looking up sharply clamps camera above ground floor; looking down stays under cabin ceiling
+  const lowGroundPose = computeThirdPersonCameraPose({
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 0,
+    pivotEyeY: 1.08,
+    yaw: 0,
+    pitch: 0.85,
+    desiredDist: 4.0,
+    colliders: [],
+    floorSampler: () => 0,
+    ceilingSampler: () => Infinity,
+  });
+  assert.ok(lowGroundPose.y >= 0.24, `Camera stays above floor surface (y=${lowGroundPose.y.toFixed(3)})`);
+
+  const roofClampPose = computeThirdPersonCameraPose({
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 0,
+    pivotEyeY: 1.08,
+    yaw: 0,
+    pitch: -0.9,
+    desiredDist: 4.0,
+    colliders: [],
+    floorSampler: () => 0,
+    ceilingSampler: () => 2.55,
+  });
+  assert.ok(roofClampPose.y <= 2.56, `Camera stays under cabin ceiling (y=${roofClampPose.y.toFixed(3)})`);
+});
+
+test('1st-person avatar visibility, upward hat reveal, 3D held item hand socket, and F5/mirror engine wiring work together', () => {
+  const model = buildProtagonistModel();
+  try {
+    // 1. Default 3rd-person / mirror visibility shows full head, eyes, backpack, and hand socket
+    model.setFirstPersonVisibility(false);
+    model.setFirstPersonViewOffsets(false);
+    assert.equal(model.headMesh.visible, true);
+    assert.equal(model.eyeL.visible, true);
+    assert.equal(model.eyeR.visible, true);
+    assert.equal(model.neckMesh.visible, true);
+    assert.equal(model.backpackGroup.visible, true);
+    assert.equal(model.handItemSocket.visible, true);
+    assert.equal(model.bodyRoot.position.z, 0);
+    assert.equal(model.capGroup.position.y, PROTAGONIST_CAP_BASE_Y);
+
+    // 2. First-person main Pass 1 hides head/eyes/neck/backpack/handSocket & keeps torso behind camera while lifting hat at neutral pitch
+    model.setFirstPersonVisibility(true);
+    assert.equal(model.headMesh.visible, false);
+    assert.equal(model.eyeL.visible, false);
+    assert.equal(model.eyeR.visible, false);
+    assert.equal(model.neckMesh.visible, false);
+    assert.equal(model.backpackGroup.visible, false);
+    assert.equal(model.handItemSocket.visible, false);
+    assert.equal(model.torsoGroup.visible, true);
+    assert.equal(model.capGroup.visible, true);
+
+    const neutralOffsets = computeFirstPersonAvatarOffsets(0);
+    const lookUpOffsets = computeFirstPersonAvatarOffsets(0.85);
+    assert.ok(neutralOffsets.bodyBackOffsetZ > 0.1, 'Body shifts slightly back so looking down never clips torso');
+    assert.ok(neutralOffsets.capLiftY > lookUpOffsets.capLiftY + 0.12, 'Hat stays lifted clear at neutral pitch and descends into view when looking up');
+    model.setFirstPersonViewOffsets(true, 0.85);
+    assert.ok(Math.abs(model.capGroup.position.y - (PROTAGONIST_CAP_BASE_Y + lookUpOffsets.capLiftY)) < 1e-4);
+
+    // 3. Hand-held 3D item rig supports every carried/equipped item + open bucket water surface + arm poses
+    const itemKinds = [
+      'parcel_box',
+      'potion',
+      'empty_flask',
+      'ingredient',
+      'watering_can',
+      'water_bucket',
+      'polaroid_film',
+      'bestiary',
+      'recipe_book',
+      'polaroid_camera',
+    ] as const;
+
+    for (const kind of itemKinds) {
+      model.syncHeldItem({
+        kind,
+        potionId: kind === 'potion' ? 'elixir_orvalho' : null,
+        ingredientId: kind === 'ingredient' ? 'flor_orvalho' : null,
+        waterBucketHasWater: kind === 'water_bucket',
+        wateringCanWater: 3,
+      });
+      assert.equal(model.getVisibleHeldItemKind(), kind);
+      const bucketWater = model.handItemSocket.getObjectByName('protagonist_held_bucket_water');
+      assert.ok(bucketWater, 'Water bucket mesh defines internal water plane');
+      assert.equal(bucketWater.visible, kind === 'water_bucket');
+    }
+
+    // Dual-arm crate pose vs empty idle pose vs mounted dragonfly pose
+    const idlePose = evaluateProtagonistPose({
+      elapsed: 0,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      heldItem: 'none',
+    });
+    const cratePose = evaluateProtagonistPose({
+      elapsed: 0,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      heldItem: 'parcel_box',
+    });
+    const mountedPose = evaluateProtagonistPose({
+      elapsed: 0,
+      walkDistance: 0,
+      horizontalSpeed: 3,
+      sprinting: false,
+      crouching: false,
+      mounted: true,
+    });
+    assert.ok(cratePose.armLRotX > idlePose.armLRotX + 0.5 && cratePose.armRRotX > idlePose.armRRotX + 0.5);
+    assert.ok(mountedPose.legSpreadZ > 0.25 && mountedPose.kneeLRotX < -0.5);
+
+    // 4. Engine & Viewmodel integration checks
+    const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
+    const vmSrc = fs.readFileSync(fileURLToPath(new URL('./viewmodel.ts', import.meta.url)), 'utf8');
+    assert.ok(engineSrc.includes("if (code === 'F5'"));
+    assert.ok(engineSrc.includes('toggleCameraPerspectiveMode(this.cameraMode)'));
+    assert.ok(engineSrc.includes('stepThirdPersonZoom(this.thirdPersonTargetDist, e.deltaY)'));
+    assert.ok(engineSrc.includes('computeThirdPersonCameraPose('));
+    assert.ok(engineSrc.includes('!thirdPersonNow &&'));
+    assert.ok(engineSrc.includes('this.protagonist.syncHeldItem(mirrorHeldState)'));
+    assert.ok(vmSrc.includes('hideCoatLapels = false'));
+    assert.ok(vmSrc.includes('wearingRaincoat && !hideCoatLapels'));
+  } finally {
+    model.dispose();
+  }
 });
