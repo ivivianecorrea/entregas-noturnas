@@ -25,8 +25,8 @@ export const WORLD_RADIUS = 640;
 export const PLAYER_RADIUS = 0.45;
 export const PLAYER_COLLISION_HEIGHT = 1.72;
 export const PLAYER_CROUCH_COLLISION_HEIGHT = 1.12;
-export const PLAYER_EYE_HEIGHT = 1.68;
-export const PLAYER_CROUCH_EYE_HEIGHT = 1.04;
+export const PLAYER_EYE_HEIGHT = 1.08;
+export const PLAYER_CROUCH_EYE_HEIGHT = 0.82;
 export const WALK_SPEED = 5.4;
 export const CROUCH_WALK_SPEED_MULT = 0.52;
 export const EXHAUSTED_WALK_SPEED = 3.5;
@@ -793,8 +793,8 @@ export function stepPlayerMovement(
   let jumped = false;
 
   if (waterZone === 'deep') {
-    // Buoyant deep-water swim & dive physics
-    const floatTargetY = lakeSample.waterLevel - 1.12;
+    // Buoyant deep-water swim & dive physics (keeps eyes comfortably above surface while floating)
+    const floatTargetY = lakeSample.waterLevel - (PLAYER_EYE_HEIGHT - 0.34);
     body.grounded = false;
     body.coyoteTimer = 0;
     body.jumpBufferTimer = 0;

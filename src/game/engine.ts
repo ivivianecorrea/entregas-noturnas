@@ -212,6 +212,7 @@ import { buildProtagonistModel } from './protagonistBuilder';
 import {
   CABIN_MIRROR_LOCAL,
   createMirrorReflectionWorkspace,
+  MIRROR_INSPECT_FOV,
   updateMirrorReflectionCamera,
 } from './cabinMirror';
 import {
@@ -673,8 +674,10 @@ export class VesperaEngine {
   private mirrorFocusProgress = 0;
   private mirrorSpinOffset = 0;
   private mirrorCrouchPreview = false;
+  private mirrorCrouchProgress = 0;
   private mirrorWalkDistance = 0;
   private prevProtagonistYaw = 0;
+  private cabinFloorCamLift = 0;
   private readonly mirrorBaseCamPos = new THREE.Vector3();
   private readonly mirrorBaseCamQuat = new THREE.Quaternion();
   private readonly mirrorTargetCamPos = new THREE.Vector3();
@@ -1302,8 +1305,13 @@ export class VesperaEngine {
         this.mirrorFocusProgress = 0;
         this.mirrorSpinOffset = 0;
         this.mirrorCrouchPreview = false;
+        this.mirrorCrouchProgress = 0;
         this.camera.position.copy(this.mirrorBaseCamPos);
         this.camera.quaternion.copy(this.mirrorBaseCamQuat);
+        if (Math.abs(this.camera.fov - 70) > 0.01) {
+          this.camera.fov = 70;
+          this.camera.updateProjectionMatrix();
+        }
         this.camera.updateMatrixWorld();
       }
       this.activeDialogue = null;
@@ -1447,10 +1455,15 @@ export class VesperaEngine {
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
     this.crystalScreenBounds = [];
+    if (this.mirrorFocusPhase !== 'idle' && Math.abs(this.camera.fov - 70) > 0.01) {
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
+    }
     this.mirrorFocusPhase = 'idle';
     this.mirrorFocusProgress = 0;
     this.mirrorSpinOffset = 0;
     this.mirrorCrouchPreview = false;
+    this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
     this.syncTownCrystalsVisual();
     this.tutorialCompleted = false;
@@ -1836,10 +1849,15 @@ export class VesperaEngine {
     this.activeOrderBoardTarget = null;
     this.orderBoardFocusPhase = 'idle';
     this.orderBoardZoomProgress = 0;
+    if (this.mirrorFocusPhase !== 'idle' && Math.abs(this.camera.fov - 70) > 0.01) {
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
+    }
     this.mirrorFocusPhase = 'idle';
     this.mirrorFocusProgress = 0;
     this.mirrorSpinOffset = 0;
     this.mirrorCrouchPreview = false;
+    this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
     this.activeDialogue = null;
     this.activeOverlay = 'none';
@@ -3956,6 +3974,7 @@ export class VesperaEngine {
     }
     this.wearingRaincoat = true;
     this.coatEquipAnimTimer = COAT_EQUIP_ANIM_DURATION;
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
     this.persistRaincoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(true);
@@ -3967,6 +3986,7 @@ export class VesperaEngine {
     if (this.mode !== 'playing' || !this.hasRaincoat || !this.wearingRaincoat) return;
     this.wearingRaincoat = false;
     this.coatEquipAnimTimer = 0;
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
     this.persistRaincoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(false);
@@ -3982,6 +4002,7 @@ export class VesperaEngine {
     }
     this.wearingMushroomCoat = true;
     this.coatEquipAnimTimer = COAT_EQUIP_ANIM_DURATION;
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
     this.persistMushroomCoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(true);
@@ -3993,11 +4014,20 @@ export class VesperaEngine {
     if (this.mode !== 'playing' || !this.hasMushroomCoat || !this.wearingMushroomCoat) return;
     this.wearingMushroomCoat = false;
     this.coatEquipAnimTimer = 0;
+    this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
     this.persistMushroomCoatState();
     this.syncBackpackContents();
     this.audio.playRaincoatToggle(false);
     this.notifyProgressChanged(false);
     this.emitHud();
+  }
+
+  private unequipActiveCoat() {
+    if (this.hasRaincoat && this.wearingRaincoat) {
+      this.unequipRaincoat();
+    } else if (this.hasMushroomCoat && this.wearingMushroomCoat) {
+      this.unequipMushroomCoat();
+    }
   }
 
   public useOilFlask() {
@@ -4633,10 +4663,15 @@ export class VesperaEngine {
     this.crystalFocusPhase = 'idle';
     this.crystalFocusProgress = 0;
     this.crystalScreenBounds = [];
+    if (this.mirrorFocusPhase !== 'idle' && Math.abs(this.camera.fov - 70) > 0.01) {
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
+    }
     this.mirrorFocusPhase = 'idle';
     this.mirrorFocusProgress = 0;
     this.mirrorSpinOffset = 0;
     this.mirrorCrouchPreview = false;
+    this.mirrorCrouchProgress = 0;
     this.mirrorWalkDistance = 0;
     this.syncTownCrystalsVisual();
     this.cabinColdToastCooldown = 0;
@@ -6544,6 +6579,9 @@ export class VesperaEngine {
       } else if (!e.repeat && (code === 'ControlLeft' || code === 'ControlRight')) {
         e.preventDefault();
         this.toggleMirrorCrouchPreview();
+      } else if (!e.repeat && code === 'KeyV') {
+        e.preventDefault();
+        this.unequipActiveCoat();
       } else if (
         code === 'KeyA' ||
         code === 'ArrowLeft' ||
@@ -6784,11 +6822,7 @@ export class VesperaEngine {
       if (code === 'KeyH') this.useHotTeaJustPressed = true;
       if (code === 'KeyJ') this.useWarmElixirJustPressed = true;
       if (code === 'KeyV') {
-        if (this.hasRaincoat && this.wearingRaincoat) {
-          this.unequipRaincoat();
-        } else if (this.hasMushroomCoat && this.wearingMushroomCoat) {
-          this.unequipMushroomCoat();
-        }
+        this.unequipActiveCoat();
       }
       if (code === 'Digit2') this.toggleOverlay('list');
       if (code === 'Digit3') this.toggleOverlay('map');
@@ -7245,6 +7279,24 @@ export class VesperaEngine {
       this.camera.position.y >= baseY &&
       this.camera.position.y < baseY + 4.5
     );
+  }
+
+  /**
+   * Computes the visual height offset from terrain ground (body.y = 0) up to the raised wooden
+   * cabin floor (+0.20m) or porch deck (+0.18m) so camera and mirrored avatar feet sit flush on
+   * the planks without altering groundHeightAt physics or double-lifting when jumping/on the bed.
+   */
+  private getTargetCabinFloorLift(): number {
+    if (this.body.isMounted) return 0;
+    const dx = Math.abs(this.body.x - CABIN_CENTER.x);
+    const dz = this.body.z - CABIN_CENTER.z;
+    const inCabin = dx <= 3.55 && Math.abs(dz) <= 3.55;
+    const onPorch = !inCabin && dx <= 3.65 && dz > 3.55 && dz <= 5.25;
+    if (!inCabin && !onPorch) return 0;
+    const deckTopY =
+      groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) +
+      (inCabin ? CABIN_MIRROR_LOCAL.y : 0.18);
+    return Math.max(0, deckTopY - this.body.y);
   }
 
   private syncPs1LightUniforms(cam: THREE.Camera = this.camera, forceInsideCabin?: boolean) {
@@ -7896,6 +7948,7 @@ export class VesperaEngine {
       isMounted: false,
     };
     this.lastStepDist = 0;
+    this.cabinFloorCamLift = this.getTargetCabinFloorLift();
   }
 
   private startWakeCutscene() {
@@ -7954,7 +8007,7 @@ export class VesperaEngine {
     this.placeBodyBesideBed();
     this.camera.position.set(
       this.body.x,
-      this.body.y + PLAYER_EYE_HEIGHT,
+      this.body.y + this.cabinFloorCamLift + PLAYER_EYE_HEIGHT,
       this.body.z
     );
     this.camera.rotation.set(this.body.pitch, this.body.yaw, 0, 'YXZ');
@@ -8135,6 +8188,7 @@ export class VesperaEngine {
     this.mirrorTargetCamQuat.setFromRotationMatrix(this._mirrorLookMat);
     this.mirrorSpinOffset = 0;
     this.mirrorCrouchPreview = Boolean(this.body.isCrouching);
+    this.mirrorCrouchProgress = this.body.isCrouching ? 1 : 0;
     this.mirrorWalkDistance = this.body.walkDistance;
     this.prevProtagonistYaw = CABIN_MIRROR_LOCAL.rotY;
     this.mirrorFocusPhase = 'zooming_in';
@@ -8229,16 +8283,22 @@ export class VesperaEngine {
         Math.cos(targetYaw - this.prevProtagonistYaw)
       );
       this.protagonist.group.rotation.set(0, targetYaw, 0);
+      const wearingCoat = this.wearingRaincoat || this.wearingMushroomCoat;
       this.protagonist.updatePose({
         elapsed: this.elapsed,
         walkDistance: this.mirrorWalkDistance,
         horizontalSpeed: 0,
         sprinting: false,
         crouching: this.mirrorCrouchPreview,
+        crouchAmount: this.mirrorCrouchProgress,
+        wearingCoat,
         turnDeltaYaw: rawDelta * 1.5,
       });
     } else {
-      this.protagonist.group.position.set(this.body.x, this.body.y, this.body.z);
+      const cabinFloorY =
+        groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + CABIN_MIRROR_LOCAL.y;
+      const avatarY = this.body.isMounted ? this.body.y : Math.max(this.body.y, cabinFloorY);
+      this.protagonist.group.position.set(this.body.x, avatarY, this.body.z);
       targetYaw = this.body.yaw;
       const rawDelta = Math.atan2(
         Math.sin(targetYaw - this.prevProtagonistYaw),
@@ -8247,6 +8307,7 @@ export class VesperaEngine {
       const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
       const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
       const isSprint = !isCrouch && horizSpeed > WALK_SPEED * 1.18;
+      const wearingCoat = this.wearingRaincoat || this.wearingMushroomCoat;
       this.protagonist.group.rotation.set(0, targetYaw, 0);
       this.protagonist.updatePose({
         elapsed: this.elapsed,
@@ -8254,6 +8315,8 @@ export class VesperaEngine {
         horizontalSpeed: horizSpeed,
         sprinting: isSprint,
         crouching: isCrouch,
+        crouchAmount: this.body.isMounted ? 0 : this.crouchProgress,
+        wearingCoat,
         turnDeltaYaw: rawDelta * 1.5,
       });
     }
@@ -8277,10 +8340,10 @@ export class VesperaEngine {
       const cosR = Math.cos(CABIN_MIRROR_LOCAL.rotY);
       lantern.position.set(
         CABIN_CENTER.x + CABIN_MIRROR_LOCAL.x + sinR * 0.72,
-        baseY + 1.68,
+        baseY + 1.65,
         CABIN_CENTER.z + CABIN_MIRROR_LOCAL.z + cosR * 0.72
       );
-      lantern.color.setHex(0xffd4a6);
+      lantern.color.setHex(0xf2decb);
       lantern.intensity = Math.max(savedLInt, minMirrorFill);
       lantern.distance = Math.max(savedLDist, 6.8);
     }
@@ -8566,7 +8629,10 @@ export class VesperaEngine {
       const jitterPitch = (Math.random() - 0.5) * 0.085;
       this.camera.position.set(
         this.body.x,
-        this.body.y + (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : PLAYER_EYE_HEIGHT),
+        this.body.y +
+          (this.body.isMounted
+            ? PLAYER_MOUNT_EYE_HEIGHT
+            : this.cabinFloorCamLift + PLAYER_EYE_HEIGHT),
         this.body.z
       );
       this.camera.rotation.set(
@@ -8613,6 +8679,9 @@ export class VesperaEngine {
           this.mirrorSpinOffset += spinDir * 2.35 * dt;
         }
       }
+      const targetMirrorCrouch = this.mirrorCrouchPreview ? 1 : 0;
+      this.mirrorCrouchProgress +=
+        (targetMirrorCrouch - this.mirrorCrouchProgress) * (1 - Math.exp(-12 * dt));
 
       if (this.mirrorFocusPhase === 'zooming_in') {
         this.mirrorFocusProgress = Math.min(1, this.mirrorFocusProgress + dt / 0.34);
@@ -8626,6 +8695,10 @@ export class VesperaEngine {
           this.mirrorFocusPhase = 'idle';
           this.camera.position.copy(this.mirrorBaseCamPos);
           this.camera.quaternion.copy(this.mirrorBaseCamQuat);
+          if (Math.abs(this.camera.fov - 70) > 0.01) {
+            this.camera.fov = 70;
+            this.camera.updateProjectionMatrix();
+          }
           this.camera.updateMatrixWorld();
           this.emitHud(true);
           return;
@@ -8639,6 +8712,11 @@ export class VesperaEngine {
         this.mirrorTargetCamQuat,
         focusT
       );
+      const targetFov = THREE.MathUtils.lerp(70, MIRROR_INSPECT_FOV, focusT);
+      if (Math.abs(targetFov - this.camera.fov) > 0.01) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
       this.camera.updateMatrixWorld();
       return;
     }
@@ -8866,7 +8944,7 @@ export class VesperaEngine {
         this.backpackRestPos.y + 0.92 + (narrowFactor - 1) * 0.34
       );
       const cameraY = THREE.MathUtils.lerp(
-        this.body.y + PLAYER_EYE_HEIGHT,
+        this.body.y + this.cabinFloorCamLift + PLAYER_EYE_HEIGHT,
         targetCrouchEyeY,
         crouchT
       );
@@ -9823,13 +9901,20 @@ export class VesperaEngine {
       struggleInput
     );
 
+    this.cabinFloorCamLift = THREE.MathUtils.damp(
+      this.cabinFloorCamLift,
+      this.getTargetCabinFloorLift(),
+      16,
+      dt
+    );
     const onFootEyeHeight = THREE.MathUtils.lerp(
       PLAYER_EYE_HEIGHT,
       PLAYER_CROUCH_EYE_HEIGHT,
       this.crouchProgress
     );
-    const currentEyeHeight = this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : onFootEyeHeight;
-    const currentEyeY = this.body.y + currentEyeHeight;
+    const currentEyeY =
+      this.body.y +
+      (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : this.cabinFloorCamLift + onFootEyeHeight);
 
     const roadGiantOverlayBlocking =
       this.activeStation !== 'none' ||
@@ -13307,9 +13392,11 @@ export class VesperaEngine {
         }
         this.coatEquipAnimTimer =
           res.wearingRaincoat || res.wearingMushroomCoat ? COAT_EQUIP_ANIM_DURATION : 0;
+        this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
         this.persistRaincoatState();
         this.persistMushroomCoatState();
         this.syncBackpackContents();
+        this.emitHud();
         if (res.action === 'equipped' || res.action === 'swapped') {
           this.audio.playRaincoatToggle(true);
         } else if (res.action === 'picked_up') {
@@ -13923,7 +14010,7 @@ export class VesperaEngine {
           this.placeBodyBesideBed();
           this.camera.position.set(
             this.body.x,
-            this.body.y + PLAYER_EYE_HEIGHT,
+            this.body.y + this.cabinFloorCamLift + PLAYER_EYE_HEIGHT,
             this.body.z
           );
           this.camera.rotation.set(this.body.pitch, this.body.yaw, 0, 'YXZ');

@@ -29,6 +29,7 @@ import {
 export type { TownCrystalsDisplayRefs } from './townCrystals';
 import {
   buildCabinMirror,
+  CABIN_MIRROR_GLASS_BOUNDS,
   CABIN_MIRROR_LOCAL,
   type CabinMirrorBuildResult,
 } from './cabinMirror';
@@ -2274,7 +2275,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     label: 'Espelho da Cabana',
     hint: '[E] Olhar no Espelho',
     x: CABIN_CENTER.x + CABIN_MIRROR_LOCAL.x,
-    y: baseY + CABIN_MIRROR_LOCAL.y + 1.03,
+    y: baseY + CABIN_MIRROR_LOCAL.y + CABIN_MIRROR_GLASS_BOUNDS.centerY,
     z: CABIN_CENTER.z + CABIN_MIRROR_LOCAL.z,
     radius: 2.85,
   });

@@ -88,6 +88,9 @@ export interface Ps1ShaderOptions {
   glowPulseAmp?: number;
   isLakeWater?: boolean;
   cutoutHole?: { x: number; z: number; radius: number };
+  flatFacet?: boolean;
+  facetAmbient?: [number, number, number];
+  neutralLightBlend?: number;
 }
 
 /**
@@ -107,13 +110,19 @@ export function applyPs1Shader(
   const windSpeed = options.windSwaySpeed ?? 1.8;
   const glowAmp = options.glowPulseAmp ?? 0;
   const isLakeWater = Boolean(options.isLakeWater);
+  const flatFacet = Boolean(options.flatFacet);
+  const facetAmbient = options.facetAmbient;
+  const neutralLightBlend = Math.max(0, Math.min(1, options.neutralLightBlend ?? 0));
   const cutoutHole = options.cutoutHole;
   const cutoutKey = cutoutHole
     ? `-${cutoutHole.x.toFixed(2)}-${cutoutHole.z.toFixed(2)}-${cutoutHole.radius.toFixed(2)}`
     : '';
+  const facetKey = flatFacet
+    ? `-ff-${neutralLightBlend.toFixed(2)}-${facetAmbient ? facetAmbient.map((c) => c.toFixed(2)).join('_') : '0'}`
+    : '';
   material.dithering = false;
   material.customProgramCacheKey = () =>
-    `ps1-x-v3-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}${cutoutKey}`;
+    `ps1-x-v4-${snapScale.toFixed(2)}-${affineScale.toFixed(2)}-${windAmp.toFixed(3)}-${windSpeed.toFixed(2)}-${glowAmp.toFixed(2)}-${isLakeWater ? 1 : 0}${cutoutKey}${facetKey}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
@@ -167,6 +176,7 @@ export function applyPs1Shader(
         varying vec2 vPs1AffineEmissiveUv;
       #endif
       ${isLakeWater ? 'attribute float aWaterDepth;\nvarying float vWaterDepth;\nvarying float vLakeRipple;' : ''}
+      ${flatFacet ? 'attribute vec3 aFacetCenter;' : ''}
       ${glowAmp > 0 ? 'varying float vGlowPulse;' : ''}
       ${cutoutHole ? 'varying vec2 vPs1CutoutXZ;' : ''}
       ` + shader.vertexShader;
@@ -220,8 +230,9 @@ export function applyPs1Shader(
       #include <project_vertex>
       ${cutoutHole ? 'vPs1CutoutXZ = (modelMatrix * vec4(transformed, 1.0)).xz;' : ''}
 
-      // 1. Per-vertex Gouraud lighting in view space (supports regular & InstancedMesh)
+      // 1. Per-vertex Gouraud (or uniform per-facet centroid when flatFacet) lighting in view space
       vec3 gNormal = normalize(transformedNormal);
+      ${flatFacet ? 'vec3 gLightPos = (modelViewMatrix * vec4(aFacetCenter, 1.0)).xyz;' : 'vec3 gLightPos = mvPosition.xyz;'}
       float hemiW = 0.5 * dot(gNormal, normalize(uHemiViewDir)) + 0.5;
       vec3 gLight = mix(uHemiGroundColor, uHemiSkyColor, hemiW) * uHemiIntensity;
 
@@ -229,7 +240,7 @@ export function applyPs1Shader(
       gLight += uSunColor * uSunIntensity * sunNdotL;
 
       if (uLanternRadius > 0.01 && uLanternIntensity > 0.001) {
-        vec3 toLantern = uLanternViewPos - mvPosition.xyz;
+        vec3 toLantern = uLanternViewPos - gLightPos;
         float lDist = length(toLantern);
         if (lDist < uLanternRadius) {
           vec3 lDir = toLantern / max(lDist, 0.0001);
@@ -237,7 +248,7 @@ export function applyPs1Shader(
           atten = atten * atten;
           float nDotL = max(dot(gNormal, lDir), 0.0);
           float wrapDot = max(0.0, dot(gNormal, lDir) * 0.72 + 0.28);
-          gLight += uLanternColor * uLanternIntensity * atten * mix(nDotL, wrapDot, 0.35);
+          gLight += uLanternColor * uLanternIntensity * atten * mix(nDotL, wrapDot, ${flatFacet ? '0.18' : '0.35'});
         }
       }
 
@@ -245,16 +256,34 @@ export function applyPs1Shader(
         if (i >= uMaxWorldLights) break;
         float pRad = uWorldLightRadii[i];
         if (pRad > 0.01) {
-          vec3 toP = uWorldLightViewPos[i] - mvPosition.xyz;
+          vec3 toP = uWorldLightViewPos[i] - gLightPos;
           float pDist = length(toP);
           if (pDist < pRad) {
             vec3 pDir = toP / max(pDist, 0.0001);
             float pAtten = clamp(1.0 - pDist / pRad, 0.0, 1.0);
             pAtten = pAtten * pAtten;
             float pNdotL = max(dot(gNormal, pDir), 0.0);
-            gLight += uWorldLightColors[i] * uWorldLightIntensities[i] * pAtten * (pNdotL * 0.8 + 0.2);
+            gLight += uWorldLightColors[i] * uWorldLightIntensities[i] * pAtten * (pNdotL * ${flatFacet ? '0.88 + 0.12' : '0.8 + 0.2'});
           }
         }
+      }
+      ${
+        flatFacet
+          ? `
+          ${
+            neutralLightBlend > 0
+              ? `float gLuma = dot(gLight, vec3(0.299, 0.587, 0.114));
+          gLight = mix(gLight, vec3(gLuma), ${neutralLightBlend.toFixed(3)});`
+              : ''
+          }
+          ${
+            facetAmbient
+              ? `gLight += vec3(${facetAmbient[0].toFixed(3)}, ${facetAmbient[1].toFixed(3)}, ${facetAmbient[2].toFixed(3)});`
+              : ''
+          }
+          gLight = min(gLight, vec3(1.85));
+          `
+          : ''
       }
       vPs1Gouraud = gLight;
 

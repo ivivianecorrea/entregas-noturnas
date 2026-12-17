@@ -1,9 +1,152 @@
 import * as THREE from 'three';
-import type { Ps1MaterialSet } from './ps1Materials';
+import type { Ps1MaterialSet, Ps1ShaderOptions } from './ps1Materials';
+import {
+  buildWizardMushroomHat,
+  WIZARD_HAT_CAP_RADIUS,
+  WIZARD_HAT_PEAK_Y,
+  WIZARD_HAT_PENDANT_COUNT,
+  type ProtagonistPendantKind,
+  type ProtagonistPendantSlot,
+} from './protagonistHatBuilder';
 
-export const PROTAGONIST_HEIGHT = 1.64;
-export const PROTAGONIST_CAP_RADIUS = 0.61;
-export const PROTAGONIST_PENDANT_COUNT = 10;
+export type { ProtagonistPendantKind, ProtagonistPendantSlot };
+export {
+  evalWizardHatCenterline,
+  evalWizardHatNormal,
+  evalWizardHatSurface,
+} from './protagonistHatBuilder';
+
+// Compact, true-to-reference faceted low-poly PS1 chibi proportions:
+// - Short sculpted thighs/shins & defined wedge feet (0.00..0.30m — kept unchanged)
+// - Slightly elongated, softly plump pear-shaped torso (0.275..0.895m)
+// - Big rounded, quad-faceted chibi head (0.867..1.352m)
+// - Two glowing pixel-oval yellow eyes on the lower half of the front face (1.08m, matching PLAYER_EYE_HEIGHT)
+// - Wizard-mushroom hat seated deeply on the forehead (1.115..1.670m), close above eyes without blocking them
+export const PROTAGONIST_TORSO_BASE_Y = 0.275;
+export const PROTAGONIST_HEAD_BASE_Y = 0.600;
+export const PROTAGONIST_HEAD_CENTER_Y = 0.240;
+export const PROTAGONIST_HEAD_RADII = { x: 0.258, y: 0.248, z: 0.242 } as const;
+
+export const PROTAGONIST_EYE_HEIGHT = 1.08;
+const PROTAGONIST_EYE_LOCAL_Y =
+  PROTAGONIST_EYE_HEIGHT - PROTAGONIST_TORSO_BASE_Y - PROTAGONIST_HEAD_BASE_Y; // 0.205m
+export const PROTAGONIST_CAP_BASE_Y = 0.240; // world 1.115m (seats upper head deeply inside crown, brim/gills close above eyes)
+const PROTAGONIST_CAP_PEAK_Y = WIZARD_HAT_PEAK_Y; // 0.555m
+
+export const PROTAGONIST_HEIGHT =
+  PROTAGONIST_TORSO_BASE_Y +
+  PROTAGONIST_HEAD_BASE_Y +
+  PROTAGONIST_CAP_BASE_Y +
+  PROTAGONIST_CAP_PEAK_Y; // 1.670m
+export const PROTAGONIST_CAP_RADIUS = WIZARD_HAT_CAP_RADIUS; // 0.66m
+export const PROTAGONIST_PENDANT_COUNT = WIZARD_HAT_PENDANT_COUNT; // 13
+export const PROTAGONIST_BELT_ITEM_COUNT = 5;
+
+export const PROTAGONIST_TORSO_SCALE = { x: 1.00, z: 0.88 } as const;
+export const PROTAGONIST_BELT_Y = 0.210;
+
+export const PROTAGONIST_TORSO_SEGMENTS = 8;
+export const PROTAGONIST_FLAT_FACE_COS = Math.cos(Math.PI / PROTAGONIST_TORSO_SEGMENTS);
+
+const LEG_HIP_Y = 0.345;
+const LEG_THIGH_LEN = 0.155;
+const LEG_ANKLE_LEN = 0.158;
+const LEG_FOOT_H = 0.064; // 0.345 - 0.155 - 0.158 - 0.032 === 0.000 exact standing sole height
+
+const ARM_PIVOT_Y = 0.490;
+const ARM_PIVOT_Z = -0.002;
+const ARM_X_BARE = 0.158;
+const ARM_X_RAINCOAT = 0.228;
+const ARM_X_MUSHROOM = 0.238;
+
+const PACK_CENTER_Y = 0.395;
+const PACK_TILT_X = -0.15;
+const PACK_Z_BARE = 0.148;
+const PACK_Z_RAINCOAT = 0.190;
+const PACK_Z_MUSHROOM = 0.198;
+
+// Ordered bottom-to-top for outward-facing normals.
+// Slightly elongated, softly plump pear/bell torso with crisp crotch V-pinch and narrow sloped shoulders.
+const TORSO_PROFILE_PTS: ReadonlyArray<readonly [number, number]> = [
+  [0.018, 0.000], // crisp V-wedge crotch pinch (seamless with unchanged legs)
+  [0.106, 0.056], // deep-shaded lower pelvis bevel enclosing thigh sockets
+  [0.174, 0.148], // faceted lower hip/belly crease
+  [0.186, 0.265], // softly plump/rounded belly peak
+  [0.170, 0.395], // compact rounded chest
+  [0.142, 0.505], // narrow cute sloped shoulders
+  [0.096, 0.578], // crisp narrow neck transition under overhanging chibi head
+  [0.040, 0.620], // tucked top inside head socket
+];
+
+// Gentle forward belly curve (toward -Z) shared consistently by torso, belt, and both coats
+function evalTorsoBellyOffsetZ(y: number): number {
+  const bellyEnv = Math.max(0, 1 - Math.pow((y - 0.255) / 0.215, 2));
+  return -0.011 * bellyEnv * bellyEnv;
+}
+
+const RAINCOAT_PROFILE_PTS: ReadonlyArray<readonly [number, number]> = [
+  [0.250, -0.018],
+  [0.244, 0.056],
+  [0.236, 0.148],
+  [0.234, 0.265],
+  [0.220, 0.395],
+  [0.194, 0.505],
+  [0.148, 0.578],
+  [0.110, 0.608],
+];
+
+const MUSHROOM_COAT_PROFILE_PTS: ReadonlyArray<readonly [number, number]> = [
+  [0.262, -0.032],
+  [0.254, 0.056],
+  [0.246, 0.148],
+  [0.244, 0.265],
+  [0.230, 0.395],
+  [0.202, 0.505],
+  [0.156, 0.578],
+  [0.118, 0.608],
+];
+
+export type ProtagonistCoatLayer = 'torso' | 'raincoat' | 'mushroom';
+
+function sampleProfile(
+  pts: ReadonlyArray<readonly [number, number]>,
+  y: number
+): number {
+  if (y <= pts[0][1]) return pts[0][0];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [r0, y0] = pts[i];
+    const [r1, y1] = pts[i + 1];
+    if (y <= y1) {
+      const t = (y - y0) / (y1 - y0);
+      return r0 + (r1 - r0) * t;
+    }
+  }
+  return pts[pts.length - 1][0];
+}
+
+export function sampleProtagonistSurfaceRadius(
+  layer: ProtagonistCoatLayer,
+  torsoLocalY: number
+): number {
+  if (layer === 'raincoat') return sampleProfile(RAINCOAT_PROFILE_PTS, torsoLocalY);
+  if (layer === 'mushroom') return sampleProfile(MUSHROOM_COAT_PROFILE_PTS, torsoLocalY);
+  return sampleProfile(TORSO_PROFILE_PTS, torsoLocalY);
+}
+
+/**
+ * Exact local Z of the flat front (-Z) or back (+Z) faceted torso/coat panel at height `torsoLocalY`,
+ * accounting for the half-segment octagonal rotation and the subtle rounded belly bulge.
+ */
+export function sampleProtagonistFlatPanelZ(
+  layer: ProtagonistCoatLayer,
+  torsoLocalY: number,
+  side: 'front' | 'back'
+): number {
+  const r = sampleProtagonistSurfaceRadius(layer, torsoLocalY);
+  const halfDepth = r * PROTAGONIST_TORSO_SCALE.z * PROTAGONIST_FLAT_FACE_COS;
+  const bellyZ = evalTorsoBellyOffsetZ(torsoLocalY);
+  return side === 'front' ? bellyZ - halfDepth : bellyZ * 0.35 + halfDepth;
+}
 
 export interface ProtagonistPoseInput {
   elapsed: number;
@@ -11,14 +154,20 @@ export interface ProtagonistPoseInput {
   horizontalSpeed: number;
   sprinting: boolean;
   crouching: boolean;
+  crouchAmount?: number;
+  wearingCoat?: boolean;
   turnDeltaYaw?: number;
 }
 
 export interface ProtagonistPoseResult {
   bodyOffsetY: number;
+  torsoSquashY: number;
+  torsoSquashXZ: number;
   torsoPitch: number;
   torsoRoll: number;
+  torsoYaw: number;
   headPitch: number;
+  headRoll: number;
   hatPitch: number;
   hatRoll: number;
   armLRotX: number;
@@ -28,68 +177,103 @@ export interface ProtagonistPoseResult {
   legRRotX: number;
   kneeLRotX: number;
   kneeRRotX: number;
+  ankleCrouchRotX: number;
   pendantSwingBase: number;
   pendantSideLean: number;
+  beltItemSwingBase: number;
   stridePhase: number;
   moveWeight: number;
 }
 
 export function evaluateProtagonistPose(input: ProtagonistPoseInput): ProtagonistPoseResult {
   const speed = Math.max(0, input.horizontalSpeed);
-  const moveWeight = Math.min(1, speed / 3.4);
+  const moveWeight = Math.min(1, speed / 3.2);
   const sprintWeight = input.sprinting ? moveWeight : 0;
-  const crouchW = input.crouching ? 1 : 0;
+  const crouchW =
+    input.crouchAmount !== undefined
+      ? Math.max(0, Math.min(1, input.crouchAmount))
+      : input.crouching
+      ? 1
+      : 0;
 
-  // Stride cycle driven by distance traveled so feet sync with ground movement
-  const strideFreq = input.sprinting ? 2.8 : 2.35;
+  // Compact, charming chibi stride matching the ANDANDO FRENTE / DIREITA / ESQUERDA / TRÁS frames
+  const strideFreq = input.sprinting ? 3.55 : 2.95;
   const stridePhase = input.walkDistance * strideFreq;
   const strideSin = Math.sin(stridePhase);
   const strideAbs = Math.abs(strideSin);
 
-  const breath = Math.sin(input.elapsed * 2.15);
+  const breath = Math.sin(input.elapsed * 2.2);
   const breathSlow = Math.cos(input.elapsed * 1.45);
 
-  const idleBounce = breath * 0.014 * (1 - moveWeight * 0.5);
-  const walkBounce = strideAbs * (0.036 + sprintWeight * 0.032) * moveWeight;
-  const crouchDropY = -0.145 * crouchW;
+  const idleBounce = breath * 0.007 * (1 - moveWeight * 0.55);
+  const walkBounce = strideAbs * (0.022 + sprintWeight * 0.018) * moveWeight;
+
+  // Analytical crouch drop from bent knee angles keeps foot soles flat at y = 0 for every crouchW
+  // while leaving compact coat hems comfortably clear of the wooden cabin floor.
+  const crouchThigh = 1.05 * crouchW;
+  const crouchKnee = -1.96 * crouchW;
+  const crouchFootSoleY =
+    LEG_HIP_Y -
+    LEG_THIGH_LEN * Math.cos(crouchThigh) -
+    LEG_ANKLE_LEN * Math.cos(crouchThigh + crouchKnee) -
+    LEG_FOOT_H * 0.5;
+  const crouchDropY = -crouchFootSoleY;
   const bodyOffsetY = crouchDropY + idleBounce + walkBounce;
 
-  // Model faces local -Z; legs hang along -Y so +X rotation swings a limb forward (-Z) and -X swings backward (+Z)
-  const legAmp = (0.58 + sprintWeight * 0.36) * moveWeight * (1 - crouchW * 0.65);
-  const legLRotX = strideSin * legAmp + 1.16 * crouchW;
-  const legRRotX = -strideSin * legAmp + 1.16 * crouchW;
+  const torsoSquashY = 1 - 0.14 * crouchW;
+  const torsoSquashXZ = 1 + 0.06 * crouchW;
 
-  // Knee bends backward (-X) on backswing/lift and deeply in a grounded crouch tuck
-  const kneeSwingL = Math.max(0, -strideSin) * (0.55 + sprintWeight * 0.55) * moveWeight;
-  const kneeSwingR = Math.max(0, strideSin) * (0.55 + sprintWeight * 0.55) * moveWeight;
-  const kneeLRotX = -(kneeSwingL + 1.82 * crouchW);
-  const kneeRRotX = -(kneeSwingR + 1.82 * crouchW);
+  // Model faces local -Z; legs hang along -Y so +X swings forward (-Z) and -X swings backward (+Z)
+  const legAmp = (0.58 + sprintWeight * 0.28) * moveWeight * (1 - crouchW * 0.52);
+  const legLRotX = strideSin * legAmp + crouchThigh;
+  const legRRotX = -strideSin * legAmp + crouchThigh;
 
-  const armAmp = (0.48 + sprintWeight * 0.38) * moveWeight * (1 - crouchW * 0.45);
-  const armLRotX = -strideSin * armAmp + breath * 0.03 + 0.30 * crouchW;
-  const armRRotX = strideSin * armAmp - breath * 0.03 + 0.30 * crouchW;
-  const armSpreadZ = 0.14 + 0.05 * sprintWeight + 0.12 * crouchW;
+  // Subtle trailing knee bend matching ANDANDO DIREITA / ESQUERDA
+  const kneeSwingL = Math.max(0, -strideSin) * (0.48 + sprintWeight * 0.34) * moveWeight;
+  const kneeSwingR = Math.max(0, strideSin) * (0.48 + sprintWeight * 0.34) * moveWeight;
+  const kneeLRotX = -(kneeSwingL - crouchKnee);
+  const kneeRRotX = -(kneeSwingR - crouchKnee);
 
-  // Notice: model faces local -Z, so leaning forward tilts +X negative? Wait: rotating around +X by positive tilts +Y toward +Z (backwards); negative X rotation tilts +Y toward -Z (forward)!
-  const torsoPitch = -(0.04 * (1 + breath * 0.3) + 0.18 * sprintWeight + 0.14 * crouchW);
-  const torsoRoll = strideSin * 0.045 * moveWeight;
+  // Subtle opposite arm swing with natural relaxed A-pose clearance
+  const armAmp = (0.46 + sprintWeight * 0.28) * moveWeight * (1 - crouchW * 0.42);
+  const armLRotX = -strideSin * armAmp + breath * 0.024 + 0.28 * crouchW;
+  const armRRotX = strideSin * armAmp - breath * 0.024 + 0.28 * crouchW;
+  const baseSpread = input.wearingCoat ? 0.44 : 0.38;
+  const armSpreadZ = baseSpread + 0.045 * sprintWeight + 0.06 * crouchW;
 
-  const headPitch = 0.05 * sprintWeight + 0.08 * crouchW;
+  // Zero static lean in neutral idle so standing yellow eyes align strictly with PROTAGONIST_EYE_HEIGHT
+  const torsoPitch = -(
+    breath * 0.010 +
+    0.06 * moveWeight +
+    0.13 * sprintWeight +
+    0.26 * crouchW
+  );
+  // Charming subtle chibi waddle roll and tiny counter-twist when walking
+  const torsoRoll = strideSin * 0.052 * moveWeight;
+  const torsoYaw = -strideSin * 0.045 * moveWeight;
+
+  const headPitch = 0.03 * moveWeight + 0.05 * sprintWeight + 0.22 * crouchW;
+  const headRoll = -torsoRoll * 0.42;
   const hatPitch =
-    breath * 0.025 +
-    0.09 * sprintWeight +
-    Math.cos(stridePhase * 2) * 0.035 * moveWeight;
+    breath * 0.022 +
+    0.075 * sprintWeight +
+    Math.cos(stridePhase * 2) * 0.032 * moveWeight;
   const turnLean = Math.max(-0.18, Math.min(0.18, (input.turnDeltaYaw ?? 0) * 1.4));
-  const hatRoll = breathSlow * 0.022 + strideSin * 0.04 * moveWeight + turnLean;
+  const hatRoll = breathSlow * 0.018 + strideSin * 0.044 * moveWeight + turnLean;
 
-  const pendantSwingBase = 0.06 + 0.24 * moveWeight + 0.22 * sprintWeight;
-  const pendantSideLean = turnLean * 1.35;
+  const pendantSwingBase = 0.05 + 0.22 * moveWeight + 0.20 * sprintWeight;
+  const pendantSideLean = turnLean * 1.25;
+  const beltItemSwingBase = 0.04 + 0.20 * moveWeight + 0.18 * sprintWeight;
 
   return {
     bodyOffsetY,
+    torsoSquashY,
+    torsoSquashXZ,
     torsoPitch,
     torsoRoll,
+    torsoYaw,
     headPitch,
+    headRoll,
     hatPitch,
     hatRoll,
     armLRotX,
@@ -99,18 +283,22 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
     legRRotX,
     kneeLRotX,
     kneeRRotX,
+    ankleCrouchRotX: -(crouchThigh + crouchKnee),
     pendantSwingBase,
     pendantSideLean,
+    beltItemSwingBase,
     stridePhase,
     moveWeight,
   };
 }
 
-export interface ProtagonistPendantSlot {
+export interface ProtagonistBeltItemSlot {
+  id: 'key' | 'pouch' | 'charm' | 'vial' | 'rope';
   pivot: THREE.Group;
   angle: number;
   phaseOffset: number;
-  cordLen: number;
+  baseRadialOffset: number;
+  baseOutwardTilt: number;
 }
 
 export interface ProtagonistModel {
@@ -128,6 +316,10 @@ export interface ProtagonistModel {
   eyeL: THREE.Mesh;
   eyeR: THREE.Mesh;
   pendants: ProtagonistPendantSlot[];
+  backpackGroup: THREE.Group;
+  beltGroup: THREE.Group;
+  beltBuckle: THREE.Mesh;
+  beltItems: ProtagonistBeltItemSlot[];
   raincoatGroup: THREE.Group;
   raincoatSleeveL: THREE.Group;
   raincoatSleeveR: THREE.Group;
@@ -172,12 +364,622 @@ function hash2d(x: number, y: number, seed: number): number {
   return n - Math.floor(n);
 }
 
+type FacetAoFn = (
+  cx: number,
+  cy: number,
+  cz: number,
+  nx: number,
+  ny: number,
+  nz: number
+) => number;
+
+// Calibrated in sRGB -> converted to linear by THREE.Color so under the PS1 mirror/cabin lighting
+// the final rendered body hits the exact dark plum-aubergine palette of the reference sheets
+// (#423047 top highlight -> #2d1f31 mid -> #150e19 lower -> #060309 deep AO under chin & crotch).
+const PLUM_TOP = new THREE.Color(0x523b59);
+const PLUM_UPPER = new THREE.Color(0x3f2c47);
+const PLUM_MID = new THREE.Color(0x2e1f35);
+const PLUM_LOW = new THREE.Color(0x180f1e);
+const PLUM_TMP = new THREE.Color();
+
+function samplePlumFacetColor(
+  cx: number,
+  cy: number,
+  cz: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  seed: number,
+  aoFn?: FacetAoFn
+): [number, number, number] {
+  // Subtle top-front studio key ramp so upward/front facets clearly step lighter than side/bottom planes
+  const key = ny * 0.80 - nz * 0.24 - Math.abs(nx) * 0.14;
+  if (key >= 0.35) {
+    PLUM_TMP.copy(PLUM_UPPER).lerp(PLUM_TOP, Math.min(1, (key - 0.35) / 0.55));
+  } else if (key >= -0.05) {
+    PLUM_TMP.copy(PLUM_MID).lerp(PLUM_UPPER, (key + 0.05) / 0.40);
+  } else {
+    PLUM_TMP.copy(PLUM_MID).lerp(PLUM_LOW, Math.min(1, (-0.05 - key) / 0.72));
+  }
+
+  const ao = aoFn ? Math.max(0.10, Math.min(1.12, aoFn(cx, cy, cz, nx, ny, nz))) : 1.0;
+  // Mirror-symmetric per-quad tonal break (keeps left/right symmetrical without noisy bowtie diagonals)
+  const symKey = Math.round(Math.abs(cx) * 200) * 0.31 + Math.round(cy * 200) * 0.57 + Math.round(cz * 200) * 0.19;
+  const jitter = 0.96 + hash2d(symKey, seed, 23) * 0.08;
+  // Apply AO strongly in linear space so contact shadows under chin, brim, and crotch read velvety black
+  const mult = ao * jitter;
+  return [
+    Math.min(1, PLUM_TMP.r * mult),
+    Math.min(1, PLUM_TMP.g * mult),
+    Math.min(1, PLUM_TMP.b * mult),
+  ];
+}
+
+interface QuadRingPoint {
+  x: number;
+  y: number;
+  z: number;
+  u: number;
+  v: number;
+}
+
 /**
- * Builds the 3D PS1 low-poly protagonist model inspired by the attached sprite sheet:
- * - Chubby rounded dark charcoal-black body with thinner arms/hands and legs/feet
- * - Two small 1-pixel glowing yellow eyes tucked under the cap shadow
- * - Huge crimson-red mushroom hat with cream spots & dangling rim orb pendants
- * - Wearable yellow raincoat & earthy mushroom coat overlays
+ * Builds a crisp, non-indexed quad-faceted low-poly BufferGeometry from ordered latitude rings
+ * (bottom-to-top, CCW around +Y via x = r*sin(theta), z = r*cos(theta)).
+ * Both triangles of every quad share ONE identical flat Newell normal, ONE `aFacetCenter` centroid
+ * (for uniform per-quad PS1 point-light evaluation), and ONE baked dark-plum + AO vertex color,
+ * recreating the clean handcrafted quad-faceted silhouettes of the reference turnarounds.
+ */
+function buildQuadGridGeometry(
+  rings: QuadRingPoint[][],
+  opts: {
+    bakePlum?: boolean;
+    seed?: number;
+    aoFn?: FacetAoFn;
+    capBottom?: boolean;
+    capTop?: boolean;
+    capBottomY?: number;
+    capTopY?: number;
+    capBottomCenter?: [number, number, number];
+    capTopCenter?: [number, number, number];
+  } = {}
+): THREE.BufferGeometry {
+  const { bakePlum = true, seed = 1, aoFn } = opts;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const centers: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const nVec = new THREE.Vector3();
+
+  const pushTri = (
+    a: QuadRingPoint,
+    b: QuadRingPoint,
+    c: QuadRingPoint,
+    nx: number,
+    ny: number,
+    nz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    col?: [number, number, number]
+  ) => {
+    e1.set(b.x - a.x, b.y - a.y, b.z - a.z);
+    e2.set(c.x - a.x, c.y - a.y, c.z - a.z);
+    if (nVec.crossVectors(e1, e2).lengthSq() < 1e-11) return;
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    centers.push(cx, cy, cz, cx, cy, cz, cx, cy, cz);
+    uvs.push(a.u, a.v, b.u, b.v, c.u, c.v);
+    if (bakePlum && col) {
+      colors.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
+    }
+  };
+
+  for (let r = 0; r < rings.length - 1; r++) {
+    const lo = rings[r];
+    const hi = rings[r + 1];
+    const cols = lo.length - 1;
+    for (let s = 0; s < cols; s++) {
+      const a = lo[s];
+      const b = lo[s + 1];
+      const c = hi[s + 1];
+      const d = hi[s];
+
+      // Newell quad normal (robust even when one horizontal edge shrinks to a pole)
+      e1.set(b.x - a.x + (c.x - d.x), b.y - a.y + (c.y - d.y), b.z - a.z + (c.z - d.z));
+      e2.set(d.x - a.x + (c.x - b.x), d.y - a.y + (c.y - b.y), d.z - a.z + (c.z - b.z));
+      nVec.crossVectors(e1, e2);
+      if (nVec.lengthSq() < 1e-11) continue;
+      nVec.normalize();
+      const nx = nVec.x;
+      const ny = nVec.y;
+      const nz = nVec.z;
+
+      const cx = (a.x + b.x + c.x + d.x) * 0.25;
+      const cy = (a.y + b.y + c.y + d.y) * 0.25;
+      const cz = (a.z + b.z + c.z + d.z) * 0.25;
+
+      const col = bakePlum
+        ? samplePlumFacetColor(cx, cy, cz, nx, ny, nz, seed + r * 3, aoFn)
+        : undefined;
+
+      pushTri(a, b, c, nx, ny, nz, cx, cy, cz, col);
+      pushTri(a, c, d, nx, ny, nz, cx, cy, cz, col);
+    }
+  }
+
+  const addCap = (ring: QuadRingPoint[], isTop: boolean, overrideCenter?: [number, number, number]) => {
+    const cols = ring.length - 1;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    if (overrideCenter) {
+      [cx, cy, cz] = overrideCenter;
+    } else {
+      for (let s = 0; s < cols; s++) {
+        cx += ring[s].x;
+        cy += ring[s].y;
+        cz += ring[s].z;
+      }
+      cx /= cols;
+      cy /= cols;
+      cz /= cols;
+    }
+    const centerPt: QuadRingPoint = { x: cx, y: cy, z: cz, u: 0.5, v: isTop ? 1 : 0 };
+    const ny = isTop ? 1 : -1;
+    const col = bakePlum
+      ? samplePlumFacetColor(cx, cy, cz, 0, ny, 0, seed + (isTop ? 97 : 53), aoFn)
+      : undefined;
+    for (let s = 0; s < cols; s++) {
+      const a = ring[s];
+      const b = ring[s + 1];
+      if (isTop) {
+        pushTri(a, b, centerPt, 0, 1, 0, cx, cy, cz, col);
+      } else {
+        pushTri(b, a, centerPt, 0, -1, 0, cx, cy, cz, col);
+      }
+    }
+  };
+
+  if (opts.capBottom && rings.length > 0) {
+    addCap(rings[0], false, opts.capBottomCenter);
+  }
+  if (opts.capTop && rings.length > 0) {
+    addCap(rings[rings.length - 1], true, opts.capTopCenter);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('aFacetCenter', new THREE.Float32BufferAttribute(centers, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (bakePlum) {
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  }
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Converts a small Box/polyhedron to non-indexed flat facets with `aFacetCenter`
+ * (and optional per-facet dark-plum vertex colors with AO).
+ */
+function buildTriFacetedGeometry(
+  source: THREE.BufferGeometry,
+  bakePlum: boolean,
+  seed = 1,
+  aoFn?: FacetAoFn
+): THREE.BufferGeometry {
+  const geo = source.index ? source.toNonIndexed() : source.clone();
+  if (source !== geo) {
+    source.dispose();
+  }
+  geo.computeVertexNormals();
+
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const centers = new Float32Array(pos.count * 3);
+  const colors = bakePlum ? new Float32Array(pos.count * 3) : null;
+
+  for (let i = 0; i < pos.count; i += 3) {
+    const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+    const cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+    const cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+    const nx = (norm.getX(i) + norm.getX(i + 1) + norm.getX(i + 2)) / 3;
+    const ny = (norm.getY(i) + norm.getY(i + 1) + norm.getY(i + 2)) / 3;
+    const nz = (norm.getZ(i) + norm.getZ(i + 1) + norm.getZ(i + 2)) / 3;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const unx = nx / nLen;
+    const uny = ny / nLen;
+    const unz = nz / nLen;
+
+    const col = bakePlum ? samplePlumFacetColor(cx, cy, cz, unx, uny, unz, seed, aoFn) : null;
+    for (let k = 0; k < 3; k++) {
+      const o = (i + k) * 3;
+      centers[o] = cx;
+      centers[o + 1] = cy;
+      centers[o + 2] = cz;
+      norm.setXYZ(i + k, unx, uny, unz);
+      if (colors && col) {
+        colors[o] = col[0];
+        colors[o + 1] = col[1];
+        colors[o + 2] = col[2];
+      }
+    }
+  }
+  geo.setAttribute('aFacetCenter', new THREE.BufferAttribute(centers, 3));
+  if (colors) {
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  return geo;
+}
+
+/**
+ * Builds a quad-faceted head matching the reference turnaround:
+ * 10 symmetric columns (flat front face panel straddling -Z) x 6 crisp horizontal facet bands,
+ * softly pillowed lower cheeks, flattened front face plane, slightly fuller back cranium,
+ * tucked jawline bevel, and deep velvety chin AO + subtle hat-brim brow shadow.
+ */
+function buildSculptedChibiHeadGeometry(): THREE.BufferGeometry {
+  // 10 symmetric columns centered on +Z (back) and -Z (front) with a softly widened flat front face
+  // (147°..213°) so both glowing yellow eyes rest squarely inside one crisp quad without crease splitting.
+  const colDeg = [18, 50, 82, 114, 147, 213, 246, 278, 310, 342, 378];
+  const segs = colDeg.length - 1;
+  // Polar angle rings from bottom chin (+PI) to top crown (0); band [2..3] frames y ∈ [0.99, 1.15] cleanly around eyes (1.08)
+  const ringLat = [0.995, 0.855, 0.665, 0.455, 0.305, 0.160, 0.005];
+  const rings: QuadRingPoint[][] = [];
+
+  for (let ri = 0; ri < ringLat.length; ri++) {
+    const t = ringLat[ri];
+    const polar = t * Math.PI;
+    const sinP = Math.sin(polar);
+    const cosP = Math.cos(polar); // -1 chin, +1 crown
+    const ring: QuadRingPoint[] = [];
+
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = (colDeg[s] * Math.PI) / 180;
+      const ux = sinP * Math.sin(theta);
+      const uy = cosP;
+      const uz = sinP * Math.cos(theta);
+
+      // Gentle pillowed lower-cheek fullness keeping the eye/cheek band nearly upright, fuller back cranium, tucked chin
+      const cheekBand = Math.exp(-Math.pow((uy + 0.28) / 0.48, 2));
+      const cheekPuffX = 1.0 + 0.075 * cheekBand;
+      const cheekPuffZ = 1.0 + 0.085 * Math.exp(-Math.pow((uy + 0.42) / 0.34, 2));
+      const chinTuck = uy < -0.52 ? 1.0 - (-0.52 - uy) * 0.26 : 1.0;
+      const crownSoft = uy > 0.80 ? 0.955 : 1.0;
+      const facePlane =
+        uz < 0
+          ? 1.0 + 0.055 * Math.min(1, -uz / 0.5)
+          : 1.0 + 0.030 * Math.min(1, uz / 0.5);
+      // Softly square the silhouette corners so it feels cute & handcrafted instead of a plain ball
+      const diag = Math.abs(ux * uz);
+      const softSquare = 1.0 + 0.055 * diag * (1 - uy * uy);
+
+      ring.push({
+        x: ux * PROTAGONIST_HEAD_RADII.x * cheekPuffX * chinTuck * softSquare,
+        y: uy * PROTAGONIST_HEAD_RADII.y * crownSoft,
+        z: uz * PROTAGONIST_HEAD_RADII.z * facePlane * cheekPuffZ * chinTuck * softSquare,
+        u,
+        v: 1 - t,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: true,
+    seed: 7,
+    aoFn: (_cx, cy, cz, _nx, ny) => {
+      let ao = 1.0;
+      // Deep velvety shadow directly beneath chin & tucked lower jawline
+      if (ny < -0.22) {
+        ao *= Math.max(0.16, 1.0 - (-0.22 - ny) * 1.15);
+      }
+      if (cy < -0.14) {
+        ao *= Math.max(0.28, 1.0 - (-0.14 - cy) * 6.5);
+      }
+      // Subtle cool forehead shadow cast under the deeply seated wizard-mushroom hat brim (leaves eye quad untouched)
+      if (cy > 0.025 && cz < 0.08) {
+        const brimT = Math.min(1, (cy - 0.025) / 0.075);
+        ao *= 1.0 - 0.44 * brimT * (1 - Math.max(0, cy - 0.17) * 8);
+      }
+      return ao;
+    },
+  });
+}
+
+/**
+ * Builds the 8-sided flat-front sculpted torso (or matching raincoat / mushroom coat shell)
+ * with subtle rounded pear-belly curve, crisp V-wedge lower pelvis crease, and deep contact AO
+ * under the overhanging head, beneath the belly, and between the thighs.
+ */
+function buildSculptedTorsoOrCoatGeometry(layer: ProtagonistCoatLayer): THREE.BufferGeometry {
+  const pts =
+    layer === 'raincoat'
+      ? RAINCOAT_PROFILE_PTS
+      : layer === 'mushroom'
+      ? MUSHROOM_COAT_PROFILE_PTS
+      : TORSO_PROFILE_PTS;
+  const segs = PROTAGONIST_TORSO_SEGMENTS;
+  const phiStart = Math.PI / segs; // flat symmetric front chest/belly facet straddling -Z
+  const minY = pts[0][1];
+  const maxY = pts[pts.length - 1][1];
+  const rings: QuadRingPoint[][] = [];
+
+  for (let ri = 0; ri < pts.length; ri++) {
+    const [r, y] = pts[ri];
+    const v = (y - minY) / Math.max(1e-5, maxY - minY);
+    const bellyZ = evalTorsoBellyOffsetZ(y);
+    const ring: QuadRingPoint[] = [];
+
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = phiStart + u * Math.PI * 2;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      // Slight subtle fullness on front belly side vs gently flatter back for backpack seating
+      const zShift = cosT < 0 ? bellyZ : bellyZ * 0.35;
+      ring.push({
+        x: r * PROTAGONIST_TORSO_SCALE.x * sinT,
+        y,
+        z: r * PROTAGONIST_TORSO_SCALE.z * cosT + zShift,
+        u,
+        v,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: layer === 'torso',
+    seed: 3,
+    capBottom: layer === 'torso',
+    capTop: layer === 'torso',
+    aoFn:
+      layer === 'torso'
+        ? (cx, cy, _cz, _nx, ny) => {
+            let ao = 1.0;
+            // Crisp dark cast shadow under the overhanging big chibi head
+            if (cy > 0.490) {
+              const neckT = Math.min(1, (cy - 0.490) / 0.092);
+              ao *= 1.0 - 0.80 * neckT;
+            }
+            // Iconic deep dark faceted V-wedge shadow under the plump belly & between the thighs
+            if (cy < 0.165) {
+              const pelvT = Math.min(1, (0.165 - cy) / 0.110);
+              ao *= 1.0 - 0.78 * pelvT;
+            }
+            if (ny < -0.20) {
+              ao *= Math.max(0.20, 1.0 - (-0.20 - ny) * 1.15);
+            }
+            // Subtle armpit occlusion along upper sides
+            if (cy > 0.39 && cy < 0.53 && Math.abs(cx) > 0.115) {
+              ao *= 0.76;
+            }
+            return ao;
+          }
+        : undefined,
+  });
+}
+
+/**
+ * Builds a short, compact, quad-faceted chibi arm with subtle volume in the shoulder and forearm,
+ * gentle forward elbow contour, and a crisp diamond-tapered mitten hand.
+ */
+function buildSculptedArmGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const segs = 6;
+  const phiStart = Math.PI / segs; // flat symmetric front facet
+  // [y, rx, rz, xOffset, zOffset] from tapered mitten tip (-0.356) to tucked shoulder (+0.022)
+  const profile: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [-0.356, 0.010, 0.010, 0.000, -0.008], // crisp faceted mitten point
+    [-0.326, 0.036, 0.032, side * 0.002, -0.009], // palm taper
+    [-0.288, 0.048, 0.042, side * 0.004, -0.008], // defined chunky little hand/wrist
+    [-0.234, 0.052, 0.048, side * 0.005, -0.006], // fuller mid-forearm volume (matches reference!)
+    [-0.154, 0.044, 0.045, side * 0.002, 0.000], // gentle elbow pinch
+    [-0.050, 0.046, 0.047, -side * 0.002, 0.000], // soft shoulder volume
+    [0.022, 0.028, 0.030, -side * 0.008, 0.000], // tucked inside narrow shoulder socket
+  ];
+
+  const rings: QuadRingPoint[][] = [];
+  for (let ri = 0; ri < profile.length; ri++) {
+    const [y, rx, rz, ox, oz] = profile[ri];
+    const v = ri / (profile.length - 1);
+    const ring: QuadRingPoint[] = [];
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = phiStart + u * Math.PI * 2;
+      ring.push({
+        x: ox + rx * Math.sin(theta),
+        y,
+        z: oz + rz * Math.cos(theta),
+        u,
+        v,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: true,
+    seed: 11,
+    capBottom: true,
+    capTop: true,
+    aoFn: (_cx, cy, _cz, nx) => {
+      let ao = 1.0;
+      // Darken inner arm facet facing the torso (-side * X) for crisp figure-ground separation
+      const innerDot = -side * nx;
+      if (innerDot > 0.15) {
+        ao *= 1.0 - 0.56 * Math.min(1, (innerDot - 0.15) / 0.75);
+      }
+      // Subtle under-armpit shadow at top & delicate dark dip at mitten tip
+      if (cy > -0.05 && innerDot > 0) {
+        ao *= 0.60;
+      }
+      if (cy < -0.312) {
+        ao *= 0.78;
+      }
+      return ao;
+    },
+  });
+}
+
+/**
+ * Builds a short, chunky-at-hip quad-faceted chibi thigh tapering cleanly to the knee.
+ */
+function buildSculptedThighGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const segs = 6;
+  const phiStart = Math.PI / segs; // flat symmetric front facet
+  const topY = 0.022;
+  const botY = -(LEG_THIGH_LEN + 0.008);
+  const profile: ReadonlyArray<readonly [number, number, number, number]> = [
+    [botY, 0.048, 0.050, 0.000], // tapered knee
+    [botY * 0.52, 0.059, 0.060, side * 0.002], // defined faceted mid-thigh volume
+    [-0.018, 0.066, 0.064, -side * 0.003], // full upper thigh meeting pelvis cleanly
+    [topY, 0.056, 0.056, -side * 0.010], // tucked smoothly inside pelvis
+  ];
+
+  const rings: QuadRingPoint[][] = [];
+  for (let ri = 0; ri < profile.length; ri++) {
+    const [y, rx, rz, ox] = profile[ri];
+    const v = ri / (profile.length - 1);
+    const ring: QuadRingPoint[] = [];
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = phiStart + u * Math.PI * 2;
+      ring.push({
+        x: ox + rx * Math.sin(theta),
+        y,
+        z: rz * Math.cos(theta),
+        u,
+        v,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: true,
+    seed: 17,
+    capBottom: true,
+    capTop: true,
+    aoFn: (_cx, cy, _cz, nx) => {
+      let ao = 1.0;
+      // Deep dark inner-thigh & crotch occlusion matching reference turnarounds
+      const innerDot = -side * nx;
+      if (innerDot > 0.1) {
+        ao *= 1.0 - 0.68 * Math.min(1, (innerDot - 0.1) / 0.75);
+      }
+      if (cy > -0.055) {
+        const hipT = Math.min(1, (cy + 0.055) / 0.075);
+        ao *= 1.0 - 0.58 * hipT;
+      }
+      return ao;
+    },
+  });
+}
+
+/**
+ * Builds a short quad-faceted chibi calf/shin tapering neatly down to a trim ankle.
+ */
+function buildSculptedShinGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const segs = 6;
+  const phiStart = Math.PI / segs;
+  const profile: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-LEG_ANKLE_LEN, 0.036, 0.039, 0.000], // defined trim ankle meeting wedge foot
+    [-LEG_ANKLE_LEN * 0.48, 0.044, 0.047, 0.004], // subtle calf facet bulge
+    [0.014, 0.047, 0.049, 0.000], // knee overlap socket (zero gap on bend)
+  ];
+
+  const rings: QuadRingPoint[][] = [];
+  for (let ri = 0; ri < profile.length; ri++) {
+    const [y, rx, rz, oz] = profile[ri];
+    const v = ri / (profile.length - 1);
+    const ring: QuadRingPoint[] = [];
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = phiStart + u * Math.PI * 2;
+      ring.push({
+        x: rx * Math.sin(theta),
+        y,
+        z: oz + rz * Math.cos(theta),
+        u,
+        v,
+      });
+    }
+    rings.push(ring);
+  }
+
+  return buildQuadGridGeometry(rings, {
+    bakePlum: true,
+    seed: 23,
+    capBottom: true,
+    capTop: true,
+    aoFn: (_cx, cy, _cz, nx) => {
+      let ao = 0.92;
+      const innerDot = -side * nx;
+      if (innerDot > 0.15) {
+        ao *= 1.0 - 0.50 * Math.min(1, (innerDot - 0.15) / 0.75);
+      }
+      if (cy < -LEG_ANKLE_LEN * 0.72) {
+        ao *= 0.80;
+      }
+      return ao;
+    },
+  });
+}
+
+/**
+ * Builds a small, defined, flat-soled faceted chibi wedge foot with crisp dorsal instep bevel
+ * and squared-off forward toe (-Z) resting at exact y = -LEG_FOOT_H * 0.5.
+ */
+function buildSculptedFootGeometry(): THREE.BufferGeometry {
+  const halfH = LEG_FOOT_H * 0.5;
+  const footRaw = new THREE.BoxGeometry(0.076, LEG_FOOT_H, 0.124, 1, 1, 2);
+  const pos = footRaw.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (y > 0) {
+      if (z < -0.025) {
+        // Defined crisp low-profile forward toe cap
+        pos.setXYZ(i, x * 0.80, -halfH + LEG_FOOT_H * 0.44, z);
+      } else if (Math.abs(z) <= 0.025) {
+        // Sloped dorsal instep facet bridging ankle to toe
+        pos.setXYZ(i, x * 0.88, -halfH + LEG_FOOT_H * 0.74, z - 0.008);
+      } else {
+        // Trim heel collar meeting ankle cleanly
+        pos.setXYZ(i, x * 0.90, halfH, z);
+      }
+    } else {
+      // Strictly flat sole at -halfH, slightly narrowed toe pad
+      const xScale = z < -0.025 ? 0.86 : 0.96;
+      pos.setXYZ(i, x * xScale, -halfH, z);
+    }
+  }
+  return buildTriFacetedGeometry(footRaw, true, 29, (_cx, _cy, _cz, _nx, ny) => {
+    // Crisp slight highlight on dorsal instep bevel, deep grounding shadow underneath
+    if (ny > 0.35) return 1.04;
+    if (ny < -0.3) return 0.22;
+    return 0.82;
+  });
+}
+
+/**
+ * Builds the 3D PS1 low-poly protagonist model:
+ * - Compact, quad-faceted dark plum-black chibi body with baked contact AO (no generic smooth primitives)
+ * - Two glowing pixel-oval warm yellow emissive eyes flush on the lower-front face
+ * - Asymmetric wavy-brimmed crimson wizard-mushroom hat with pleated cream gills, braided cord,
+ *   purple gem brooch, and 13 swaying pendants (from protagonistHatBuilder.ts)
+ * - Refitted compact courier backpack and waist utility belt with 5 swaying items (including twin vials)
+ * - Refitted flat-faceted yellow raincoat and earthy mushroom coat overlays with zero clipping
  *
  * Facing convention: local -Z is forward (matches `rotation.y = body.yaw`).
  */
@@ -197,115 +999,95 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
 
   const makeSurfaceMat = (
     params: THREE.MeshLambertMaterialParameters,
-    affineScale = 0.55
+    affineScale = 0.45,
+    extraPs1?: Ps1ShaderOptions
   ): THREE.MeshLambertMaterial => {
     if (mats) {
-      return mats.makeMat(params, { affineScale, snapScale: 0.72 });
+      return mats.makeMat(params, { affineScale, snapScale: 0.26, ...extraPs1 });
     }
     return trackMat(new THREE.MeshLambertMaterial(params));
   };
 
-  // 1. Procedural Pixel Textures (Crimson Spotted Mushroom Cap, Gills, Dark Body, Raincoat, Mushroom Coat)
-  const capTex = createPixelTexture(
-    64,
-    32,
-    (ctx, w, h) => {
-      // Base crimson cap gradient (rich bright top -> shaded brim)
-      for (let y = 0; y < h; y++) {
-        const vNorm = y / (h - 1);
-        for (let x = 0; x < w; x++) {
-          const grain = hash2d(x, y, 42);
-          let col = '#9c1c27';
-          if (vNorm < 0.24) {
-            col = grain > 0.55 ? '#c42c39' : '#b2222f';
-          } else if (vNorm > 0.82) {
-            col = grain > 0.4 ? '#6e1019' : '#7f141e';
-          } else if (grain > 0.72) {
-            col = '#b02430';
-          } else if (grain < 0.22) {
-            col = '#871620';
-          }
-          ctx.fillStyle = col;
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-
-      // Pale cream mushroom spots scattered organically across the huge cap
-      const spots: Array<[number, number, number, number]> = [
-        [8, 12, 3.6, 2.8],
-        [20, 17, 4.2, 3.1],
-        [34, 11, 3.4, 2.6],
-        [46, 18, 4.4, 3.2],
-        [57, 13, 3.2, 2.5],
-        [13, 24, 3.0, 2.2],
-        [28, 25, 2.8, 2.1],
-        [40, 24, 2.9, 2.2],
-        [53, 25, 2.7, 2.0],
-        [24, 7, 2.8, 2.0],
-        [50, 7, 2.6, 1.9],
-      ];
-      for (const [sx, sy, rx, ry] of spots) {
-        const minX = Math.floor(sx - rx - 1);
-        const maxX = Math.ceil(sx + rx + 1);
-        const minY = Math.max(0, Math.floor(sy - ry - 1));
-        const maxY = Math.min(h - 2, Math.ceil(sy + ry + 1));
-        for (let py = minY; py <= maxY; py++) {
-          for (let px = minX; px <= maxX; px++) {
-            const wx = ((px % w) + w) % w;
-            const dx = (px - sx) / rx;
-            const dy = (py - sy) / ry;
-            const d2 = dx * dx + dy * dy;
-            if (d2 <= 1.0) {
-              const rim = d2 > 0.65;
-              ctx.fillStyle = rim ? '#d8c2a0' : '#f4e6cb';
-              ctx.fillRect(wx, py, 1, 1);
-            }
-          }
-        }
-      }
-
-      // Dark outer rim trim
-      ctx.fillStyle = '#520b12';
-      ctx.fillRect(0, h - 2, w, 2);
-    },
-    textures
-  );
-
-  const gillTex = createPixelTexture(
-    48,
-    16,
-    (ctx, w, h) => {
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const rib = x % 3 === 0;
-          const outer = y > h - 4;
-          ctx.fillStyle = outer
-            ? rib
-              ? '#78343d'
-              : '#5b222a'
-            : rib
-            ? '#9c676b'
-            : '#4d2228';
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    },
-    textures
-  );
-
+  // 1. Procedural Pixel Textures (wizard-mushroom hat textures live inside protagonistHatBuilder.ts)
+  // Ultra-subtle matte velvet grain so crisp quad facets stay bold & unbroken like the reference
   const bodyTex = createPixelTexture(
-    16,
-    16,
+    8,
+    8,
     (ctx, w, h) => {
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const subtle = (x + y * 2) % 5 === 0;
-          ctx.fillStyle = subtle ? '#1b1a24' : '#111018';
+          const fine = (x + y * 3) % 7 === 0;
+          ctx.fillStyle = fine ? '#faf5fc' : '#ffffff';
           ctx.fillRect(x, y, 1, 1);
         }
       }
     },
     textures
+  );
+
+  // Crisp pixel-art rounded-oval glowing eye texture matching the golden-rimmed warm yellow eyes
+  const eyeTex = createPixelTexture(
+    10,
+    12,
+    (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const isCorner = (x: number, y: number) =>
+        (x === 0 || x === w - 1) && (y <= 1 || y >= h - 2) ||
+        (x === 1 || x === w - 2) && (y === 0 || y === h - 1);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (isCorner(x, y)) continue;
+          const border =
+            x === 0 ||
+            x === w - 1 ||
+            y === 0 ||
+            y === h - 1 ||
+            ((x === 1 || x === w - 2) && (y === 1 || y === h - 2));
+          ctx.fillStyle = border ? '#e8bc64' : '#fff8dc';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures,
+    THREE.ClampToEdgeWrapping,
+    THREE.ClampToEdgeWrapping
+  );
+
+  // Canvas & stitched leather matching the cozy-dark courier backpack palette
+  const canvasTex = createPixelTexture(
+    16,
+    16,
+    (ctx, w, h) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const seam = x === 0 || y === 0 || x === w - 1 || y === h - 1;
+          const weave = (x + y) % 2 === 0;
+          ctx.fillStyle = seam ? '#453523' : weave ? '#755f42' : '#634f36';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures,
+    THREE.RepeatWrapping,
+    THREE.RepeatWrapping
+  );
+
+  const leatherTex = createPixelTexture(
+    16,
+    16,
+    (ctx, w, h) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const stitch = (y === 2 || y === h - 3) && x % 3 === 1;
+          const grain = (x * 5 + y * 3) % 7 === 0;
+          ctx.fillStyle = stitch ? '#8c6137' : grain ? '#522f18' : '#3d210f';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    },
+    textures,
+    THREE.RepeatWrapping,
+    THREE.RepeatWrapping
   );
 
   const raincoatTex = createPixelTexture(
@@ -354,27 +1136,25 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     textures
   );
 
-  const bodyMat = makeSurfaceMat({
-    color: 0xffffff,
-    map: bodyTex,
-    emissive: 0x0d0c14,
-    emissiveIntensity: 0.42,
-  });
-
-  const capMat = makeSurfaceMat({
-    color: 0xffffff,
-    map: capTex,
-    emissive: 0x3b0b10,
-    emissiveIntensity: 0.34,
-  });
-
-  const gillMat = makeSurfaceMat({
-    color: 0xffffff,
-    map: gillTex,
-    emissive: 0x1d090d,
-    emissiveIntensity: 0.25,
-    side: THREE.DoubleSide,
-  });
+  // True per-quad flat-faceted dark plum-black body material:
+  // Zero uniform emissive so baked AO shadows under chin & crotch stay velvety black;
+  // subtle AO-multiplied cool-plum facetAmbient keeps facets richly legible even in dim cabin light.
+  const bodyMat = makeSurfaceMat(
+    {
+      color: 0xffffff,
+      map: bodyTex,
+      vertexColors: true,
+      flatShading: true,
+      emissive: 0x000000,
+    },
+    0.25,
+    {
+      flatFacet: true,
+      snapScale: 0.20,
+      facetAmbient: [0.46, 0.40, 0.56],
+      neutralLightBlend: 0.48,
+    }
+  );
 
   const pendantCordMat = makeSurfaceMat({
     color: 0x3d181e,
@@ -382,39 +1162,130 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     emissiveIntensity: 0.3,
   });
 
-  const pendantOrbMat = makeSurfaceMat({
-    color: 0xe68478,
-    emissive: 0x5c1820,
-    emissiveIntensity: 0.55,
-  });
-
   const eyeMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffe44d,
+      color: 0xffe666,
+      map: eyeTex,
+      alphaTest: 0.5,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const eyeCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff8c8,
       toneMapped: false,
     })
   );
 
-  const raincoatMat = makeSurfaceMat({
+  const canvasMat = makeSurfaceMat({
     color: 0xffffff,
-    map: raincoatTex,
-    emissive: 0x4d3808,
+    map: canvasTex,
+    emissive: 0x1e160d,
+    emissiveIntensity: 0.38,
+  });
+
+  const leatherMat = makeSurfaceMat({
+    color: 0xffffff,
+    map: leatherTex,
+    emissive: 0x180c06,
+    emissiveIntensity: 0.38,
+  });
+
+  const leatherDarkMat = makeSurfaceMat({
+    color: 0x2e170a,
+    emissive: 0x120904,
+    emissiveIntensity: 0.32,
+  });
+
+  const brassMat = makeSurfaceMat({
+    color: 0xcfa044,
+    emissive: 0x3b2a10,
     emissiveIntensity: 0.45,
   });
-  const raincoatTrimMat = makeSurfaceMat({ color: 0xb87614 });
 
-  const mushCoatMat = makeSurfaceMat({
-    color: 0xffffff,
-    map: mushCoatTex,
-    emissive: 0x2c180f,
-    emissiveIntensity: 0.42,
+  const bedrollMat = makeSurfaceMat({
+    color: 0x7a3430,
+    emissive: 0x240d0c,
+    emissiveIntensity: 0.34,
   });
+
+  const ropeMat = makeSurfaceMat({
+    color: 0xb39a6d,
+    emissive: 0x2b2316,
+    emissiveIntensity: 0.34,
+  });
+
+  const corkMat = makeSurfaceMat({
+    color: 0x9e6a3b,
+    emissive: 0x24170c,
+    emissiveIntensity: 0.28,
+  });
+
+  const vialTealMat = makeSurfaceMat({
+    color: 0x6ee7c8,
+    emissive: 0x208f72,
+    emissiveIntensity: 0.72,
+  });
+
+  const vialPurpleMat = makeSurfaceMat({
+    color: 0xc574ff,
+    emissive: 0x6e24b8,
+    emissiveIntensity: 0.74,
+  });
+
+  const charmCapMat = makeSurfaceMat({
+    color: 0xd94848,
+    emissive: 0x5c1414,
+    emissiveIntensity: 0.58,
+  });
+
+  const charmStemMat = makeSurfaceMat({
+    color: 0xe8d5b5,
+    emissive: 0x3a3224,
+    emissiveIntensity: 0.35,
+  });
+
+  const raincoatMat = makeSurfaceMat(
+    {
+      color: 0xffffff,
+      map: raincoatTex,
+      flatShading: true,
+      emissive: 0x4d3808,
+      emissiveIntensity: 0.38,
+      side: THREE.DoubleSide,
+    },
+    0.45,
+    { flatFacet: true, snapScale: 0.24 }
+  );
+  const raincoatTrimMat = makeSurfaceMat({
+    color: 0xb87614,
+    emissive: 0x362004,
+    emissiveIntensity: 0.35,
+  });
+
+  const mushCoatMat = makeSurfaceMat(
+    {
+      color: 0xffffff,
+      map: mushCoatTex,
+      flatShading: true,
+      emissive: 0x2c180f,
+      emissiveIntensity: 0.36,
+      side: THREE.DoubleSide,
+    },
+    0.45,
+    { flatFacet: true, snapScale: 0.24 }
+  );
   const mushGillMat = makeSurfaceMat({
     color: 0xcab28e,
     emissive: 0x332818,
-    emissiveIntensity: 0.3,
+    emissiveIntensity: 0.32,
   });
-  const mushCuffMat = makeSurfaceMat({ color: 0x6f5c3e });
+  const mushCuffMat = makeSurfaceMat({
+    color: 0x6f5c3e,
+    emissive: 0x211b10,
+    emissiveIntensity: 0.32,
+  });
 
   // 2. Scene Graph Hierarchy
   const group = new THREE.Group();
@@ -425,238 +1296,512 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   group.add(bodyRoot);
 
   const torsoGroup = new THREE.Group();
-  torsoGroup.position.set(0, 0.34, 0);
+  torsoGroup.name = 'protagonist_torso_pivot';
+  torsoGroup.position.set(0, PROTAGONIST_TORSO_BASE_Y, 0);
   bodyRoot.add(torsoGroup);
 
-  // Chubby rounded pear-like dark torso ("silhueta levemente arredondada ('fofa')")
-  const torsoProfile = [
-    new THREE.Vector2(0.01, 0.0),
-    new THREE.Vector2(0.16, 0.03),
-    new THREE.Vector2(0.235, 0.13),
-    new THREE.Vector2(0.242, 0.25),
-    new THREE.Vector2(0.21, 0.39),
-    new THREE.Vector2(0.155, 0.51),
-    new THREE.Vector2(0.02, 0.55),
-  ];
+  // Separate mesh/gear sub-group carries crouch squash-and-stretch so head/arms never suffer rotation shear
+  const torsoSquashGroup = new THREE.Group();
+  torsoSquashGroup.name = 'protagonist_torso_squash';
+  torsoGroup.add(torsoSquashGroup);
+
+  // Compact, plump, quad-faceted 8-sided dark plum torso (flat front panel, deep chin & pelvis AO)
   const torsoMesh = new THREE.Mesh(
-    trackGeo(new THREE.LatheGeometry(torsoProfile, 10)),
+    trackGeo(buildSculptedTorsoOrCoatGeometry('torso')),
     bodyMat
   );
-  torsoMesh.scale.set(1.04, 1.0, 0.94);
-  torsoGroup.add(torsoMesh);
+  torsoMesh.name = 'protagonist_torso_mesh';
+  torsoSquashGroup.add(torsoMesh);
 
-  // Rounded chibi head under mushroom shadow
+  // Deep-shaded tucked neck collar so head tilts never expose a seam gap
+  const neckRaw = new THREE.CylinderGeometry(0.088, 0.106, 0.068, 8);
+  neckRaw.rotateY(Math.PI / 8);
+  const neckMesh = new THREE.Mesh(
+    trackGeo(buildTriFacetedGeometry(neckRaw, true, 5, () => 0.18)),
+    bodyMat
+  );
+  neckMesh.position.set(0, 0.595, 0);
+  torsoSquashGroup.add(neckMesh);
+
+  // Big cute rounded, quad-faceted chibi head (10x6 quad bands with flat symmetric front face)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.52, 0);
+  headGroup.name = 'protagonist_head';
+  headGroup.position.set(0, PROTAGONIST_HEAD_BASE_Y, 0);
   torsoGroup.add(headGroup);
 
-  const headMesh = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.185, 10, 8)),
-    bodyMat
-  );
-  headMesh.position.set(0, 0.12, -0.01);
-  headMesh.scale.set(1.08, 0.94, 0.98);
+  const headMesh = new THREE.Mesh(trackGeo(buildSculptedChibiHeadGeometry()), bodyMat);
+  headMesh.name = 'protagonist_head_mesh';
+  headMesh.position.set(0, PROTAGONIST_HEAD_CENTER_Y, -0.004);
   headGroup.add(headMesh);
+  headMesh.updateMatrixWorld(true);
 
-  // Two small 1-pixel-style glowing yellow eyes facing local -Z
-  const eyeGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.042, 0.022));
-  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(-0.068, 0.115, -0.184);
-  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(0.068, 0.115, -0.184);
+  // Two small, softly-oval glowing warm-yellow pixel-art eyes seated flush on the lower-front face (-Z)
+  const eyeOuterGeo = trackGeo(new THREE.PlaneGeometry(0.068, 0.082));
+  eyeOuterGeo.rotateY(Math.PI); // face local -Z
+  const eyeCoreGeo = trackGeo(new THREE.PlaneGeometry(0.038, 0.050));
+  eyeCoreGeo.rotateY(Math.PI);
+  // Thin dark-gold backing rim gives crisp readability at 3/4 diagonal & profile angles without floating
+  const eyeRimGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.014, 8));
+  eyeRimGeo.rotateX(Math.PI * 0.5);
+  eyeRimGeo.scale(0.96, 1.14, 1.0);
+  const eyeRimMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf0c254,
+      toneMapped: false,
+    })
+  );
+
+  const eyeRay = new THREE.Raycaster();
+  group.updateMatrixWorld(true);
+  const buildEye = (side: -1 | 1): THREE.Mesh => {
+    const eyeX = side * 0.090;
+    const eyeY = PROTAGONIST_EYE_LOCAL_Y;
+    eyeRay.set(new THREE.Vector3(eyeX, PROTAGONIST_EYE_HEIGHT, -1.5), new THREE.Vector3(0, 0, 1));
+    const hit = eyeRay.intersectObject(headMesh, false)[0];
+    const faceZ = hit ? hit.point.z : -0.218;
+    const faceNormal =
+      hit && hit.face
+        ? hit.face.normal.clone().normalize()
+        : new THREE.Vector3(0, -0.04, -0.999).normalize();
+
+    const eye = new THREE.Mesh(eyeOuterGeo, eyeMat);
+    eye.name = side < 0 ? 'protagonist_eye_l' : 'protagonist_eye_r';
+    // Seat outer glowing tile flush along the exact facet normal (zero floating, zero z-fighting)
+    eye.position.set(eyeX, eyeY, faceZ).addScaledVector(faceNormal, 0.009);
+    eye.position.y = eyeY;
+    eye.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), faceNormal);
+
+    // Subtle slim rim tucked back into the head mesh so side/profile angles match the turnaround
+    const rim = new THREE.Mesh(eyeRimGeo, eyeRimMat);
+    rim.position.z = 0.0075;
+    // Bright creamy-white pixel core matching the reference mirror glow
+    const core = new THREE.Mesh(eyeCoreGeo, eyeCoreMat);
+    core.position.z = -0.0018;
+    eye.add(rim, core);
+    return eye;
+  };
+  const eyeL = buildEye(-1);
+  const eyeR = buildEye(1);
   headGroup.add(eyeL, eyeR);
 
-  // Giant Red Mushroom Hat (wide bell-conical cap + spotted dome + underside gills + 10 dangling pendants)
-  const capGroup = new THREE.Group();
-  capGroup.name = 'protagonist_mushroom_cap';
-  capGroup.position.set(0, 0.21, 0.01);
+  // Preserve the updated wizard-mushroom hat seated snugly over the upper forehead (never covering eyes)
+  const { capGroup, pendants } = buildWizardMushroomHat({
+    trackGeo,
+    trackMat,
+    makeSurfaceMat: (params, affineScale) => makeSurfaceMat(params, affineScale ?? 0.45),
+    createPixelTexture: (w, h, draw, wrapS, wrapT) =>
+      createPixelTexture(w, h, draw, textures, wrapS, wrapT),
+    hash2d,
+    pendantCordMat,
+  });
+  capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y, 0.01);
   headGroup.add(capGroup);
 
-  // Ordered bottom-to-top so Three.js LatheGeometry generates outward-facing normals and v=0 maps to the shaded brim
-  const capProfile = [
-    new THREE.Vector2(0.585, -0.015),
-    new THREE.Vector2(PROTAGONIST_CAP_RADIUS, 0.015),
-    new THREE.Vector2(0.575, 0.13),
-    new THREE.Vector2(0.45, 0.27),
-    new THREE.Vector2(0.29, 0.40),
-    new THREE.Vector2(0.13, 0.51),
-    new THREE.Vector2(0.015, 0.57),
-  ];
-  const capDome = new THREE.Mesh(
-    trackGeo(new THREE.LatheGeometry(capProfile, 14)),
-    capMat
+  // Short, sculpted, quad-faceted arms with soft shoulder/forearm volume & tapered pointed mitten hands
+  const armGeoL = trackGeo(buildSculptedArmGeometry(-1));
+  const armGeoR = trackGeo(buildSculptedArmGeometry(1));
+  const shoulderGeo = trackGeo(
+    buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.044, 0), true, 13, () => 0.72)
   );
-  capDome.name = 'protagonist_cap_dome';
-  capDome.scale.set(1.02, 1.0, 0.98);
-  capGroup.add(capDome);
 
-  // Concave underside gills canopy
-  const gillProfile = [
-    new THREE.Vector2(0.14, 0.05),
-    new THREE.Vector2(0.32, 0.035),
-    new THREE.Vector2(0.50, 0.01),
-    new THREE.Vector2(0.585, -0.015),
-  ];
-  const gillCanopy = new THREE.Mesh(
-    trackGeo(new THREE.LatheGeometry(gillProfile, 14)),
-    gillMat
-  );
-  gillCanopy.scale.set(1.02, 1.0, 0.98);
-  capGroup.add(gillCanopy);
-
-  // 10 Hanging Orb Pendants suspended from the outer rim
-  const pendants: ProtagonistPendantSlot[] = [];
-  const pendantBeadGeo = trackGeo(new THREE.OctahedronGeometry(0.034, 0));
-  for (let i = 0; i < PROTAGONIST_PENDANT_COUNT; i++) {
-    const angle = (i / PROTAGONIST_PENDANT_COUNT) * Math.PI * 2 + 0.18;
-    const rimR = 0.565;
-    const cordLen = 0.13 + (i % 3) * 0.034;
-
-    const pivot = new THREE.Group();
-    pivot.position.set(
-      Math.cos(angle) * rimR * 1.01,
-      -0.005,
-      Math.sin(angle) * rimR * 0.97
-    );
-
-    const cord = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.007, 0.007, cordLen, 4)),
-      pendantCordMat
-    );
-    cord.position.y = -cordLen * 0.5;
-
-    const orb = new THREE.Mesh(pendantBeadGeo, pendantOrbMat);
-    orb.position.y = -cordLen - 0.022;
-    orb.scale.set(1.0, 1.15, 1.0);
-
-    pivot.add(cord, orb);
-    capGroup.add(pivot);
-    pendants.push({
-      pivot,
-      angle,
-      phaseOffset: i * 0.87,
-      cordLen,
-    });
-  }
-
-  // Thinner Arms & Small Hands
   const buildArm = (side: -1 | 1): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.215, 0.43, -0.01);
-    const upper = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.038, 0.031, 0.31, 6)),
-      bodyMat
-    );
-    upper.position.y = -0.155;
-    const hand = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.042, 6, 5)),
-      bodyMat
-    );
-    hand.position.y = -0.32;
-    hand.scale.set(0.95, 1.1, 0.95);
-    pivot.add(upper, hand);
+    pivot.position.set(side * ARM_X_BARE, ARM_PIVOT_Y, ARM_PIVOT_Z);
+
+    const shoulderJoint = new THREE.Mesh(shoulderGeo, bodyMat);
+    shoulderJoint.position.set(-side * 0.014, -0.006, 0.0);
+
+    const limb = new THREE.Mesh(side < 0 ? armGeoL : armGeoR, bodyMat);
+    pivot.add(shoulderJoint, limb);
     torsoGroup.add(pivot);
     return pivot;
   };
   const armLPivot = buildArm(-1);
   const armRPivot = buildArm(1);
 
-  // Thinner Legs & Small Feet (hip at bodyRoot y = 0.36 -> foot sole at y = 0)
-  const buildLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.095, 0.36, 0.0);
+  // Short, sculpted chibi thighs, calves & defined flat-soled wedge feet (hip 0.345 -> sole 0.000)
+  const thighGeoL = trackGeo(buildSculptedThighGeometry(-1));
+  const thighGeoR = trackGeo(buildSculptedThighGeometry(1));
+  const shinGeoL = trackGeo(buildSculptedShinGeometry(-1));
+  const shinGeoR = trackGeo(buildSculptedShinGeometry(1));
+  const footGeo = trackGeo(buildSculptedFootGeometry());
 
-    const thigh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.046, 0.038, 0.18, 6)),
-      bodyMat
-    );
-    thigh.position.y = -0.09;
+  const buildLeg = (
+    side: -1 | 1
+  ): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.088, LEG_HIP_Y, 0.0);
+
+    const thigh = new THREE.Mesh(side < 0 ? thighGeoL : thighGeoR, bodyMat);
     hip.add(thigh);
 
     const knee = new THREE.Group();
-    knee.position.set(0, -0.175, 0);
+    knee.position.set(0, -LEG_THIGH_LEN, 0);
     hip.add(knee);
 
-    const shin = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.037, 0.031, 0.15, 6)),
-      bodyMat
-    );
-    shin.position.y = -0.075;
+    const shin = new THREE.Mesh(side < 0 ? shinGeoL : shinGeoR, bodyMat);
 
-    const foot = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.076, 0.048, 0.128)),
-      bodyMat
-    );
-    foot.position.set(0, -0.16, -0.025);
-    knee.add(shin, foot);
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -LEG_ANKLE_LEN, 0);
+    const foot = new THREE.Mesh(footGeo, bodyMat);
+    foot.name = side < 0 ? 'protagonist_foot_l' : 'protagonist_foot_r';
+    foot.position.set(0, 0, -0.024);
+    foot.rotation.y = -side * 0.08; // charming subtle natural outward toe stance
+    ankle.add(foot);
+    knee.add(shin, ankle);
 
     bodyRoot.add(hip);
-    return { hip, knee };
+    return { hip, knee, ankle };
   };
   const legL = buildLeg(-1);
   const legR = buildLeg(1);
 
-  // 3. Wearable Coat Overlays (attached to torso & arms so they move 1:1 with character poses!)
+  // 3. Compact Courier Backpack & Fitted Shoulder Straps (proportioned to the short plump chibi torso)
+  const backpackGroup = new THREE.Group();
+  backpackGroup.name = 'protagonist_backpack';
+  backpackGroup.position.set(0, PACK_CENTER_Y, PACK_Z_BARE);
+  backpackGroup.rotation.x = PACK_TILT_X;
+  torsoSquashGroup.add(backpackGroup);
+
+  const packDepth = 0.116;
+  const packBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.220, 0.194, packDepth)),
+    canvasMat
+  );
+  packBody.position.set(0, 0.0, packDepth * 0.5);
+  backpackGroup.add(packBody);
+
+  const packBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.226, 0.030, packDepth + 0.008)),
+    leatherDarkMat
+  );
+  packBase.position.set(0, -0.086, packDepth * 0.5 + 0.002);
+  backpackGroup.add(packBase);
+
+  const packFlapTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.230, 0.028, packDepth + 0.014)),
+    leatherMat
+  );
+  packFlapTop.position.set(0, 0.090, packDepth * 0.5 + 0.004);
+  const packFlapFront = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.222, 0.074, 0.020)),
+    leatherMat
+  );
+  packFlapFront.position.set(0, 0.052, packDepth + 0.005);
+  backpackGroup.add(packFlapTop, packFlapFront);
+
+  const strapStripGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.140, 0.012));
+  const smallBuckleGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.024, 0.016));
+  for (const sx of [-1, 1]) {
+    const strip = new THREE.Mesh(strapStripGeo, leatherDarkMat);
+    strip.position.set(sx * 0.062, 0.010, packDepth + 0.012);
+    const buckle = new THREE.Mesh(smallBuckleGeo, brassMat);
+    buckle.position.set(sx * 0.062, -0.026, packDepth + 0.016);
+    backpackGroup.add(strip, buckle);
+
+    const sidePocket = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.036, 0.090, 0.070)),
+      canvasMat
+    );
+    sidePocket.position.set(sx * 0.124, -0.020, packDepth * 0.54);
+    const sideFlap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.040, 0.022, 0.074)),
+      leatherMat
+    );
+    sideFlap.position.set(sx * 0.124, 0.024, packDepth * 0.54);
+    backpackGroup.add(sidePocket, sideFlap);
+  }
+
+  // Cozy rolled blanket tucked along the lower back face of the pack (above belt line)
+  const bedroll = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.030, 0.030, 0.214, 7)),
+    bedrollMat
+  );
+  bedroll.rotation.z = Math.PI * 0.5;
+  bedroll.position.set(0, -0.090, packDepth + 0.028);
+  backpackGroup.add(bedroll);
+  for (const sx of [-1, 1]) {
+    const tie = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.034, 0.034, 0.015, 7)),
+      leatherDarkMat
+    );
+    tie.rotation.z = Math.PI * 0.5;
+    tie.position.set(sx * 0.062, -0.090, packDepth + 0.028);
+    backpackGroup.add(tie);
+  }
+
+  const packLoop = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.014, 0.005, 4, 8, Math.PI)),
+    leatherDarkMat
+  );
+  packLoop.position.set(0, 0.104, packDepth * 0.38);
+  backpackGroup.add(packLoop);
+
+  // Fitted leather shoulder straps curving cleanly over the narrow shoulders down to the front belt
+  const buildShoulderStraps = (layer: ProtagonistCoatLayer): THREE.Group => {
+    const strapsGroup = new THREE.Group();
+    const clear = 0.012;
+    for (const sx of [-1, 1]) {
+      const pts: THREE.Vector3[] = [];
+      const arc: Array<[number, number, number]> = [
+        [0.30, 0.44, 1],
+        [0.41, 0.48, 1],
+        [0.52, 0.54, 1],
+        [0.578, 0.62, 0.22],
+        [0.578, 0.62, -0.22],
+        [0.51, 0.56, -1],
+        [0.40, 0.52, -1],
+        [0.30, 0.50, -1],
+        [0.210, 0.50, -1],
+      ];
+      for (const [y, xFrac, zSign] of arc) {
+        const r = sampleProtagonistSurfaceRadius(layer, y) + clear;
+        const rx = r * PROTAGONIST_TORSO_SCALE.x;
+        const rz = r * PROTAGONIST_TORSO_SCALE.z;
+        const bellyZ = evalTorsoBellyOffsetZ(y) * (zSign < 0 ? 1 : 0.35);
+        const x = sx * rx * xFrac;
+        const z = bellyZ + rz * Math.sqrt(Math.max(0.05, 1 - xFrac * xFrac)) * zSign;
+        pts.push(new THREE.Vector3(x, y, z));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const strapMesh = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(curve, 10, 0.012, 4, false)),
+        leatherMat
+      );
+      strapsGroup.add(strapMesh);
+
+      const rChest = sampleProtagonistSurfaceRadius(layer, 0.39) + clear + 0.005;
+      const clasp = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.022, 0.020, 0.015)),
+        brassMat
+      );
+      clasp.position.set(
+        sx * rChest * PROTAGONIST_TORSO_SCALE.x * 0.52,
+        0.39,
+        evalTorsoBellyOffsetZ(0.39) - rChest * PROTAGONIST_TORSO_SCALE.z * Math.sqrt(1 - 0.52 * 0.52)
+      );
+      strapsGroup.add(clasp);
+    }
+    return strapsGroup;
+  };
+  const strapsBare = buildShoulderStraps('torso');
+  const strapsRaincoat = buildShoulderStraps('raincoat');
+  const strapsMushroom = buildShoulderStraps('mushroom');
+  strapsRaincoat.visible = false;
+  strapsMushroom.visible = false;
+  torsoSquashGroup.add(strapsBare, strapsRaincoat, strapsMushroom);
+
+  // 4. Messenger Utility Belt & 5 Compact Swaying Hanging Items (aligned with flat-front 8-sided torso)
+  const beltGroup = new THREE.Group();
+  beltGroup.name = 'protagonist_belt';
+  beltGroup.position.set(0, PROTAGONIST_BELT_Y, 0);
+  torsoSquashGroup.add(beltGroup);
+
+  const beltBaseR = sampleProtagonistSurfaceRadius('torso', PROTAGONIST_BELT_Y) + 0.010;
+  const beltBandProfile = [
+    new THREE.Vector2(beltBaseR - 0.006, -0.019),
+    new THREE.Vector2(beltBaseR + 0.007, -0.017),
+    new THREE.Vector2(beltBaseR + 0.007, 0.017),
+    new THREE.Vector2(beltBaseR - 0.006, 0.019),
+  ];
+  const beltBand = new THREE.Mesh(
+    trackGeo(
+      new THREE.LatheGeometry(
+        beltBandProfile,
+        PROTAGONIST_TORSO_SEGMENTS,
+        Math.PI / PROTAGONIST_TORSO_SEGMENTS
+      )
+    ),
+    leatherMat
+  );
+  beltBand.scale.set(PROTAGONIST_TORSO_SCALE.x, 1.0, PROTAGONIST_TORSO_SCALE.z);
+  beltBand.position.z = evalTorsoBellyOffsetZ(PROTAGONIST_BELT_Y) * 0.65;
+  beltGroup.add(beltBand);
+
+  const beltBuckle = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.062, 0.048, 0.022)),
+    brassMat
+  );
+  beltBuckle.name = 'protagonist_belt_buckle';
+  const buckleCenter = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.030, 0.022, 0.026)),
+    leatherDarkMat
+  );
+  const buckleKeeper = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.015, 0.044, 0.024)),
+    leatherDarkMat
+  );
+  buckleKeeper.position.set(0.042, 0, 0.002);
+  beltBuckle.add(buckleCenter, buckleKeeper);
+  beltGroup.add(beltBuckle);
+
+  const beltItems: ProtagonistBeltItemSlot[] = [];
+
+  const registerBeltItem = (
+    id: ProtagonistBeltItemSlot['id'],
+    angleDeg: number,
+    baseRadialOffset: number,
+    phaseOffset: number,
+    baseOutwardTilt: number,
+    buildContent: (holder: THREE.Group) => void
+  ) => {
+    const angle = (angleDeg * Math.PI) / 180;
+    const pivot = new THREE.Group();
+    pivot.name = `protagonist_belt_item_${id}`;
+    const holder = new THREE.Group();
+    holder.rotation.y = Math.PI * 0.5 - angle;
+    holder.scale.setScalar(0.84);
+    buildContent(holder);
+    pivot.add(holder);
+    beltGroup.add(pivot);
+    beltItems.push({
+      id,
+      pivot,
+      angle,
+      phaseOffset,
+      baseRadialOffset,
+      baseOutwardTilt,
+    });
+  };
+
+  registerBeltItem('key', -68, 0.018, 0.2, 0.14, (h) => {
+    const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.014, 0.0045, 4, 6)), brassMat);
+    ring.position.set(0, -0.016, 0.008);
+    const bow = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.016, 0.0045, 4, 6)), brassMat);
+    bow.position.set(0, -0.040, 0.010);
+    const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0045, 0.0045, 0.056, 4)), brassMat);
+    shaft.position.set(0, -0.076, 0.010);
+    const toothA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.020, 0.009, 0.008)), brassMat);
+    toothA.position.set(0.010, -0.092, 0.010);
+    const toothB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.014, 0.008, 0.008)), brassMat);
+    toothB.position.set(0.007, -0.104, 0.010);
+    h.add(ring, bow, shaft, toothA, toothB);
+  });
+
+  registerBeltItem('pouch', -42, 0.020, 1.35, 0.12, (h) => {
+    const loop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.026, 0.015)), leatherDarkMat);
+    loop.position.set(0, -0.010, 0.008);
+    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.086, 0.078, 0.046)), leatherMat);
+    body.position.set(0, -0.058, 0.026);
+    const flap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.090, 0.034, 0.052)), leatherDarkMat);
+    flap.position.set(0, -0.030, 0.028);
+    const clasp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.015)), brassMat);
+    clasp.position.set(0, -0.048, 0.052);
+    h.add(loop, body, flap, clasp);
+  });
+
+  // Twin glowing potion vials (teal + purple) matching the mirror reference image
+  registerBeltItem('vial', -134, 0.022, 2.45, 0.14, (h) => {
+    const addBottle = (ox: number, oy: number, oz: number, rotZ: number, mat: THREE.Material, scale: number) => {
+      const b = new THREE.Group();
+      b.position.set(ox, oy, oz);
+      b.rotation.z = rotZ;
+      b.scale.setScalar(scale);
+      const strap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.017, 0.017, 0.020, 6)), leatherDarkMat);
+      strap.position.set(0, -0.028, 0);
+      const cork = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.010, 0.018, 5)), corkMat);
+      cork.position.set(0, -0.012, 0);
+      const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.017, 0.022, 6)), brassMat);
+      neck.position.set(0, -0.032, 0);
+      const bulb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.034, 1)), mat);
+      bulb.position.set(0, -0.068, 0);
+      b.add(strap, cork, neck, bulb);
+      h.add(b);
+    };
+    addBottle(-0.024, -0.002, 0.020, 0.14, vialTealMat, 0.88);
+    addBottle(0.026, -0.012, 0.024, -0.10, vialPurpleMat, 0.96);
+  });
+
+  registerBeltItem('rope', 130, 0.020, 3.6, 0.12, (h) => {
+    const tie = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.024, 0.018)), leatherDarkMat);
+    tie.position.set(0, -0.014, 0.012);
+    const coilA = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.038, 0.013, 5, 8)), ropeMat);
+    coilA.position.set(0, -0.054, 0.020);
+    const coilB = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.025, 0.011, 5, 8)), ropeMat);
+    coilB.position.set(0, -0.054, 0.028);
+    h.add(tie, coilA, coilB);
+  });
+
+  registerBeltItem('charm', 50, 0.018, 4.75, 0.16, (h) => {
+    const cord = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0045, 0.0045, 0.044, 4)), pendantCordMat);
+    cord.position.set(0, -0.024, 0.010);
+    const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.010, 0.013, 0.024, 5)), charmStemMat);
+    stem.position.set(0, -0.062, 0.012);
+    const cap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.025, 0.022, 6)), charmCapMat);
+    cap.position.set(0, -0.044, 0.012);
+    const bead = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.009, 0)), brassMat);
+    bead.position.set(0, -0.032, 0.012);
+    h.add(cord, stem, cap, bead);
+  });
+
+  // 5. Wearable Coat Overlays (matching flat-front 8-sided quad-faceted shells with >= 0.048m / 0.058m clearance)
   // A. Yellow Oilskin Raincoat
   const raincoatGroup = new THREE.Group();
   raincoatGroup.name = 'protagonist_raincoat';
   raincoatGroup.visible = false;
 
-  const rcSkirt = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.185, 0.275, 0.56, 10)),
+  const rcShell = new THREE.Mesh(
+    trackGeo(buildSculptedTorsoOrCoatGeometry('raincoat')),
     raincoatMat
   );
-  rcSkirt.position.set(0, 0.25, 0.0);
-  rcSkirt.scale.set(1.06, 1.0, 0.96);
-
-  const rcShoulders = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.41, 0.13, 0.26)),
-    raincoatMat
-  );
-  rcShoulders.position.set(0, 0.45, 0.0);
+  rcShell.name = 'protagonist_raincoat_shell';
 
   const rcCollar = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.18, 0.21, 0.06, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.132, 0.174, 0.048, 8)),
     raincoatTrimMat
   );
-  rcCollar.position.set(0, 0.525, 0.0);
+  rcCollar.position.set(0, 0.604, 0.0);
+  rcCollar.rotation.y = Math.PI / 8;
+  rcCollar.scale.set(1.00, 1.0, 0.88);
 
+  // Folded hood resting cleanly above the tilted backpack top (~0.515 local)
   const rcBackHood = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.24, 0.15, 0.12)),
+    trackGeo(buildTriFacetedGeometry(new THREE.BoxGeometry(0.20, 0.052, 0.084), false)),
     raincoatMat
   );
-  rcBackHood.position.set(0, 0.49, 0.16);
-  rcBackHood.rotation.x = 0.28;
+  rcBackHood.name = 'protagonist_raincoat_hood';
+  rcBackHood.position.set(0, 0.598, 0.148);
+  rcBackHood.rotation.x = 0.16;
 
-  raincoatGroup.add(rcSkirt, rcShoulders, rcCollar, rcBackHood);
-  for (let b = 0; b < 3; b++) {
+  raincoatGroup.add(rcShell, rcCollar, rcBackHood);
+  for (const by of [0.47, 0.34, 0.11]) {
+    const frontZ = sampleProtagonistFlatPanelZ('raincoat', by, 'front');
     const btn = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.034, 0.034, 0.032)),
+      trackGeo(new THREE.BoxGeometry(0.028, 0.028, 0.020)),
       raincoatTrimMat
     );
-    btn.position.set(0, 0.39 - b * 0.125, -0.22 - b * 0.015);
+    btn.position.set(0, by, frontZ - 0.011);
     raincoatGroup.add(btn);
   }
-  torsoGroup.add(raincoatGroup);
+  torsoSquashGroup.add(raincoatGroup);
 
-  const buildRaincoatSleeve = (): THREE.Group => {
+  const buildRaincoatSleeve = (side: -1 | 1): THREE.Group => {
     const g = new THREE.Group();
     g.visible = false;
-    const sleeve = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.056, 0.068, 0.26, 6)),
+    const cap = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.068, 0), false)),
       raincoatMat
     );
-    sleeve.position.y = -0.13;
+    cap.position.set(-side * 0.020, -0.008, 0.0);
+    cap.scale.set(1.10, 0.96, 1.0);
+    const sleeveRaw = new THREE.CylinderGeometry(0.056, 0.068, 0.256, 6);
+    sleeveRaw.rotateY(Math.PI / 6);
+    const sleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(sleeveRaw, false)),
+      raincoatMat
+    );
+    sleeve.position.y = -0.136;
     const cuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.069, 0.069, 0.036, 6)),
+      trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.036, 6)),
       raincoatTrimMat
     );
-    cuff.position.y = -0.255;
-    g.add(sleeve, cuff);
+    cuff.rotation.y = Math.PI / 6;
+    cuff.position.y = -0.262;
+    g.add(cap, sleeve, cuff);
     return g;
   };
-  const raincoatSleeveL = buildRaincoatSleeve();
-  const raincoatSleeveR = buildRaincoatSleeve();
+  const raincoatSleeveL = buildRaincoatSleeve(-1);
+  const raincoatSleeveR = buildRaincoatSleeve(1);
   armLPivot.add(raincoatSleeveL);
   armRPivot.add(raincoatSleeveR);
 
@@ -665,63 +1810,126 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   mushroomCoatGroup.name = 'protagonist_mushroom_coat';
   mushroomCoatGroup.visible = false;
 
-  const mcSkirt = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.185, 0.285, 0.57, 10)),
+  const mcShell = new THREE.Mesh(
+    trackGeo(buildSculptedTorsoOrCoatGeometry('mushroom')),
     mushCoatMat
   );
-  mcSkirt.position.set(0, 0.245, 0.0);
-  mcSkirt.scale.set(1.07, 1.0, 0.97);
-
-  const mcShoulders = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.41, 0.12, 0.26)),
-    mushCoatMat
-  );
-  mcShoulders.position.set(0, 0.45, 0.0);
+  mcShell.name = 'protagonist_mushroom_coat_shell';
 
   const mcGillCollar = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.22, 0.27, 0.065, 10)),
+    trackGeo(new THREE.CylinderGeometry(0.146, 0.214, 0.046, 8)),
     mushGillMat
   );
-  mcGillCollar.position.set(0, 0.52, 0.0);
+  mcGillCollar.position.set(0, 0.604, 0.0);
+  mcGillCollar.rotation.y = Math.PI / 8;
+  mcGillCollar.scale.set(1.02, 1.0, 0.88);
 
+  const mcMantleRaw = new THREE.CylinderGeometry(0.150, 0.226, 0.048, 8);
+  mcMantleRaw.rotateY(Math.PI / 8);
   const mcBackMantle = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.14, 0.24, 0.14, 8)),
+    trackGeo(buildTriFacetedGeometry(mcMantleRaw, false)),
     mushCoatMat
   );
-  mcBackMantle.position.set(0, 0.46, 0.11);
-  mcBackMantle.rotation.x = 0.25;
+  mcBackMantle.name = 'protagonist_mushroom_coat_mantle';
+  mcBackMantle.position.set(0, 0.596, 0.012);
+  mcBackMantle.scale.set(1.02, 1.0, 0.90);
 
-  mushroomCoatGroup.add(mcSkirt, mcShoulders, mcGillCollar, mcBackMantle);
-  for (let b = 0; b < 3; b++) {
+  mushroomCoatGroup.add(mcShell, mcGillCollar, mcBackMantle);
+  for (const by of [0.47, 0.34, 0.10]) {
+    const frontZ = sampleProtagonistFlatPanelZ('mushroom', by, 'front');
     const toggle = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.042, 0.032, 0.032)),
+      trackGeo(new THREE.BoxGeometry(0.038, 0.024, 0.020)),
       mushGillMat
     );
-    toggle.position.set(0, 0.39 - b * 0.125, -0.225 - b * 0.015);
+    toggle.position.set(0, by, frontZ - 0.011);
     mushroomCoatGroup.add(toggle);
   }
-  torsoGroup.add(mushroomCoatGroup);
+  torsoSquashGroup.add(mushroomCoatGroup);
 
-  const buildMushroomSleeve = (): THREE.Group => {
+  const buildMushroomSleeve = (side: -1 | 1): THREE.Group => {
     const g = new THREE.Group();
     g.visible = false;
-    const sleeve = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.056, 0.068, 0.25, 6)),
+    const cap = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.072, 0), false)),
       mushCoatMat
     );
-    sleeve.position.y = -0.125;
+    cap.position.set(-side * 0.022, -0.008, 0.0);
+    cap.scale.set(1.12, 0.96, 1.0);
+    const sleeveRaw = new THREE.CylinderGeometry(0.058, 0.072, 0.250, 6);
+    sleeveRaw.rotateY(Math.PI / 6);
+    const sleeve = new THREE.Mesh(
+      trackGeo(buildTriFacetedGeometry(sleeveRaw, false)),
+      mushCoatMat
+    );
+    sleeve.position.y = -0.132;
     const cuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.052, 6)),
+      trackGeo(new THREE.CylinderGeometry(0.076, 0.076, 0.040, 6)),
       mushCuffMat
     );
-    cuff.position.y = -0.245;
-    g.add(sleeve, cuff);
+    cuff.rotation.y = Math.PI / 6;
+    cuff.position.y = -0.258;
+    g.add(cap, sleeve, cuff);
     return g;
   };
-  const mushroomSleeveL = buildMushroomSleeve();
-  const mushroomSleeveR = buildMushroomSleeve();
+  const mushroomSleeveL = buildMushroomSleeve(-1);
+  const mushroomSleeveR = buildMushroomSleeve(1);
   armLPivot.add(mushroomSleeveL);
   armRPivot.add(mushroomSleeveR);
+
+  // 6. Dynamic Equipment Fitting & Pose Updates (zero per-frame allocations)
+  let activeLayer: ProtagonistCoatLayer = 'torso';
+
+  const layoutBeltAndGear = (layer: ProtagonistCoatLayer) => {
+    const surfaceBeltR = sampleProtagonistSurfaceRadius(layer, PROTAGONIST_BELT_Y);
+    const targetBandR = surfaceBeltR + 0.010;
+    const mult = targetBandR / beltBaseR;
+    const bellyZ = evalTorsoBellyOffsetZ(PROTAGONIST_BELT_Y);
+    beltBand.scale.set(
+      PROTAGONIST_TORSO_SCALE.x * mult,
+      1.0,
+      PROTAGONIST_TORSO_SCALE.z * mult
+    );
+    beltBand.position.z = bellyZ * 0.65;
+
+    const frontBeltZ =
+      sampleProtagonistFlatPanelZ(layer, PROTAGONIST_BELT_Y, 'front') -
+      0.010 * PROTAGONIST_TORSO_SCALE.z * PROTAGONIST_FLAT_FACE_COS;
+    beltBuckle.position.set(0, 0, frontBeltZ - 0.010);
+
+    for (let i = 0; i < beltItems.length; i++) {
+      const item = beltItems[i];
+      const itemR = targetBandR + item.baseRadialOffset;
+      const sinA = Math.sin(item.angle);
+      const zShift = sinA < 0 ? bellyZ : bellyZ * 0.35;
+      item.pivot.position.set(
+        Math.cos(item.angle) * itemR * PROTAGONIST_TORSO_SCALE.x,
+        -0.008,
+        zShift + sinA * itemR * PROTAGONIST_TORSO_SCALE.z
+      );
+    }
+
+    const packZ =
+      layer === 'raincoat'
+        ? PACK_Z_RAINCOAT
+        : layer === 'mushroom'
+        ? PACK_Z_MUSHROOM
+        : PACK_Z_BARE;
+    backpackGroup.position.set(0, PACK_CENTER_Y, packZ);
+    strapsBare.visible = layer === 'torso';
+    strapsRaincoat.visible = layer === 'raincoat';
+    strapsMushroom.visible = layer === 'mushroom';
+
+    const armX =
+      layer === 'raincoat'
+        ? ARM_X_RAINCOAT
+        : layer === 'mushroom'
+        ? ARM_X_MUSHROOM
+        : ARM_X_BARE;
+    armLPivot.position.x = -armX;
+    armRPivot.position.x = armX;
+  };
+
+  layoutBeltAndGear('torso');
 
   const syncEquipment = (wearingRaincoat: boolean, wearingMushroomCoat: boolean) => {
     const showRain = Boolean(wearingRaincoat);
@@ -732,15 +1940,44 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     mushroomCoatGroup.visible = showMush;
     mushroomSleeveL.visible = showMush;
     mushroomSleeveR.visible = showMush;
+
+    const nextLayer: ProtagonistCoatLayer = showRain
+      ? 'raincoat'
+      : showMush
+      ? 'mushroom'
+      : 'torso';
+    if (nextLayer !== activeLayer) {
+      activeLayer = nextLayer;
+      layoutBeltAndGear(nextLayer);
+    }
   };
 
   const updatePose = (input: ProtagonistPoseInput) => {
-    const pose = evaluateProtagonistPose(input);
+    const pose =
+      input.wearingCoat === undefined && activeLayer !== 'torso'
+        ? evaluateProtagonistPose({
+            elapsed: input.elapsed,
+            walkDistance: input.walkDistance,
+            horizontalSpeed: input.horizontalSpeed,
+            sprinting: input.sprinting,
+            crouching: input.crouching,
+            crouchAmount: input.crouchAmount,
+            wearingCoat: true,
+            turnDeltaYaw: input.turnDeltaYaw,
+          })
+        : evaluateProtagonistPose(input);
+
     bodyRoot.position.y = pose.bodyOffsetY;
-    torsoGroup.rotation.set(pose.torsoPitch, 0, pose.torsoRoll);
-    headGroup.rotation.set(pose.headPitch, 0, 0);
+    torsoGroup.rotation.set(pose.torsoPitch, pose.torsoYaw, pose.torsoRoll);
+    torsoSquashGroup.scale.set(pose.torsoSquashXZ, pose.torsoSquashY, pose.torsoSquashXZ);
+
+    headGroup.position.y = PROTAGONIST_HEAD_BASE_Y * pose.torsoSquashY;
+    headGroup.rotation.set(pose.headPitch, -pose.torsoYaw * 0.55, pose.headRoll);
     capGroup.rotation.set(pose.hatPitch, 0, pose.hatRoll);
 
+    const armY = ARM_PIVOT_Y * pose.torsoSquashY;
+    armLPivot.position.y = armY;
+    armRPivot.position.y = armY;
     armLPivot.rotation.set(pose.armLRotX, 0, -pose.armSpreadZ);
     armRPivot.rotation.set(pose.armRRotX, 0, pose.armSpreadZ);
 
@@ -748,16 +1985,45 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     legR.hip.rotation.set(pose.legRRotX, 0, 0);
     legL.knee.rotation.set(pose.kneeLRotX, 0, 0);
     legR.knee.rotation.set(pose.kneeRRotX, 0, 0);
+    legL.ankle.rotation.set(pose.ankleCrouchRotX, 0, 0);
+    legR.ankle.rotation.set(pose.ankleCrouchRotX, 0, 0);
 
+    // Subtle breathing, ambient breeze, stride inertia, and turn lean for all hat & brooch pendants
+    const windPhase = input.elapsed * 1.35;
     for (let i = 0; i < pendants.length; i++) {
       const p = pendants[i];
-      const swayA = Math.sin(input.elapsed * 2.6 + p.phaseOffset) * pose.pendantSwingBase;
-      const swayB = Math.cos(pose.stridePhase + p.phaseOffset) * 0.16 * pose.moveWeight;
+      const sc = p.swayScale;
+      const windX = Math.sin(windPhase + p.angle * 0.65) * 0.036 * sc;
+      const windZ = Math.cos(windPhase * 0.82 + p.phaseOffset * 0.5) * 0.042 * sc;
+      const flutter = Math.sin(input.elapsed * 3.1 + p.phaseOffset) * 0.015 * sc;
+      const swayA =
+        Math.sin(input.elapsed * 2.5 + p.phaseOffset) * pose.pendantSwingBase * sc;
+      const swayB =
+        Math.cos(pose.stridePhase + p.phaseOffset) * 0.16 * pose.moveWeight * sc;
       p.pivot.rotation.set(
-        swayA * Math.sin(p.angle) + swayB * 0.65,
+        swayA * Math.sin(p.angle) + swayB * 0.72 + windX + flutter * 0.5,
         0,
-        swayA * Math.cos(p.angle) + pose.pendantSideLean
+        swayA * Math.cos(p.angle) + pose.pendantSideLean * sc + windZ + flutter
       );
+    }
+
+    // Subtle pendulum sway for compact belt items biased outward so they never dip into the coat
+    const invSquashY = 1 / pose.torsoSquashY;
+    for (let i = 0; i < beltItems.length; i++) {
+      const item = beltItems[i];
+      const cosA = Math.cos(item.angle);
+      const sinA = Math.sin(item.angle);
+      const swayA =
+        Math.sin(input.elapsed * 2.9 + item.phaseOffset) * pose.beltItemSwingBase;
+      const swayB =
+        Math.cos(pose.stridePhase + item.phaseOffset) * 0.13 * pose.moveWeight;
+      const outward = item.baseOutwardTilt + Math.abs(swayA) * 0.35 + Math.abs(swayB) * 0.25;
+      item.pivot.rotation.set(
+        -outward * sinA + swayB * 0.45,
+        0,
+        outward * cosA + swayA * 0.55 + pose.pendantSideLean * 0.5
+      );
+      item.pivot.scale.set(1, invSquashY, 1);
     }
   };
 
@@ -776,6 +2042,10 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     eyeL,
     eyeR,
     pendants,
+    backpackGroup,
+    beltGroup,
+    beltBuckle,
+    beltItems,
     raincoatGroup,
     raincoatSleeveL,
     raincoatSleeveR,

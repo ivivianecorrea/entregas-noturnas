@@ -50,7 +50,8 @@ export const WAKE_STAND_POS = {
   pitch: -0.05,
 } as const;
 
-const STAND_EYE_HEIGHT = 1.68;
+// Matches +0.20m raised cabin floorboards + PLAYER_EYE_HEIGHT (1.08m) for a seamless wake transition
+const STAND_EYE_HEIGHT = 1.28;
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -186,7 +187,7 @@ export function evaluateWakeCutscenePose(elapsedRaw: number): WakeCutscenePose {
     z: WAKE_BED_PILLOW_POS.z,
   };
   const pillowAwakePos = { x: -2.28, y: 0.91, z: 2.86 };
-  const sitEdgePos = { x: -1.62, y: 1.38, z: 2.44 };
+  const sitEdgePos = { x: -1.62, y: 1.16, z: 2.44 };
   const standEndPos = { x: WAKE_STAND_POS.x, y: STAND_EYE_HEIGHT, z: WAKE_STAND_POS.z };
 
   let cameraPos: { x: number; y: number; z: number } = { ...pillowStartPos };

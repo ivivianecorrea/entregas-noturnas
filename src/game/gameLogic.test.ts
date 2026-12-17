@@ -7,9 +7,22 @@ import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual 
 import {
   buildProtagonistModel,
   evaluateProtagonistPose,
+  evalWizardHatCenterline,
+  evalWizardHatSurface,
+  PROTAGONIST_BELT_ITEM_COUNT,
+  PROTAGONIST_BELT_Y,
+  PROTAGONIST_CAP_BASE_Y,
   PROTAGONIST_CAP_RADIUS,
+  PROTAGONIST_EYE_HEIGHT,
+  PROTAGONIST_HEAD_BASE_Y,
+  PROTAGONIST_HEAD_CENTER_Y,
+  PROTAGONIST_HEAD_RADII,
   PROTAGONIST_HEIGHT,
   PROTAGONIST_PENDANT_COUNT,
+  PROTAGONIST_TORSO_BASE_Y,
+  PROTAGONIST_TORSO_SCALE,
+  sampleProtagonistFlatPanelZ,
+  sampleProtagonistSurfaceRadius,
 } from './protagonistBuilder';
 import {
   CABIN_MIRROR_COLLIDER,
@@ -18,6 +31,9 @@ import {
   createMirrorReflectionWorkspace,
   MIRROR_INSPECT_AVATAR_DIST,
   MIRROR_INSPECT_CAM_DIST,
+  MIRROR_INSPECT_EYE_HEIGHT,
+  MIRROR_INSPECT_FOV,
+  MIRROR_INSPECT_LOOK_Y,
   updateMirrorReflectionCamera,
 } from './cabinMirror';
 import {
@@ -4498,7 +4514,7 @@ test('cabin wake-up cutscene flows through sleeping on side, 2 first-person blin
   const standingEnd = evaluateWakeCutscenePose(WAKE_CUTSCENE_TOTAL_DURATION);
   assert.equal(standingEnd.standProgress, 1);
   assert.ok(Math.abs(standingEnd.cameraPos.x - WAKE_STAND_POS.x) < 0.001);
-  assert.ok(Math.abs(standingEnd.cameraPos.y - 1.68) < 0.001);
+  assert.ok(Math.abs(standingEnd.cameraPos.y - 1.28) < 0.001);
   assert.ok(Math.abs(standingEnd.cameraPos.z - WAKE_STAND_POS.z) < 0.001);
   assert.ok(Math.abs(standingEnd.cameraEuler.roll) < 0.001);
   assert.ok(Math.abs(standingEnd.cameraEuler.yaw - WAKE_STAND_POS.yaw) < 0.001);
@@ -8171,8 +8187,8 @@ test('world signposts keep posts clear of text faces and stay lowered to comfort
     'Crossroads front/back text planes must sit cleanly proud of backing board surface'
   );
   assert.ok(
-    CROSSROADS_SIGNPOST_LAYOUT.boardCenterY < PLAYER_EYE_HEIGHT,
-    'Crossroads signpost center must be lowered below player eye height'
+    CROSSROADS_SIGNPOST_LAYOUT.boardCenterY <= PLAYER_EYE_HEIGHT + 0.40,
+    'Crossroads signpost center stays at comfortable reading height near the lowered player eye height'
   );
 
   // Town entrance and central plaza signposts: posts stay strictly behind backing boards while text sits forward
@@ -8188,8 +8204,8 @@ test('world signposts keep posts clear of text faces and stay lowered to comfort
       `${name} town signpost text plane (${cfg.textOffsetZ}) must sit in front of backing board (${cfg.boardDepth * 0.5})`
     );
     assert.ok(
-      cfg.boardCenterY < PLAYER_EYE_HEIGHT,
-      `${name} town signpost center (${cfg.boardCenterY}) must be lowered below player eye height (${PLAYER_EYE_HEIGHT})`
+      cfg.boardCenterY <= PLAYER_EYE_HEIGHT + 0.40,
+      `${name} town signpost center (${cfg.boardCenterY}) stays at comfortable reading height near player eye height (${PLAYER_EYE_HEIGHT})`
     );
   }
 });
@@ -14172,51 +14188,377 @@ test('planting menu and all non-parchment menus use frosted dark panels with whi
   );
 });
 
-test('protagonist model builds headlessly with outward mushroom cap normals, 10 pendants, two yellow eyes, grounded crouch pose, and coat toggles', () => {
-  assert.equal(PROTAGONIST_PENDANT_COUNT, 10);
-  assert.ok(PROTAGONIST_HEIGHT > 1.5 && PROTAGONIST_HEIGHT < 1.8);
+test('protagonist model uses compact quad-faceted plum chibi body, eye-level flush glowing eyes, grounded crouch, wizard-mushroom hat with 13 pendants, refitted backpack & belt, and non-clipping coats', () => {
+  assert.equal(PROTAGONIST_PENDANT_COUNT, 13);
+  assert.equal(PROTAGONIST_BELT_ITEM_COUNT, 5);
+  assert.equal(
+    PROTAGONIST_EYE_HEIGHT,
+    1.08,
+    `Protagonist eye height (${PROTAGONIST_EYE_HEIGHT}) must match 1.08m`
+  );
+  assert.equal(
+    PROTAGONIST_EYE_HEIGHT,
+    PLAYER_EYE_HEIGHT,
+    `Protagonist eye height (${PROTAGONIST_EYE_HEIGHT}) must match first-person PLAYER_EYE_HEIGHT (${PLAYER_EYE_HEIGHT})`
+  );
+  assert.ok(
+    PROTAGONIST_EYE_HEIGHT > 1.00 && PROTAGONIST_EYE_HEIGHT < 1.15,
+    `Protagonist eye height (${PROTAGONIST_EYE_HEIGHT}) stays aligned with slightly elongated torso proportions`
+  );
+  assert.ok(
+    PROTAGONIST_HEIGHT > 1.60 && PROTAGONIST_HEIGHT < 1.82,
+    `Protagonist (${PROTAGONIST_HEIGHT}) fits cleanly inside the cabin and full-body mirror frame`
+  );
+  assert.ok(
+    PROTAGONIST_CAP_BASE_Y <= 0.25 && PROTAGONIST_CAP_BASE_Y >= 0.22,
+    `Mushroom hat (${PROTAGONIST_CAP_BASE_Y}) seats deeply on the upper head`
+  );
 
   const model = buildProtagonistModel();
   try {
-    assert.equal(model.pendants.length, 10);
+    assert.equal(model.pendants.length, 13);
+    assert.equal(model.beltItems.length, 5);
+    assert.ok(model.backpackGroup && model.beltGroup && model.beltBuckle);
     assert.ok(model.eyeL && model.eyeR);
     assert.ok(model.eyeL.position.z < 0 && model.eyeR.position.z < 0, 'Eyes face forward (-Z)');
     assert.ok(model.eyeL.position.x < 0 && model.eyeR.position.x > 0, 'Eyes sit left/right symmetrically');
     const eyeMat = model.eyeL.material as THREE.MeshBasicMaterial;
-    assert.equal(eyeMat.color.getHex(), 0xffe44d, 'Eyes are glowing yellow');
+    assert.equal(eyeMat.color.getHex(), 0xffe666, 'Eyes are glowing warm yellow');
 
-    const capDome = model.capGroup.getObjectByName('protagonist_cap_dome') as THREE.Mesh | undefined;
-    assert.ok(capDome, 'Mushroom cap dome mesh exists');
-    const pos = capDome.geometry.attributes.position;
-    const norm = capDome.geometry.attributes.normal;
-    let outwardCount = 0;
-    let checked = 0;
-    for (let i = 0; i < pos.count; i++) {
-      const r = Math.hypot(pos.getX(i), pos.getZ(i));
-      if (r > 0.1) {
-        checked++;
-        const radialDot = pos.getX(i) * norm.getX(i) + pos.getZ(i) * norm.getZ(i);
-        if (radialDot > 0) outwardCount++;
+    // Head & torso must be non-indexed flat-faceted meshes with baked plum-black vertex colors for the PS1 Gouraud shader
+    const headMesh = model.group.getObjectByName('protagonist_head_mesh') as THREE.Mesh | undefined;
+    const torsoMesh = model.group.getObjectByName('protagonist_torso_mesh') as THREE.Mesh | undefined;
+    assert.ok(headMesh && torsoMesh, 'Head and torso meshes exist');
+    assert.equal(headMesh.geometry.index, null, 'Head geometry is non-indexed for crisp PS1 facets');
+    assert.equal(torsoMesh.geometry.index, null, 'Torso geometry is non-indexed for crisp PS1 facets');
+    assert.ok(headMesh.geometry.attributes.color, 'Head geometry carries baked per-facet plum vertex colors');
+    assert.ok(torsoMesh.geometry.attributes.color, 'Torso geometry carries baked per-facet plum vertex colors');
+    assert.ok(headMesh.geometry.attributes.aFacetCenter, 'Head geometry carries per-facet aFacetCenter centroids');
+    assert.ok(torsoMesh.geometry.attributes.aFacetCenter, 'Torso geometry carries per-facet aFacetCenter centroids');
+
+    // Neutral standing pose: eyes align strictly with PROTAGONIST_EYE_HEIGHT, sit flush on the front face, and feet rest flush at y = 0
+    model.updatePose({
+      elapsed: 0,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+      crouchAmount: 0,
+    });
+    model.group.updateMatrixWorld(true);
+    const eyePosL = new THREE.Vector3();
+    const eyePosR = new THREE.Vector3();
+    model.eyeL.getWorldPosition(eyePosL);
+    model.eyeR.getWorldPosition(eyePosR);
+    assert.ok(
+      Math.abs(eyePosL.y - PROTAGONIST_EYE_HEIGHT) < 0.002 &&
+        Math.abs(eyePosR.y - PROTAGONIST_EYE_HEIGHT) < 0.002,
+      `Standing eyes (${eyePosL.y.toFixed(4)}) must match PROTAGONIST_EYE_HEIGHT (${PROTAGONIST_EYE_HEIGHT})`
+    );
+    const headBox = new THREE.Box3().setFromObject(headMesh);
+    const headSize = new THREE.Vector3();
+    const torsoSize = new THREE.Vector3();
+    headBox.getSize(headSize);
+    new THREE.Box3().setFromObject(torsoMesh).getSize(torsoSize);
+    assert.ok(
+      eyePosL.y < (headBox.min.y + headBox.max.y) * 0.5,
+      `Eyes (${eyePosL.y.toFixed(4)}) sit in the lower half of the chibi head`
+    );
+    assert.ok(
+      headSize.y >= headSize.x * 0.82 && headSize.y <= headSize.x * 1.10,
+      `Head stays rounded and compact without vertical stretching (W=${headSize.x.toFixed(3)}, H=${headSize.y.toFixed(3)})`
+    );
+    assert.equal(PROTAGONIST_TORSO_BASE_Y, 0.275, 'Leg height remains unchanged at 0.275m torso base');
+    assert.ok(
+      torsoSize.x < headSize.x * 0.75 && torsoSize.y > 0.56 && torsoSize.y < 0.68,
+      `Torso is slightly elongated while staying compact and rounded (torsoW=${torsoSize.x.toFixed(3)}, torsoH=${torsoSize.y.toFixed(3)}, legsH=${PROTAGONIST_TORSO_BASE_Y})`
+    );
+    const faceRay = new THREE.Raycaster(new THREE.Vector3(eyePosL.x, eyePosL.y, -2), new THREE.Vector3(0, 0, 1));
+    const faceHit = faceRay.intersectObject(headMesh, false)[0];
+    assert.ok(faceHit, 'Front head facet exists directly behind eye');
+    const eyeBoxL = new THREE.Box3().setFromObject(model.eyeL);
+    assert.ok(
+      eyeBoxL.min.z < faceHit.point.z - 0.005 && eyeBoxL.max.z > faceHit.point.z + 0.002,
+      `Eyes sit flush on front head facet without floating or burying (eyeZ=[${eyeBoxL.min.z.toFixed(4)}, ${eyeBoxL.max.z.toFixed(4)}], faceZ=${faceHit.point.z.toFixed(4)})`
+    );
+    const eyeNormals = new Set<string>();
+    for (const sx of [eyeBoxL.min.x, eyePosL.x, eyeBoxL.max.x]) {
+      for (const sy of [eyeBoxL.min.y + 0.002, eyePosL.y, eyeBoxL.max.y - 0.002]) {
+        faceRay.set(new THREE.Vector3(sx, sy, -2), new THREE.Vector3(0, 0, 1));
+        const h = faceRay.intersectObject(headMesh, false)[0];
+        assert.ok(h && h.face, 'Front head facet covers entire eye quad');
+        eyeNormals.add(h.face.normal.toArray().map((n) => n.toFixed(3)).join(','));
       }
     }
-    assert.ok(checked > 0 && outwardCount === checked, 'Mushroom cap LatheGeometry normals must point outward');
+    assert.equal(eyeNormals.size, 1, 'Eye rests cleanly on a single coplanar front facet without straddling creases');
 
-    // Coat visibility toggling matches viewmodel priority (raincoat takes precedence if both true)
+    const footL = model.kneeLPivot.getObjectByName('protagonist_foot_l') as THREE.Mesh | undefined;
+    const rcShell = model.raincoatGroup.getObjectByName('protagonist_raincoat_shell') as THREE.Mesh;
+    const mcShell = model.mushroomCoatGroup.getObjectByName('protagonist_mushroom_coat_shell') as THREE.Mesh;
+    assert.ok(footL, 'Left foot mesh exists');
+    const footBox = new THREE.Box3();
+    const hemBox = new THREE.Box3();
+    for (const cAmt of [0, 0.5, 1]) {
+      model.updatePose({
+        elapsed: 0,
+        walkDistance: 0,
+        horizontalSpeed: 0,
+        sprinting: false,
+        crouching: cAmt >= 0.5,
+        crouchAmount: cAmt,
+      });
+      model.group.updateMatrixWorld(true);
+      footBox.setFromObject(footL);
+      assert.ok(
+        Math.abs(footBox.min.y) < 0.025,
+        `Foot sole stays grounded at crouchAmount=${cAmt} (minY=${footBox.min.y.toFixed(4)})`
+      );
+      hemBox.setFromObject(rcShell);
+      assert.ok(hemBox.min.y > 0.02, `Raincoat hem stays above floor at crouchAmount=${cAmt} (minY=${hemBox.min.y.toFixed(4)})`);
+      hemBox.setFromObject(mcShell);
+      assert.ok(hemBox.min.y > 0.02, `Mushroom coat hem stays above floor at crouchAmount=${cAmt} (minY=${hemBox.min.y.toFixed(4)})`);
+    }
+    const flatFacetMats = new Set<THREE.Material>([
+      torsoMesh.material as THREE.Material,
+      rcShell.material as THREE.Material,
+      mcShell.material as THREE.Material,
+    ]);
+    model.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && flatFacetMats.has(obj.material as THREE.Material)) {
+        assert.ok(obj.geometry.attributes.aFacetCenter, `Flat-faceted mesh ${obj.name || '(unnamed)'} defines aFacetCenter`);
+      }
+    });
+    model.eyeL.getWorldPosition(eyePosL);
+    assert.ok(
+      eyePosL.y < PROTAGONIST_EYE_HEIGHT - 0.14 &&
+        Math.abs(eyePosL.y - PLAYER_CROUCH_EYE_HEIGHT) < 0.05,
+      `Crouched eyes (${eyePosL.y.toFixed(4)}) lower cleanly and track PLAYER_CROUCH_EYE_HEIGHT (${PLAYER_CROUCH_EYE_HEIGHT})`
+    );
+
+    // Outward normals on torso & coat LatheGeometry shells
+    for (const meshName of [
+      'protagonist_torso_mesh',
+      'protagonist_raincoat_shell',
+      'protagonist_mushroom_coat_shell',
+    ]) {
+      const mesh = model.group.getObjectByName(meshName) as THREE.Mesh | undefined;
+      assert.ok(mesh, `${meshName} exists`);
+      const pos = mesh.geometry.attributes.position;
+      const norm = mesh.geometry.attributes.normal;
+      let outwardCount = 0;
+      let checked = 0;
+      for (let i = 0; i < pos.count; i++) {
+        const r = Math.hypot(pos.getX(i), pos.getZ(i));
+        if (r > 0.1) {
+          checked++;
+          const radialDot = pos.getX(i) * norm.getX(i) + pos.getZ(i) * norm.getZ(i);
+          if (radialDot > 0) outwardCount++;
+        }
+      }
+      assert.ok(checked > 0 && outwardCount === checked, `${meshName} normals must point outward`);
+    }
+
+    // Wizard-mushroom hat details, outward normals (relative to curved centerline), downward gills, and asymmetric shape
+    const capDome = model.capGroup.getObjectByName('protagonist_cap_dome') as THREE.Mesh | undefined;
+    const capGills = model.capGroup.getObjectByName('protagonist_cap_gills') as THREE.Mesh | undefined;
+    assert.ok(capDome, 'Wizard-mushroom cap dome exists');
+    assert.ok(capGills, 'Pleated cream underside gills exist');
+    assert.ok(model.capGroup.getObjectByName('protagonist_hat_rope'), 'Braided rope band exists');
+    assert.ok(model.capGroup.getObjectByName('protagonist_hat_brooch'), 'Circular brooch exists');
+    assert.ok(model.capGroup.getObjectByName('protagonist_hat_gem'), 'Purple gem exists');
+    assert.ok(model.capGroup.getObjectByName('protagonist_cap_relief'), '3D relief spots & mini-mushrooms exist');
+
+    const capPos = capDome.geometry.attributes.position;
+    const capUv = capDome.geometry.attributes.uv;
+    const capNorm = capDome.geometry.attributes.normal;
+    const cl = new THREE.Vector3();
+    let capOutward = 0;
+    let capChecked = 0;
+    let maxCapAbsX = 0;
+    let maxCapAbsZ = 0;
+    for (let i = 0; i < capPos.count; i++) {
+      const u = capUv.getY(i);
+      const px = capPos.getX(i);
+      const py = capPos.getY(i);
+      const pz = capPos.getZ(i);
+      maxCapAbsX = Math.max(maxCapAbsX, Math.abs(px));
+      maxCapAbsZ = Math.max(maxCapAbsZ, Math.abs(pz));
+      evalWizardHatCenterline(u, cl);
+      const dx = px - cl.x;
+      const dz = pz - cl.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.04) {
+        capChecked++;
+        const dot = dx * capNorm.getX(i) + dz * capNorm.getZ(i) + (u >= 0.03 ? Math.max(0, capNorm.getY(i)) * 0.2 : 0);
+        if (dot > 0 || (u >= 0.03 && capNorm.getY(i) > 0.4)) capOutward++;
+      }
+      // Crown stays strictly outside the sculpted chibi headMesh
+      if (u >= 0.22 && u <= 0.72) {
+        const headCy = PROTAGONIST_HEAD_CENTER_Y - PROTAGONIST_CAP_BASE_Y;
+        const headCz = headMesh.position.z - model.capGroup.position.z;
+        const hd = Math.hypot(
+          px / PROTAGONIST_HEAD_RADII.x,
+          (py - headCy) / PROTAGONIST_HEAD_RADII.y,
+          (pz - headCz) / PROTAGONIST_HEAD_RADII.z
+        );
+        assert.ok(hd > 1.05, `Hat crown at u=${u.toFixed(2)} encloses head without clipping (d=${hd.toFixed(3)})`);
+      }
+    }
+    assert.ok(capChecked > 0 && capOutward === capChecked, 'Wizard-mushroom hat normals point outward/upward');
+    assert.ok(maxCapAbsX <= PROTAGONIST_CAP_RADIUS + 0.005, `Hat X extent (${maxCapAbsX.toFixed(3)}) stays within PROTAGONIST_CAP_RADIUS`);
+    assert.ok(maxCapAbsZ <= PROTAGONIST_CAP_RADIUS + 0.005, `Hat Z extent (${maxCapAbsZ.toFixed(3)}) stays within PROTAGONIST_CAP_RADIUS`);
+
+    const gillNorm = capGills.geometry.attributes.normal;
+    let gillDown = 0;
+    for (let i = 0; i < gillNorm.count; i++) {
+      if (gillNorm.getY(i) < 0) gillDown++;
+    }
+    assert.ok(gillDown / gillNorm.count > 0.9, 'Underside gills normals face predominantly downward');
+
+    // Pointed tip bends asymmetrically right (+X) and back (+Z); front-left brim arches higher than front-right
+    const tip = evalWizardHatCenterline(1);
+    assert.ok(tip.x > 0.25 && tip.z > 0.05, 'Wizard crown tip curves right and slightly backward');
+    const brimFrontLeft = evalWizardHatSurface(0.03, (-135 * Math.PI) / 180);
+    const brimFrontCenter = evalWizardHatSurface(0.03, (-90 * Math.PI) / 180);
+    const brimFrontRight = evalWizardHatSurface(0.03, (-46 * Math.PI) / 180);
+    assert.ok(brimFrontLeft.y > brimFrontRight.y + 0.04, 'Front-left brim arches higher than dipped front-right brim');
+    const capWorldBaseY = PROTAGONIST_TORSO_BASE_Y + PROTAGONIST_HEAD_BASE_Y + PROTAGONIST_CAP_BASE_Y;
+    assert.ok(capWorldBaseY + brimFrontCenter.y > PROTAGONIST_EYE_HEIGHT + 0.10, 'Front brim clears both yellow eyes');
+
+    // Pendant variety, unobstructed eye window, and vertical/box clearance above backpack & folded hood/mantle
+    const kinds = new Set(model.pendants.map((p) => p.kind));
+    for (const req of ['mushroom', 'tassel', 'mushroom_tassel', 'brooch_ribbon', 'brooch_mushroom'] as const) {
+      assert.ok(kinds.has(req), `Hat includes ${req} pendant`);
+    }
+    const rcHood = model.raincoatGroup.getObjectByName('protagonist_raincoat_hood') as THREE.Mesh;
+    const mcMantle = model.mushroomCoatGroup.getObjectByName('protagonist_mushroom_coat_mantle') as THREE.Mesh;
+    model.updatePose({ elapsed: 0, walkDistance: 0, horizontalSpeed: 0, sprinting: false, crouching: false });
+    model.group.updateMatrixWorld(true);
+    const packBoxStand = new THREE.Box3().setFromObject(model.backpackGroup);
+    const rcHoodBoxStand = new THREE.Box3().setFromObject(rcHood);
+    const mcMantleBoxStand = new THREE.Box3().setFromObject(mcMantle);
+    const headBoxStand = new THREE.Box3().setFromObject(headMesh);
+    const armLBoxStand = new THREE.Box3().setFromObject(model.armLPivot);
+    const armRBoxStand = new THREE.Box3().setFromObject(model.armRPivot);
+    const rcShellBoxStand = new THREE.Box3().setFromObject(rcShell);
+    const mcShellBoxStand = new THREE.Box3().setFromObject(mcShell);
+    const pendBox = new THREE.Box3();
+    for (const p of model.pendants) {
+      if (p.pivot.position.z < -0.15) {
+        assert.ok(Math.abs(p.pivot.position.x) > 0.15, `Front pendant ${p.pivot.name} does not block eyes (x=${p.pivot.position.x.toFixed(3)})`);
+      }
+      pendBox.setFromObject(p.pivot);
+      assert.ok(
+        pendBox.min.y > packBoxStand.max.y &&
+          !pendBox.intersectsBox(packBoxStand) &&
+          !pendBox.intersectsBox(rcHoodBoxStand) &&
+          !pendBox.intersectsBox(mcMantleBoxStand) &&
+          !pendBox.intersectsBox(rcShellBoxStand) &&
+          !pendBox.intersectsBox(mcShellBoxStand) &&
+          !pendBox.intersectsBox(armLBoxStand) &&
+          !pendBox.intersectsBox(armRBoxStand) &&
+          !pendBox.intersectsBox(headBoxStand),
+        `Pendant ${p.pivot.name} stays clear of head, arms, backpack, and coats (minY=${pendBox.min.y.toFixed(3)})`
+      );
+    }
+
+    // Radial coat clearance over torso at every sampled height
+    for (let y = 0.02; y <= 0.60; y += 0.02) {
+      const rt = sampleProtagonistSurfaceRadius('torso', y);
+      const rr = sampleProtagonistSurfaceRadius('raincoat', y);
+      const rm = sampleProtagonistSurfaceRadius('mushroom', y);
+      assert.ok(rr - rt >= 0.044, `Raincoat clears torso at y=${y.toFixed(2)} (gap=${(rr - rt).toFixed(4)})`);
+      assert.ok(rm - rt >= 0.052, `Mushroom coat clears torso at y=${y.toFixed(2)} (gap=${(rm - rt).toFixed(4)})`);
+    }
+
+    // Front buttons/toggles strictly outside flat front coat panel
+    for (const [grp, layer] of [
+      [model.raincoatGroup, 'raincoat'],
+      [model.mushroomCoatGroup, 'mushroom'],
+    ] as const) {
+      const fasteners = grp.children.filter(
+        (c) => c instanceof THREE.Mesh && c.position.z < -0.15
+      );
+      assert.equal(fasteners.length, 3, `${layer} has 3 front fasteners`);
+      for (const f of fasteners) {
+        const surfZ = sampleProtagonistFlatPanelZ(layer, f.position.y, 'front');
+        assert.ok(
+          f.position.z < surfZ - 0.01,
+          `${layer} fastener at y=${f.position.y} sits strictly outside front coat surface`
+        );
+      }
+    }
+
+    // Coat visibility toggling (raincoat priority) + outward belt/backpack/arm refitting
     assert.equal(model.raincoatGroup.visible, false);
     assert.equal(model.mushroomCoatGroup.visible, false);
+    const barePackZ = model.backpackGroup.position.z;
+    const bareBuckleZ = model.beltBuckle.position.z;
+    const bareArmX = model.armRPivot.position.x;
+
+    const assertGearClearsLayer = (layer: 'torso' | 'raincoat' | 'mushroom') => {
+      const beltR = sampleProtagonistSurfaceRadius(layer, PROTAGONIST_BELT_Y);
+      const frontPanelZ = sampleProtagonistFlatPanelZ(layer, PROTAGONIST_BELT_Y, 'front');
+      assert.ok(
+        model.beltBuckle.position.z < frontPanelZ - 0.015,
+        `Belt buckle clears ${layer} front surface`
+      );
+      for (const item of model.beltItems) {
+        const normEllipse = Math.hypot(
+          item.pivot.position.x / (beltR * PROTAGONIST_TORSO_SCALE.x),
+          item.pivot.position.z / (beltR * PROTAGONIST_TORSO_SCALE.z)
+        );
+        assert.ok(normEllipse > 1.05, `Belt item ${item.id} pivot sits outside ${layer} waist`);
+      }
+      for (let y = 0.29; y <= 0.50; y += 0.02) {
+        const packFrontZ = model.backpackGroup.position.z + (0.395 - y) * Math.tan(0.15);
+        const surfZ = sampleProtagonistFlatPanelZ(layer, y, 'back');
+        assert.ok(
+          packFrontZ > surfZ + 0.005,
+          `Backpack front clears ${layer} back at y=${y.toFixed(2)} (gap=${(packFrontZ - surfZ).toFixed(4)})`
+        );
+      }
+    };
+
+    assertGearClearsLayer('torso');
+
     model.syncEquipment(true, false);
+    model.group.updateMatrixWorld(true);
     assert.equal(model.raincoatGroup.visible, true);
     assert.equal(model.raincoatSleeveL.visible, true);
     assert.equal(model.mushroomCoatGroup.visible, false);
+    assert.ok(model.backpackGroup.position.z > barePackZ + 0.035, 'Backpack shifts outward for raincoat');
+    assert.ok(model.beltBuckle.position.z < bareBuckleZ - 0.035, 'Belt buckle shifts outward for raincoat');
+    assert.ok(model.armRPivot.position.x > bareArmX + 0.06, 'Arm pivots shift outward for raincoat sleeves');
+    assertGearClearsLayer('raincoat');
+    const packBoxRain = new THREE.Box3().setFromObject(model.backpackGroup);
+    const rcHoodBox = new THREE.Box3().setFromObject(rcHood);
+    assert.ok(
+      rcHoodBox.min.y > packBoxRain.max.y && !rcHoodBox.intersectsBox(packBoxRain),
+      `Raincoat folded hood (${rcHoodBox.min.y.toFixed(3)}) rests cleanly above tilted backpack top (${packBoxRain.max.y.toFixed(3)})`
+    );
+
     model.syncEquipment(false, true);
+    model.group.updateMatrixWorld(true);
     assert.equal(model.raincoatGroup.visible, false);
     assert.equal(model.mushroomCoatGroup.visible, true);
     assert.equal(model.mushroomSleeveR.visible, true);
+    assert.ok(model.backpackGroup.position.z > barePackZ + 0.042, 'Backpack shifts outward for mushroom coat');
+    assert.ok(model.beltBuckle.position.z < bareBuckleZ - 0.042, 'Belt buckle shifts outward for mushroom coat');
+    assert.ok(model.armRPivot.position.x > bareArmX + 0.07, 'Arm pivots shift outward for mushroom sleeves');
+    assertGearClearsLayer('mushroom');
+    const packBoxMush = new THREE.Box3().setFromObject(model.backpackGroup);
+    const mcMantleBox = new THREE.Box3().setFromObject(mcMantle);
+    assert.ok(
+      mcMantleBox.min.y > packBoxMush.max.y && !mcMantleBox.intersectsBox(packBoxMush),
+      `Mushroom coat mantle (${mcMantleBox.min.y.toFixed(3)}) rests cleanly above tilted backpack top (${packBoxMush.max.y.toFixed(3)})`
+    );
+
     model.syncEquipment(true, true);
     assert.equal(model.raincoatGroup.visible, true);
     assert.equal(model.mushroomCoatGroup.visible, false);
 
-    // Pose responsiveness: idle -> walk -> crouch
+    // Pose responsiveness: idle -> walk -> crouch + swaying belt items
     const idle = evaluateProtagonistPose({
       elapsed: 0.4,
       walkDistance: 0,
@@ -14239,10 +14581,21 @@ test('protagonist model builds headlessly with outward mushroom cap normals, 10 
       crouching: true,
     });
     assert.ok(Math.abs(walk.legLRotX - walk.legRRotX) > 0.5, 'Walking alternates left and right legs');
-    assert.ok(crouch.bodyOffsetY < idle.bodyOffsetY && crouch.bodyOffsetY > -0.22, 'Crouch lowers body without sinking feet through floor');
+    assert.ok(Math.abs(walk.torsoRoll) > 0.02, 'Walking adds subtle chibi waddle roll');
+    assert.ok(walk.torsoYaw !== 0, 'Walking adds subtle counter-twist matching ANDANDO frames');
+    assert.ok(walk.beltItemSwingBase > idle.beltItemSwingBase * 2, 'Belt items swing more while walking');
+    assert.ok(crouch.bodyOffsetY < idle.bodyOffsetY && crouch.bodyOffsetY > -0.42, 'Crouch lowers body analytically');
     assert.ok(crouch.legLRotX > 0.5 && crouch.kneeLRotX < -1.0, 'Crouch bends thighs forward (+X) and knees backward (-X)');
     assert.ok(crouch.armLRotX > 0.1, 'Crouch reaches arms slightly forward (+X)');
 
+    model.updatePose({
+      elapsed: 0,
+      walkDistance: 0,
+      horizontalSpeed: 0,
+      sprinting: false,
+      crouching: false,
+    });
+    const idleBeltRotZ = model.beltItems[1].pivot.rotation.z;
     model.updatePose({
       elapsed: 1.2,
       walkDistance: 2.1,
@@ -14252,12 +14605,16 @@ test('protagonist model builds headlessly with outward mushroom cap normals, 10 
       turnDeltaYaw: 0.12,
     });
     assert.ok(Math.abs(model.capGroup.rotation.z) > 0.01, 'Hat rolls subtly on turns and movement');
+    assert.ok(
+      Math.abs(model.beltItems[1].pivot.rotation.z - idleBeltRotZ) > 0.02,
+      'Belt items sway when running and turning'
+    );
   } finally {
     model.dispose();
   }
 });
 
-test('cabin mirror collider sits unobstructed between bed and doorway and framing keeps full body and mushroom hat inside glass', () => {
+test('cabin mirror collider sits unobstructed between bed and doorway and framing aligns eye level while keeping full body and mushroom hat inside glass', () => {
   const colliders = createStaticColliders();
   const hasMirrorCollider = colliders.some(
     (c) =>
@@ -14272,33 +14629,68 @@ test('cabin mirror collider sits unobstructed between bed and doorway and framin
   assert.ok(CABIN_MIRROR_COLLIDER.minX > -1.75, 'Mirror does not overlap the bed collider');
   assert.ok(CABIN_MIRROR_COLLIDER.maxX < -0.80, 'Mirror does not obstruct the cabin doorway');
   assert.ok(CABIN_MIRROR_LOCAL.z < 3.2, 'Mirror stands inside the front cabin wall');
+  assert.equal(MIRROR_INSPECT_EYE_HEIGHT, PROTAGONIST_EYE_HEIGHT, 'Inspection camera height matches PROTAGONIST_EYE_HEIGHT');
+  assert.equal(MIRROR_INSPECT_EYE_HEIGHT, PLAYER_EYE_HEIGHT, 'Inspection camera height matches PLAYER_EYE_HEIGHT with zero vertical jump');
+  assert.equal(MIRROR_INSPECT_LOOK_Y, PROTAGONIST_EYE_HEIGHT, 'Inspection look target matches PROTAGONIST_EYE_HEIGHT for level eye-to-eye gaze');
+  assert.ok(MIRROR_INSPECT_FOV >= 44 && MIRROR_INSPECT_FOV <= 60, 'Mirror inspection uses gentle zoom FOV');
 
-  // Projected avatar hat width & height fit inside mirror glass bounds during inspection
-  const ratio = MIRROR_INSPECT_CAM_DIST / (MIRROR_INSPECT_CAM_DIST + MIRROR_INSPECT_AVATAR_DIST);
+  const glassBot = CABIN_MIRROR_GLASS_BOUNDS.centerY - CABIN_MIRROR_GLASS_BOUNDS.height * 0.5;
+  const glassTop = CABIN_MIRROR_GLASS_BOUNDS.centerY + CABIN_MIRROR_GLASS_BOUNDS.height * 0.5;
+
+  // Projected avatar hat width & full height fit inside mirror glass bounds and screen NDC during inspection
+  const totalInspectDist = MIRROR_INSPECT_CAM_DIST + MIRROR_INSPECT_AVATAR_DIST;
+  const ratio = MIRROR_INSPECT_CAM_DIST / totalInspectDist;
   const projectedHatHalfW = PROTAGONIST_CAP_RADIUS * ratio;
+  const projectedFeetY = MIRROR_INSPECT_EYE_HEIGHT + (0 - MIRROR_INSPECT_EYE_HEIGHT) * ratio;
+  const projectedTopY =
+    MIRROR_INSPECT_EYE_HEIGHT + (PROTAGONIST_HEIGHT - MIRROR_INSPECT_EYE_HEIGHT) * ratio;
   assert.ok(
     projectedHatHalfW < CABIN_MIRROR_GLASS_BOUNDS.width * 0.5 - 0.03,
     `Projected hat half-width (${projectedHatHalfW.toFixed(3)}) must fit comfortably inside glass half-width (${(CABIN_MIRROR_GLASS_BOUNDS.width * 0.5).toFixed(3)})`
   );
+  assert.ok(projectedFeetY > glassBot + 0.05, 'Projected feet sit cleanly inside mirror glass');
+  assert.ok(projectedTopY < glassTop - 0.05, 'Projected mushroom hat peak sits cleanly inside mirror glass');
+  assert.ok(MIRROR_INSPECT_LOOK_Y > glassBot && MIRROR_INSPECT_LOOK_Y < glassTop, 'Inspection look target sits inside glass');
+  const halfViewH = totalInspectDist * Math.tan(THREE.MathUtils.degToRad(MIRROR_INSPECT_FOV * 0.5));
+  const ndcFeet = (0 - MIRROR_INSPECT_EYE_HEIGHT) / halfViewH;
+  const ndcTop = (PROTAGONIST_HEIGHT - MIRROR_INSPECT_EYE_HEIGHT) / halfViewH;
+  assert.ok(
+    ndcFeet > -0.85 && ndcTop < 0.85,
+    `Mirror inspect zoom frames feet-to-hat-tip cleanly (ndc=[${ndcFeet.toFixed(2)}, ${ndcTop.toFixed(2)}])`
+  );
+
+  // Natural first-person walk-up (avatar distance === camera distance) also frames feet-to-hat peak & hat width
+  assert.ok(PLAYER_EYE_HEIGHT * 0.5 > glassBot + 0.05, 'Walk-up reflected feet fit inside mirror glass');
+  assert.ok((PLAYER_EYE_HEIGHT + PROTAGONIST_HEIGHT) * 0.5 < glassTop - 0.05, 'Walk-up reflected hat peak fits inside mirror glass');
+  assert.ok(PROTAGONIST_CAP_RADIUS * 0.5 < CABIN_MIRROR_GLASS_BOUNDS.width * 0.5 - 0.02, 'Walk-up reflected hat width fits inside mirror glass');
 
   // Planar reflection virtual camera reflects symmetrically in front of mirror and culls when behind
   const ws = createMirrorReflectionWorkspace();
   const mirrorPlane = new THREE.Object3D();
-  mirrorPlane.position.set(CABIN_MIRROR_LOCAL.x, 1.23, CABIN_MIRROR_LOCAL.z);
+  mirrorPlane.position.set(
+    CABIN_MIRROR_LOCAL.x,
+    CABIN_MIRROR_LOCAL.y + CABIN_MIRROR_GLASS_BOUNDS.centerY,
+    CABIN_MIRROR_LOCAL.z
+  );
   mirrorPlane.rotation.y = CABIN_MIRROR_LOCAL.rotY;
   mirrorPlane.updateMatrixWorld(true);
 
-  const cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 65);
-  cam.position.set(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z - 1.68);
-  cam.lookAt(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z);
+  const cam = new THREE.PerspectiveCamera(MIRROR_INSPECT_FOV, 16 / 9, 0.05, 65);
+  cam.position.set(CABIN_MIRROR_LOCAL.x, CABIN_MIRROR_LOCAL.y + MIRROR_INSPECT_EYE_HEIGHT, CABIN_MIRROR_LOCAL.z - MIRROR_INSPECT_CAM_DIST);
+  cam.lookAt(CABIN_MIRROR_LOCAL.x, CABIN_MIRROR_LOCAL.y + MIRROR_INSPECT_EYE_HEIGHT, CABIN_MIRROR_LOCAL.z);
   cam.updateMatrixWorld(true);
   assert.equal(updateMirrorReflectionCamera(ws, mirrorPlane, cam), true);
+  assert.equal(ws.virtualCamera.fov, MIRROR_INSPECT_FOV, 'Virtual camera mirrors zoomed inspection FOV');
   assert.ok(
-    Math.abs(ws.virtualCamera.position.z - (CABIN_MIRROR_LOCAL.z + 1.68)) < 1e-3,
+    Math.abs(ws.virtualCamera.position.z - (CABIN_MIRROR_LOCAL.z + MIRROR_INSPECT_CAM_DIST)) < 1e-3,
     'Virtual camera reflects symmetrically behind the mirror plane'
   );
+  assert.ok(
+    Math.abs(ws.virtualCamera.position.y - (CABIN_MIRROR_LOCAL.y + MIRROR_INSPECT_EYE_HEIGHT)) < 1e-3,
+    'Virtual camera preserves exact eye height'
+  );
 
-  cam.position.set(CABIN_MIRROR_LOCAL.x, 1.18, CABIN_MIRROR_LOCAL.z + 1.2);
+  cam.position.set(CABIN_MIRROR_LOCAL.x, CABIN_MIRROR_LOCAL.y + PLAYER_EYE_HEIGHT, CABIN_MIRROR_LOCAL.z + 1.2);
   cam.updateMatrixWorld(true);
   assert.equal(updateMirrorReflectionCamera(ws, mirrorPlane, cam), false, 'Viewer behind mirror skips reflection render');
 });
@@ -14306,6 +14698,7 @@ test('cabin mirror collider sits unobstructed between bed and doorway and framin
 test('cabin mirror interaction, reflection pass, minimal overlay, and disposal are wired cleanly', () => {
   const root = process.cwd();
   const engineSrc = fs.readFileSync(path.join(root, 'src/game/engine.ts'), 'utf8');
+  const ps1Src = fs.readFileSync(path.join(root, 'src/game/ps1Materials.ts'), 'utf8');
   const hudSrc = fs.readFileSync(path.join(root, 'src/components/GameHud.tsx'), 'utf8');
   const touchSrc = fs.readFileSync(path.join(root, 'src/components/TouchControls.tsx'), 'utf8');
   const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
@@ -14313,9 +14706,13 @@ test('cabin mirror interaction, reflection pass, minimal overlay, and disposal a
   assert.ok(engineSrc.includes("case 'cabin_mirror':"), 'handleInteract handles cabin_mirror');
   assert.ok(engineSrc.includes('this.renderMirrorReflectionPass();'), 'loop renders mirror reflection pass');
   assert.ok(engineSrc.includes('this.syncPs1LightUniforms(this.mirrorWorkspace.virtualCamera, true)'), 'mirror pass syncs view-space PS1 lights for virtual camera');
+  assert.ok(engineSrc.includes('MIRROR_INSPECT_FOV'), 'engine interpolates camera FOV during mirror inspection');
+  assert.ok(ps1Src.includes('aFacetCenter'), 'PS1 shader supports uniform per-facet centroid lighting');
   assert.ok(engineSrc.includes('mirrorFocusActive: this.mirrorFocusPhase !== \'idle\''), 'emitHud emits mirrorFocusActive');
   assert.ok(engineSrc.includes('this.mirrorRT.dispose();'), 'dispose releases mirrorRT');
   assert.ok(engineSrc.includes('this.protagonist.dispose();'), 'dispose releases protagonist resources');
+  assert.ok(engineSrc.includes('this.cabinFloorCamLift'), 'engine aligns camera height to raised cabin wooden floor');
+  assert.ok(engineSrc.includes('Math.max(this.body.y, cabinFloorY)'), 'live mirror reflection seats protagonist feet on raised cabin floor');
   assert.ok(hudSrc.includes('if (hud.mirrorFocusActive)'), 'GameHud hides clutter during mirror inspection');
   assert.ok(touchSrc.includes('Boolean(hud.mirrorFocusActive)'), 'TouchControls hides during mirror inspection');
   assert.ok(appSrc.includes('data-mirror-inspect-bar="true"'), 'App renders minimal mirror inspect hint bar');

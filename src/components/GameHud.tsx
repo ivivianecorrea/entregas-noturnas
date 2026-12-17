@@ -1181,12 +1181,50 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 : 'Calor reconfortante'}
             </div>
           )}
-          {hud.wearingMushroomCoat && !hud.wearingRaincoat && (
-            <div className="coat-equip-settle flex items-center gap-1.5 text-sm font-bold leading-snug text-[#f6d0a4]">
-              <PixelMushroomCoatIcon size={15} worn />
-              <span>
-                {en ? 'Mushroom Coat · Thermal Warmth' : 'Casaco de Cogumelos · Isolamento Térmico'}
+          {hud.hasRaincoat && hud.wearingRaincoat && (
+            <div className="coat-equip-settle flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold leading-snug text-[#ffe885]">
+              <span className="inline-flex items-center gap-1.5">
+                <PixelRaincoatIcon size={15} worn />
+                <span>
+                  {en ? 'Raincoat · Rain Protection' : 'Capa de Chuva · Proteção contra Chuva'}
+                </span>
               </span>
+              {!isTouch && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onUnequipRaincoat();
+                  }}
+                  className="ps1-hud-btn pointer-events-auto cursor-pointer whitespace-nowrap text-sm font-bold leading-snug"
+                >
+                  {en ? '[V] Remove' : '[V] Tirar'}
+                </button>
+              )}
+            </div>
+          )}
+          {hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (
+            <div className="coat-equip-settle flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold leading-snug text-[#f6d0a4]">
+              <span className="inline-flex items-center gap-1.5">
+                <PixelMushroomCoatIcon size={15} worn />
+                <span>
+                  {en ? 'Mushroom Coat · Thermal Warmth' : 'Casaco de Cogumelos · Isolamento Térmico'}
+                </span>
+              </span>
+              {!isTouch && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onUnequipMushroomCoat();
+                  }}
+                  className="ps1-hud-btn pointer-events-auto cursor-pointer whitespace-nowrap text-sm font-bold leading-snug"
+                >
+                  {en ? '[V] Remove' : '[V] Tirar'}
+                </button>
+              )}
             </div>
           )}
           {hud.hasCold ? (
@@ -1383,13 +1421,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
             {en
               ? '[SPACE] SWIM UP · [CTRL] DIVE'
               : '[ESPAÇO] SUBIR À SUPERFÍCIE · [CTRL] MERGULHAR'}
-          </div>
-        )}
-        {!hud.isMounted && hud.waterZone !== 'deep' && hud.isCrouching && !hud.isBeingDragged && !isTouch && (
-          <div className="ps1-hud-text text-sm font-bold leading-snug text-[#d7f5b5]">
-            {en
-              ? 'CROUCHED · STEALTH ([CTRL] STAND)'
-              : 'AGACHADO · FURTIVO ([CTRL] LEVANTAR)'}
           </div>
         )}
         {hud.recentBadgeUnlock && (
@@ -1808,8 +1839,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 hud.polaroidViewfinderActive ||
                 hud.polaroidEquipPhase === 'raising' ||
                 hud.polaroidEquipPhase === 'ready' ||
-                (hud.hasRaincoat && hud.wearingRaincoat) ||
-                (hud.hasMushroomCoat && hud.wearingMushroomCoat) ||
                 totalPackedBoxes > 0 ||
                 (hud.carriedParcels?.length ?? 0) > 0))) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
@@ -2038,44 +2067,6 @@ const GameHudInner: React.FC<GameHudProps> = ({
                   <span>
                     {keyTag('[J]')}
                     {en ? 'Thermal' : 'Térmico'} ({hud.consumables.warmElixirs})
-                  </span>
-                </button>
-              )}
-              {showBottomHints && hud.hasRaincoat && hud.wearingRaincoat && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onUnequipRaincoat();
-                  }}
-                  className={`ps1-hud-btn coat-equip-settle inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-base font-bold text-[#ffe885] underline decoration-2 underline-offset-4 ${
-                    isTouch ? 'py-1' : ''
-                  }`}
-                >
-                  <PixelRaincoatIcon size={18} worn />
-                  <span>
-                    {keyTag('[V]')}
-                    {en ? 'Remove Coat' : 'Tirar Capa'}
-                  </span>
-                </button>
-              )}
-              {showBottomHints && hud.hasMushroomCoat && hud.wearingMushroomCoat && !hud.wearingRaincoat && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onUnequipMushroomCoat();
-                  }}
-                  className={`ps1-hud-btn coat-equip-settle inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-base font-bold text-[#f6d0a4] underline decoration-2 underline-offset-4 ${
-                    isTouch ? 'py-1' : ''
-                  }`}
-                >
-                  <PixelMushroomCoatIcon size={18} worn />
-                  <span>
-                    {keyTag('[V]')}
-                    {en ? 'Remove Coat' : 'Tirar Casaco'}
                   </span>
                 </button>
               )}
