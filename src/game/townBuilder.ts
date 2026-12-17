@@ -752,6 +752,10 @@ function updateProgressStuckTracker(res: TownResidentVisual, prevX: number, prev
   return res.progressStuckTimer ?? 0;
 }
 
+const farTownDtAccum = new WeakMap<TownResidentVisual, number>();
+const initializedFarPinnedSet = new WeakSet<TownResidentVisual>();
+const FAR_TOWN_STEP_INTERVAL = 0.2;
+
 export function updateTownVillagerRoutines(
   townResidents: ReadonlyArray<TownResidentVisual>,
   dt: number,
@@ -759,10 +763,10 @@ export function updateTownVillagerRoutines(
   playerX?: number,
   playerZ?: number
 ): void {
-  const clampedDt = Number.isFinite(dt) && dt > 0 ? Math.min(Math.max(dt, 0.001), 0.1) : 0.016;
+  const baseClampedDt = Number.isFinite(dt) && dt > 0 ? Math.min(Math.max(dt, 0.001), 0.1) : 0.016;
   const nearTownDistSq = 78 * 78;
   for (const res of townResidents) {
-    // Distance gate so far-away city villagers skip heavy bone updates while keeping positions synchronized
+    // Distance gate so far-away city villagers skip heavy bone updates and step AI at 5Hz
     const center = TOWN_CENTER_BY_ID[res.townId];
     const nearTown =
       playerX === undefined ||
@@ -780,7 +784,7 @@ export function updateTownVillagerRoutines(
         res.group.position.set(res.homeX, y, res.homeZ);
         res.group.rotation.y = res.homeRotY;
         updateVillagerRigPose(res.rig, {
-          dt: clampedDt,
+          dt: baseClampedDt,
           elapsed,
           phase: res.phase,
           moving: false,
@@ -797,6 +801,9 @@ export function updateTownVillagerRoutines(
 
     // Pinned delivery recipients ALWAYS stay inside their numbered house waiting for delivery
     if (res.role === 'recipient' && res.pinnedInside !== false) {
+      if (!nearTown && initializedFarPinnedSet.has(res)) {
+        continue;
+      }
       res.routineState = 'inside_house';
       res.doorStage = undefined;
       res.currentX = res.homeX;
@@ -811,9 +818,10 @@ export function updateTownVillagerRoutines(
         res.homeZ
       );
       res.group.rotation.y = res.homeRotY;
+      initializedFarPinnedSet.add(res);
       if (nearTown && res.rig) {
         updateVillagerRigPose(res.rig, {
-          dt: clampedDt,
+          dt: baseClampedDt,
           elapsed,
           phase: res.phase,
           moving: false,
@@ -828,6 +836,19 @@ export function updateTownVillagerRoutines(
       continue;
     }
 
+    let stepDt = baseClampedDt;
+    if (!nearTown) {
+      const accum = (farTownDtAccum.get(res) ?? 0) + baseClampedDt;
+      if (accum < FAR_TOWN_STEP_INTERVAL) {
+        farTownDtAccum.set(res, accum);
+        continue;
+      }
+      stepDt = Math.min(0.25, accum);
+      farTownDtAccum.set(res, 0);
+    } else if (farTownDtAccum.has(res)) {
+      farTownDtAccum.delete(res);
+    }
+
     if (res.routineState === 'inside_house') {
       res.group.visible = res.role === 'recipient';
       res.doorStage = undefined;
@@ -836,15 +857,20 @@ export function updateTownVillagerRoutines(
       res.currentSpeed = 0;
       res.blockedTimer = 0;
       res.progressStuckTimer = 0;
-      res.group.position.set(
-        res.homeX,
-        sampleTownNpcSurfaceY(res, res.homeX, res.homeZ),
-        res.homeZ
-      );
-      res.group.rotation.y = res.homeRotY;
+      if (nearTown || res.group.visible) {
+        res.group.position.set(
+          res.homeX,
+          sampleTownNpcSurfaceY(res, res.homeX, res.homeZ),
+          res.homeZ
+        );
+        res.group.rotation.y = res.homeRotY;
+      } else {
+        res.group.position.x = res.homeX;
+        res.group.position.z = res.homeZ;
+      }
       if (nearTown && res.rig && res.group.visible) {
         updateVillagerRigPose(res.rig, {
-          dt: clampedDt,
+          dt: stepDt,
           elapsed,
           phase: res.phase,
           moving: false,
@@ -856,7 +882,7 @@ export function updateTownVillagerRoutines(
           playerZ: localPlayerZ,
         });
       }
-      res.stateTimer -= clampedDt;
+      res.stateTimer -= stepDt;
       if (res.stateTimer <= 0) {
         res.routineState = 'exiting';
         res.doorStage = 'to_door';
@@ -875,7 +901,7 @@ export function updateTownVillagerRoutines(
       const prevX = res.currentX;
       const prevZ = res.currentZ;
       if (res.doorStage !== 'to_dest') {
-        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
+        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * stepDt, stepDt);
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
           res.doorStage = 'to_dest';
@@ -886,8 +912,8 @@ export function updateTownVillagerRoutines(
           res,
           res.sidewalkX,
           res.sidewalkZ,
-          res.speed * clampedDt,
-          clampedDt
+          res.speed * stepDt,
+          stepDt
         );
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
@@ -905,7 +931,7 @@ export function updateTownVillagerRoutines(
         }
       }
       if (res.routineState === 'exiting') {
-        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, stepDt);
         if (stuckT >= 2.0) {
           res.currentX = res.sidewalkX;
           res.currentZ = res.sidewalkZ;
@@ -923,7 +949,7 @@ export function updateTownVillagerRoutines(
       }
     } else if (res.routineState === 'walking_street') {
       res.group.visible = true;
-      res.stateTimer -= clampedDt;
+      res.stateTimer -= stepDt;
       if (res.useStreetGraph && res.waypoints.length === 0) {
         assignNextRandomStreetPath(res, elapsed);
       }
@@ -941,13 +967,13 @@ export function updateTownVillagerRoutines(
           res,
           wp.x,
           wp.z,
-          res.speed * clampedDt,
-          clampedDt,
+          res.speed * stepDt,
+          stepDt,
           townResidents,
           true
         );
         const actualMove = Math.hypot(res.currentX - prevX, res.currentZ - prevZ);
-        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, stepDt);
 
         if (step === 'arrived') {
           res.currentSpeed = 0;
@@ -968,7 +994,7 @@ export function updateTownVillagerRoutines(
         } else if (step === 'blocked' || stuckT >= 1.65) {
           res.currentSpeed = 0;
           isMovingNow = false;
-          res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
+          res.blockedTimer = (res.blockedTimer ?? 0) + stepDt;
           const waitLimit = 0.85 + (Math.abs(res.phase) % 0.65);
           if (res.blockedTimer >= waitLimit || stuckT >= 1.65) {
             res.blockedTimer = 0;
@@ -998,7 +1024,7 @@ export function updateTownVillagerRoutines(
       res.group.visible = true;
       res.currentSpeed = 0;
       isMovingNow = false;
-      res.stateTimer -= clampedDt;
+      res.stateTimer -= stepDt;
       res.blockedTimer = 0;
       res.progressAnchorX = res.currentX;
       res.progressAnchorZ = res.currentZ;
@@ -1032,13 +1058,13 @@ export function updateTownVillagerRoutines(
         res,
         targetWp.x,
         targetWp.z,
-        res.speed * clampedDt,
-        clampedDt,
+        res.speed * stepDt,
+        stepDt,
         townResidents,
         true
       );
       const actualMove = Math.hypot(res.currentX - prevX, res.currentZ - prevZ);
-      const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+      const stuckT = updateProgressStuckTracker(res, prevX, prevZ, stepDt);
 
       if (step === 'arrived') {
         res.currentSpeed = 0;
@@ -1054,7 +1080,7 @@ export function updateTownVillagerRoutines(
       } else if (step === 'blocked' || stuckT >= 1.65) {
         res.currentSpeed = 0;
         isMovingNow = false;
-        res.blockedTimer = (res.blockedTimer ?? 0) + clampedDt;
+        res.blockedTimer = (res.blockedTimer ?? 0) + stepDt;
         if (res.blockedTimer >= 0.9 || stuckT >= 1.65) {
           res.blockedTimer = 0;
           res.progressStuckTimer = 0;
@@ -1086,14 +1112,14 @@ export function updateTownVillagerRoutines(
       const prevX = res.currentX;
       const prevZ = res.currentZ;
       if (res.doorStage !== 'to_dest') {
-        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * clampedDt, clampedDt);
+        const step = moveTowardPoint(res, res.doorX, res.doorZ, res.speed * stepDt, stepDt);
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
           res.doorStage = 'to_dest';
         }
       }
       if (res.doorStage === 'to_dest') {
-        const step = moveTowardPoint(res, res.homeX, res.homeZ, res.speed * clampedDt, clampedDt);
+        const step = moveTowardPoint(res, res.homeX, res.homeZ, res.speed * stepDt, stepDt);
         isMovingNow = step === 'moved';
         if (step === 'arrived') {
           res.currentSpeed = 0;
@@ -1107,7 +1133,7 @@ export function updateTownVillagerRoutines(
         }
       }
       if (res.routineState === 'entering') {
-        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, clampedDt);
+        const stuckT = updateProgressStuckTracker(res, prevX, prevZ, stepDt);
         if (stuckT >= 2.2) {
           res.currentSpeed = 0;
           isMovingNow = false;
@@ -1127,7 +1153,7 @@ export function updateTownVillagerRoutines(
     res.group.position.set(res.currentX, groundY, res.currentZ);
     if (nearTown && res.rig) {
       updateVillagerRigPose(res.rig, {
-        dt: clampedDt,
+        dt: stepDt,
         elapsed,
         phase: res.phase,
         moving: isMovingNow,

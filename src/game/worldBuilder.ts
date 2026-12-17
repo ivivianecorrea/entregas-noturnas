@@ -401,7 +401,8 @@ export interface WorldRefs {
     dt: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
     glowHex?: number,
-    hearthLit?: boolean
+    hearthLit?: boolean,
+    enableParticles?: boolean
   ) => void;
   syncWoodShed: (shedSticks: number) => void;
   syncForestSticks: (harvestedIds: ReadonlyArray<string> | ReadonlySet<string>) => void;
@@ -471,14 +472,24 @@ export interface WorldRefs {
     seasonState: SeasonBlendState,
     elapsed: number,
     playerX: number,
-    playerZ: number
+    playerZ: number,
+    particleDensity?: number,
+    insideCabin?: boolean
   ) => void;
   sampleTerrainSurfaceY: (x: number, z: number) => number;
   ambientLights: THREE.PointLight[];
   treeColliders: AabbCollider[];
   chimneySmokeOrigin: THREE.Vector3;
   syncCampfireLocations: (indices: ReadonlyArray<number>) => Array<{ x: number; y: number; z: number }>;
-  updateCampfiresAnimation: (dt: number, elapsed: number, nightFactor: number) => void;
+  updateCampfiresAnimation: (
+    dt: number,
+    elapsed: number,
+    nightFactor: number,
+    playerX?: number,
+    playerZ?: number,
+    maxDist?: number,
+    enableParticles?: boolean
+  ) => void;
   berryBushes: BerryBushNode[];
   fruitTrees: FruitTreeNode[];
   fallenFruitSlots: ReadonlyArray<{
@@ -634,7 +645,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     }
   );
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainWellCutoutMat);
-  terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
   groundSurfaceTargets.push(terrainMesh);
 
@@ -655,7 +665,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       const seg = new THREE.Mesh(segGeo, mats.roadMat);
       seg.position.set(mx, groundHeightAt(mx, mz) + 0.04, mz);
       seg.rotation.y = Math.atan2(x2 - x1, z2 - z1);
-      seg.receiveShadow = true;
       roadsGroup.add(seg);
       roadGroundSet.add(seg);
       groundSurfaceTargets.push(seg);
@@ -686,7 +695,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   const foundation = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.8, 0.25, 7.8)), mats.stoneMat);
   foundation.position.set(0, 0.04, 0);
-  foundation.receiveShadow = true;
   cabinGroup.add(foundation);
   cabinGroundSet.add(foundation);
   groundSurfaceTargets.push(foundation);
@@ -694,7 +702,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   // Front Porch Deck extending out to z = +5.2
   const porchDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.4, 0.16, 1.8)), mats.cabinFloorMat);
   porchDeck.position.set(0, 0.1, 4.4);
-  porchDeck.receiveShadow = true;
   cabinGroup.add(porchDeck);
   cabinGroundSet.add(porchDeck);
   groundSurfaceTargets.push(porchDeck);
@@ -712,7 +719,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   // Malhas subdivididas no interior da cabana para gradiente suave da iluminação Gouraud por vértice
   const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.08, 7.2, 12, 1, 12)), mats.cabinFloorMat);
   floor.position.set(0, 0.16, 0);
-  floor.receiveShadow = true;
   cabinGroup.add(floor);
   cabinGroundSet.add(floor);
   groundSurfaceTargets.push(floor);
@@ -721,28 +727,22 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const wallY = 0.2 + wallHeight / 2;
   const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, wallHeight, 0.35, 10, 5, 1)), mats.cabinWallMat);
   backWall.position.set(0, wallY, -3.45);
-  backWall.castShadow = true;
-  backWall.receiveShadow = true;
   cabinGroup.add(backWall);
 
   const leftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 5, 10)), mats.cabinWallMat);
   leftWall.position.set(-3.45, wallY, 0);
-  leftWall.castShadow = true;
   cabinGroup.add(leftWall);
 
   const rightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, wallHeight, 7.2, 1, 5, 10)), mats.cabinWallMat);
   rightWall.position.set(3.45, wallY, 0);
-  rightWall.castShadow = true;
   cabinGroup.add(rightWall);
 
   const frontLeftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 4, 5, 1)), mats.cabinWallMat);
   frontLeftWall.position.set(-2.45, wallY, 3.45);
-  frontLeftWall.castShadow = true;
   cabinGroup.add(frontLeftWall);
 
   const frontRightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, wallHeight, 0.35, 4, 5, 1)), mats.cabinWallMat);
   frontRightWall.position.set(2.45, wallY, 3.45);
-  frontRightWall.castShadow = true;
   cabinGroup.add(frontRightWall);
 
   const doorHeader = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.7, 0.75, 0.42, 4, 2, 1)), mats.cabinWallMat);
@@ -753,13 +753,11 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   const roofLeft = new THREE.Mesh(roofPanelGeo, mats.roofMat);
   roofLeft.position.set(-1.9, 4.25, 0);
   roofLeft.rotation.z = 0.56;
-  roofLeft.castShadow = true;
   cabinGroup.add(roofLeft);
 
   const roofRight = new THREE.Mesh(roofPanelGeo, mats.roofMat);
   roofRight.position.set(1.9, 4.25, 0);
   roofRight.rotation.z = -0.56;
-  roofRight.castShadow = true;
   cabinGroup.add(roofRight);
 
   const gableShape = new THREE.Shape();
@@ -777,7 +775,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   const chimney = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.8, 0.95)), mats.stoneMat);
   chimney.position.set(-2.3, 4.7, -2.1);
-  chimney.castShadow = true;
   cabinGroup.add(chimney);
 
   // Lampião da varanda com suporte metálico e tampa rústica
@@ -1269,8 +1266,15 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dt: number,
     state: 'empty' | 'brewing' | 'ready' | 'spoiled',
     glowHex = 0x7df5b0,
-    hearthLit = true
+    hearthLit = true,
+    enableParticles = true
   ) => {
+    if (!enableParticles) {
+      cauldronParticles.visible = false;
+      return;
+    }
+    cauldronParticles.visible = true;
+
     if (state !== 'empty' && hearthLit) {
       ambientParticleTimer += dt;
       const interval = state === 'ready' ? 0.1 : 0.24;
@@ -2358,8 +2362,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     trackGeo(new THREE.LatheGeometry(wellCurbProfile, WELL_SEGMENTS)),
     mats.stoneMat
   );
-  wellCurbAndApron.castShadow = true;
-  wellCurbAndApron.receiveShadow = true;
 
   const wellRimCap = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.68, 0.082, 5, WELL_SEGMENTS)),
@@ -2459,18 +2461,15 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       mats.barkMat
     );
     post.position.set(sx, 1.44, 0);
-    post.castShadow = true;
     waterWellGroup.add(post);
   }
   const wellRoofPanelGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.12, 1.72));
   const wellRoofL = new THREE.Mesh(wellRoofPanelGeo, mats.roofMat);
   wellRoofL.position.set(-0.46, 2.52, 0);
   wellRoofL.rotation.z = 0.58;
-  wellRoofL.castShadow = true;
   const wellRoofR = new THREE.Mesh(wellRoofPanelGeo, mats.roofMat);
   wellRoofR.position.set(0.46, 2.52, 0);
   wellRoofR.rotation.z = -0.58;
-  wellRoofR.castShadow = true;
   const wellRidge = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.16, 0.12, 1.76)),
     mats.barkMat
@@ -2636,7 +2635,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     mats.cabinWallMat
   );
   shedDeck.position.y = 0.05;
-  shedDeck.receiveShadow = true;
   woodShedGroup.add(shedDeck);
 
   // Corner support posts (taller along cabin wall -X, sloped down toward +X)
@@ -2651,7 +2649,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       shedFrameWoodMat
     );
     post.position.set(px, 0.08 + h * 0.5, pz);
-    post.castShadow = true;
     woodShedGroup.add(post);
   }
 
@@ -2685,7 +2682,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   );
   shedRoof.position.set(0.02, 1.77, 0);
   shedRoof.rotation.z = -0.34;
-  shedRoof.castShadow = true;
   woodShedGroup.add(shedRoof);
 
   // Stacked firewood log slots (16 logs visible proportionally to stored sticks)
@@ -3498,7 +3494,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   for (const lake of FOREST_LAKES) {
     const bedMesh = new THREE.Mesh(buildLakeBedGeo(lake), mats.lakeBedMat);
-    bedMesh.receiveShadow = true;
     bedMesh.renderOrder = 1;
     root.add(bedMesh);
     groundSurfaceTargets.push(bedMesh);
@@ -3519,7 +3514,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   );
   clearingBedMesh.rotation.x = -Math.PI / 2;
   clearingBedMesh.position.y = THREE_KEYS_CLEARING.poolBedY;
-  clearingBedMesh.receiveShadow = true;
   clearingBedMesh.renderOrder = 1;
   clearingGroup.add(clearingBedMesh);
   groundSurfaceTargets.push(clearingBedMesh);
@@ -3858,7 +3852,6 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
 
   const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.22, 6.2)), mats.cabinWallMat);
   deck.position.set(0, 0.42, 0);
-  deck.receiveShadow = true;
   pierGroup.add(deck);
   groundSurfaceTargets.push(deck);
 
@@ -4800,6 +4793,10 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   fallingLeavesMesh.frustumCulled = false;
   fallingLeavesMesh.visible = false;
   const fallingLeafOffsets = new Float32Array(fallingLeafCount * 4); // dx, dz, phase, fallSpeed
+  const fallingLeafGroundY = new Float32Array(fallingLeafCount).fill(-9999);
+  const fallingLeafPrevFrac = new Float32Array(fallingLeafCount).fill(2);
+  let lastLeafSamplePlayerX = NaN;
+  let lastLeafSamplePlayerZ = NaN;
   for (let i = 0; i < fallingLeafCount; i++) {
     fallingLeafOffsets[i * 4] = (rand() - 0.5) * 34;
     fallingLeafOffsets[i * 4 + 1] = (rand() - 0.5) * 34;
@@ -5482,7 +5479,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     seasonState: SeasonBlendState,
     elapsed: number,
     playerX: number,
-    playerZ: number
+    playerZ: number,
+    particleDensity = 1,
+    insideCabin = false
   ) => {
     const winter = seasonState.weights.winter;
     const hideFlowersInWinter = winter >= 0.55;
@@ -5518,10 +5517,23 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     autumnGroundLeavesMesh.visible = seasonState.autumnLeafFactor > 0.08;
 
     const driftWeight = seasonState.weights.autumn;
-    if (driftWeight > 0.08) {
+    if (driftWeight > 0.08 && particleDensity > 0 && !insideCabin) {
       fallingLeavesMesh.visible = true;
-      const activeCount = Math.max(12, Math.floor(fallingLeafCount * Math.min(1, driftWeight * 1.1)));
+      const densityClamped = Math.max(0.25, Math.min(1, particleDensity));
+      const activeCount = Math.min(
+        fallingLeafCount,
+        Math.max(12, Math.floor(fallingLeafCount * Math.min(1, driftWeight * 1.1) * densityClamped))
+      );
       fallingLeavesMesh.count = activeCount;
+      const playerShifted =
+        !Number.isFinite(lastLeafSamplePlayerX) ||
+        (playerX - lastLeafSamplePlayerX) * (playerX - lastLeafSamplePlayerX) +
+          (playerZ - lastLeafSamplePlayerZ) * (playerZ - lastLeafSamplePlayerZ) >
+          4.0;
+      if (playerShifted) {
+        lastLeafSamplePlayerX = playerX;
+        lastLeafSamplePlayerZ = playerZ;
+      }
       for (let i = 0; i < activeCount; i++) {
         const dx = fallingLeafOffsets[i * 4];
         const dz = fallingLeafOffsets[i * 4 + 1];
@@ -5529,8 +5541,16 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
         const speed = fallingLeafOffsets[i * 4 + 3];
         const px = playerX + dx + Math.sin(elapsed * 0.65 + phase) * 1.8;
         const pz = playerZ + dz + Math.cos(elapsed * 0.55 + phase * 1.3) * 1.8;
-        const gy = groundHeightAt(px, pz);
         const dropFrac = ((elapsed * speed * 0.16 + phase * 0.159) % 1 + 1) % 1;
+        if (
+          playerShifted ||
+          fallingLeafGroundY[i] < -9000 ||
+          dropFrac < fallingLeafPrevFrac[i]
+        ) {
+          fallingLeafGroundY[i] = groundHeightAt(px, pz);
+        }
+        fallingLeafPrevFrac[i] = dropFrac;
+        const gy = fallingLeafGroundY[i];
         const py = gy + 0.15 + (1 - dropFrac) * 9.5;
         leafDummy.position.set(px, py, pz);
         leafDummy.rotation.set(
@@ -5785,6 +5805,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     outerFlame: THREE.Mesh;
     midFlame: THREE.Mesh;
     coreFlame: THREE.Mesh;
+    sparks: THREE.Points;
     sparkGeo: THREE.BufferGeometry;
     sparkPositions: Float32Array;
     sparkPhases: Float32Array;
@@ -5925,6 +5946,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       outerFlame,
       midFlame,
       coreFlame,
+      sparks,
       sparkGeo,
       sparkPositions,
       sparkPhases,
@@ -5952,8 +5974,32 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
   };
   syncCampfireLocations([0, 6, 12]);
 
-  const updateCampfiresAnimation = (_dt: number, elapsed: number, nightFactor: number) => {
+  const updateCampfiresAnimation = (
+    _dt: number,
+    elapsed: number,
+    nightFactor: number,
+    playerX?: number,
+    playerZ?: number,
+    maxDist = 92,
+    enableParticles = true
+  ) => {
+    const hasPlayerPos =
+      playerX !== undefined &&
+      playerZ !== undefined &&
+      Number.isFinite(playerX) &&
+      Number.isFinite(playerZ);
+    const maxDistSq = maxDist * maxDist;
+
     for (const rig of campfireRigs) {
+      if (hasPlayerPos) {
+        const dx = rig.group.position.x - playerX;
+        const dz = rig.group.position.z - playerZ;
+        if (dx * dx + dz * dz > maxDistSq) {
+          rig.sparks.visible = false;
+          continue;
+        }
+      }
+
       const t = elapsed + rig.phase;
       const flickerA = Math.sin(t * 11.4) * 0.5 + Math.sin(t * 19.7) * 0.5;
       const flickerB = Math.cos(t * 14.2) * 0.5 + Math.sin(t * 23.1) * 0.5;
@@ -5985,16 +6031,19 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
       rig.light.position.x = flickerB * 0.04;
       rig.light.position.z = flickerA * 0.04;
 
-      for (let p = 0; p < SPARK_COUNT; p++) {
-        const age = (elapsed * 0.58 + rig.sparkPhases[p]) % 1;
-        const angle = rig.sparkPhases[p] * Math.PI * 2 + elapsed * 1.8 + p;
-        const sway = (0.14 + age * 0.34) * Math.sin(angle);
-        const swayZ = (0.14 + age * 0.34) * Math.cos(angle);
-        rig.sparkPositions[p * 3] = sway;
-        rig.sparkPositions[p * 3 + 1] = 0.28 + age * 1.85;
-        rig.sparkPositions[p * 3 + 2] = swayZ;
+      rig.sparks.visible = enableParticles;
+      if (enableParticles) {
+        for (let p = 0; p < SPARK_COUNT; p++) {
+          const age = (elapsed * 0.58 + rig.sparkPhases[p]) % 1;
+          const angle = rig.sparkPhases[p] * Math.PI * 2 + elapsed * 1.8 + p;
+          const sway = (0.14 + age * 0.34) * Math.sin(angle);
+          const swayZ = (0.14 + age * 0.34) * Math.cos(angle);
+          rig.sparkPositions[p * 3] = sway;
+          rig.sparkPositions[p * 3 + 1] = 0.28 + age * 1.85;
+          rig.sparkPositions[p * 3 + 2] = swayZ;
+        }
+        rig.sparkGeo.attributes.position.needsUpdate = true;
       }
-      rig.sparkGeo.attributes.position.needsUpdate = true;
     }
   };
 

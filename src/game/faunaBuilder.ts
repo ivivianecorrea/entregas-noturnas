@@ -2540,12 +2540,31 @@ export function updateForestFaunaAnimations(
     const c = critters[critterIdx];
     c.phase += dt;
 
+    if (c.captured) {
+      c.seasonalActive = false;
+      c.group.visible = false;
+      c.scaredTimer = 0;
+      c.fleeOffsetX = 0;
+      c.fleeOffsetZ = 0;
+      continue;
+    }
+
+    const isScared = c.scaredTimer > 0;
+    if (hasPlayerPos && !isScared && initializedCritterPoseSet.has(c)) {
+      const dx = playerX - c.homeX;
+      const dz = playerZ - c.homeZ;
+      if (dx * dx + dz * dz > cullRadiusSq) {
+        c.group.visible = false;
+        continue;
+      }
+    }
+
     const seasonalBehavior = seasonState
       ? evaluateSeasonalFaunaBehavior(c.kind, seasonState, hourFloat, critterIdx * 1.13)
       : null;
 
     // Keep wildlife active across day and night; hide specimens awaiting respawn or sheltered for Winter
-    const activeVisible = !c.captured && (!seasonalBehavior || seasonalBehavior.visible);
+    const activeVisible = !seasonalBehavior || seasonalBehavior.visible;
     if (!activeVisible) {
       c.seasonalActive = false;
       c.group.visible = false;
@@ -2559,7 +2578,6 @@ export function updateForestFaunaAnimations(
     const seasonalRoam = c.roamRadius * (seasonalBehavior?.roamMult ?? 1);
     const seasonalSpeed = seasonalBehavior?.speedMult ?? 1;
 
-    const isScared = c.scaredTimer > 0;
     if (isScared) {
       c.scaredTimer = Math.max(0, c.scaredTimer - dt);
       if (c.scaredTimer <= 0) {
@@ -2576,14 +2594,6 @@ export function updateForestFaunaAnimations(
       c.fleeOffsetZ = 0;
     }
 
-    if (hasPlayerPos && !isScared && initializedCritterPoseSet.has(c)) {
-      const dx = playerX - c.homeX;
-      const dz = playerZ - c.homeZ;
-      if (dx * dx + dz * dz > cullRadiusSq) {
-        c.group.visible = false;
-        continue;
-      }
-    }
     c.group.visible = true;
     initializedCritterPoseSet.add(c);
 

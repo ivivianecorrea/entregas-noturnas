@@ -60,6 +60,15 @@ export function cycleGraphicsQuality(current: GraphicsQualityMode): GraphicsQual
   return GRAPHICS_QUALITY_ORDER[(idx + 1) % GRAPHICS_QUALITY_ORDER.length];
 }
 
+export function hasStoredGraphicsQuality(storage?: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+    return isValidGraphicsQuality(target?.getItem(GRAPHICS_QUALITY_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function loadStoredGraphicsQuality(storage?: Pick<Storage, 'getItem'> | null): GraphicsQualityMode {
   try {
     const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
@@ -68,6 +77,74 @@ export function loadStoredGraphicsQuality(storage?: Pick<Storage, 'getItem'> | n
   } catch {
     return 'high';
   }
+}
+
+export interface HardwareCapabilityProbe {
+  isSoftwareGl?: boolean;
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+  isCoarsePointer?: boolean;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
+export function detectRecommendedGraphicsQuality(
+  probe?: HardwareCapabilityProbe
+): GraphicsQualityMode {
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number })
+      : null;
+  const isSoftwareGl = Boolean(probe?.isSoftwareGl);
+  if (isSoftwareGl) return 'low';
+
+  const memory = probe?.deviceMemory ?? nav?.deviceMemory;
+  const cores = probe?.hardwareConcurrency ?? nav?.hardwareConcurrency;
+  const coarse =
+    probe?.isCoarsePointer ??
+    (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false);
+  const vw =
+    probe?.viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const vh =
+    probe?.viewportHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 720);
+  const minDim = Math.min(vw, vh);
+
+  if (
+    (typeof memory === 'number' && memory > 0 && memory <= 2) ||
+    (typeof cores === 'number' && cores > 0 && cores <= 2)
+  ) {
+    return 'low';
+  }
+
+  const constrainedCpuOrRam =
+    (typeof memory === 'number' && memory > 0 && memory <= 4) ||
+    (typeof cores === 'number' && cores > 0 && cores <= 4);
+
+  if (constrainedCpuOrRam && (coarse || minDim <= 520)) {
+    return 'low';
+  }
+
+  if (constrainedCpuOrRam || coarse || minDim <= 520) {
+    return 'medium';
+  }
+
+  return 'high';
+}
+
+export function computeMirrorRtSize(
+  ps1Width: number,
+  ps1Height: number,
+  quality: GraphicsQualityMode = 'high'
+): Ps1Resolution {
+  const scale = quality === 'low' ? 0.44 : quality === 'medium' ? 0.55 : 0.75;
+  const minW = quality === 'low' ? 112 : quality === 'medium' ? 136 : 160;
+  const minH = quality === 'low' ? 80 : quality === 'medium' ? 96 : 112;
+  return {
+    width: Math.max(minW, Math.round(ps1Width * scale)),
+    height: Math.max(minH, Math.round(ps1Height * scale)),
+  };
 }
 
 export function saveStoredGraphicsQuality(

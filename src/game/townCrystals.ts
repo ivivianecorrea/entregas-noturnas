@@ -431,12 +431,10 @@ export function buildTownCrystalsDisplay(
   const crownCapGeo = trackGeo(new THREE.ConeGeometry(0.032, 0.044, 4));
   const eyeletGeo = trackGeo(new THREE.TorusGeometry(0.02, 0.005, 5, 10));
   const bezelMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0xe6c87a,
       emissive: 0x3b2c10,
       emissiveIntensity: 0.35,
-      metalness: 0.78,
-      roughness: 0.22,
       flatShading: true,
     })
   );
@@ -447,8 +445,8 @@ export function buildTownCrystalsDisplay(
   interface CrystalInstance {
     townId: TownId;
     root: THREE.Group;
-    gemMat: THREE.MeshPhysicalMaterial;
-    coreMat: THREE.MeshStandardMaterial;
+    gemMat: THREE.MeshLambertMaterial;
+    coreMat: THREE.MeshLambertMaterial;
     edgeMat: THREE.LineBasicMaterial;
     coreMesh: THREE.Mesh;
     motes: THREE.Mesh[];
@@ -461,18 +459,12 @@ export function buildTownCrystalsDisplay(
     const theme = TOWN_CRYSTAL_THEMES[townId];
     const crystalRoot = new THREE.Group();
 
-    // Primary faceted volumetric rhombohedron shell with flat-shaded realistic reflections
+    // Primary faceted volumetric rhombohedron shell using lightweight flat-shaded Lambert material
     const gemMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshLambertMaterial({
         color: theme.gemColorHex,
         emissive: theme.emissiveHex,
         emissiveIntensity: 0.42,
-        metalness: 0.18,
-        roughness: 0.11,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.07,
-        ior: 1.78,
-        reflectivity: 0.96,
         flatShading: true,
         transparent: true,
         opacity: 0.86,
@@ -484,12 +476,10 @@ export function buildTownCrystalsDisplay(
 
     // Glowing inner faceted rhombohedron heart for volumetric crystalline depth
     const coreMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         color: theme.rimHex,
         emissive: theme.shimmerHex,
         emissiveIntensity: 0.85,
-        metalness: 0.1,
-        roughness: 0.18,
         flatShading: true,
         transparent: true,
         opacity: 0.48,
@@ -561,6 +551,7 @@ export function buildTownCrystalsDisplay(
   const applyPoses = (focusAmount: number, elapsedSec: number) => {
     const poses = computeTownCrystalPoses(focusAmount, elapsedSec);
     const clampedFocus = Math.max(0, Math.min(1, focusAmount));
+    const showMotes = clampedFocus > 0.02;
     instances.forEach((inst, idx) => {
       const p = poses[inst.townId];
       inst.root.position.set(p.x, p.y, p.z);
@@ -575,7 +566,10 @@ export function buildTownCrystalsDisplay(
       inst.edgeMat.opacity = 0.48 + clampedFocus * 0.32 + shimmerPulse * 0.16;
       inst.coreMesh.rotation.y = elapsedSec * (0.45 + idx * 0.12) * (idx % 2 === 0 ? 1 : -1);
 
-      inst.motes.forEach((mote, mIdx) => {
+      for (let mIdx = 0; mIdx < inst.motes.length; mIdx++) {
+        const mote = inst.motes[mIdx];
+        mote.visible = showMotes;
+        if (!showMotes) continue;
         const angle = elapsedSec * (1.2 + mIdx * 0.45) + idx * 2.0 + mIdx * Math.PI;
         const radius = 0.21 + clampedFocus * 0.05;
         mote.position.set(
@@ -585,24 +579,30 @@ export function buildTownCrystalsDisplay(
         );
         const s = (0.45 + 0.55 * shimmerPulse) * (0.45 + clampedFocus * 0.65);
         mote.scale.setScalar(s);
-      });
+      }
     });
 
-    // Dynamic warm key + cool fill lights sweep subtly over the inclined rhombohedron facets
+    // Dynamic warm key + cool fill lights activate only when inspecting/focusing crystals
+    if (clampedFocus <= 0.01) {
+      crystalKeyLight.intensity = 0;
+      crystalFillLight.intensity = 0;
+      return;
+    }
+
     const sweep = Math.sin(elapsedSec * 1.15) * 0.28;
     crystalKeyLight.position.set(
       -0.34 + sweep,
       0.86 + clampedFocus * 0.62,
       0.26 + clampedFocus * 0.68
     );
-    crystalKeyLight.intensity = 0.54 + clampedFocus * 1.25 + Math.sin(elapsedSec * 2.9) * 0.1;
+    crystalKeyLight.intensity = (0.54 + clampedFocus * 1.25 + Math.sin(elapsedSec * 2.9) * 0.1) * clampedFocus;
 
     crystalFillLight.position.set(
       0.38 - sweep * 0.8,
       0.7 + clampedFocus * 0.46,
       0.2 + clampedFocus * 0.62
     );
-    crystalFillLight.intensity = 0.38 + clampedFocus * 0.85 + Math.cos(elapsedSec * 2.4) * 0.08;
+    crystalFillLight.intensity = (0.38 + clampedFocus * 0.85 + Math.cos(elapsedSec * 2.4) * 0.08) * clampedFocus;
   };
 
   // Initialize resting clustered poses

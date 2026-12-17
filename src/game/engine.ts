@@ -240,10 +240,13 @@ import {
   SHORTCUT_TRAIL_POINTS,
 } from './routes';
 import {
+  computeMirrorRtSize,
   computePs1InternalSize,
   cycleGraphicsQuality,
+  detectRecommendedGraphicsQuality,
   GRAPHICS_QUALITY_KEY,
   GRAPHICS_QUALITY_PRESETS,
+  hasStoredGraphicsQuality,
   isValidGraphicsQuality,
   loadStoredGraphicsQuality,
   saveStoredGraphicsQuality,
@@ -1094,6 +1097,9 @@ export class VesperaEngine {
 
   private frameId = 0;
   private disposed = false;
+  private webglContextLost = false;
+  private mirrorFrameCounter = 0;
+  private mirrorLastActive = false;
   private uiModalBlocked = false;
   private onProgressPersist: ((progress: SerializableGameProgress, immediate?: boolean) => void) | null = null;
   private onAchievementsPersist: ((state: AchievementAccountState, immediate?: boolean) => void) | null = null;
@@ -1158,6 +1164,13 @@ export class VesperaEngine {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareGl();
+    if (!hasStoredGraphicsQuality()) {
+      this.settings.graphicsQuality = detectRecommendedGraphicsQuality({
+        isSoftwareGl: this.isSoftwareGl,
+        viewportWidth: container.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280),
+        viewportHeight: container.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720),
+      });
+    }
 
     try {
       const savedBest = localStorage.getItem(BEST_SCORE_KEY);
@@ -6833,18 +6846,18 @@ export class VesperaEngine {
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
 
   private handleResize = () => {
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(200, this.container.clientHeight || window.innerHeight);
-    const ps1 = computePs1InternalSize(w, h, this.settings.graphicsQuality ?? 'high');
+    const quality = this.settings.graphicsQuality ?? 'high';
+    const ps1 = computePs1InternalSize(w, h, quality);
+    const mirrorSize = computeMirrorRtSize(ps1.width, ps1.height, quality);
     this.renderer.setSize(ps1.width, ps1.height, false);
     this.ps1RenderTarget.setSize(ps1.width, ps1.height);
-    this.mirrorRT.setSize(
-      Math.max(160, Math.round(ps1.width * 0.8)),
-      Math.max(120, Math.round(ps1.height * 0.8))
-    );
+    this.mirrorRT.setSize(mirrorSize.width, mirrorSize.height);
     this.ps1Uniforms.uSnapResolution.value.set(ps1.width, ps1.height);
     this.viewmodel.uniforms.uSnapResolution.value.set(ps1.width, ps1.height);
     this.camera.aspect = w / h;
@@ -7631,6 +7644,24 @@ export class VesperaEngine {
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
+    this.webglContextLost = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.audio.silenceDragonflyFlightAudio();
+  };
+
+  private handleContextRestored = () => {
+    if (this.disposed) return;
+    this.webglContextLost = false;
+    this.mirrorLastActive = false;
+    this.lastTimestamp = performance.now();
+    this.handleResize();
+    this.updateAtmosphere(0.016);
+    if (this.isSoftwareGl) {
+      this.scheduleAfterDraw();
+    } else {
+      this.frameId = requestAnimationFrame(this.loop);
+    }
   };
 
   private isCameraInsideCabin(): boolean {
@@ -7736,17 +7767,20 @@ export class VesperaEngine {
   }
 
   private loop = (timestamp: number) => {
-    if (this.disposed) return;
+    if (this.disposed || this.webglContextLost) return;
 
     const rawDt = (timestamp - this.lastTimestamp) / 1000;
     this.lastTimestamp = timestamp;
     const safeRawDt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0.016;
     const dt = Math.min(Math.max(safeRawDt, 0.001), 0.05);
-    this.elapsed += dt;
-    this.ps1Uniforms.uTime.value = this.elapsed;
+    const activeSimulation = this.mode === 'playing' || this.mode === 'title';
 
-    this.updateWorldAnimations(dt);
-    this.updateParticles(dt);
+    if (activeSimulation) {
+      this.elapsed += dt;
+      this.ps1Uniforms.uTime.value = this.elapsed;
+      this.updateWorldAnimations(dt);
+      this.updateParticles(dt);
+    }
 
     if (this.mode === 'title') {
       const titlePose = computeTitleOrbitCameraPose(
@@ -7760,6 +7794,7 @@ export class VesperaEngine {
       this.playerLanternLight.intensity = 2.6;
       this.activeLightningFlash = 0;
       this.rainLines.visible = false;
+      this.snowPoints.visible = false;
       this.boltLines.visible = false;
       this.audio.silenceDragonflyFlightAudio();
     } else if (this.mode === 'playing') {
@@ -7769,7 +7804,9 @@ export class VesperaEngine {
       this.audio.silenceDragonflyFlightAudio();
     }
 
-    this.updateAtmosphere(dt);
+    if (activeSimulation) {
+      this.updateAtmosphere(dt);
+    }
     this.renderMirrorReflectionPass();
     this.prepareProtagonistForMainPass();
     this.syncPs1LightUniforms();
@@ -7866,11 +7903,17 @@ export class VesperaEngine {
       seasonState.weights.winter
     );
     this.ps1Uniforms.uSnowCoverage.value = seasonState.snowCoverage;
+    const quality = this.settings.graphicsQuality ?? 'high';
+    const qualityPreset = GRAPHICS_QUALITY_PRESETS[quality];
+    const particleDensity = quality === 'low' ? 0 : quality === 'medium' ? 0.55 : 1;
+    const insideCabin = this.isCameraInsideCabin();
     this.world.syncSeasonalWorldVisuals(
       seasonState,
       this.elapsed,
       this.body.x,
-      this.body.z
+      this.body.z,
+      particleDensity,
+      insideCabin
     );
 
     const atmo = computeAtmosphere(this.hourFloat, seasonState);
@@ -7888,8 +7931,6 @@ export class VesperaEngine {
       this._flashColor.setHex(0xc2d3e8);
       this._targetFogColor.lerp(this._flashColor, Math.min(0.42, snowActive * 0.42));
     }
-    const quality = this.settings.graphicsQuality ?? 'high';
-    const qualityPreset = GRAPHICS_QUALITY_PRESETS[quality];
     const inThreeKeysMist =
       this.mode === 'playing' && isPointInThreeKeysMist(this.body.x, this.body.z);
     if (inThreeKeysMist) {
@@ -7972,7 +8013,6 @@ export class VesperaEngine {
       this.hemiLight.intensity += flash * (isNearFlash ? 0.95 : 0.42);
     }
 
-    const insideCabin = this.isCameraInsideCabin();
     const rainVal = this.mode === 'playing' ? this.weatherState.rainIntensity : 0;
     const targetLampBrightness = this.cabinLampOn ? 1 : 0;
     this.cabinLampBrightness +=
@@ -8197,6 +8237,7 @@ export class VesperaEngine {
     const qualityPreset = GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'];
     const seasonState = evaluateSeasonState(this.day, this.hourFloat);
 
+    const faunaMaxDist = this.mode === 'title' ? 42 : this.camera.far + 10;
     // Forest wildlife roaming, hopping, owl head-swivels, and seasonal winter sheltering
     updateForestFaunaAnimations(
       this.world.critters,
@@ -8206,16 +8247,20 @@ export class VesperaEngine {
       this.world.sampleTerrainSurfaceY,
       this.body.x,
       this.body.z,
-      this.camera.far + 10,
+      faunaMaxDist,
       seasonState,
       this.hourFloat
     );
-    // [Morcegos Noturnos] Atualiza voo circular e bater de asas dos morcegos na floresta
-    this.updateWorldBatsAnimation(dt);
+    // [Morcegos Noturnos] Atualiza voo circular e bater de asas dos morcegos na floresta apenas durante o jogo
+    if (this.mode === 'playing') {
+      this.updateWorldBatsAnimation(dt);
+    }
 
-    this.world.deliveryVisuals.forEach((vis) => {
-      vis.beacon.rotation.y += dt * 1.8;
-    });
+    for (const vis of this.world.deliveryVisuals.values()) {
+      if (vis.beacon.visible) {
+        vis.beacon.rotation.y += dt * 1.8;
+      }
+    }
     updateTownVillagerRoutines(
       this.world.townResidents,
       dt,
@@ -8229,12 +8274,22 @@ export class VesperaEngine {
     this.world.cauldronBrew.position.y = hearthLit
       ? baseBrewY + Math.sin(this.elapsed * 3.0) * 0.015
       : baseBrewY;
-    this.world.updateCauldronParticles(dt, cauldronEval.state, cauldronEval.brewHex, hearthLit);
+    this.world.updateCauldronParticles(
+      dt,
+      cauldronEval.state,
+      cauldronEval.brewHex,
+      hearthLit,
+      this.world.cabinInteriorDetailGroup.visible && qualityPreset.secondaryParticles
+    );
     const atmoForCampfires = computeAtmosphere(this.hourFloat, seasonState);
     this.world.updateCampfiresAnimation(
       dt,
       this.elapsed,
-      Math.min(1, Math.max(0, atmoForCampfires.starAlpha))
+      Math.min(1, Math.max(0, atmoForCampfires.starAlpha)),
+      this.body.x,
+      this.body.z,
+      this.camera.far + 16,
+      qualityPreset.secondaryParticles
     );
     // Anima vitórias-régias, queda das frutas e partículas da flora
     this.world.updateFloraEffects(
@@ -8318,17 +8373,24 @@ export class VesperaEngine {
 
   private updateParticles(dt: number) {
     if (!GRAPHICS_QUALITY_PRESETS[this.settings.graphicsQuality ?? 'high'].secondaryParticles) {
+      this.particlePoints.visible = false;
       return;
     }
     const hearthLit = isCabinHearthLit(this.cabinFireState);
+    let dirty = false;
+    let anyActive = false;
     for (let i = 0; i < this.particleCount; i++) {
       const idx = i * 3;
       if (this.particlePositions[idx + 1] < -100) {
         if (hearthLit) {
           this.respawnParticle(i, true);
+          dirty = true;
+          anyActive = true;
         }
         continue;
       }
+      anyActive = true;
+      dirty = true;
       this.particleAges[i] += dt;
       this.particlePositions[idx] += this.particleVelocities[idx] * dt;
       this.particlePositions[idx + 1] += this.particleVelocities[idx + 1] * dt;
@@ -8342,7 +8404,10 @@ export class VesperaEngine {
         }
       }
     }
-    this.particleGeo.attributes.position.needsUpdate = true;
+    this.particlePoints.visible = anyActive;
+    if (dirty) {
+      this.particleGeo.attributes.position.needsUpdate = true;
+    }
   }
 
   private placeBodyBesideBed() {
@@ -8666,12 +8731,19 @@ export class VesperaEngine {
       this.roadGiantState.phase !== 'idle'
     ) {
       uniforms.uHasReflection.value = 0.0;
+      this.mirrorLastActive = false;
       return;
     }
 
+    const quality = this.settings.graphicsQuality ?? 'high';
     if (!isInspecting) {
-      if (!this.world.cabinInteriorDetailGroup.visible || !this.isCameraInsideCabin()) {
+      if (
+        quality === 'low' ||
+        !this.world.cabinInteriorDetailGroup.visible ||
+        !this.isCameraInsideCabin()
+      ) {
         uniforms.uHasReflection.value = 0.0;
+        this.mirrorLastActive = false;
         return;
       }
       mirror.mirrorPlaneObj.getWorldPosition(this._v1);
@@ -8681,20 +8753,36 @@ export class VesperaEngine {
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq > 6.6 * 6.6 || distSq < 0.0001) {
         uniforms.uHasReflection.value = 0.0;
+        this.mirrorLastActive = false;
         return;
       }
       this._forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
       const invDist = 1 / Math.sqrt(distSq);
       if (this._forward.x * dx * invDist + this._forward.z * dz * invDist < 0.08) {
         uniforms.uHasReflection.value = 0.0;
+        this.mirrorLastActive = false;
         return;
       }
     }
 
     if (!updateMirrorReflectionCamera(this.mirrorWorkspace, mirror.mirrorPlaneObj, this.camera)) {
       uniforms.uHasReflection.value = 0.0;
+      this.mirrorLastActive = false;
       return;
     }
+
+    if (!isInspecting) {
+      const moving =
+        Math.abs(this.body.vx) + Math.abs(this.body.vz) + Math.abs(this.body.vy) > 0.08;
+      const interval = quality === 'medium' ? (moving ? 3 : 6) : moving ? 1 : 3;
+      this.mirrorFrameCounter = (this.mirrorFrameCounter + 1) % interval;
+      if (this.mirrorLastActive && this.mirrorFrameCounter !== 0) {
+        uniforms.uTextureMatrix.value.copy(this.mirrorWorkspace.textureMatrix);
+        uniforms.uHasReflection.value = 1.0;
+        return;
+      }
+    }
+    this.mirrorLastActive = true;
 
     this.protagonist.setFirstPersonVisibility(false);
     this.protagonist.setFirstPersonViewOffsets(false);
@@ -9554,7 +9642,9 @@ export class VesperaEngine {
       }
       return;
     }
-    this.world.townCrystals.updateAnimation(dt, this.elapsed, this.crystalFocusProgress);
+    if (this.world.cabinInteriorDetailGroup.visible || this.crystalFocusPhase !== 'idle') {
+      this.world.townCrystals.updateAnimation(dt, this.elapsed, this.crystalFocusProgress);
+    }
     if (this.mirrorFocusPhase !== 'idle') {
       this.audio.silenceDragonflyFlightAudio();
       this.body.vx = 0;
@@ -15810,6 +15900,7 @@ export class VesperaEngine {
       }
     }
 
+    const hudSeasonState = evaluateSeasonState(this.day, this.hourFloat);
     this.onHudUpdate({
       mode: this.mode,
       outcome: this.outcome,
@@ -15822,8 +15913,8 @@ export class VesperaEngine {
       hourFloat: this.hourFloat,
       clockText,
       phase: atmo.phase,
-      season: evaluateSeasonState(this.day, this.hourFloat).season,
-      dayInSeason: evaluateSeasonState(this.day, this.hourFloat).dayInSeason,
+      season: hudSeasonState.season,
+      dayInSeason: hudSeasonState.dayInSeason,
       health: roundedHealth,
       maxHealth: this.maxHealth,
       baseMaxHealth: this.getBaseMaxHealth(),
@@ -16066,6 +16157,7 @@ export class VesperaEngine {
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock?.();

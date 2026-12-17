@@ -14666,6 +14666,131 @@ test('protagonist model uses compact quad-faceted plum chibi body, eye-level flu
   }
 });
 
+test('deep performance optimizations: hardware quality auto-detection, mirror RT scaling, lightweight crystal materials, far-town throttling, and engine loop gates', async () => {
+  const {
+    computeMirrorRtSize,
+    detectRecommendedGraphicsQuality,
+    hasStoredGraphicsQuality,
+    GRAPHICS_QUALITY_KEY,
+  } = await import('./ps1Config');
+  const { buildTownCrystalsDisplay } = await import('./townCrystals');
+
+  // 1. Hardware-aware quality detection & storage detection
+  assert.equal(detectRecommendedGraphicsQuality({ isSoftwareGl: true }), 'low');
+  assert.equal(detectRecommendedGraphicsQuality({ deviceMemory: 2, hardwareConcurrency: 4 }), 'low');
+  assert.equal(
+    detectRecommendedGraphicsQuality({
+      deviceMemory: 4,
+      hardwareConcurrency: 4,
+      isCoarsePointer: true,
+      viewportWidth: 390,
+      viewportHeight: 844,
+    }),
+    'low'
+  );
+  assert.equal(
+    detectRecommendedGraphicsQuality({
+      deviceMemory: 4,
+      hardwareConcurrency: 8,
+      isCoarsePointer: false,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    }),
+    'medium'
+  );
+  assert.equal(
+    detectRecommendedGraphicsQuality({
+      deviceMemory: 8,
+      hardwareConcurrency: 8,
+      isCoarsePointer: false,
+      viewportWidth: 1920,
+      viewportHeight: 1080,
+    }),
+    'high'
+  );
+
+  const memStore = new Map<string, string>();
+  const mockStore = { getItem: (k: string) => memStore.get(k) ?? null };
+  assert.equal(hasStoredGraphicsQuality(mockStore), false);
+  memStore.set(GRAPHICS_QUALITY_KEY, 'medium');
+  assert.equal(hasStoredGraphicsQuality(mockStore), true);
+
+  // 2. Mirror render target scaling reduces resolution smoothly across quality tiers
+  const highMirror = computeMirrorRtSize(426, 240, 'high');
+  const medMirror = computeMirrorRtSize(320, 180, 'medium');
+  const lowMirror = computeMirrorRtSize(256, 192, 'low');
+  assert.ok(highMirror.width > medMirror.width && medMirror.width > lowMirror.width);
+  assert.ok(highMirror.height > medMirror.height && medMirror.height >= lowMirror.height);
+
+  // 3. Town crystals use lightweight MeshLambertMaterial instead of PBR MeshPhysicalMaterial/MeshStandardMaterial and disable idle lights
+  const trackedGeos: THREE.BufferGeometry[] = [];
+  const trackedMats: THREE.Material[] = [];
+  const makeMockMat = (params: THREE.MeshLambertMaterialParameters = {}) => {
+    const m = new THREE.MeshLambertMaterial(params);
+    trackedMats.push(m);
+    return m;
+  };
+  const mockMats = {
+    makeMat: makeMockMat,
+    barkMat: makeMockMat({ color: 0x4b3424 }),
+    cabinWallMat: makeMockMat({ color: 0x704a2b }),
+    brassMat: makeMockMat({ color: 0xd4ad4f }),
+  } as unknown as Parameters<typeof buildTownCrystalsDisplay>[0];
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const crystals = buildTownCrystalsDisplay(
+    mockMats,
+    (g) => {
+      trackedGeos.push(g);
+      return g;
+    },
+    (m) => {
+      trackedMats.push(m);
+      return m;
+    },
+    (t) => t,
+    hitMat
+  );
+  let physicalOrStandardCount = 0;
+  let lambertCount = 0;
+  const crystalPointLights: THREE.PointLight[] = [];
+  crystals.group.traverse((obj) => {
+    if (obj instanceof THREE.PointLight) crystalPointLights.push(obj);
+    if (obj instanceof THREE.Mesh) {
+      const m = obj.material;
+      if (m instanceof THREE.MeshPhysicalMaterial || m instanceof THREE.MeshStandardMaterial) {
+        physicalOrStandardCount++;
+      } else if (m instanceof THREE.MeshLambertMaterial) {
+        lambertCount++;
+      }
+    }
+  });
+  assert.equal(physicalOrStandardCount, 0);
+  assert.ok(lambertCount > 0);
+  crystals.updateAnimation(0.016, 1.0, 0);
+  assert.ok(crystalPointLights.every((l) => l.intensity === 0));
+  crystals.updateAnimation(0.016, 1.0, 1.0);
+  assert.ok(crystalPointLights.every((l) => l.intensity > 0));
+  crystals.dispose();
+  trackedGeos.forEach((g) => g.dispose());
+  trackedMats.forEach((m) => m.dispose());
+  hitMat.dispose();
+
+  // 4. Engine, worldBuilder, and townBuilder optimization invariants
+  const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
+  const worldSrc = fs.readFileSync(fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)), 'utf8');
+  const townSrc = fs.readFileSync(fileURLToPath(new URL('./townBuilder.ts', import.meta.url)), 'utf8');
+
+  assert.ok(engineSrc.includes("addEventListener('webglcontextrestored'"));
+  assert.ok(engineSrc.includes("removeEventListener('webglcontextrestored'"));
+  assert.ok(engineSrc.includes('const activeSimulation = this.mode === \'playing\' || this.mode === \'title\';'));
+  assert.ok(engineSrc.includes('this.mirrorFrameCounter = (this.mirrorFrameCounter + 1) % interval;'));
+  assert.equal(worldSrc.includes('.castShadow = true'), false);
+  assert.equal(worldSrc.includes('.receiveShadow = true'), false);
+  assert.ok(worldSrc.includes('fallingLeafGroundY'));
+  assert.ok(townSrc.includes('FAR_TOWN_STEP_INTERVAL'));
+});
+
+
 test('cabin mirror collider sits unobstructed between bed and doorway and framing aligns eye level while keeping full body and mushroom hat inside glass', () => {
   const colliders = createStaticColliders();
   const hasMirrorCollider = colliders.some(
