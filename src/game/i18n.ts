@@ -1544,10 +1544,20 @@ export function getLocalizedInteractablePrompt(
         label: 'Dragonfly Plushie',
         hint: '[E] Squeeze Plushie',
       };
+    case 'frog_plush':
+      return {
+        label: 'Frog Plushie',
+        hint: '[E] Squeeze Plushie',
+      };
     case 'dragonfly':
       return {
         label: 'Giant Dragonfly',
         hint: '[E] MOUNT\n[F] PET',
+      };
+    case 'giant_frog':
+      return {
+        label: 'Giant Frog',
+        hint: '[E] MOUNT',
       };
     case 'water_well':
       return {

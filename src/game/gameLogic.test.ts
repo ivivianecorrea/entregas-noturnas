@@ -17585,3 +17585,97 @@ test('Multiplayer mirror customization palettes, in-place 3D color reuse, PeerJS
   assert.ok(!panelSrc.includes('style={'), 'MirrorAppearancePanel uses Tailwind classes without inline styles');
 });
 
+test('Co-op exclusive props: Giant Frog mount, bunk bed, frog plushie, frog keychain charm, and PeerJS mount sync', async () => {
+  const {
+    canPlayerUseMount,
+    computeGiantFrogAnimPose,
+    isCoopWorldModeActive,
+  } = await import('./coopPropsBuilder');
+  const { sanitizeRemotePlayerPacket, lerpRemotePlayerState } = await import('./coopP2P');
+
+  // 1. Co-op world mode gating
+  assert.equal(isCoopWorldModeActive('idle'), false);
+  assert.equal(isCoopWorldModeActive('loading'), false);
+  assert.equal(isCoopWorldModeActive('error'), false);
+  assert.equal(isCoopWorldModeActive('hosting'), true);
+  assert.equal(isCoopWorldModeActive('connecting'), true);
+  assert.equal(isCoopWorldModeActive('connected'), true);
+
+  // 2. Free-use mount rule (blocks only the mount currently ridden by the peer)
+  assert.equal(canPlayerUseMount('dragonfly', 'none'), true);
+  assert.equal(canPlayerUseMount('giant_frog', 'none'), true);
+  assert.equal(canPlayerUseMount('dragonfly', 'giant_frog'), true);
+  assert.equal(canPlayerUseMount('giant_frog', 'dragonfly'), true);
+  assert.equal(canPlayerUseMount('dragonfly', 'dragonfly'), false);
+  assert.equal(canPlayerUseMount('giant_frog', 'giant_frog'), false);
+
+  // 3. Giant Frog idle vs moving vs airborne animation poses
+  const idleA = computeGiantFrogAnimPose(0.2, 0, 0, false, false, 0);
+  const idleB = computeGiantFrogAnimPose(1.1, 0, 0, false, false, 0);
+  assert.ok(Math.abs(idleA.throatScale - idleB.throatScale) > 0.01, 'Idle throat sac breathes');
+  const hop = computeGiantFrogAnimPose(1.0, 1.1, 10, true, false, 0);
+  assert.ok(hop.bodyBobY > 0.05, 'Moving frog hops');
+  const leapUp = computeGiantFrogAnimPose(1.0, 2.0, 10, true, true, 9.0);
+  assert.ok(leapUp.hindHipRotX > 0.8, 'Airborne frog extends hind legs');
+
+  // 4. PeerJS mount packet sanitization + smoothing
+  const sanitizedFrog = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 10,
+    y: 2,
+    z: 3,
+    yaw: 0.5,
+    mounted: true,
+    mountKind: 'giant_frog',
+    mountX: 99999,
+    mountY: -500,
+    mountZ: 12.5,
+    mountYaw: 1.2,
+  });
+  assert.equal(sanitizedFrog?.mountKind, 'giant_frog');
+  assert.equal(sanitizedFrog?.mountX, 4096);
+  assert.equal(sanitizedFrog?.mountY, -256);
+  assert.equal(sanitizedFrog?.mountZ, 12.5);
+
+  const sanitizedBadMount = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 1,
+    y: 0,
+    z: 2,
+    yaw: 0,
+    mounted: false,
+    mountKind: 'dragon_boss',
+  });
+  assert.equal(sanitizedBadMount?.mountKind, 'none');
+
+  const curr = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    mounted: true,
+    mountKind: 'giant_frog',
+    mountX: 0,
+    mountY: 0,
+    mountZ: 0,
+    mountYaw: 0,
+  })!;
+  const target = { ...curr, mountX: 4, mountZ: 6, mountYaw: 1.0 };
+  lerpRemotePlayerState(curr, target, 0.05);
+  assert.ok((curr.mountX ?? 0) > 0 && (curr.mountX ?? 0) < 4, 'Mount position smoothly interpolates');
+
+  // 5. Source invariants: static merge skips co-op bunk bed & frog charm, world toggles visibility
+  const decorSrc = fs.readFileSync(fileURLToPath(new URL('./cabinDecorBuilder.ts', import.meta.url)), 'utf8');
+  const worldSrc = fs.readFileSync(fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)), 'utf8');
+  const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
+  assert.ok(decorSrc.includes('decorSkipObjects.add(coopBunkBed.bunkGroup)'));
+  assert.ok(decorSrc.includes('decorSkipObjects.add(frogCharm.charmGroup)'));
+  assert.ok(decorSrc.includes('keychainPivot.add(frogCharm.charmCord, frogCharm.charmGroup)'));
+  assert.ok(worldSrc.includes('giantFrog.group.visible = false'));
+  assert.ok(worldSrc.includes('cabinDecor.setCoopBunkBedVisible(active)'));
+  assert.ok(engineSrc.includes('this.world.setCoopWorldActive(isCoopWorldModeActive(status.phase))'));
+  assert.ok(engineSrc.includes("case 'giant_frog':") && engineSrc.includes("case 'frog_plush':"));
+});
+
+

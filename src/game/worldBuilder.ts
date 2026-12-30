@@ -22,6 +22,12 @@ import {
 } from './cabinDecorBuilder';
 export type { CabinDecorRefs, DeskPickupItemKind } from './cabinDecorBuilder';
 import {
+  buildGiantFrogMount,
+  GIANT_FROG_GROUND_REST_HEIGHT,
+  type GiantFrogMountRefs,
+} from './coopPropsBuilder';
+export type { GiantFrogMountRefs } from './coopPropsBuilder';
+import {
   buildTownCrystalsDisplay,
   CABIN_CRYSTAL_SHRINE_LOCAL,
   type TownCrystalsDisplayRefs,
@@ -340,6 +346,9 @@ export interface WorldRefs {
   dragonflyWings: THREE.Mesh[];
   dragonflyLegs: DragonflyLegRig[];
   dragonflyRestPos: THREE.Vector3;
+  giantFrog: GiantFrogMountRefs;
+  giantFrogRestPos: THREE.Vector3;
+  setCoopWorldActive: (active: boolean) => void;
   dragonflyParcelGroup: THREE.Group;
   dragonflyRearRackGroup: THREE.Group;
   dragonflyRearParcelGroup: THREE.Group;
@@ -4556,6 +4565,72 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     radius: 3.4,
   });
 
+  // Co-op Exclusive Giant Frog Mount waiting beside the cabin yard / pier
+  const makeCoopPixelTex = (
+    w: number,
+    h: number,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    texList: THREE.Texture[],
+    transparent = false
+  ): THREE.CanvasTexture => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      if (transparent) ctx.clearRect(0, 0, w, h);
+      draw(ctx, w, h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    texList.push(tex);
+    return tex;
+  };
+  const coopHash2d = (x: number, y: number, seedVal = 41): number => {
+    const n = Math.sin(x * 127.1 + y * 311.7 + seedVal * 74.7) * 43758.5453;
+    return n - Math.floor(n);
+  };
+  const frogX = PIER_CENTER.x + 3.2;
+  const frogZ = PIER_CENTER.z - 0.8;
+  const giantFrogRestPos = new THREE.Vector3(
+    frogX,
+    groundHeightAt(frogX, frogZ) + GIANT_FROG_GROUND_REST_HEIGHT,
+    frogZ
+  );
+  const giantFrog = buildGiantFrogMount({
+    mats,
+    hitProxyMat,
+    trackGeo,
+    trackMat,
+    textures,
+    makePixelTex: makeCoopPixelTex,
+    hash2d: coopHash2d,
+  });
+  giantFrog.group.position.copy(giantFrogRestPos);
+  giantFrog.group.rotation.y = -0.55;
+  giantFrog.group.visible = false; // Shown only when co-op mode is active
+  tagInteractable(giantFrog.group, 'giant_frog');
+  root.add(giantFrog.group);
+  interactableTargets.push(giantFrog.group);
+  interactables.push({
+    id: 'giant_frog',
+    kind: 'giant_frog',
+    label: 'Sapo Gigante',
+    hint: '[E] MONTAR',
+    x: giantFrogRestPos.x,
+    y: giantFrogRestPos.y + 0.85,
+    z: giantFrogRestPos.z,
+    radius: 3.4,
+  });
+  const setCoopWorldActive = (active: boolean) => {
+    giantFrog.group.visible = active;
+    cabinDecor.setCoopBunkBedVisible(active);
+  };
+
   // 7. Instanced Pine Forest + Tall Twisted Low-Poly PS1 Trunks + Outer Cliffs + Fireflies
   let seed = 42;
   const rand = () => {
@@ -6793,6 +6868,9 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     dragonflyWings,
     dragonflyLegs,
     dragonflyRestPos,
+    giantFrog,
+    giantFrogRestPos,
+    setCoopWorldActive,
     dragonflyParcelGroup,
     dragonflyRearRackGroup,
     dragonflyRearParcelGroup,

@@ -1,11 +1,14 @@
 import type { ProtagonistHeldItemKind } from './protagonistHeldItems';
+import type {
+  BodyColorId,
+  HatColorId,
+  PlayerAppearance,
+} from './playerAppearance';
 import {
   isValidBodyColorId,
   isValidHatColorId,
-  type BodyColorId,
-  type HatColorId,
-  type PlayerAppearance,
 } from './playerAppearance';
+import type { CoopMountKind } from './coopPropsBuilder';
 import type {
   CoopConnectionPhase,
   CoopStatusSnapshot,
@@ -89,6 +92,11 @@ export interface CoopPlayerStatePacket {
   grounded: boolean;
   vy: number;
   mounted: boolean;
+  mountKind?: CoopMountKind;
+  mountX?: number;
+  mountY?: number;
+  mountZ?: number;
+  mountYaw?: number;
   hatColor?: HatColorId;
   bodyColor?: BodyColorId;
 }
@@ -177,6 +185,14 @@ export function compactCoopPacket(packet: CoopPlayerStatePacket): CoopPlayerStat
     grounded: Boolean(packet.grounded),
     vy: round3(packet.vy),
     mounted: Boolean(packet.mounted),
+    mountKind:
+      packet.mountKind === 'dragonfly' || packet.mountKind === 'giant_frog'
+        ? packet.mountKind
+        : 'none',
+    mountX: typeof packet.mountX === 'number' ? round3(packet.mountX) : undefined,
+    mountY: typeof packet.mountY === 'number' ? round3(packet.mountY) : undefined,
+    mountZ: typeof packet.mountZ === 'number' ? round3(packet.mountZ) : undefined,
+    mountYaw: typeof packet.mountYaw === 'number' ? round3(packet.mountYaw) : undefined,
   };
 }
 
@@ -230,6 +246,28 @@ export function sanitizeRemotePlayerPacket(raw: unknown): CoopPlayerStatePacket 
     grounded: obj.grounded !== false,
     vy: clampFinite(obj.vy, -80, 80, 0),
     mounted: obj.mounted === true,
+    mountKind:
+      obj.mountKind === 'dragonfly' || obj.mountKind === 'giant_frog'
+        ? obj.mountKind
+        : obj.mounted === true
+        ? 'dragonfly'
+        : 'none',
+    mountX:
+      typeof obj.mountX === 'number' && Number.isFinite(obj.mountX)
+        ? clampFinite(obj.mountX, -4096, 4096, 0)
+        : undefined,
+    mountY:
+      typeof obj.mountY === 'number' && Number.isFinite(obj.mountY)
+        ? clampFinite(obj.mountY, -256, 512, 0)
+        : undefined,
+    mountZ:
+      typeof obj.mountZ === 'number' && Number.isFinite(obj.mountZ)
+        ? clampFinite(obj.mountZ, -4096, 4096, 0)
+        : undefined,
+    mountYaw:
+      typeof obj.mountYaw === 'number' && Number.isFinite(obj.mountYaw)
+        ? clampFinite(obj.mountYaw, -1000, 1000, 0)
+        : undefined,
     hatColor: isValidHatColorId(obj.hatColor) ? obj.hatColor : undefined,
     bodyColor: isValidBodyColorId(obj.bodyColor) ? obj.bodyColor : undefined,
   };
@@ -288,6 +326,35 @@ export function lerpRemotePlayerState(
   current.crouch = target.crouch;
   current.grounded = target.grounded;
   current.mounted = target.mounted;
+  current.mountKind = target.mountKind ?? (target.mounted ? 'dragonfly' : 'none');
+  const mountAlpha = 1 - Math.exp(-Math.max(1, rate) * safeDt);
+  if (typeof target.mountX === 'number' && typeof target.mountY === 'number' && typeof target.mountZ === 'number') {
+    if (
+      typeof current.mountX !== 'number' ||
+      typeof current.mountY !== 'number' ||
+      typeof current.mountZ !== 'number' ||
+      Math.hypot(target.mountX - current.mountX, target.mountZ - current.mountZ) > COOP_SNAP_DISTANCE
+    ) {
+      current.mountX = target.mountX;
+      current.mountY = target.mountY;
+      current.mountZ = target.mountZ;
+      current.mountYaw = target.mountYaw ?? target.yaw;
+    } else {
+      current.mountX += (target.mountX - current.mountX) * mountAlpha;
+      current.mountY += (target.mountY - current.mountY) * mountAlpha;
+      current.mountZ += (target.mountZ - current.mountZ) * mountAlpha;
+      current.mountYaw = lerpAngleRad(
+        current.mountYaw ?? target.yaw,
+        target.mountYaw ?? target.yaw,
+        mountAlpha
+      );
+    }
+  } else {
+    current.mountX = undefined;
+    current.mountY = undefined;
+    current.mountZ = undefined;
+    current.mountYaw = undefined;
+  }
 
   return Math.atan2(Math.sin(current.yaw - prevYaw), Math.cos(current.yaw - prevYaw));
 }

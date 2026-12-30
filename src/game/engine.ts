@@ -225,6 +225,15 @@ import {
   type CoopPlayerStatePacket,
 } from './coopP2P';
 import {
+  canPlayerUseMount,
+  computeGiantFrogAnimPose,
+  GIANT_FROG_GROUND_REST_HEIGHT,
+  GIANT_FROG_MOUNT_Y_OFFSET,
+  isCoopWorldModeActive,
+  stepGiantFrogMovement,
+  type CoopMountKind,
+} from './coopPropsBuilder';
+import {
   createDefaultPlayerAppearance,
   isValidBodyColorId,
   isValidHatColorId,
@@ -905,6 +914,9 @@ export class VesperaEngine {
   private ceilingToastCooldown = 0;
   private dragonflyBankAngle = 0;
   private dragonflyParkBaseY = this.world.dragonflyRestPos.y;
+  private activeMountKind: CoopMountKind = 'none';
+  private giantFrogParkBaseY = this.world.giantFrogRestPos.y;
+  private frogPlushSqueezeCount = 0;
   private dragonflyCare: DragonflyCareState = createInitialDragonflyCareState();
   private wellCrankAnimKind: 'none' | 'lowering' | 'raising' = 'none';
   private wellCrankAnimTimer = 0;
@@ -2471,6 +2483,7 @@ export class VesperaEngine {
 
     this.placeBodyBesideBed();
     this.dragonflyBankAngle = 0;
+    this.activeMountKind = 'none';
     this.dragonflyParkBaseY = this.world.dragonflyRestPos.y;
     this.world.dragonflyGroup.visible = true;
     this.world.dragonflyGroup.scale.setScalar(1);
@@ -2482,6 +2495,16 @@ export class VesperaEngine {
       this.world.dragonflyRestPos.y,
       this.world.dragonflyRestPos.z
     );
+    this.giantFrogParkBaseY = this.world.giantFrogRestPos.y;
+    this.world.giantFrog.group.position.copy(this.world.giantFrogRestPos);
+    this.world.giantFrog.group.rotation.set(0, -0.55, 0);
+    this.world.giantFrog.applyPose(computeGiantFrogAnimPose(0, 0, 0, false, false, 0));
+    this.setGiantFrogInteractablePos(
+      this.world.giantFrogRestPos.x,
+      this.world.giantFrogRestPos.y + 0.85,
+      this.world.giantFrogRestPos.z
+    );
+    this.world.setCoopWorldActive(isCoopWorldModeActive(this.coopStatus.phase));
     this.relocateCampfiresForNight();
     this.prevNightPeriodForCampfires = isNightPeriod(this.hourFloat);
     this.audio.resetDayAmbienceState();
@@ -4775,6 +4798,7 @@ export class VesperaEngine {
     this.coopManager = new CoopSessionManager({
       onStatusChange: (status) => {
         this.coopStatus = status;
+        this.world.setCoopWorldActive(isCoopWorldModeActive(status.phase));
         this.emitHud(true);
       },
       onPeerConnected: () => {
@@ -4922,6 +4946,19 @@ export class VesperaEngine {
       const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
       const isSprint = !isCrouch && horizSpeed > WALK_SPEED * 1.18;
 
+      const activeMountPos =
+        this.activeMountKind === 'dragonfly'
+          ? this.world.dragonflyGroup.position
+          : this.activeMountKind === 'giant_frog'
+          ? this.world.giantFrog.group.position
+          : null;
+      const activeMountYaw =
+        this.activeMountKind === 'dragonfly'
+          ? this.world.dragonflyGroup.rotation.y
+          : this.activeMountKind === 'giant_frog'
+          ? this.world.giantFrog.group.rotation.y
+          : 0;
+
       mgr.sendState({
         v: 1,
         x: this.body.x,
@@ -4944,6 +4981,11 @@ export class VesperaEngine {
         grounded: this.body.grounded || this.body.isMounted,
         vy: this.body.isMounted ? 0 : this.body.vy,
         mounted: this.body.isMounted,
+        mountKind: this.body.isMounted ? this.activeMountKind : 'none',
+        mountX: activeMountPos ? activeMountPos.x : undefined,
+        mountY: activeMountPos ? activeMountPos.y : undefined,
+        mountZ: activeMountPos ? activeMountPos.z : undefined,
+        mountYaw: activeMountPos ? activeMountYaw : undefined,
       });
     }
 
@@ -4994,6 +5036,39 @@ export class VesperaEngine {
       heldItem: rs.heldItem,
     });
     this.remoteProtagonist.headGroup.rotation.x += rs.headPitch * 0.45;
+
+    // Mirror remote player's active mount position/rotation/animation cleanly (if not locally ridden)
+    const remoteMountKind = rs.mountKind ?? (rs.mounted ? 'dragonfly' : 'none');
+    if (
+      remoteMountKind === 'dragonfly' &&
+      !(this.body.isMounted && this.activeMountKind === 'dragonfly') &&
+      typeof rs.mountX === 'number' &&
+      typeof rs.mountY === 'number' &&
+      typeof rs.mountZ === 'number'
+    ) {
+      this.world.dragonflyGroup.visible = true;
+      this.world.dragonflyGroup.position.set(rs.mountX, rs.mountY, rs.mountZ);
+      this.world.dragonflyGroup.rotation.order = 'YXZ';
+      this.world.dragonflyGroup.rotation.set(0, rs.mountYaw ?? rs.yaw + Math.PI, 0);
+      this.dragonflyParkBaseY = rs.mountY;
+      this.setDragonflyInteractablePos(rs.mountX, rs.mountY, rs.mountZ);
+    } else if (
+      remoteMountKind === 'giant_frog' &&
+      !(this.body.isMounted && this.activeMountKind === 'giant_frog') &&
+      typeof rs.mountX === 'number' &&
+      typeof rs.mountY === 'number' &&
+      typeof rs.mountZ === 'number'
+    ) {
+      this.world.giantFrog.group.visible = true;
+      this.world.giantFrog.group.position.set(rs.mountX, rs.mountY, rs.mountZ);
+      this.world.giantFrog.group.rotation.order = 'YXZ';
+      this.world.giantFrog.group.rotation.set(0, rs.mountYaw ?? rs.yaw + Math.PI, 0);
+      this.world.giantFrog.applyPose(
+        computeGiantFrogAnimPose(this.elapsed, rs.walkDist, rs.speed, true, !rs.grounded, rs.vy)
+      );
+      this.giantFrogParkBaseY = rs.mountY;
+      this.setGiantFrogInteractablePos(rs.mountX, rs.mountY + 0.85, rs.mountZ);
+    }
   }
 
   public setProgressPersistHandler(
@@ -8446,9 +8521,14 @@ export class VesperaEngine {
       }
     }
 
-    const groundRunMix = this.body.isMounted ? this.dragonflyGroundRunBlend : 0;
+    const localRidingDragonfly = this.body.isMounted && this.activeMountKind === 'dragonfly';
+    const remoteRidingDragonfly =
+      Boolean(this.remoteCurrentState) &&
+      (this.remoteCurrentState?.mountKind ?? (this.remoteCurrentState?.mounted ? 'dragonfly' : 'none')) === 'dragonfly';
+    const dfActiveFlight = localRidingDragonfly || remoteRidingDragonfly;
+    const groundRunMix = localRidingDragonfly ? this.dragonflyGroundRunBlend : 0;
     this.world.dragonflyWings.forEach((wing, i) => {
-      const wp = computeDragonflyWingPose(this.body.isMounted, groundRunMix, this.elapsed, i);
+      const wp = computeDragonflyWingPose(dfActiveFlight, groundRunMix, this.elapsed, i);
       wing.rotation.z = wp.rotZ;
       wing.rotation.y = wp.rotY;
     });
@@ -8456,7 +8536,7 @@ export class VesperaEngine {
     const moveSpeed = Math.hypot(this.body.vx, this.body.vz);
     for (const leg of this.world.dragonflyLegs) {
       const lp = computeDragonflyLegPose(
-        this.body.isMounted,
+        dfActiveFlight,
         groundRunMix,
         this.body.walkDistance,
         moveSpeed,
@@ -8472,7 +8552,7 @@ export class VesperaEngine {
       this.dragonflyPetAnimTimer = Math.max(0, this.dragonflyPetAnimTimer - dt);
     }
 
-    if (!this.body.isMounted) {
+    if (!dfActiveFlight) {
       // Grounded dismounted dragonfly rests quietly on its feet without hovering or sinking
       const petT = this.dragonflyPetAnimTimer > 0 ? 1 - this.dragonflyPetAnimTimer / 0.75 : 0;
       const petHop = this.dragonflyPetAnimTimer > 0 ? Math.abs(Math.sin(petT * Math.PI * 2)) * 0.08 : 0;
@@ -8484,6 +8564,30 @@ export class VesperaEngine {
         1 / Math.sqrt(petSquish),
         petSquish
       );
+    }
+
+    // Co-op Giant Frog idle breathing / hopping pose animation (only when visible)
+    if (this.world.giantFrog.group.visible) {
+      const localRidingFrog = this.body.isMounted && this.activeMountKind === 'giant_frog';
+      const remoteRidingFrog =
+        Boolean(this.remoteCurrentState) && this.remoteCurrentState?.mountKind === 'giant_frog';
+      if (localRidingFrog) {
+        this.world.giantFrog.applyPose(
+          computeGiantFrogAnimPose(
+            this.elapsed,
+            this.body.walkDistance,
+            moveSpeed,
+            true,
+            !this.body.grounded,
+            this.body.vy
+          )
+        );
+      } else if (!remoteRidingFrog) {
+        this.world.giantFrog.group.position.y = this.giantFrogParkBaseY;
+        this.world.giantFrog.applyPose(
+          computeGiantFrogAnimPose(this.elapsed, 0, 0, false, false, 0)
+        );
+      }
     }
 
     this.world.updateDragonflyEffects(dt);
@@ -10893,35 +10997,46 @@ export class VesperaEngine {
       (this.crouchToggled || (ctrlHeld && !this.ctrlConsumedUntoggle));
 
     const wasGroundedPreStep = this.body.grounded;
-    const moveRes = stepPlayerMovement(
-      this.body,
-      {
-        forward,
-        strafe,
-        sprint,
-        crouching: wantsCrouch,
-        jumpJustPressed: this.jumpJustPressed,
-        jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
-        ascend,
-        sprintBoostActive: this.sprintBoostTimer > 0,
-        dragonflySpeedMult: flightMods.speedMult,
-        dragonflyAgilityMult: flightMods.agilityMult,
-        dragonflyMaxAltitude: flightMods.maxAltitude,
-        dragonflyCanSprint: dragonflySprintReady,
-        walkSpeedMult:
-          rainExposurePre.walkSpeedMult *
-          (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_WALK_SPEED_MULT : 1) *
-          (this.berrySpeedTimer > 0 ? 1.22 : 1),
-        jumpVelocityMult: this.berryJumpTimer > 0 ? 1.22 : 1,
-        staminaRegenMult:
-          (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_STAMINA_REGEN_MULT : 1) *
-          (this.nearCampfireWarmth ? 1.35 : 1),
-        maxStamina: this.maxStamina,
-      },
-      dt,
-      this.colliders,
-      this.stamina
-    );
+    const moveInputParams = {
+      forward,
+      strafe,
+      sprint,
+      crouching: wantsCrouch,
+      jumpJustPressed: this.jumpJustPressed,
+      jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
+      ascend,
+      sprintBoostActive: this.sprintBoostTimer > 0,
+      dragonflySpeedMult: flightMods.speedMult,
+      dragonflyAgilityMult: flightMods.agilityMult,
+      dragonflyMaxAltitude: flightMods.maxAltitude,
+      dragonflyCanSprint: dragonflySprintReady,
+      walkSpeedMult:
+        rainExposurePre.walkSpeedMult *
+        (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_WALK_SPEED_MULT : 1) *
+        (this.berrySpeedTimer > 0 ? 1.22 : 1),
+      jumpVelocityMult: this.berryJumpTimer > 0 ? 1.22 : 1,
+      staminaRegenMult:
+        (this.coldState.hasCold && !this.wearingMushroomCoat ? COLD_STAMINA_REGEN_MULT : 1) *
+        (this.nearCampfireWarmth ? 1.35 : 1),
+      maxStamina: this.maxStamina,
+    };
+    const moveRes =
+      this.body.isMounted && this.activeMountKind === 'giant_frog'
+        ? (() => {
+            const fRes = stepGiantFrogMovement(
+              this.body,
+              moveInputParams,
+              dt,
+              this.colliders,
+              this.stamina
+            );
+            return {
+              ...fRes,
+              hitCeiling: false,
+              submergedEye: false,
+            };
+          })()
+        : stepPlayerMovement(this.body, moveInputParams, dt, this.colliders, this.stamina);
     this.stamina = moveRes.stamina;
     this.waterZone = moveRes.waterZone;
     this.submergedEye = moveRes.submergedEye;
@@ -11683,7 +11798,13 @@ export class VesperaEngine {
     }
 
     if (this.body.isMounted) {
-      this.syncMountedDragonflyTransform(dt, strafe, yawDelta);
+      if (this.activeMountKind === 'giant_frog') {
+        this.syncMountedGiantFrogTransform();
+        this.world.dragonflyReinsGroup.visible = false;
+        this.world.dragonflyParcelGroup.visible = false;
+      } else {
+        this.syncMountedDragonflyTransform(dt, strafe, yawDelta);
+      }
     } else {
       this.world.dragonflyGroup.scale.setScalar(1);
       this.world.dragonflyParcelGroup.visible = false;
@@ -12325,6 +12446,27 @@ export class VesperaEngine {
     }
   }
 
+  private setGiantFrogInteractablePos(x: number, y: number, z: number) {
+    const info = this.world.interactables.find((it) => it.id === 'giant_frog');
+    if (info) {
+      info.x = x;
+      info.y = y;
+      info.z = z;
+    }
+  }
+
+  private syncMountedGiantFrogTransform() {
+    this.world.giantFrog.group.visible = true;
+    this.world.giantFrog.group.position.set(
+      this.body.x,
+      this.body.y + GIANT_FROG_MOUNT_Y_OFFSET,
+      this.body.z
+    );
+    this.world.giantFrog.group.rotation.order = 'YXZ';
+    this.world.giantFrog.group.rotation.set(0, this.body.yaw + Math.PI, 0);
+    this.giantFrogParkBaseY = this.world.giantFrog.group.position.y;
+  }
+
   private syncMountedDragonflyTransform(dt = 0, strafe = 0, yawDelta = 0) {
     const targetBank = THREE.MathUtils.clamp(strafe * 0.11 - yawDelta * 2.4, -0.14, 0.14);
     if (dt > 0) {
@@ -12416,17 +12558,43 @@ export class VesperaEngine {
     this.body.x = resolved.x;
     this.body.z = resolved.z;
 
+    const wasMountKind = this.activeMountKind;
     const groundY = floorHeightAt(this.body.x, this.body.z);
     this.body.isMounted = false;
+    this.activeMountKind = 'none';
     this.body.y = groundY;
     this.body.vy = 0;
     this.body.grounded = true;
     this.dragonflyBankAngle = 0;
-    this.world.dragonflyGroup.visible = true;
-    this.world.dragonflyGroup.scale.setScalar(1);
     this.world.dragonflyParcelGroup.visible = false;
     this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyReinsGroup.visible = false;
+
+    if (wasMountKind === 'giant_frog') {
+      const sinY = Math.sin(this.body.yaw);
+      const cosY = Math.cos(this.body.yaw);
+      const parked = resolveHorizontalCollision(
+        this.body.x + sinY * 2.6,
+        groundY,
+        this.body.z + cosY * 2.6,
+        0.9,
+        this.colliders
+      );
+      const parkedY = floorHeightAt(parked.x, parked.z) + GIANT_FROG_GROUND_REST_HEIGHT;
+      this.giantFrogParkBaseY = parkedY;
+      this.world.giantFrog.group.position.set(parked.x, parkedY, parked.z);
+      this.world.giantFrog.group.rotation.set(0, this.body.yaw + Math.PI, 0);
+      this.setGiantFrogInteractablePos(parked.x, parkedY + 0.85, parked.z);
+      this.audio.playDragonflyLand();
+      if (reason) {
+        this.showToast(reason);
+      }
+      this.emitHud();
+      return;
+    }
+
+    this.world.dragonflyGroup.visible = true;
+    this.world.dragonflyGroup.scale.setScalar(1);
     this.world.dragonflyGroup.rotation.order = 'YXZ';
 
     if (Math.hypot(this.body.x - PIER_CENTER.x, this.body.z - PIER_CENTER.z) < 8) {
@@ -14299,7 +14467,39 @@ export class VesperaEngine {
       }
       if (best.kind === 'dragonfly') {
         const touchMode = this.getActiveControlMode() === 'touch';
+        if (!canPlayerUseMount('dragonfly', this.remoteCurrentState?.mountKind)) {
+          this.activePrompt = {
+            label: this.t('Libélula Gigante', 'Giant Dragonfly'),
+            hint: this.t('Em uso pelo outro jogador', 'In use by other player'),
+            available: false,
+          };
+          return;
+        }
         this.activePrompt = getDragonflyInteractionPrompt(this.dragonflyCare, lang, touchMode);
+        return;
+      }
+      if (best.kind === 'giant_frog') {
+        const inUse = !canPlayerUseMount('giant_frog', this.remoteCurrentState?.mountKind);
+        this.activePrompt = {
+          label: this.t('Sapo Gigante', 'Giant Frog'),
+          hint: inUse
+            ? this.t('Em uso pelo outro jogador', 'In use by other player')
+            : this.getActiveControlMode() === 'touch'
+            ? this.t('Toque para montar', 'Tap to ride')
+            : this.t('[E] MONTAR', '[E] RIDE'),
+          available: !inUse,
+        };
+        return;
+      }
+      if (best.kind === 'frog_plush') {
+        this.activePrompt = {
+          label: this.t('Pelúcia de Sapo', 'Frog Plushie'),
+          hint:
+            this.getActiveControlMode() === 'touch'
+              ? this.t('Toque para apertar pelúcia', 'Tap to squeeze plushie')
+              : this.t('[E] Apertar Pelúcia', '[E] Squeeze Plushie'),
+          available: true,
+        };
         return;
       }
       if (best.kind === 'forest_stick') {
@@ -14595,7 +14795,13 @@ export class VesperaEngine {
       return true;
     }
     if (item.kind === 'dragonfly' && this.body.isMounted) return true;
+    if (item.kind === 'giant_frog' && (this.body.isMounted || !this.world.giantFrog.group.visible)) {
+      return true;
+    }
     if (item.kind === 'dragonfly_plush' && this.body.isMounted) return true;
+    if (item.kind === 'frog_plush' && (this.body.isMounted || !isCoopWorldModeActive(this.coopStatus.phase))) {
+      return true;
+    }
     if (item.kind === 'cabin_door' && this.body.isMounted) return true;
     if (item.kind === 'campfire' && this.body.isMounted) return true;
     if (item.kind === 'polaroid_camera' && this.hasPolaroidCamera) return true;
@@ -15178,6 +15384,17 @@ export class VesperaEngine {
         this.squeezeDragonflyPlush();
         break;
       }
+      case 'frog_plush': {
+        this.world.cabinDecor.triggerFrogPlushSqueeze();
+        this.frogPlushSqueezeCount += 1;
+        this.audio.playPlushSqueeze(
+          this.frogPlushSqueezeCount,
+          CABIN_CENTER.x - 2.06,
+          groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + 2.24,
+          CABIN_CENTER.z + 1.62
+        );
+        break;
+      }
       case 'town_crystals': {
         this.openTownCrystalsInspect();
         break;
@@ -15700,9 +15917,20 @@ export class VesperaEngine {
           }
           break;
         }
+        if (!canPlayerUseMount('dragonfly', this.remoteCurrentState?.mountKind)) {
+          this.audio.playHurt();
+          this.showToast(
+            this.t(
+              'A libélula já está sendo usada pelo outro jogador!',
+              'The dragonfly is already ridden by the other player!'
+            )
+          );
+          break;
+        }
         this.crouchToggled = false;
         this.ctrlHeldToCrouch = false;
         this.ctrlConsumedUntoggle = false;
+        this.activeMountKind = 'dragonfly';
         const mods = getDragonflyFlightModifiers(this.upgrades);
         sanitizeMountedTakeoffState(this.body, this.colliders, mods.takeoffBoost, mods.maxAltitude);
         this.takeoffGraceTimer = 1.65;
@@ -15716,6 +15944,36 @@ export class VesperaEngine {
           return true;
         });
         this.audio.playDragonflyTakeoff();
+        break;
+      }
+      case 'giant_frog': {
+        if (!canPlayerUseMount('giant_frog', this.remoteCurrentState?.mountKind)) {
+          this.audio.playHurt();
+          this.showToast(
+            this.t(
+              'O sapo gigante já está sendo usado pelo outro jogador!',
+              'The giant frog is already ridden by the other player!'
+            )
+          );
+          break;
+        }
+        this.crouchToggled = false;
+        this.ctrlHeldToCrouch = false;
+        this.ctrlConsumedUntoggle = false;
+        this.activeMountKind = 'giant_frog';
+        this.body.isMounted = true;
+        this.body.x = this.world.giantFrog.group.position.x;
+        this.body.y = floorHeightAt(this.body.x, this.world.giantFrog.group.position.z);
+        this.body.z = this.world.giantFrog.group.position.z;
+        this.body.vx = 0;
+        this.body.vy = 0;
+        this.body.vz = 0;
+        this.body.grounded = true;
+        this.activeInteractable = null;
+        this.activePrompt = null;
+        this.syncMountedGiantFrogTransform();
+        this.audio.playJump();
+        this.emitHud();
         break;
       }
       case 'signpost': {

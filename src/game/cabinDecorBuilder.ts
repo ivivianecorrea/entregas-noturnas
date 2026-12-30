@@ -16,6 +16,7 @@ import {
 } from './timeCycle';
 import type { InteractableInfo, InteractableKind } from './types';
 import type { GameLanguage } from './i18n';
+import { buildCoopBunkBedOverlay, buildFrogKeychainCharm } from './coopPropsBuilder';
 
 export interface CabinLampPullPhysics {
   lampAngleX: number;
@@ -381,6 +382,8 @@ export interface CabinDecorRefs {
   windowControllers: Map<string, CabinWindowController>;
   triggerLampPull: () => void;
   triggerPlushSqueeze: () => number;
+  triggerFrogPlushSqueeze: () => void;
+  setCoopBunkBedVisible: (active: boolean) => void;
   toggleWindowCurtain: (windowId: string) => boolean | null;
   toggleDoor: () => boolean;
   isDoorOpen: () => boolean;
@@ -857,6 +860,38 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     foldedBlanket,
     plumpPillow
   );
+
+  // Co-op exclusive rustic wooden bunk bed overlay (upper bed + functional side ladder + frog plushie)
+  const coopBunkBed = buildCoopBunkBedOverlay({
+    mats,
+    hitProxyMat,
+    trackGeo,
+    trackMat,
+    textures,
+    makePixelTex,
+    hash2d,
+    pillowTex,
+    foldedThrowTex,
+  });
+  decorSkipObjects.add(coopBunkBed.bunkGroup);
+  interiorDetailGroup.add(coopBunkBed.bunkGroup);
+  interactableTargets.push(coopBunkBed.bunkGroup);
+  interactables.push({
+    id: 'frog_plush',
+    kind: 'frog_plush',
+    label: 'Pelúcia de Sapo',
+    hint: '[E] Apertar Pelúcia',
+    x: -2.06,
+    y: baseY + 2.24,
+    z: 1.62,
+    radius: 2.55,
+  });
+  const setCoopBunkBedVisible = (active: boolean) => {
+    coopBunkBed.bunkGroup.visible = active;
+  };
+  const triggerFrogPlushSqueeze = () => {
+    coopBunkBed.frogPlush.triggerSqueeze();
+  };
 
   // =========================================================================
   // 3. THREE RUSTIC WINDOWS + INTERACTIVE CLOTH CURTAINS + WEATHER SKY LIGHT
@@ -2698,6 +2733,16 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   mushCharmGroup.add(mushStem, mushCap);
   keychainPivot.add(mushCharmGroup);
 
+  // Charm 3: Pixel-Art / Low-Poly Frog Pendant (co-op signature charm)
+  const frogCharm = buildFrogKeychainCharm({
+    mats,
+    trackGeo,
+    cordMat: trimWoodMat,
+  });
+  decorSkipObjects.add(frogCharm.charmCord);
+  decorSkipObjects.add(frogCharm.charmGroup);
+  keychainPivot.add(frogCharm.charmCord, frogCharm.charmGroup);
+
   doorPivot.add(handleBackplate, keychainPivot);
 
   const doorHitProxy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 2.48, 0.62)), hitProxyMat);
@@ -3399,6 +3444,9 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
         wr.mesh.rotation.z =
           wr.baseRotZ + wr.side * plushPose.wingFlutter * (wr.pairIdx === 0 ? 1 : 0.75);
       }
+      if (coopBunkBed.bunkGroup.visible) {
+        coopBunkBed.frogPlush.update(dt);
+      }
       for (const p of plushParticles) {
         if (p.life <= 0) continue;
         p.life = Math.max(0, p.life - dt);
@@ -3622,6 +3670,8 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     windowControllers,
     triggerLampPull,
     triggerPlushSqueeze,
+    triggerFrogPlushSqueeze,
+    setCoopBunkBedVisible,
     toggleWindowCurtain,
     toggleDoor,
     isDoorOpen,
