@@ -1634,6 +1634,11 @@ export function getLocalizedInteractablePrompt(
         label: 'Full-Body Mirror',
         hint: '[E] Look in Mirror',
       };
+    case 'coop_radio':
+      return {
+        label: 'Walkie-Talkie Radio',
+        hint: '[E] WALKIE-TALKIE RADIO',
+      };
     case 'oil_barrel':
       return {
         label: 'Solar Oil Barrel',

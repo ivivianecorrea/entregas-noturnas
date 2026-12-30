@@ -181,6 +181,7 @@ export interface ProtagonistPoseInput {
   landingImpact?: number;
   airborneLegParity?: 1 | -1;
   mounted?: boolean;
+  mountKind?: 'none' | 'dragonfly' | 'giant_frog';
   heldItem?: ProtagonistHeldItemKind;
   pourProgress?: number;
 }
@@ -509,24 +510,32 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
   let finalElbowRRotX = elbowRRotX;
   let finalTorsoPitch = torsoPitch;
 
+  let finalHeadPitch = headPitch;
+  let finalTorsoRoll = torsoRoll;
+
   if (isMounted) {
-    finalBodyOffsetY = breath * 0.012;
-    finalLegLRotX = 0.56;
-    finalLegRRotX = 0.56;
-    finalKneeLRotX = -0.92;
-    finalKneeRRotX = -0.92;
-    finalAnkleLRotX = -0.22;
-    finalAnkleRRotX = -0.22;
-    finalLegTurnoutY = 0.24;
-    finalLegSpreadZ = 0.34;
-    finalTorsoPitch = -0.09 - 0.04 * moveWeight;
-    const reinBob = Math.sin(input.elapsed * 4.5) * 0.02;
-    finalArmLRotX = 0.46 + reinBob;
-    finalArmRRotX = 0.46 - reinBob;
-    finalElbowLRotX = 0.44;
-    finalElbowRRotX = 0.44;
-    armSpreadZL = coat ? 0.34 : 0.28;
-    armSpreadZR = coat ? 0.34 : 0.28;
+    const isFrog = input.mountKind === 'giant_frog';
+    finalBodyOffsetY = -0.055 + breath * 0.008;
+    // True seated straddle: thighs forward, knees bent down around saddle flanks, feet relaxed
+    finalLegLRotX = isFrog ? 1.02 : 0.96;
+    finalLegRRotX = isFrog ? 1.02 : 0.96;
+    finalKneeLRotX = isFrog ? -1.28 : -1.24;
+    finalKneeRRotX = isFrog ? -1.28 : -1.24;
+    finalAnkleLRotX = -0.18;
+    finalAnkleRRotX = -0.18;
+    finalLegTurnoutY = isFrog ? 0.34 : 0.28;
+    finalLegSpreadZ = isFrog ? 0.58 : 0.44;
+    finalTorsoPitch = -0.14 - 0.08 * moveWeight;
+    finalTorsoRoll = -turnLean * 0.45;
+    finalHeadPitch = 0.12 + 0.04 * moveWeight;
+    const reinBob = Math.sin(input.elapsed * 4.5) * 0.016;
+    // Reach forward & slightly inward so mitten palms meet the stretched reins firmly
+    finalArmLRotX = 0.78 + 0.06 * moveWeight + reinBob;
+    finalArmRRotX = 0.78 + 0.06 * moveWeight - reinBob;
+    finalElbowLRotX = 0.54;
+    finalElbowRRotX = 0.54;
+    armSpreadZL = isFrog ? (coat ? 0.34 : 0.28) : coat ? 0.28 : 0.22;
+    armSpreadZR = isFrog ? (coat ? 0.34 : 0.28) : coat ? 0.28 : 0.22;
   } else if (holdingParcelBox) {
     const walkCradle = Math.cos(stridePhase * 2) * 0.03 * moveWeight;
     finalArmLRotX = 0.72 + walkCradle + crouchArmX * 0.35;
@@ -553,9 +562,9 @@ export function evaluateProtagonistPose(input: ProtagonistPoseInput): Protagonis
     torsoSquashY,
     torsoSquashXZ,
     torsoPitch: finalTorsoPitch,
-    torsoRoll,
+    torsoRoll: finalTorsoRoll,
     torsoYaw,
-    headPitch,
+    headPitch: finalHeadPitch,
     headRoll,
     hatPitch,
     hatRoll,
@@ -2424,6 +2433,7 @@ export function buildProtagonistModel(
             landingImpact: input.landingImpact,
             airborneLegParity: input.airborneLegParity,
             mounted: input.mounted,
+            mountKind: input.mountKind,
             heldItem: input.heldItem,
             pourProgress: input.pourProgress,
           })

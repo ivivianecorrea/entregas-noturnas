@@ -393,6 +393,7 @@ export interface CabinDecorRefs {
   syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
+  syncCoopRadioDeskProp: (visible: boolean, signalState?: 'strong' | 'weak' | 'no_signal') => void;
   triggerDeskItemPickup: (kind: DeskPickupItemKind) => void;
   updateDeskItemPickups: (dt: number, camera: THREE.Camera) => void;
   syncPhotoGalleryBoard: (
@@ -888,6 +889,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   });
   const setCoopBunkBedVisible = (active: boolean) => {
     coopBunkBed.bunkGroup.visible = active;
+    syncPhotoGalleryCoopPlacement(active);
   };
   const triggerFrogPlushSqueeze = () => {
     coopBunkBed.frogPlush.triggerSqueeze();
@@ -1500,6 +1502,102 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     z: -0.49,
     radius: 2.35,
   });
+
+  // 1b) Co-op Retro Field Radio / Walkie-Talkie on study desk beside camera & books
+  const deskRadioGroup = new THREE.Group();
+  deskRadioGroup.position.set(0.42, 0.77, 0.17);
+  deskRadioGroup.rotation.y = -0.52;
+  deskRadioGroup.visible = false;
+
+  const radioBodyMat = mats.makeMat({ color: 0x3b453c });
+  const radioTrimMat = mats.makeMat({ color: 0x1e221f });
+  const radioLedMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0x4cff78, fog: false })
+  );
+
+  const radioBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.105, 0.15, 0.058)),
+    radioBodyMat
+  );
+  radioBody.position.set(0, 0.075, 0);
+
+  const radioBeltGrip = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.112, 0.068, 0.062)),
+    radioTrimMat
+  );
+  radioBeltGrip.position.set(0, 0.042, 0);
+
+  const radioScreen = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.072, 0.036, 0.008)),
+    mats.makeMat({ color: 0x2a3b2c, emissive: 0x387042, emissiveIntensity: 0.42 })
+  );
+  radioScreen.position.set(0, 0.112, 0.029);
+
+  const radioGrilleGeo = trackGeo(new THREE.BoxGeometry(0.068, 0.008, 0.008));
+  for (let i = 0; i < 3; i++) {
+    const slit = new THREE.Mesh(radioGrilleGeo, radioTrimMat);
+    slit.position.set(0, 0.072 - i * 0.015, 0.029);
+    deskRadioGroup.add(slit);
+  }
+
+  const radioDial = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.013, 0.015, 0.022, 6)),
+    mats.brassMat
+  );
+  radioDial.position.set(-0.024, 0.16, 0);
+
+  const radioLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.016, 0.016, 0.012)),
+    radioLedMat
+  );
+  radioLed.position.set(0.032, 0.132, 0.029);
+
+  const radioAntenna = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.005, 0.008, 0.21, 5)),
+    radioTrimMat
+  );
+  radioAntenna.position.set(0.032, 0.25, -0.006);
+  radioAntenna.rotation.z = -0.08;
+
+  const radioHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.22, 0.28, 0.18)),
+    hitProxyMat
+  );
+  radioHitProxy.position.set(0, 0.12, 0);
+
+  deskRadioGroup.add(
+    radioBody,
+    radioBeltGrip,
+    radioScreen,
+    radioDial,
+    radioLed,
+    radioAntenna,
+    radioHitProxy
+  );
+  tagObj(deskRadioGroup, 'cabin_radio');
+  decorSkipObjects.add(deskRadioGroup);
+  studyDeskGroup.add(deskRadioGroup);
+  interactableTargets.push(deskRadioGroup);
+  interactables.push({
+    id: 'cabin_radio',
+    kind: 'coop_radio',
+    label: 'Rádio Walkie-Talkie',
+    hint: '[E] RÁDIO WALKIE-TALKIE',
+    x: 2.57,
+    y: baseY + 1.06,
+    z: -0.23,
+    radius: 2.35,
+  });
+
+  const syncCoopRadioDeskProp = (
+    visible: boolean,
+    signalState: 'strong' | 'weak' | 'no_signal' = 'strong'
+  ) => {
+    deskRadioGroup.visible = visible;
+    radioLedMat.color.setHex(
+      signalState === 'strong' ? 0x4cff78 : signalState === 'weak' ? 0xffc840 : 0xff4848
+    );
+  };
 
   // 2) Bestiary Book resting beneath the Recipe Book on left/center of blotter
   const deskBookGroup = new THREE.Group();
@@ -3222,9 +3320,10 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
   );
 
   tagObj(photoGalleryGroup, 'photo_gallery_board');
+  decorSkipObjects.add(photoGalleryGroup);
   interiorDetailGroup.add(photoGalleryGroup);
   interactableTargets.push(photoGalleryGroup);
-  interactables.push({
+  const photoGalleryInteractable: InteractableInfo = {
     id: 'photo_gallery_board',
     kind: 'photo_gallery',
     label: 'Mural de Fotos Polaroid',
@@ -3233,7 +3332,27 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     y: baseY + 2.25,
     z: 2.06,
     radius: 2.55,
-  });
+  };
+  interactables.push(photoGalleryInteractable);
+
+  function syncPhotoGalleryCoopPlacement(coopActive: boolean) {
+    if (coopActive) {
+      // Move mural to the free East wall above the packing bench so the upper bunk bed never blocks it
+      photoGalleryGroup.position.set(3.185, 2.36, 1.56);
+      photoGalleryGroup.rotation.y = -Math.PI / 2;
+      photoGalleryInteractable.x = 3.05;
+      photoGalleryInteractable.y = baseY + 2.25;
+      photoGalleryInteractable.z = 1.56;
+    } else {
+      // Restore default solo position on the West wall above the single bed
+      photoGalleryGroup.position.set(-3.185, 2.36, 2.06);
+      photoGalleryGroup.rotation.y = Math.PI / 2;
+      photoGalleryInteractable.x = -3.05;
+      photoGalleryInteractable.y = baseY + 2.25;
+      photoGalleryInteractable.z = 2.06;
+    }
+    photoGalleryGroup.updateMatrixWorld(true);
+  }
 
   let lastGalleryDiscovered: ReadonlyArray<string> = [];
   let lastGalleryPhotos: Partial<Record<BestiaryEntryId, CanvasImageSource>> = {};
@@ -3681,6 +3800,7 @@ export function buildCozyCabinDecor(input: BuildCabinDecorInput): CabinDecorRefs
     syncPolaroidCameraDeskProp,
     syncStudyDeskKit,
     syncRecipeBookDeskProp,
+    syncCoopRadioDeskProp,
     triggerDeskItemPickup,
     updateDeskItemPickups,
     syncPhotoGalleryBoard,

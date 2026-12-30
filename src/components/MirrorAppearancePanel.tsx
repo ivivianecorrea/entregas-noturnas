@@ -53,11 +53,12 @@ export const MirrorAppearancePanel: React.FC<MirrorAppearancePanelProps> = ({
   const activeBody = getBodyColorPreset(bodyColor);
 
   return (
-    <aside
-      data-mirror-appearance-panel="true"
-      aria-label={en ? 'Character Colors' : 'Cores do Personagem'}
-      className="pointer-events-auto ps1-title-panel font-pixel fixed right-3 top-1/2 z-30 w-44 -translate-y-1/2 select-none p-2.5 sm:right-5 sm:w-52 sm:p-3"
-    >
+    <div className="pointer-events-none fixed bottom-[max(4.75rem,calc(env(safe-area-inset-bottom)+4.5rem))] right-[max(0.75rem,env(safe-area-inset-right))] top-[max(0.75rem,env(safe-area-inset-top))] z-30 flex max-w-[calc(100vw-1.5rem)] items-center justify-end">
+      <aside
+        data-mirror-appearance-panel="true"
+        aria-label={en ? 'Character Colors' : 'Cores do Personagem'}
+        className="pointer-events-auto ps1-title-panel font-pixel max-h-full w-[clamp(10rem,26vw,13rem)] max-w-full select-none overflow-y-auto p-2 sm:p-2.5 md:p-3"
+      >
       <div className="ps1-title-divider border-b pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#ffd966] [text-shadow:1px_1px_0px_#000000] sm:text-xs">
         {en ? 'Co-op Look' : 'Visual Co-op'}
       </div>
@@ -139,6 +140,7 @@ export const MirrorAppearancePanel: React.FC<MirrorAppearancePanelProps> = ({
           })}
         </div>
       </div>
-    </aside>
+      </aside>
+    </div>
   );
 };

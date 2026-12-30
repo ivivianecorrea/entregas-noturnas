@@ -7,6 +7,7 @@ import {
   type ConfirmDialogAction,
 } from './components/ConfirmActionModal';
 import { CoopModal } from './components/CoopModal';
+import { CoopOverlayHud } from './components/CoopOverlayHud';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
@@ -770,6 +771,14 @@ export default function App() {
               onRecipeBookCloseBook={() => engineRef.current?.closeRecipeBook(false)}
               onRequestLock={() => engineRef.current?.requestPointerLock()}
               onSkipWakeCutscene={() => engineRef.current?.skipWakeCutscene()}
+            />
+            <CoopOverlayHud
+              coop={hud.coop}
+              language={hud.settings.language}
+              onSendChat={(text) => engineRef.current?.sendCoopChatMessage(text)}
+              onCloseChat={() => engineRef.current?.setCoopChatOpen(false)}
+              onToggleRadioMute={() => engineRef.current?.toggleCoopRadioMute()}
+              onTriggerPing={() => engineRef.current?.triggerCoopPing()}
             />
             <TouchControls
               hud={hud}

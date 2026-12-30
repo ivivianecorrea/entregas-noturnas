@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual } from './monsterBuilder';
 import {
+  COOP_CHAT_MAX_LENGTH,
   COOP_PEER_ID_PREFIX,
   COOP_ROOM_CODE_LENGTH,
   COOP_SEND_INTERVAL_SEC,
@@ -14,10 +15,16 @@ import {
   normalizeCoopRoomCode,
   PEERJS_CDN_URL,
   roomCodeToPeerId,
+  sanitizeCoopChatText,
   sanitizeRemoteAppearancePacket,
+  sanitizeRemoteChatPacket,
+  sanitizeRemoteEconomySyncPacket,
+  sanitizeRemoteGiveItemPacket,
+  sanitizeRemotePingPacket,
   sanitizeRemotePlayerPacket,
   type CoopPlayerStatePacket,
 } from './coopP2P';
+import { computeCoopRadioLink, computeRadioSignalAt } from './coopRadio';
 import {
   BODY_COLOR_PRESETS,
   DEFAULT_BODY_COLOR_ID,
@@ -16226,8 +16233,8 @@ test('Night sky title fits both languages inside safe canvas margins without cli
   assert.ok(Math.abs(dims.width - expectedVisibleWidth * 0.9) < 0.01);
   assert.ok(Math.abs(dims.width / dims.height - 4) < 0.001);
   assert.ok(
-    SKY_TITLE_HEIGHT_Y >= 8.5 && SKY_TITLE_HEIGHT_Y <= 11.2 && SKY_TITLE_DISTANCE >= 40,
-    `Sky title sits at treetop height (${SKY_TITLE_HEIGHT_Y}m) behind foreground trees (${SKY_TITLE_DISTANCE}m)`
+    SKY_TITLE_HEIGHT_Y >= 12.8 && SKY_TITLE_HEIGHT_Y <= 15.0 && SKY_TITLE_DISTANCE >= 40,
+    `Sky title sits higher above canopy (${SKY_TITLE_HEIGHT_Y}m) so treetops graze only base of letters (${SKY_TITLE_DISTANCE}m)`
   );
 });
 
@@ -17065,8 +17072,8 @@ test('Night exit sky title frames dragonfly + treetops regardless of exit direct
   assert.ok(Math.abs(normalizeAngleRad(framing.targetYaw - Math.PI)) < 0.001);
   assert.ok(Math.abs(framing.titleX - 0) < 0.01);
   assert.ok(Math.abs(framing.titleZ - (4.5 + SKY_TITLE_DISTANCE)) < 0.01);
-  assert.ok(framing.titleY >= 9.0 && framing.titleY <= 11.0);
-  assert.ok(framing.targetPitch > 0.1 && framing.targetPitch < 0.25);
+  assert.ok(framing.titleY >= 13.0 && framing.titleY <= 15.2);
+  assert.ok(framing.targetPitch >= 0.18 && framing.targetPitch <= 0.32);
 
   // Shortest-angle normalization always picks <= PI magnitude turn
   assert.ok(Math.abs(normalizeAngleRad(Math.PI * 1.9)) < 0.4);
@@ -17788,5 +17795,145 @@ test('Co-op full sync (time/weather/actions/wake bunks), Giant Frog elevated cam
   assert.ok(climbed, 'Pressing forward into ladder activates vertical climb');
   assert.ok(body.y >= UPPER_BUNK_WALKABLE_TOP_Y - 0.05, 'Climbing ladder raises player smoothly onto upper bunk level');
 });
+
+test('Natural mount pose + continuous reins, higher sky title, clamped mirror panel, and co-op photo gallery relocation', async () => {
+  const { evaluateProtagonistPose } = await import('./protagonistBuilder');
+  const { GIANT_FROG_RIDER_SEAT_Y_OFFSET } = await import('./coopPropsBuilder');
+  const { SKY_TITLE_HEIGHT_Y } = await import('./narrativeCutscenes');
+
+  // 1. Seated riding poses for both dragonfly and giant frog
+  const dfPose = evaluateProtagonistPose({
+    elapsed: 1,
+    walkDistance: 2,
+    horizontalSpeed: 5,
+    sprinting: false,
+    crouching: false,
+    mounted: true,
+    mountKind: 'dragonfly',
+  });
+  const frogPose = evaluateProtagonistPose({
+    elapsed: 1,
+    walkDistance: 2,
+    horizontalSpeed: 5,
+    sprinting: false,
+    crouching: false,
+    mounted: true,
+    mountKind: 'giant_frog',
+  });
+  assert.ok(dfPose.legLRotX >= 0.9 && dfPose.kneeLRotX <= -1.15, 'Dragonfly rider has bent seated legs');
+  assert.ok(frogPose.legSpreadZ > dfPose.legSpreadZ, 'Giant Frog rider straddles wider around broad cushion');
+  assert.ok(dfPose.armLRotX >= 0.72 && dfPose.elbowLRotX >= 0.5, 'Rider reaches arms forward to hold reins');
+  assert.ok(GIANT_FROG_RIDER_SEAT_Y_OFFSET >= 1.25, 'Rider sits flush atop red frog cushion instead of inside torso');
+
+  // 2. Higher sky title above main canopy
+  assert.ok(SKY_TITLE_HEIGHT_Y >= 13.0, 'Sky title sits higher above treetops');
+
+  // 3. MirrorAppearancePanel clamped strictly within viewport without inline styles
+  const panelSrc = fs.readFileSync(
+    fileURLToPath(new URL('../components/MirrorAppearancePanel.tsx', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(panelSrc.includes('max-h-full') && panelSrc.includes('overflow-y-auto'));
+  assert.ok(panelSrc.includes('max-w-[calc(100vw-1.5rem)]'));
+  assert.ok(!panelSrc.includes('style={'));
+
+  // 4. Co-op photo gallery skipped from static merge & relocated to East wall when bunk active
+  const decorSrc = fs.readFileSync(
+    fileURLToPath(new URL('./cabinDecorBuilder.ts', import.meta.url)),
+    'utf8'
+  );
+  const engineSrc = fs.readFileSync(
+    fileURLToPath(new URL('./engine.ts', import.meta.url)),
+    'utf8'
+  );
+  assert.ok(decorSrc.includes('decorSkipObjects.add(photoGalleryGroup);'));
+  assert.ok(decorSrc.includes('syncPhotoGalleryCoopPlacement(active);'));
+  assert.ok(decorSrc.includes('photoGalleryGroup.position.set(3.185, 2.36, 1.56);'));
+  assert.ok(engineSrc.includes('this.updateMountedReins();'));
+  assert.ok(engineSrc.includes('this.world.giantFrog.reinAnchorL'));
+});
+
+test('co-op economy sync, chat/ping/give sanitizers, radio signal/dead zones, and overlay HUD wiring', () => {
+  // 1. Radio towers & dead zones
+  assert.equal(computeRadioSignalAt(0, 0), 1, 'Cabin has full radio signal');
+  assert.equal(computeRadioSignalAt(-340, 360), 1, 'Town A has full radio signal');
+  assert.equal(computeRadioSignalAt(355, 375), 1, 'Town B has full radio signal');
+  assert.equal(computeRadioSignalAt(12, 485), 1, 'Town C has full radio signal');
+  assert.equal(computeRadioSignalAt(150, 180), 0, 'Deep forest mid-map is a radio dead zone');
+
+  // 2. Proximity attenuation & dead-zone voice cutoff
+  const closeLink = computeCoopRadioLink(0, 0, 5, 0);
+  const farLink = computeCoopRadioLink(0, 0, 50, 0);
+  const deadZoneLink = computeCoopRadioLink(150, 180, 0, 0);
+  const faceToFaceForestLink = computeCoopRadioLink(150, 180, 155, 180);
+  assert.ok(closeLink.voiceGain > farLink.voiceGain, 'Voice attenuates with distance');
+  assert.equal(closeLink.state, 'strong');
+  assert.equal(deadZoneLink.state, 'no_signal');
+  assert.equal(deadZoneLink.voiceGain, 0, 'Dead zone mutes radio voice completely');
+  assert.equal(faceToFaceForestLink.state, 'strong', 'Standing side-by-side allows direct voice');
+
+  // 3. Chat sanitization (control chars stripped, length capped at COOP_CHAT_MAX_LENGTH)
+  const dirty = `  Olá\u0000\u0007 mundo!  ${'a'.repeat(120)}`;
+  const cleaned = sanitizeCoopChatText(dirty);
+  assert.ok(!cleaned.includes('\u0000') && !cleaned.includes('\u0007'));
+  assert.equal(cleaned.length, COOP_CHAT_MAX_LENGTH);
+  assert.ok(sanitizeRemoteChatPacket({ v: 1, type: 'chat', text: 'Oi!' })?.text === 'Oi!');
+  assert.equal(sanitizeRemoteChatPacket({ v: 1, type: 'chat', text: '   ' }), null);
+
+  // 4. Ping & Give-Item sanitizers
+  const ping = sanitizeRemotePingPacket({ v: 1, type: 'ping', x: 10, y: 2, z: -15 });
+  assert.deepEqual(ping, { v: 1, type: 'ping', x: 10, y: 2, z: -15 });
+  assert.equal(sanitizeRemotePingPacket({ v: 1, type: 'ping', x: NaN, y: 0, z: 0 }), null);
+  assert.equal(
+    sanitizeRemoteGiveItemPacket({ v: 1, type: 'give_item', kind: 'ingredient', ingredientId: 'invalid_x' }),
+    null
+  );
+  const validGive = sanitizeRemoteGiveItemPacket({
+    v: 1,
+    type: 'give_item',
+    kind: 'potion',
+    potionId: 'elixir_orvalho',
+  });
+  assert.deepEqual(validGive, { v: 1, type: 'give_item', kind: 'potion', potionId: 'elixir_orvalho' });
+
+  // 5. Economy sync uses real TownId keys (mushroom_skylight, mirror_bridge, willow_root)
+  const econ = sanitizeRemoteEconomySyncPacket({
+    v: 1,
+    type: 'economy_sync',
+    barkCoins: 245.9,
+    score: 1200,
+    completedDeliveriesCount: 5,
+    dayDeliveriesCount: 2,
+    nextOrderSequence: 8,
+    deliveries: [],
+    activeContractOrderId: null,
+    activeContractOrderIds: [],
+    orderHistory: [],
+    townReputation: { mushroom_skylight: 12, mirror_bridge: 7, willow_root: 3 },
+    reason: 'delivery',
+  });
+  assert.ok(econ !== null);
+  assert.equal(econ.barkCoins, 245);
+  assert.deepEqual(econ.townReputation, {
+    mushroom_skylight: 12,
+    mirror_bridge: 7,
+    willow_root: 3,
+  });
+
+  // 6. Structural invariants: session guard in conn.on('data'), CoopOverlayHud mounted, radio prop synced
+  const coopSrc = fs.readFileSync(fileURLToPath(new URL('./coopP2P.ts', import.meta.url)), 'utf8');
+  assert.ok(
+    coopSrc.includes("conn.on('data', (raw: unknown) => {\n      if (this.disposed || this.sessionSeq !== seq || this.conn !== conn) return;"),
+    'conn.on(data) guards against stale connections'
+  );
+  const appSrc = fs.readFileSync(fileURLToPath(new URL('../App.tsx', import.meta.url)), 'utf8');
+  assert.ok(appSrc.includes('<CoopOverlayHud'), 'CoopOverlayHud is mounted in App.tsx');
+  const decorSrc = fs.readFileSync(fileURLToPath(new URL('./cabinDecorBuilder.ts', import.meta.url)), 'utf8');
+  const worldSrc = fs.readFileSync(fileURLToPath(new URL('./worldBuilder.ts', import.meta.url)), 'utf8');
+  assert.ok(decorSrc.includes('syncCoopRadioDeskProp'), 'cabinDecorBuilder exposes syncCoopRadioDeskProp');
+  assert.ok(worldSrc.includes('syncCoopRadioDeskProp'), 'worldBuilder exposes syncCoopRadioDeskProp');
+});
+
+
 
 

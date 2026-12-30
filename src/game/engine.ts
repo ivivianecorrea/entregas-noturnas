@@ -223,10 +223,19 @@ import {
   createEmptyCoopStatus,
   lerpRemotePlayerState,
   type CoopActionEventPacket,
+  type CoopChatPacket,
+  type CoopEconomySyncPacket,
+  type CoopGiveItemPacket,
+  type CoopPingPacket,
   type CoopPlayerStatePacket,
   type CoopWeatherKind,
   type CoopWorldSyncPacket,
 } from './coopP2P';
+import {
+  computeCoopRadioLink,
+  CoopRadioVoiceEngine,
+  type CoopRadioSignalState,
+} from './coopRadio';
 import {
   canPlayerUseMount,
   computeGiantFrogAnimPose,
@@ -834,6 +843,31 @@ export class VesperaEngine {
   private remoteHeldItemState: ProtagonistHeldItemState = { kind: 'none' };
   private playerAppearance: PlayerAppearance = loadStoredPlayerAppearance();
   private remoteAppearance: PlayerAppearance = createDefaultPlayerAppearance();
+  private applyingRemoteEconomySync = false;
+  private coopRadioOwned = false;
+  private coopRadioMuted = false;
+  private coopRadioSignalState: CoopRadioSignalState = 'strong';
+  private coopRadioSignal = 1;
+  private coopRadioStream: MediaStream | null = null;
+  private readonly coopRadioVoice = new CoopRadioVoiceEngine();
+  private coopChatOpen = false;
+  private coopChatSeq = 0;
+  private coopChatBubbles: Array<{
+    id: number;
+    sender: 'self' | 'peer';
+    text: string;
+    timer: number;
+    maxTimer: number;
+  }> = [];
+  private coopChatHistory: Array<{
+    id: number;
+    sender: 'self' | 'peer';
+    text: string;
+    timer: number;
+  }> = [];
+  private coopPingActiveTimer = 0;
+  private coopHudRefreshTimer = 0;
+  private readonly _coopProjVec = new THREE.Vector3();
   private thirdPersonCurrentDist = THIRD_PERSON_DEFAULT_DIST;
   private thirdPersonClippedDist = THIRD_PERSON_DEFAULT_DIST;
   private readonly thirdPersonCamOut: ThirdPersonCameraPoseResult = {
@@ -3042,6 +3076,7 @@ export class VesperaEngine {
     }
 
     this.barkCoins = res.barkCoins;
+    this.sendCoopEconomySync('shop');
     this.tutorialProgress.flags.visitedTownShop = true;
     this.upgrades = res.upgrades;
     this.polaroidZoom = clampCameraZoom(
@@ -3839,6 +3874,7 @@ export class VesperaEngine {
       this.keysHeld.clear();
     }
     this.notifyProgressChanged(true);
+    this.sendCoopEconomySync('delivery');
     this.emitHud();
     return true;
   }
@@ -3979,6 +4015,7 @@ export class VesperaEngine {
     this.syncOrderBoardVisual();
     this.syncPackingCrateVisual(false);
     this.notifyProgressChanged(false);
+    this.sendCoopEconomySync('order_change');
     this.emitHud();
     return { ok: res.ok, message: res.message };
   }
@@ -4016,6 +4053,7 @@ export class VesperaEngine {
     this.syncPackingCrateVisual(false);
     this.audio.playInteract();
     this.notifyProgressChanged(false);
+    this.sendCoopEconomySync('order_change');
     this.emitHud();
   }
 
@@ -4962,6 +5000,7 @@ export class VesperaEngine {
         this.coopStatus = status;
         const coopActive = isCoopWorldModeActive(status.phase);
         this.world.setCoopWorldActive(coopActive);
+        this.world.syncCoopRadioDeskProp(coopActive && !this.coopRadioOwned, this.coopRadioSignalState);
         this.syncCoopBunkColliders(coopActive);
         this.emitHud(true);
       },
@@ -4970,11 +5009,15 @@ export class VesperaEngine {
         this.coopManager?.sendAppearance(this.playerAppearance);
         if (this.coopStatus.role === 'host') {
           this.sendCoopWorldSync('join_sync');
+          this.sendCoopEconomySync('join_sync');
+        }
+        if (this.coopRadioOwned && this.coopRadioStream) {
+          this.coopManager?.startVoiceCall(this.coopRadioStream);
         }
         this.showToast(
           this.t(
-            'Jogador 2 entrou na sala!',
-            'Player 2 joined the room!'
+            'Jogador 2 entrou na sala! [Enter] Chat · [N] Sinalizador',
+            'Player 2 joined! [Enter] Chat · [N] Ping'
           )
         );
         this.emitHud(true);
@@ -4989,8 +5032,23 @@ export class VesperaEngine {
       onRemoteWorldSync: (packet) => {
         this.handleRemoteCoopWorldSync(packet);
       },
+      onRemoteEconomySync: (packet) => {
+        this.handleRemoteCoopEconomySync(packet);
+      },
       onRemoteAction: (packet) => {
         this.handleRemoteCoopAction(packet);
+      },
+      onRemoteChat: (packet) => {
+        this.handleRemoteCoopChat(packet);
+      },
+      onRemotePing: (packet) => {
+        this.handleRemoteCoopPing(packet);
+      },
+      onRemoteGiveItem: (packet) => {
+        this.handleRemoteCoopGiveItem(packet);
+      },
+      onRemoteVoiceStream: (stream) => {
+        this.coopRadioVoice.attachRemoteStream(stream);
       },
       onPeerDisconnected: () => {
         this.removeRemoteProtagonistFromScene();
@@ -5044,7 +5102,418 @@ export class VesperaEngine {
   }
 
   public leaveCoopRoom(): void {
+    this.coopRadioVoice.detach();
+    this.stopCoopRadioMicStream();
+    this.coopRadioOwned = false;
+    this.coopChatOpen = false;
+    this.coopChatBubbles = [];
+    this.coopChatHistory = [];
+    this.coopPingActiveTimer = 0;
+    this.world.syncCoopRadioDeskProp(false, 'strong');
     this.coopManager?.leaveRoom();
+  }
+
+  private sendCoopEconomySync(
+    reason: NonNullable<CoopEconomySyncPacket['reason']>
+  ): void {
+    if (this.applyingRemoteEconomySync || !this.coopManager?.isConnected()) return;
+    this.coopManager.sendEconomySync({
+      barkCoins: this.barkCoins,
+      score: this.score,
+      completedDeliveriesCount: this.completedDeliveriesCount,
+      dayDeliveriesCount: this.dayDeliveriesCount,
+      nextOrderSequence: this.nextOrderSequence,
+      deliveries: this.deliveries.map((d) => ({ ...d })),
+      activeContractOrderId: this.activeContractOrderId,
+      activeContractOrderIds: [...this.activeContractOrderIds],
+      orderHistory: this.orderHistory.map((h) => ({ ...h })),
+      townReputation: { ...this.townReputation },
+      reason,
+    });
+  }
+
+  private handleRemoteCoopEconomySync(packet: CoopEconomySyncPacket): void {
+    if (this.applyingRemoteEconomySync) return;
+    this.applyingRemoteEconomySync = true;
+    try {
+      const prevCoins = this.barkCoins;
+      const prevDelivered = this.completedDeliveriesCount;
+      this.barkCoins = packet.barkCoins;
+      this.score = Math.max(this.score, packet.score);
+      this.completedDeliveriesCount = packet.completedDeliveriesCount;
+      this.dayDeliveriesCount = packet.dayDeliveriesCount;
+      this.nextOrderSequence = Math.max(this.nextOrderSequence, packet.nextOrderSequence);
+      this.deliveries = packet.deliveries.map((d) => ({ ...d }));
+      this.activeContractOrderIds = [...packet.activeContractOrderIds];
+      this.activeContractOrderId = packet.activeContractOrderId;
+      this.orderHistory = packet.orderHistory.map((h) => ({ ...h }));
+      this.townReputation = { ...packet.townReputation };
+
+      this.syncDeliveryVisuals();
+      syncTownVillagerOrders(this.world.townResidents, this.deliveries);
+      this.syncOrderBoardVisual();
+      this.notifyProgressChanged(false);
+
+      if (packet.reason === 'delivery' && packet.completedDeliveriesCount > prevDelivered) {
+        const diff = packet.barkCoins - prevCoins;
+        this.audio.playDelivery();
+        this.showToast(
+          this.t(
+            diff > 0
+              ? `Entrega do parceiro concluída! +${diff} moedas compartilhadas.`
+              : 'Entrega do parceiro concluída!',
+            diff > 0
+              ? `Partner completed a delivery! +${diff} shared coins.`
+              : 'Partner completed a delivery!'
+          )
+        );
+      } else if (packet.reason === 'order_change') {
+        this.showToast(
+          this.t('Pedidos atualizados pelo parceiro.', 'Orders updated by partner.')
+        );
+      }
+      this.emitHud(true);
+    } finally {
+      this.applyingRemoteEconomySync = false;
+    }
+  }
+
+  private pushCoopChatBubble(sender: 'self' | 'peer', text: string): void {
+    const id = ++this.coopChatSeq;
+    // Replace previous active bubble from the same sender so bubbles stay crisp
+    this.coopChatBubbles = this.coopChatBubbles.filter((b) => b.sender !== sender);
+    this.coopChatBubbles.push({ id, sender, text, timer: 5.8, maxTimer: 5.8 });
+    this.coopChatHistory.push({ id, sender, text, timer: 14 });
+    if (this.coopChatHistory.length > 3) {
+      this.coopChatHistory.shift();
+    }
+  }
+
+  public setCoopChatOpen(open: boolean): void {
+    if (!this.coopManager?.isConnected()) {
+      this.coopChatOpen = false;
+      this.emitHud(true);
+      return;
+    }
+    this.coopChatOpen = open;
+    if (open) {
+      this.keysHeld.clear();
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    }
+    this.emitHud(true);
+  }
+
+  public sendCoopChatMessage(rawText: string): void {
+    if (!this.coopManager?.isConnected()) {
+      this.coopChatOpen = false;
+      this.emitHud(true);
+      return;
+    }
+    const sent = this.coopManager.sendChat(rawText);
+    if (sent) {
+      this.pushCoopChatBubble('self', sent.text);
+      this.audio.playInteract();
+    }
+    this.coopChatOpen = false;
+    this.emitHud(true);
+  }
+
+  private handleRemoteCoopChat(packet: CoopChatPacket): void {
+    this.pushCoopChatBubble('peer', packet.text);
+    this.coopRadioVoice.playChirp('tx');
+    this.emitHud(true);
+  }
+
+  public triggerCoopPing(): void {
+    if (!this.coopManager?.isConnected()) return;
+    this.coopManager.sendPing(this.body.x, this.body.y, this.body.z);
+    this.coopRadioVoice.playChirp('tx');
+    this.showToast(this.t('Sinal enviado ao parceiro!', 'Ping sent to partner!'));
+    this.emitHud(true);
+  }
+
+  private handleRemoteCoopPing(packet: CoopPingPacket): void {
+    this.coopPingActiveTimer = 4.6;
+    const dist = Math.hypot(packet.x - this.body.x, packet.z - this.body.z);
+    this.coopRadioVoice.playChirp('connect');
+    this.showToast(
+      this.t(
+        `Sinal do parceiro (${Math.round(dist)}m)!`,
+        `Partner ping (${Math.round(dist)}m)!`
+      )
+    );
+    this.emitHud(true);
+  }
+
+  private isPartnerWithinGiveRange(): boolean {
+    if (!this.coopManager?.isConnected() || !this.remoteCurrentState) return false;
+    const dist = Math.hypot(
+      this.remoteCurrentState.x - this.body.x,
+      this.remoteCurrentState.z - this.body.z
+    );
+    return dist <= 3.9;
+  }
+
+  private tryGiveHeldItemToPartner(): boolean {
+    if (!this.isPartnerWithinGiveRange()) return false;
+    if (this.leftHandItem === 'ingredient' && this.equippedIngredientId) {
+      const id = this.equippedIngredientId;
+      if ((this.ingredients[id] ?? 0) <= 0) return false;
+      this.ingredients[id] -= 1;
+      if (this.ingredients[id] <= 0) {
+        this.equippedIngredientId = null;
+        this.leftHandItem = 'none';
+      }
+      this.coopManager?.sendGiveItem({ kind: 'ingredient', ingredientId: id });
+      this.syncBackpackContents();
+      this.audio.playItemCollect('herb');
+      this.showToast(this.t('Ingrediente entregue ao parceiro!', 'Ingredient handed to partner!'));
+      this.emitHud(true);
+      return true;
+    }
+    if (this.leftHandItem === 'potion' && this.equippedPotionId) {
+      const id = this.equippedPotionId;
+      if ((this.craftedPotions[id] ?? 0) <= 0) return false;
+      this.craftedPotions[id] -= 1;
+      if (this.craftedPotions[id] <= 0) {
+        this.equippedPotionId = null;
+        this.leftHandItem = 'none';
+      }
+      this.coopManager?.sendGiveItem({ kind: 'potion', potionId: id });
+      this.syncEquippedPotion();
+      this.syncBackpackContents();
+      this.audio.playItemCollect('tool');
+      this.showToast(this.t('Poção entregue ao parceiro!', 'Potion handed to partner!'));
+      this.emitHud(true);
+      return true;
+    }
+    return false;
+  }
+
+  private handleRemoteCoopGiveItem(packet: CoopGiveItemPacket): void {
+    if (packet.kind === 'ingredient' && packet.ingredientId) {
+      this.ingredients[packet.ingredientId] =
+        (this.ingredients[packet.ingredientId] ?? 0) + 1;
+      this.syncBackpackContents();
+      this.audio.playItemCollect('herb');
+      this.showToast(
+        this.t('Você recebeu um ingrediente do parceiro!', 'Received an ingredient from partner!')
+      );
+      this.emitHud(true);
+    } else if (packet.kind === 'potion' && packet.potionId) {
+      this.craftedPotions[packet.potionId] =
+        (this.craftedPotions[packet.potionId] ?? 0) + 1;
+      this.syncBackpackContents();
+      this.audio.playItemCollect('tool');
+      this.showToast(
+        this.t('Você recebeu uma poção do parceiro!', 'Received a potion from partner!')
+      );
+      this.emitHud(true);
+    }
+  }
+
+  private stopCoopRadioMicStream(): void {
+    if (this.coopRadioStream) {
+      this.coopRadioStream.getTracks().forEach((tr) => tr.stop());
+      this.coopRadioStream = null;
+    }
+    this.coopManager?.setLocalAudioStream(null);
+  }
+
+  public async toggleCoopRadioPickup(): Promise<void> {
+    if (!this.coopManager?.isConnected() && !isCoopWorldModeActive(this.coopStatus.phase)) {
+      return;
+    }
+    if (this.coopRadioOwned) {
+      this.coopRadioOwned = false;
+      this.coopRadioMuted = false;
+      this.coopManager?.stopVoiceCall();
+      this.coopRadioVoice.detach();
+      this.stopCoopRadioMicStream();
+      this.world.syncCoopRadioDeskProp(true, this.coopRadioSignalState);
+      this.audio.playInteract();
+      this.showToast(this.t('Rádio devolvido à mesa.', 'Radio placed back on desk.'));
+      this.emitHud(true);
+      return;
+    }
+
+    this.coopRadioOwned = true;
+    this.coopRadioMuted = false;
+    this.world.syncCoopRadioDeskProp(false, this.coopRadioSignalState);
+    this.coopRadioVoice.playChirp('connect');
+
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        this.coopRadioStream = stream;
+        this.coopManager?.startVoiceCall(stream);
+        this.showToast(
+          this.t(
+            'Rádio ativado! [U] Mutar microfone',
+            'Radio active! [U] Mute mic'
+          )
+        );
+      } catch {
+        this.showToast(
+          this.t(
+            'Rádio em modo escuta (microfone negado).',
+            'Radio listening only (microphone denied).'
+          )
+        );
+      }
+    } else {
+      this.showToast(
+        this.t('Rádio ativado (sem microfone disponível).', 'Radio active (no microphone found).')
+      );
+    }
+    this.emitHud(true);
+  }
+
+  public toggleCoopRadioMute(): void {
+    if (!this.coopRadioOwned) return;
+    this.coopRadioMuted = !this.coopRadioMuted;
+    if (this.coopRadioStream) {
+      this.coopRadioStream.getAudioTracks().forEach((tr) => {
+        tr.enabled = !this.coopRadioMuted;
+      });
+    }
+    this.coopRadioVoice.playChirp('tx');
+    this.showToast(
+      this.coopRadioMuted
+        ? this.t('Microfone do rádio mutado.', 'Radio mic muted.')
+        : this.t('Microfone do rádio ligado.', 'Radio mic live.')
+    );
+    this.emitHud(true);
+  }
+
+  private projectWorldPointToHud(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    clampToEdge: boolean
+  ): { x: number; y: number; offScreen: boolean } | null {
+    this._coopProjVec.set(worldX, worldY, worldZ);
+    const camDirX = -Math.sin(this.body.yaw);
+    const camDirZ = -Math.cos(this.body.yaw);
+    const toX = worldX - this.camera.position.x;
+    const toZ = worldZ - this.camera.position.z;
+    const inFront = toX * camDirX + toZ * camDirZ > 0.05;
+
+    this._coopProjVec.project(this.camera);
+    let sx = (this._coopProjVec.x * 0.5 + 0.5) * 100;
+    let sy = (-this._coopProjVec.y * 0.5 + 0.5) * 100;
+    let offScreen = !inFront || sx < 4 || sx > 96 || sy < 6 || sy > 90;
+
+    if (!clampToEdge && (!inFront || this._coopProjVec.z > 1)) {
+      return null;
+    }
+    if (!inFront) {
+      sx = 100 - sx;
+      sy = 84;
+    }
+    if (clampToEdge) {
+      sx = Math.max(5, Math.min(95, sx));
+      sy = Math.max(8, Math.min(86, sy));
+    }
+    return { x: sx, y: sy, offScreen };
+  }
+
+  private buildCoopHudSnapshot(): CoopStatusSnapshot {
+    const base: CoopStatusSnapshot = {
+      ...this.coopStatus,
+      radioOwned: this.coopRadioOwned,
+      radioMuted: this.coopRadioMuted,
+      radioSignalState: this.coopRadioSignalState,
+      radioSignal: this.coopRadioSignal,
+      chatOpen: this.coopChatOpen,
+      partnerMarker: null,
+      chatBubbles: [],
+      chatHistory: [],
+    };
+    if (!this.coopManager?.isConnected()) return base;
+
+    if (this.remoteCurrentState) {
+      const dist = Math.hypot(
+        this.remoteCurrentState.x - this.body.x,
+        this.remoteCurrentState.z - this.body.z
+      );
+      if (dist >= 5.5 || this.coopPingActiveTimer > 0) {
+        const pt = this.projectWorldPointToHud(
+          this.remoteCurrentState.x,
+          this.remoteCurrentState.y + 1.25,
+          this.remoteCurrentState.z,
+          true
+        );
+        if (pt) {
+          base.partnerMarker = {
+            visible: true,
+            screenX: pt.x,
+            screenY: pt.y,
+            distanceMeters: Math.round(dist),
+            offScreen: pt.offScreen,
+            pingActive: this.coopPingActiveTimer > 0,
+          };
+        }
+      }
+    }
+
+    const bubbles: NonNullable<CoopStatusSnapshot['chatBubbles']> = [];
+    for (const b of this.coopChatBubbles) {
+      const opacity = Math.min(1, b.timer / 1.1);
+      if (b.sender === 'peer' && this.remoteCurrentState) {
+        const pt = this.projectWorldPointToHud(
+          this.remoteCurrentState.x,
+          this.remoteCurrentState.y + 1.88,
+          this.remoteCurrentState.z,
+          true
+        );
+        if (pt) {
+          bubbles.push({
+            id: b.id,
+            sender: 'peer',
+            text: b.text,
+            screenX: pt.x,
+            screenY: Math.max(8, pt.y),
+            opacity,
+          });
+        }
+      } else if (b.sender === 'self') {
+        const pt = this.isThirdPersonCameraActive()
+          ? this.projectWorldPointToHud(
+              this.protagonist.group.position.x,
+              this.protagonist.group.position.y + 1.88,
+              this.protagonist.group.position.z,
+              true
+            )
+          : { x: 50, y: 18, offScreen: false };
+        if (pt) {
+          bubbles.push({
+            id: b.id,
+            sender: 'self',
+            text: b.text,
+            screenX: pt.x,
+            screenY: Math.max(8, pt.y),
+            opacity,
+          });
+        }
+      }
+    }
+    base.chatBubbles = bubbles;
+    base.chatHistory = this.coopChatHistory.map((h) => ({
+      id: h.id,
+      sender: h.sender,
+      text: h.text,
+      opacity: Math.min(1, h.timer / 2.5),
+    }));
+    return base;
   }
 
   public setPlayerHatColor(hatColor: HatColorId): void {
@@ -5110,6 +5579,40 @@ export class VesperaEngine {
     const mgr = this.coopManager;
     if (!mgr) return;
 
+    if (this.coopPingActiveTimer > 0) {
+      this.coopPingActiveTimer = Math.max(0, this.coopPingActiveTimer - dt);
+    }
+    for (let i = this.coopChatBubbles.length - 1; i >= 0; i--) {
+      this.coopChatBubbles[i].timer -= dt;
+      if (this.coopChatBubbles[i].timer <= 0) this.coopChatBubbles.splice(i, 1);
+    }
+    for (let i = this.coopChatHistory.length - 1; i >= 0; i--) {
+      this.coopChatHistory[i].timer -= dt;
+      if (this.coopChatHistory[i].timer <= 0) this.coopChatHistory.splice(i, 1);
+    }
+
+    if (mgr.isConnected() && this.remoteCurrentState) {
+      const link = computeCoopRadioLink(
+        this.body.x,
+        this.body.z,
+        this.remoteCurrentState.x,
+        this.remoteCurrentState.z
+      );
+      this.coopRadioSignalState = link.state;
+      this.coopRadioSignal = link.signal;
+      this.coopRadioVoice.updateLink(link, this.coopRadioOwned);
+      if (!this.coopRadioOwned && isCoopWorldModeActive(this.coopStatus.phase)) {
+        this.world.syncCoopRadioDeskProp(true, link.state);
+      }
+      if (this.coopChatBubbles.length > 0 || this.coopPingActiveTimer > 0 || this.coopRadioOwned) {
+        this.coopHudRefreshTimer += dt;
+        if (this.coopHudRefreshTimer >= 0.08) {
+          this.coopHudRefreshTimer = 0;
+          this.emitHud();
+        }
+      }
+    }
+
     if (this.mode === 'playing' && mgr.isConnected() && this.coopStatus.role === 'host') {
       this.coopWorldSyncTimer += dt;
       if (this.coopWorldSyncTimer >= 2.2) {
@@ -5120,10 +5623,19 @@ export class VesperaEngine {
 
     if (this.mode === 'playing' && mgr.canSendNow(dt)) {
       const heldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
+      const isRidingFrogNet = this.body.isMounted && this.activeMountKind === 'giant_frog';
+      const frogBobNet = isRidingFrogNet ? this.world.giantFrog.bodyPivot.position.y - 0.72 : 0;
+      const dragonflyHoverNet =
+        this.body.isMounted && !isRidingFrogNet
+          ? this.world.dragonflyGroup.position.y - (this.body.y + 0.08)
+          : 0;
+      const seatFwdNet = this.body.isMounted ? (isRidingFrogNet ? 0.05 : 0.12) : 0;
+      const avatarXNet = this.body.x - Math.sin(this.body.yaw) * seatFwdNet;
+      const avatarZNet = this.body.z - Math.cos(this.body.yaw) * seatFwdNet;
       const avatarY = this.body.isMounted
-        ? this.activeMountKind === 'giant_frog'
-          ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET
-          : this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+        ? isRidingFrogNet
+          ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET + frogBobNet
+          : this.body.y + 0.44 + dragonflyHoverNet
         : this.body.y + this.cabinFloorCamLift;
       const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
       const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
@@ -5144,9 +5656,9 @@ export class VesperaEngine {
 
       mgr.sendState({
         v: 1,
-        x: this.body.x,
+        x: avatarXNet,
         y: avatarY,
-        z: this.body.z,
+        z: avatarZNet,
         yaw: this.body.yaw,
         headPitch: this.body.pitch,
         raincoat: this.wearingRaincoat,
@@ -5207,6 +5719,7 @@ export class VesperaEngine {
     this.remoteHeldItemState.wateringCanWater = rs.canWater;
     this.remoteProtagonist.syncHeldItem(this.remoteHeldItemState);
 
+    const remoteMountKindForPose = rs.mountKind ?? (rs.mounted ? 'dragonfly' : 'none');
     this.remoteProtagonist.updatePose({
       elapsed: this.elapsed,
       walkDistance: rs.walkDist,
@@ -5219,6 +5732,7 @@ export class VesperaEngine {
       grounded: rs.grounded || rs.mounted,
       verticalVelocity: rs.mounted ? 0 : rs.vy,
       mounted: rs.mounted,
+      mountKind: rs.mounted ? remoteMountKindForPose : 'none',
       heldItem: rs.heldItem,
     });
     this.remoteProtagonist.headGroup.rotation.x += rs.headPitch * 0.45;
@@ -7649,6 +8163,14 @@ export class VesperaEngine {
       }
     }
 
+    if (this.coopChatOpen) {
+      if (code === 'Escape') {
+        e.preventDefault();
+        this.setCoopChatOpen(false);
+      }
+      return;
+    }
+
     if (code === 'KeyP' || (code === 'Escape' && !this.isPointerLocked)) {
       if (this.mode === 'playing' || this.mode === 'paused') {
         e.preventDefault();
@@ -7670,6 +8192,27 @@ export class VesperaEngine {
     }
 
     if (this.mode !== 'playing') return;
+
+    if (
+      code === 'Enter' &&
+      !e.repeat &&
+      this.coopManager?.isConnected() &&
+      this.activeOverlay === 'none' &&
+      this.activeDialogue === null &&
+      this.activeStation === 'none'
+    ) {
+      e.preventDefault();
+      this.setCoopChatOpen(true);
+      return;
+    }
+    if (code === 'KeyN' && !e.repeat && this.coopManager?.isConnected()) {
+      this.triggerCoopPing();
+      return;
+    }
+    if (code === 'KeyU' && !e.repeat && this.coopRadioOwned) {
+      this.toggleCoopRadioMute();
+      return;
+    }
 
     if (code === 'ControlLeft' || code === 'ControlRight') {
       e.preventDefault();
@@ -9668,13 +10211,26 @@ export class VesperaEngine {
   }
 
   private syncProtagonistMainPose(thirdPersonActive: boolean, trackTurnDelta = true) {
+    const isRidingFrog = this.body.isMounted && this.activeMountKind === 'giant_frog';
+    const frogBobY = isRidingFrog ? this.world.giantFrog.bodyPivot.position.y - 0.72 : 0;
+    const dragonflyHoverOffset =
+      this.body.isMounted && !isRidingFrog
+        ? this.world.dragonflyGroup.position.y - (this.body.y + 0.08)
+        : 0;
     const avatarY = this.body.isMounted
-      ? this.activeMountKind === 'giant_frog'
-        ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET
-        : this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+      ? isRidingFrog
+        ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET + frogBobY
+        : this.body.y + 0.44 + dragonflyHoverOffset
       : this.body.y + this.cabinFloorCamLift;
-    this.protagonist.group.position.set(this.body.x, avatarY, this.body.z);
-    this.protagonist.group.rotation.set(0, this.body.yaw, 0);
+    const seatFwdOffset = this.body.isMounted ? (isRidingFrog ? 0.05 : 0.12) : 0;
+    const avatarX = this.body.x - Math.sin(this.body.yaw) * seatFwdOffset;
+    const avatarZ = this.body.z - Math.cos(this.body.yaw) * seatFwdOffset;
+    this.protagonist.group.position.set(avatarX, avatarY, avatarZ);
+    this.protagonist.group.rotation.set(
+      isRidingFrog ? -this.world.giantFrog.bodyPivot.rotation.x * 0.65 : 0,
+      this.body.yaw,
+      this.body.isMounted && !isRidingFrog ? this.dragonflyBankAngle * 0.65 : 0
+    );
     this.protagonist.syncEquipment(this.wearingRaincoat, this.wearingMushroomCoat);
     const heldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
     this.protagonist.syncHeldItem(heldState);
@@ -9717,6 +10273,7 @@ export class VesperaEngine {
       landingImpact: this.body.isMounted ? 0 : this.protagonistLandingImpact,
       airborneLegParity: this.protagonistJumpParity,
       mounted: this.body.isMounted,
+      mountKind: this.body.isMounted ? this.activeMountKind : 'none',
       heldItem: heldState.kind,
       pourProgress,
     });
@@ -12025,17 +12582,9 @@ export class VesperaEngine {
       this.camera.updateMatrixWorld();
     }
 
-    if (this.shouldRenderProtagonistInMainPass()) {
-      this.protagonist.group.visible = true;
-      this.syncProtagonistMainPose(thirdPersonActive, true);
-    } else {
-      this.protagonist.group.visible = false;
-    }
-
     if (this.body.isMounted) {
       if (this.activeMountKind === 'giant_frog') {
         this.syncMountedGiantFrogTransform();
-        this.world.dragonflyReinsGroup.visible = false;
         this.world.dragonflyParcelGroup.visible = false;
       } else {
         this.syncMountedDragonflyTransform(dt, strafe, yawDelta);
@@ -12045,6 +12594,17 @@ export class VesperaEngine {
       this.world.dragonflyParcelGroup.visible = false;
       this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
       this.world.dragonflyReinsGroup.visible = false;
+    }
+
+    if (this.shouldRenderProtagonistInMainPass()) {
+      this.protagonist.group.visible = true;
+      this.syncProtagonistMainPose(thirdPersonActive, true);
+    } else {
+      this.protagonist.group.visible = false;
+    }
+
+    if (this.body.isMounted) {
+      this.updateMountedReins();
     }
 
     if (
@@ -12728,13 +13288,33 @@ export class VesperaEngine {
     this.world.dragonflyParcelGroup.visible = this.isCarryingBox();
     this.world.dragonflyRearRackGroup.visible = getDragonflyCargoLevel(this.upgrades) >= 1;
     this.world.dragonflyGroup.updateMatrixWorld(true);
+  }
 
-    // Update stretched low-poly rope reins from neck harness rings to protagonist hands (3rd-person) or lower camera edges (1st-person)
-    this.world.dragonflyReinsGroup.visible = true;
-    const upAxis = this._reinUpAxis;
-    const camRight = this._reinCamRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+  private updateMountedReins() {
+    if (!this.body.isMounted) {
+      this.world.dragonflyReinsGroup.visible = false;
+      return;
+    }
+    const isFrog = this.activeMountKind === 'giant_frog';
+    if (isFrog) {
+      this.world.giantFrog.group.updateMatrixWorld(true);
+    } else {
+      this.world.dragonflyGroup.updateMatrixWorld(true);
+    }
     const attachReinsToHands =
       this.isThirdPersonCameraActive() && this.protagonist.group.visible;
+    if (attachReinsToHands) {
+      this.protagonist.group.updateMatrixWorld(true);
+    }
+
+    // Continuous low-poly rope reins locked to both mount harness rings and protagonist mitten palms
+    this.world.dragonflyReinsGroup.visible = true;
+    const upAxis = this._reinUpAxis;
+    const camRight = this._reinCamRight
+      .set(1, 0, 0)
+      .applyQuaternion(this.camera.quaternion)
+      .normalize();
+
     const updateReinChain = (
       anchor: THREE.Object3D,
       segments: THREE.Mesh[],
@@ -12745,7 +13325,7 @@ export class VesperaEngine {
       if (attachReinsToHands) {
         const forearm =
           side === -1 ? this.protagonist.forearmLPivot : this.protagonist.forearmRPivot;
-        this._reinEndPt.set(side * -0.01, -0.17, -0.025);
+        this._reinEndPt.set(side * 0.004, -0.148, -0.012);
         forearm.localToWorld(this._reinEndPt);
       } else {
         this._reinEndPt
@@ -12753,10 +13333,13 @@ export class VesperaEngine {
           .applyMatrix4(this.camera.matrixWorld);
       }
 
-      const sagAmp = Math.max(0.02, 0.055 - steerPull * 0.5);
-      const wingFlutter =
-        Math.sin(this.elapsed * 38 + side * 0.7) * 0.008 * (1 - this.dragonflyGroundRunBlend);
-      const turnSway = -this.dragonflyBankAngle * 0.24;
+      const spanLen = this._reinStartPt.distanceTo(this._reinEndPt);
+      const baseSag = isFrog ? 0.032 : 0.042;
+      const sagAmp = Math.max(0.012, Math.min(baseSag, spanLen * 0.08) - steerPull * 0.35);
+      const wingFlutter = isFrog
+        ? 0
+        : Math.sin(this.elapsed * 38 + side * 0.7) * 0.007 * (1 - this.dragonflyGroundRunBlend);
+      const turnSway = isFrog ? 0 : -this.dragonflyBankAngle * 0.18;
       const segCount = segments.length;
 
       this._reinPrevPt.copy(this._reinStartPt);
@@ -12771,15 +13354,17 @@ export class VesperaEngine {
         const len = Math.max(0.001, this._reinDiff.length());
         const seg = segments[i];
         seg.position.copy(this._reinPrevPt).addScaledVector(this._reinDiff, 0.5);
-        seg.scale.set(1, len + 0.012, 1);
+        seg.scale.set(1, len + 0.025, 1);
         seg.quaternion.setFromUnitVectors(upAxis, this._reinDiff.divideScalar(len));
 
         this._reinPrevPt.copy(this._reinCurrPt);
       }
     };
 
-    updateReinChain(this.world.dragonflyReinAnchorL, this.world.dragonflyReinSegmentsL, -1);
-    updateReinChain(this.world.dragonflyReinAnchorR, this.world.dragonflyReinSegmentsR, 1);
+    const anchorL = isFrog ? this.world.giantFrog.reinAnchorL : this.world.dragonflyReinAnchorL;
+    const anchorR = isFrog ? this.world.giantFrog.reinAnchorR : this.world.dragonflyReinAnchorR;
+    updateReinChain(anchorL, this.world.dragonflyReinSegmentsL, -1);
+    updateReinChain(anchorR, this.world.dragonflyReinSegmentsR, 1);
   }
 
   private dismountDragonfly(reason?: string) {
@@ -14825,6 +15410,16 @@ export class VesperaEngine {
         hint: locPrompt.hint,
         available: true,
       };
+    } else if (
+      this.isPartnerWithinGiveRange() &&
+      ((this.leftHandItem === 'ingredient' && this.equippedIngredientId) ||
+        (this.leftHandItem === 'potion' && this.equippedPotionId))
+    ) {
+      this.activePrompt = {
+        label: this.t('Parceiro Co-op', 'Co-op Partner'),
+        hint: this.t('[E] Passar item ao parceiro', '[E] Give item to partner'),
+        available: true,
+      };
     } else {
       this.activePrompt = null;
     }
@@ -15538,7 +16133,10 @@ export class VesperaEngine {
       }
     }
 
-    if (!this.activeInteractable) return;
+    if (!this.activeInteractable) {
+      this.tryGiveHeldItemToPartner();
+      return;
+    }
     const item = this.activeInteractable;
 
     switch (item.kind) {
@@ -15642,6 +16240,10 @@ export class VesperaEngine {
       }
       case 'cabin_mirror': {
         this.openMirrorInspect();
+        break;
+      }
+      case 'coop_radio': {
+        void this.toggleCoopRadioPickup();
         break;
       }
       case 'campfire': {
@@ -16886,7 +17488,7 @@ export class VesperaEngine {
       roadGiantWarning: this.roadGiantState.showWarning,
       roadGiantBlackout: this.roadGiantState.blackoutScreen,
       narrativeCutscene: buildBlackCutsceneHudView(this.blackCutscene),
-      coop: { ...this.coopStatus },
+      coop: this.buildCoopHudSnapshot(),
       appearance: { ...this.playerAppearance },
     });
   }
@@ -16939,6 +17541,8 @@ export class VesperaEngine {
     this.ps1RenderTarget.dispose();
     this.ps1PostPass.dispose();
     this.protagonist.dispose();
+    this.coopRadioVoice.dispose();
+    this.stopCoopRadioMicStream();
     this.coopManager?.dispose();
     this.coopManager = null;
     this.remoteProtagonist?.dispose();

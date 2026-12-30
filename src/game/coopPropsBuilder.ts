@@ -15,7 +15,7 @@ export type CoopMountKind = 'none' | 'dragonfly' | 'giant_frog';
 
 export const GIANT_FROG_GROUND_REST_HEIGHT = 0;
 export const GIANT_FROG_MOUNT_Y_OFFSET = 0.05;
-export const GIANT_FROG_RIDER_SEAT_Y_OFFSET = 0.62;
+export const GIANT_FROG_RIDER_SEAT_Y_OFFSET = 1.32;
 export const GIANT_FROG_FIRST_PERSON_EYE_HEIGHT = 2.42;
 export const GIANT_FROG_THIRD_PERSON_EXTRA_DIST = 1.65;
 export const GIANT_FROG_THIRD_PERSON_EXTRA_HEIGHT = 0.72;
@@ -388,6 +388,8 @@ export interface GiantFrogMountRefs {
   hindLegs: GiantFrogLegRig[];
   frontLegs: THREE.Group[];
   saddleCushion: THREE.Mesh;
+  reinAnchorL: THREE.Object3D;
+  reinAnchorR: THREE.Object3D;
   applyPose: (pose: GiantFrogAnimPose) => void;
 }
 
@@ -513,6 +515,27 @@ export function buildGiantFrogMount(params: {
   saddleCushion.position.set(0, 0.72, -0.06);
   bodyPivot.add(saddleCushion);
 
+  // Front leather neck collar & brass harness rings anchoring the continuous reins
+  const collarMat = mats.makeMat({ color: 0x4f2c16, map: mats.barkMat.map });
+  const reinAnchorL = new THREE.Object3D();
+  const reinAnchorR = new THREE.Object3D();
+  for (const side of [-1, 1] as const) {
+    const reinStrap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.06, 0.54)), collarMat);
+    reinStrap.position.set(side * 0.44, 0.56, 0.24);
+    reinStrap.rotation.x = 0.24;
+    reinStrap.rotation.y = side * -0.18;
+    const brassRing = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.065, 0)), mats.brassMat);
+    brassRing.position.set(side * 0.52, 0.52, 0.48);
+    bodyPivot.add(reinStrap, brassRing);
+    if (side === -1) {
+      reinAnchorL.position.set(-0.52, 0.52, 0.48);
+      bodyPivot.add(reinAnchorL);
+    } else {
+      reinAnchorR.position.set(0.52, 0.52, 0.48);
+      bodyPivot.add(reinAnchorR);
+    }
+  }
+
   // Articulated hind legs (thigh + calf + webbed foot resting flush on ground at y=0)
   const hindLegs: GiantFrogLegRig[] = [];
   const thighGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.62, 0.78));
@@ -592,6 +615,8 @@ export function buildGiantFrogMount(params: {
     hindLegs,
     frontLegs,
     saddleCushion,
+    reinAnchorL,
+    reinAnchorR,
     applyPose,
   };
 }

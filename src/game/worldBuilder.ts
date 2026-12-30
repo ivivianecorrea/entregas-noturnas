@@ -322,6 +322,7 @@ export interface WorldRefs {
   syncPolaroidCameraDeskProp: (availableOnDesk: boolean) => void;
   syncStudyDeskKit: (availableOnDesk: boolean) => void;
   syncRecipeBookDeskProp: (availableOnDesk: boolean) => void;
+  syncCoopRadioDeskProp: (visible: boolean, signalState?: 'strong' | 'weak' | 'no_signal') => void;
   triggerDeskItemPickup: (kind: DeskPickupItemKind) => void;
   updateDeskItemPickups: (dt: number, camera: THREE.Camera) => void;
   syncPhotoGalleryBoard: (
@@ -6921,6 +6922,7 @@ export function buildWorld(mats: Ps1MaterialSet): WorldRefs {
     syncPolaroidCameraDeskProp: cabinDecor.syncPolaroidCameraDeskProp,
     syncStudyDeskKit: cabinDecor.syncStudyDeskKit,
     syncRecipeBookDeskProp: cabinDecor.syncRecipeBookDeskProp,
+    syncCoopRadioDeskProp: cabinDecor.syncCoopRadioDeskProp,
     triggerDeskItemPickup: cabinDecor.triggerDeskItemPickup,
     updateDeskItemPickups: cabinDecor.updateDeskItemPickups,
     syncPhotoGalleryBoard: cabinDecor.syncPhotoGalleryBoard,

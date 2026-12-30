@@ -12,8 +12,11 @@ import type { CoopMountKind } from './coopPropsBuilder';
 import type {
   CoopConnectionPhase,
   CoopStatusSnapshot,
+  DeliveryOrder,
   IngredientId,
+  OrderHistoryEntry,
   PotionId,
+  TownReputationMap,
 } from './types';
 
 export const PEERJS_CDN_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
@@ -235,6 +238,165 @@ export function sanitizeRemoteAppearancePacket(raw: unknown): PlayerAppearance |
   return {
     hatColor: obj.hatColor,
     bodyColor: obj.bodyColor,
+  };
+}
+
+export const COOP_CHAT_MAX_LENGTH = 96;
+
+export interface CoopEconomySyncPacket {
+  v: 1;
+  type: 'economy_sync';
+  barkCoins: number;
+  score: number;
+  completedDeliveriesCount: number;
+  dayDeliveriesCount: number;
+  nextOrderSequence: number;
+  deliveries: DeliveryOrder[];
+  activeContractOrderId: string | null;
+  activeContractOrderIds: string[];
+  orderHistory: OrderHistoryEntry[];
+  townReputation: TownReputationMap;
+  reason?: 'join_sync' | 'order_change' | 'delivery' | 'shop' | 'reward' | 'day_reset';
+}
+
+export interface CoopChatPacket {
+  v: 1;
+  type: 'chat';
+  text: string;
+}
+
+export interface CoopPingPacket {
+  v: 1;
+  type: 'ping';
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface CoopGiveItemPacket {
+  v: 1;
+  type: 'give_item';
+  kind: 'ingredient' | 'potion';
+  ingredientId?: IngredientId;
+  potionId?: PotionId;
+}
+
+export function sanitizeCoopChatText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, COOP_CHAT_MAX_LENGTH);
+}
+
+export function sanitizeRemoteChatPacket(raw: unknown): CoopChatPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'chat') return null;
+  const text = sanitizeCoopChatText(obj.text);
+  if (!text) return null;
+  return { v: 1, type: 'chat', text };
+}
+
+export function sanitizeRemotePingPacket(raw: unknown): CoopPingPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'ping') return null;
+  if (
+    typeof obj.x !== 'number' ||
+    !Number.isFinite(obj.x) ||
+    typeof obj.y !== 'number' ||
+    !Number.isFinite(obj.y) ||
+    typeof obj.z !== 'number' ||
+    !Number.isFinite(obj.z)
+  ) {
+    return null;
+  }
+  return {
+    v: 1,
+    type: 'ping',
+    x: clampFinite(obj.x, -4096, 4096, 0),
+    y: clampFinite(obj.y, -256, 512, 0),
+    z: clampFinite(obj.z, -4096, 4096, 0),
+  };
+}
+
+export function sanitizeRemoteGiveItemPacket(raw: unknown): CoopGiveItemPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'give_item') return null;
+  if (obj.kind === 'ingredient') {
+    const id = typeof obj.ingredientId === 'string' ? (obj.ingredientId as IngredientId) : null;
+    if (!id || !ALLOWED_INGREDIENT_IDS.has(id)) return null;
+    return { v: 1, type: 'give_item', kind: 'ingredient', ingredientId: id };
+  }
+  if (obj.kind === 'potion') {
+    const id = typeof obj.potionId === 'string' ? (obj.potionId as PotionId) : null;
+    if (!id || !ALLOWED_POTION_IDS.has(id)) return null;
+    return { v: 1, type: 'give_item', kind: 'potion', potionId: id };
+  }
+  return null;
+}
+
+export function sanitizeRemoteEconomySyncPacket(raw: unknown): CoopEconomySyncPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'economy_sync') return null;
+  if (typeof obj.barkCoins !== 'number' || !Number.isFinite(obj.barkCoins)) return null;
+  if (!Array.isArray(obj.deliveries) || !Array.isArray(obj.activeContractOrderIds)) return null;
+
+  const deliveries = obj.deliveries
+    .slice(0, 32)
+    .filter((d): d is DeliveryOrder => Boolean(d && typeof d === 'object' && typeof (d as DeliveryOrder).id === 'string'));
+  const activeContractOrderIds = obj.activeContractOrderIds
+    .slice(0, 16)
+    .filter((id): id is string => typeof id === 'string');
+  const orderHistory = Array.isArray(obj.orderHistory)
+    ? obj.orderHistory
+        .slice(0, 64)
+        .filter((h): h is OrderHistoryEntry => Boolean(h && typeof h === 'object' && typeof (h as OrderHistoryEntry).id === 'string'))
+    : [];
+
+  const rawRep =
+    obj.townReputation && typeof obj.townReputation === 'object'
+      ? (obj.townReputation as Partial<TownReputationMap>)
+      : {};
+  const townReputation: TownReputationMap = {
+    mushroom_skylight: clampFinite(rawRep.mushroom_skylight, 0, 1000, 0),
+    mirror_bridge: clampFinite(rawRep.mirror_bridge, 0, 1000, 0),
+    willow_root: clampFinite(rawRep.willow_root, 0, 1000, 0),
+  };
+
+  return {
+    v: 1,
+    type: 'economy_sync',
+    barkCoins: Math.max(0, Math.min(999999, Math.floor(obj.barkCoins))),
+    score: Math.max(0, Math.min(9999999, Math.floor(clampFinite(obj.score, 0, 9999999, 0)))),
+    completedDeliveriesCount: Math.max(
+      0,
+      Math.floor(clampFinite(obj.completedDeliveriesCount, 0, 99999, 0))
+    ),
+    dayDeliveriesCount: Math.max(
+      0,
+      Math.floor(clampFinite(obj.dayDeliveriesCount, 0, 9999, 0))
+    ),
+    nextOrderSequence: Math.max(1, Math.floor(clampFinite(obj.nextOrderSequence, 1, 999999, 4))),
+    deliveries,
+    activeContractOrderId:
+      typeof obj.activeContractOrderId === 'string' ? obj.activeContractOrderId : null,
+    activeContractOrderIds,
+    orderHistory,
+    townReputation,
+    reason:
+      obj.reason === 'join_sync' ||
+      obj.reason === 'order_change' ||
+      obj.reason === 'delivery' ||
+      obj.reason === 'shop' ||
+      obj.reason === 'reward' ||
+      obj.reason === 'day_reset'
+        ? obj.reason
+        : 'order_change',
   };
 }
 
@@ -493,11 +655,19 @@ interface PeerJsConnection {
   close: () => void;
 }
 
+interface PeerJsMediaConnection {
+  peer: string;
+  on: (event: string, listener: (...args: unknown[]) => void) => void;
+  answer: (stream?: MediaStream) => void;
+  close: () => void;
+}
+
 interface PeerJsInstance {
   id: string;
   destroyed: boolean;
   on: (event: string, listener: (...args: unknown[]) => void) => void;
   connect: (peerId: string, options?: { reliable?: boolean; serialization?: string }) => PeerJsConnection;
+  call: (peerId: string, stream: MediaStream) => PeerJsMediaConnection;
   destroy: () => void;
 }
 
@@ -568,7 +738,12 @@ export interface CoopSessionCallbacks {
   onRemoteState: (packet: CoopPlayerStatePacket) => void;
   onRemoteAppearance?: (appearance: PlayerAppearance) => void;
   onRemoteWorldSync?: (packet: CoopWorldSyncPacket) => void;
+  onRemoteEconomySync?: (packet: CoopEconomySyncPacket) => void;
   onRemoteAction?: (packet: CoopActionEventPacket) => void;
+  onRemoteChat?: (packet: CoopChatPacket) => void;
+  onRemotePing?: (packet: CoopPingPacket) => void;
+  onRemoteGiveItem?: (packet: CoopGiveItemPacket) => void;
+  onRemoteVoiceStream?: (stream: MediaStream) => void;
   onPeerConnected: () => void;
   onPeerDisconnected: (reason: 'left' | 'error') => void;
   formatError: (code: 'cdn_failed' | 'room_not_found' | 'id_taken' | 'network' | 'invalid_code') => string;
@@ -577,6 +752,9 @@ export interface CoopSessionCallbacks {
 export class CoopSessionManager {
   private peer: PeerJsInstance | null = null;
   private conn: PeerJsConnection | null = null;
+  private mediaCall: PeerJsMediaConnection | null = null;
+  private remotePeerId: string | null = null;
+  private localAudioStream: MediaStream | null = null;
   private status: CoopStatusSnapshot = createEmptyCoopStatus();
   private sendAccumulator = 0;
   private connectTimer: number | null = null;
@@ -665,6 +843,111 @@ export class CoopSessionManager {
     }
   }
 
+  public sendEconomySync(packet: Omit<CoopEconomySyncPacket, 'v' | 'type'>): void {
+    if (!this.conn || !this.conn.open) return;
+    const payload: CoopEconomySyncPacket = {
+      v: 1,
+      type: 'economy_sync',
+      ...packet,
+    };
+    try {
+      this.conn.send(payload);
+    } catch {
+      // Ignore transient WebRTC send errors.
+    }
+  }
+
+  public sendChat(rawText: string): CoopChatPacket | null {
+    const text = sanitizeCoopChatText(rawText);
+    if (!text) return null;
+    const payload: CoopChatPacket = { v: 1, type: 'chat', text };
+    if (this.conn && this.conn.open) {
+      try {
+        this.conn.send(payload);
+      } catch {
+        // ignore transient errors
+      }
+    }
+    return payload;
+  }
+
+  public sendPing(x: number, y: number, z: number): void {
+    if (!this.conn || !this.conn.open) return;
+    const payload: CoopPingPacket = {
+      v: 1,
+      type: 'ping',
+      x: round3(x),
+      y: round3(y),
+      z: round3(z),
+    };
+    try {
+      this.conn.send(payload);
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  public sendGiveItem(packet: Omit<CoopGiveItemPacket, 'v' | 'type'>): void {
+    if (!this.conn || !this.conn.open) return;
+    const payload: CoopGiveItemPacket = {
+      v: 1,
+      type: 'give_item',
+      ...packet,
+    };
+    try {
+      this.conn.send(payload);
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  public setLocalAudioStream(stream: MediaStream | null): void {
+    this.localAudioStream = stream;
+  }
+
+  public startVoiceCall(stream: MediaStream): void {
+    this.localAudioStream = stream;
+    if (!this.peer || this.peer.destroyed || !this.remotePeerId) return;
+    this.stopVoiceCall();
+    try {
+      const call = this.peer.call(this.remotePeerId, stream);
+      this.attachMediaCallHandlers(call);
+    } catch {
+      // Voice call failure must never disrupt game sync or text chat.
+    }
+  }
+
+  public stopVoiceCall(): void {
+    if (this.mediaCall) {
+      try {
+        this.mediaCall.close();
+      } catch {
+        // noop
+      }
+      this.mediaCall = null;
+    }
+  }
+
+  private attachMediaCallHandlers(call: PeerJsMediaConnection): void {
+    this.mediaCall = call;
+    call.on('stream', (remoteStream: unknown) => {
+      if (this.disposed || this.mediaCall !== call) return;
+      if (remoteStream) {
+        this.callbacks.onRemoteVoiceStream?.(remoteStream as MediaStream);
+      }
+    });
+    call.on('close', () => {
+      if (this.mediaCall === call) {
+        this.mediaCall = null;
+      }
+    });
+    call.on('error', () => {
+      if (this.mediaCall === call) {
+        this.mediaCall = null;
+      }
+    });
+  }
+
   private setStatus(
     phase: CoopConnectionPhase,
     role: CoopStatusSnapshot['role'],
@@ -687,6 +970,8 @@ export class CoopSessionManager {
     this.sessionSeq += 1;
     this.clearConnectTimer();
     this.sendAccumulator = 0;
+    this.stopVoiceCall();
+    this.remotePeerId = null;
     const oldConn = this.conn;
     const oldPeer = this.peer;
     this.conn = null;
@@ -757,20 +1042,43 @@ export class CoopSessionManager {
 
     conn.on('data', (raw: unknown) => {
       if (this.disposed || this.sessionSeq !== seq || this.conn !== conn) return;
-      const worldSync = sanitizeRemoteWorldSyncPacket(raw);
-      if (worldSync) {
-        this.callbacks.onRemoteWorldSync?.(worldSync);
-        return;
-      }
-      const actionEv = sanitizeRemoteActionEventPacket(raw);
-      if (actionEv) {
-        this.callbacks.onRemoteAction?.(actionEv);
-        return;
-      }
-      const appearance = sanitizeRemoteAppearancePacket(raw);
-      if (appearance) {
-        this.callbacks.onRemoteAppearance?.(appearance);
-        return;
+      if (raw && typeof raw === 'object') {
+        const typeTag = (raw as { type?: string }).type;
+        if (typeTag === 'world_sync') {
+          const worldSync = sanitizeRemoteWorldSyncPacket(raw);
+          if (worldSync) this.callbacks.onRemoteWorldSync?.(worldSync);
+          return;
+        }
+        if (typeTag === 'economy_sync') {
+          const econSync = sanitizeRemoteEconomySyncPacket(raw);
+          if (econSync) this.callbacks.onRemoteEconomySync?.(econSync);
+          return;
+        }
+        if (typeTag === 'chat') {
+          const chat = sanitizeRemoteChatPacket(raw);
+          if (chat) this.callbacks.onRemoteChat?.(chat);
+          return;
+        }
+        if (typeTag === 'ping') {
+          const ping = sanitizeRemotePingPacket(raw);
+          if (ping) this.callbacks.onRemotePing?.(ping);
+          return;
+        }
+        if (typeTag === 'give_item') {
+          const give = sanitizeRemoteGiveItemPacket(raw);
+          if (give) this.callbacks.onRemoteGiveItem?.(give);
+          return;
+        }
+        if (typeTag === 'action') {
+          const actionEv = sanitizeRemoteActionEventPacket(raw);
+          if (actionEv) this.callbacks.onRemoteAction?.(actionEv);
+          return;
+        }
+        if (typeTag === 'appearance') {
+          const appearance = sanitizeRemoteAppearancePacket(raw);
+          if (appearance) this.callbacks.onRemoteAppearance?.(appearance);
+          return;
+        }
       }
       const packet = sanitizeRemotePlayerPacket(raw);
       if (packet) {
@@ -832,7 +1140,19 @@ export class CoopSessionManager {
         }
         return;
       }
+      this.remotePeerId = (conn as unknown as { peer?: string }).peer ?? null;
       this.attachConnectionHandlers(conn, seq, 'host', code);
+    });
+
+    peer.on('call', (incoming: unknown) => {
+      if (this.disposed || this.sessionSeq !== seq) return;
+      const call = incoming as PeerJsMediaConnection;
+      try {
+        call.answer(this.localAudioStream ?? undefined);
+        this.attachMediaCallHandlers(call);
+      } catch {
+        // Ignore media answer errors gracefully.
+      }
     });
 
     peer.on('error', (err: unknown) => {
@@ -904,8 +1224,20 @@ export class CoopSessionManager {
       if (this.disposed || this.sessionSeq !== seq) return;
       this.setStatus('connecting', 'guest', code, false, null);
       const targetId = roomCodeToPeerId(code);
+      this.remotePeerId = targetId;
       const conn = peer.connect(targetId, { reliable: false, serialization: 'json' });
       this.attachConnectionHandlers(conn, seq, 'guest', code);
+    });
+
+    peer.on('call', (incoming: unknown) => {
+      if (this.disposed || this.sessionSeq !== seq) return;
+      const call = incoming as PeerJsMediaConnection;
+      try {
+        call.answer(this.localAudioStream ?? undefined);
+        this.attachMediaCallHandlers(call);
+      } catch {
+        // Ignore media answer errors gracefully.
+      }
     });
 
     peer.on('error', (err: unknown) => {

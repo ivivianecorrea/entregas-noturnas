@@ -208,7 +208,7 @@ export function getSkyTitleText(language: GameLanguage): string {
 export const SKY_TITLE_CANVAS_WIDTH = 1024;
 export const SKY_TITLE_CANVAS_HEIGHT = 256;
 export const SKY_TITLE_DISTANCE = 44;
-export const SKY_TITLE_HEIGHT_Y = 9.4;
+export const SKY_TITLE_HEIGHT_Y = 13.6;
 
 export interface SkyTitleFramingInput {
   playerX: number;
@@ -258,10 +258,10 @@ export function computeSkyTitleFraming(
   const groundY = Number.isFinite(input.titleGroundY) ? (input.titleGroundY as number) : 0;
   const titleX = input.playerX + dirX * SKY_TITLE_DISTANCE;
   const titleZ = input.playerZ + dirZ * SKY_TITLE_DISTANCE;
-  const titleY = Math.max(input.playerEyeY + 7.2, groundY + SKY_TITLE_HEIGHT_Y);
+  const titleY = Math.max(input.playerEyeY + 11.4, groundY + SKY_TITLE_HEIGHT_Y);
 
   const titlePitch = Math.atan2(titleY - input.playerEyeY, SKY_TITLE_DISTANCE);
-  const targetPitch = Math.min(0.24, Math.max(0.11, titlePitch - 0.04));
+  const targetPitch = Math.min(0.32, Math.max(0.18, titlePitch - 0.045));
 
   return {
     titleX,

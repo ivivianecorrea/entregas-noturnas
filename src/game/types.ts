@@ -306,7 +306,8 @@ export type InteractableKind =
   | 'forest_stick'
   | 'cabin_hearth'
   | 'town_crystals'
-  | 'cabin_mirror';
+  | 'cabin_mirror'
+  | 'coop_radio';
 
 export interface InteractableInfo {
   id: string;
@@ -633,11 +634,44 @@ export type CoopConnectionPhase =
   | 'connected'
   | 'error';
 
+export interface CoopPartnerMarkerSnapshot {
+  visible: boolean;
+  screenX: number;
+  screenY: number;
+  distanceMeters: number;
+  offScreen: boolean;
+  pingActive: boolean;
+}
+
+export interface CoopChatBubbleSnapshot {
+  id: number;
+  sender: 'self' | 'peer';
+  text: string;
+  screenX: number;
+  screenY: number;
+  opacity: number;
+}
+
+export interface CoopChatHistoryEntry {
+  id: number;
+  sender: 'self' | 'peer';
+  text: string;
+  opacity: number;
+}
+
 export interface CoopStatusSnapshot {
   phase: CoopConnectionPhase;
   role: 'none' | 'host' | 'guest';
   roomCode: string;
   peerConnected: boolean;
   errorText: string | null;
+  radioOwned?: boolean;
+  radioMuted?: boolean;
+  radioSignalState?: 'strong' | 'weak' | 'no_signal';
+  radioSignal?: number;
+  chatOpen?: boolean;
+  partnerMarker?: CoopPartnerMarkerSnapshot | null;
+  chatBubbles?: CoopChatBubbleSnapshot[];
+  chatHistory?: CoopChatHistoryEntry[];
 }
 
