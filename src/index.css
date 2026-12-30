@@ -16,7 +16,7 @@
     background-color: #120b06;
     color: #ffffff;
     font-family: "Silkscreen", "Press Start 2P", monospace;
-    font-size: 16px;
+    font-size: calc(16px * var(--ui-scale, 1));
     line-height: 1.55;
     letter-spacing: 0.05em;
     word-spacing: 0.08em;

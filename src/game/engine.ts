@@ -270,6 +270,13 @@ import {
   toggleCameraPerspectiveMode,
 } from './cameraPerspective';
 import {
+  DEFAULT_KEYBINDS,
+  loadKeybinds,
+  matchesKeybind,
+  type KeybindAction,
+  type KeybindMap,
+} from './keybinds';
+import {
   CABIN_MIRROR_LOCAL,
   createMirrorReflectionWorkspace,
   MIRROR_INSPECT_FOV,
@@ -1187,6 +1194,7 @@ export class VesperaEngine {
   private mirrorFrameCounter = 0;
   private mirrorLastActive = false;
   private uiModalBlocked = false;
+  private keybinds: KeybindMap = loadKeybinds();
   private onProgressPersist: ((progress: SerializableGameProgress, immediate?: boolean) => void) | null = null;
   private onAchievementsPersist: ((state: AchievementAccountState, immediate?: boolean) => void) | null = null;
   private achievementState: AchievementAccountState = createInitialAchievementState();
@@ -6509,6 +6517,48 @@ export class VesperaEngine {
     this.activeLookTouchId = null;
   }
 
+  public setKeybinds(next: KeybindMap) {
+    this.keybinds = { ...next };
+    this.keysHeld.clear();
+  }
+
+  public toggleCameraPerspective() {
+    if (!this.canToggleCameraPerspective()) return;
+    this.cameraMode = toggleCameraPerspectiveMode(this.cameraMode);
+    if (this.cameraMode === 'third_person') {
+      this.thirdPersonCurrentDist = this.thirdPersonTargetDist;
+      this.thirdPersonClippedDist = this.thirdPersonTargetDist;
+    }
+    this.audio.playInteract();
+    this.emitHud();
+  }
+
+  public triggerMountDismount() {
+    if (this.mode !== 'playing' || this.jumpscareTimer > 0 || this.studyPickupAnimTimer > 0) return;
+    if (this.body.isMounted) {
+      this.dismountDragonfly();
+      this.emitHud();
+      return;
+    }
+    if (
+      this.activeInteractable?.kind === 'dragonfly' ||
+      this.activeInteractable?.kind === 'giant_frog'
+    ) {
+      this.interactJustPressed = true;
+    }
+  }
+
+  private isActionKeyHeld(action: KeybindAction): boolean {
+    const code = this.keybinds[action];
+    if (this.keysHeld.has(code)) return true;
+    if (action === 'sprint' && code === 'ShiftLeft' && this.keysHeld.has('ShiftRight')) return true;
+    if (action === 'moveForward' && code === DEFAULT_KEYBINDS.moveForward && this.keysHeld.has('ArrowUp')) return true;
+    if (action === 'moveBackward' && code === DEFAULT_KEYBINDS.moveBackward && this.keysHeld.has('ArrowDown')) return true;
+    if (action === 'moveLeft' && code === DEFAULT_KEYBINDS.moveLeft && this.keysHeld.has('ArrowLeft')) return true;
+    if (action === 'moveRight' && code === DEFAULT_KEYBINDS.moveRight && this.keysHeld.has('ArrowRight')) return true;
+    return false;
+  }
+
   public triggerPrimaryAction() {
     if (this.mode !== 'playing' || this.jumpscareTimer > 0 || this.studyPickupAnimTimer > 0) return;
     if (this.wakeCutscene.active) {
@@ -7926,7 +7976,10 @@ export class VesperaEngine {
     }
     this.notifyControlActivity('pc');
     const code = e.code;
-    if (code === 'F5' && (this.mode === 'playing' || this.mode === 'paused')) {
+    if (
+      matchesKeybind(code, this.keybinds, 'toggleCamera') &&
+      (this.mode === 'playing' || this.mode === 'paused')
+    ) {
       e.preventDefault();
     }
     if (this.mode === 'title') {
@@ -7968,7 +8021,7 @@ export class VesperaEngine {
       } else if (!e.repeat && code === 'Space') {
         e.preventDefault();
         this.triggerMirrorJumpPreview();
-      } else if (!e.repeat && code === 'KeyV') {
+      } else if (!e.repeat && matchesKeybind(code, this.keybinds, 'removeCoat')) {
         e.preventDefault();
         this.unequipActiveCoat();
       } else if (
@@ -8018,7 +8071,7 @@ export class VesperaEngine {
     }
 
     if (this.backpackPhase === 'opening' || this.backpackPhase === 'open') {
-      if (code === 'Escape' || code === 'Digit1') {
+      if (code === 'Escape' || matchesKeybind(code, this.keybinds, 'toggleBackpack')) {
         e.preventDefault();
         this.closeBackpack3D();
       } else if (code === 'Digit2') {
@@ -8077,7 +8130,7 @@ export class VesperaEngine {
     }
 
     if (this.backpackPhase === 'closing') {
-      if (code === 'Digit1') {
+      if (matchesKeybind(code, this.keybinds, 'toggleBackpack')) {
         e.preventDefault();
         this.openBackpack3D();
       }
@@ -8090,7 +8143,7 @@ export class VesperaEngine {
           e.preventDefault();
           this.closeOverlay(true);
         }
-      } else if (code === 'Digit1') {
+      } else if (matchesKeybind(code, this.keybinds, 'toggleBackpack')) {
         if (!e.repeat) {
           e.preventDefault();
           this.closeOverlay(false);
@@ -8219,8 +8272,15 @@ export class VesperaEngine {
     }
 
     if (!this.keysHeld.has(code)) {
-      if (code === 'Space') this.jumpJustPressed = true;
-      if (code === 'KeyE') this.triggerPrimaryAction();
+      if (matchesKeybind(code, this.keybinds, 'jump')) this.jumpJustPressed = true;
+      const isInteractKey = matchesKeybind(code, this.keybinds, 'interact');
+      const isMountKey = matchesKeybind(code, this.keybinds, 'mountDismount');
+      if (isInteractKey && isMountKey) {
+        this.triggerPrimaryAction();
+      } else {
+        if (isInteractKey) this.triggerPrimaryAction();
+        if (isMountKey) this.triggerMountDismount();
+      }
       if (code === 'KeyF') this.triggerSecondaryEmptyAction();
       if (code === 'KeyR') {
         if (
@@ -8233,7 +8293,7 @@ export class VesperaEngine {
           this.useOilFlaskJustPressed = true;
         }
       }
-      if (code === 'Digit1') this.toggleBackpack3D();
+      if (matchesKeybind(code, this.keybinds, 'toggleBackpack')) this.toggleBackpack3D();
       if (code === 'KeyG') this.useSoundFlaskJustPressed = true;
       if (code === 'KeyT') this.useSweetJustPressed = true;
       if (code === 'KeyK') this.useSprintTonicJustPressed = true;
@@ -8243,7 +8303,7 @@ export class VesperaEngine {
       if (code === 'Minus' || code === 'NumpadSubtract') this.adjustPolaroidZoom(-1);
       if (code === 'KeyH') this.useHotTeaJustPressed = true;
       if (code === 'KeyJ') this.useWarmElixirJustPressed = true;
-      if (code === 'KeyV') {
+      if (matchesKeybind(code, this.keybinds, 'removeCoat')) {
         this.unequipActiveCoat();
       }
       if (code === 'Digit2') this.toggleOverlay('list');
@@ -8268,13 +8328,12 @@ export class VesperaEngine {
         }
         this.emitHud();
       }
-      if (code === 'F5' && !e.repeat && this.canToggleCameraPerspective()) {
-        this.cameraMode = toggleCameraPerspectiveMode(this.cameraMode);
-        if (this.cameraMode === 'third_person') {
-          this.thirdPersonCurrentDist = this.thirdPersonTargetDist;
-          this.thirdPersonClippedDist = this.thirdPersonTargetDist;
-        }
-        this.audio.playInteract();
+      if (
+        matchesKeybind(code, this.keybinds, 'toggleCamera') &&
+        !e.repeat &&
+        this.canToggleCameraPerspective()
+      ) {
+        this.toggleCameraPerspective();
       }
     }
     this.keysHeld.add(code);
@@ -8344,6 +8403,7 @@ export class VesperaEngine {
     this.lastTouchEventTime = performance.now();
     this.notifyControlActivity('touch');
     if (
+      this.uiModalBlocked ||
       this.mode !== 'playing' ||
       this.blackCutscene.active ||
       this.amanitaStaging.active ||
@@ -8352,6 +8412,9 @@ export class VesperaEngine {
       this.activeDialogue !== null ||
       this.activeOverlay !== 'none'
     ) {
+      return;
+    }
+    if (e.target instanceof Element && e.target.closest('[data-touch-control="true"]')) {
       return;
     }
     e.preventDefault();
@@ -8369,7 +8432,18 @@ export class VesperaEngine {
       return;
     }
 
-    const touch = e.changedTouches[0];
+    let touch: Touch | null = null;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const candidate = e.changedTouches[i];
+      if (
+        candidate.target instanceof Element &&
+        candidate.target.closest('[data-touch-control="true"]')
+      ) {
+        continue;
+      }
+      touch = candidate;
+      break;
+    }
     if (!touch) return;
 
     if (this.mirrorFocusPhase !== 'idle') {
@@ -11681,10 +11755,11 @@ export class VesperaEngine {
     }
 
     const kbForward =
-      (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
-      (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0);
+      (this.isActionKeyHeld('moveForward') ? 1 : 0) -
+      (this.isActionKeyHeld('moveBackward') ? 1 : 0);
     const kbStrafe =
-      (this.keysHeld.has('KeyD') ? 1 : 0) - (this.keysHeld.has('KeyA') ? 1 : 0);
+      (this.isActionKeyHeld('moveRight') ? 1 : 0) -
+      (this.isActionKeyHeld('moveLeft') ? 1 : 0);
     const forward = freezeInputForScriptedScene
       ? 0
       : Math.max(-1, Math.min(1, kbForward + this.touchMoveForward));
@@ -11693,11 +11768,9 @@ export class VesperaEngine {
       : Math.max(-1, Math.min(1, kbStrafe + this.touchMoveStrafe));
     const sprint =
       !freezeInputForScriptedScene &&
-      (this.keysHeld.has('ShiftLeft') ||
-        this.keysHeld.has('ShiftRight') ||
-        this.touchSprintActive);
+      (this.isActionKeyHeld('sprint') || this.touchSprintActive);
     const kbAscend =
-      (this.keysHeld.has('Space') ? 1 : 0) -
+      (this.isActionKeyHeld('jump') ? 1 : 0) -
       (this.keysHeld.has('ControlLeft') ||
       this.keysHeld.has('ControlRight') ||
       this.keysHeld.has('KeyC')
@@ -11763,7 +11836,7 @@ export class VesperaEngine {
       sprint,
       crouching: wantsCrouch,
       jumpJustPressed: this.jumpJustPressed,
-      jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
+      jumpHeld: this.isActionKeyHeld('jump') || this.touchJumpHeld,
       ascend,
       sprintBoostActive: this.sprintBoostTimer > 0,
       dragonflySpeedMult: flightMods.speedMult,
@@ -11790,7 +11863,7 @@ export class VesperaEngine {
           strafe,
           ascend,
           crouching: wantsCrouch,
-          jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
+          jumpHeld: this.isActionKeyHeld('jump') || this.touchJumpHeld,
         },
         dt
       );
@@ -12805,13 +12878,18 @@ export class VesperaEngine {
       this.coatEquipAnimTimer > 0 ? 1 - this.coatEquipAnimTimer / COAT_EQUIP_ANIM_DURATION : 0,
       this.shouldRenderProtagonistInMainPass() && this.coatEquipAnimTimer <= 0
     );
-    this.syncBookPageBounds(true);
+    if (
+      this.bestiaryBookPhase !== 'closed' ||
+      this.recipeBookPhase !== 'closed'
+    ) {
+      this.syncBookPageBounds(true);
+    }
 
     this.world.oilLevelMesh.scale.y = Math.max(0.06, this.cabinOilCharges / MAX_CABIN_OIL_CHARGES);
     this.world.dragonflyOilBarrelGroup.visible = this.carryingPurchasedOilBarrel;
 
     this.hudEmitTimer += dt;
-    const hudInterval = this.isBeingDragged ? 0.045 : 0.12;
+    const hudInterval = this.isBeingDragged ? 0.05 : 0.14;
     if (this.hudEmitTimer >= hudInterval || (wasPickingUpStudyKit && !pickingUpStudyKit)) {
       this.hudEmitTimer = 0;
       this.emitHud();
@@ -12872,7 +12950,13 @@ export class VesperaEngine {
       if (stealthRes.startled.length > 0 && this.sprintStartleCooldown <= 0) {
         this.sprintStartleCooldown = 1.8;
         const first = stealthRes.startled[0];
-        const startledRig = this.world.critters.find((c) => c.id === first.id);
+        let startledRig: (typeof this.world.critters)[number] | undefined;
+        for (let ci = 0; ci < this.world.critters.length; ci++) {
+          if (this.world.critters[ci].id === first.id) {
+            startledRig = this.world.critters[ci];
+            break;
+          }
+        }
         this.audio.playAnimalSound3D(
           first.kind,
           first.interactable.x,
@@ -12904,7 +12988,13 @@ export class VesperaEngine {
       dt,
     });
     if (soundEv) {
-      const vocalRig = this.world.critters.find((c) => c.id === soundEv.id);
+      let vocalRig: (typeof this.world.critters)[number] | undefined;
+      for (let ci = 0; ci < this.world.critters.length; ci++) {
+        if (this.world.critters[ci].id === soundEv.id) {
+          vocalRig = this.world.critters[ci];
+          break;
+        }
+      }
       this.audio.playAnimalSound3D(soundEv.species, soundEv.x, soundEv.y, soundEv.z, {
         scared: soundEv.scared,
         indoors: inCabin,

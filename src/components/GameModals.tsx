@@ -1,16 +1,33 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { BADGE_DEFINITIONS } from '../game/achievements';
 import { type GameLanguage } from '../game/i18n';
 import { INPUT_MODE_LABELS } from '../game/inputMode';
+import type { KeybindMap } from '../game/keybinds';
 import { getGraphicsQualityLabel } from '../game/ps1Config';
 import { getDeliveredTodayCount } from '../game/tutorialSystem';
 import type { HudSnapshot } from '../game/types';
+import {
+  KeybindsPanel,
+  MobileControlsSettingsPanel,
+  SettingsTabBar,
+  type SettingsSubTab,
+  UiScalePanel,
+} from './ControlSettingsPanels';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
 import { PixelCoopIcon } from './CoopModal';
 import { PixelSpeakerIcon } from './SoundSettingsModal';
 
 interface GameModalsProps {
   hud: HudSnapshot;
+  uiScale: number;
+  keybinds: KeybindMap;
+  onChangeUiScale: (scale: number) => void;
+  onResetUiScale: () => void;
+  onChangeKeybinds: (next: KeybindMap) => void;
+  onResetKeybinds: () => void;
+  onOpenMobileLayoutEditor: () => void;
+  onResetMobileLayout: () => void;
+  onKeybindCaptureChange?: (capturing: boolean) => void;
   onOpenAchievements: () => void;
   onOpenSoundSettings: () => void;
   onOpenCoop?: () => void;
@@ -28,6 +45,15 @@ interface GameModalsProps {
 
 export const GameModals: React.FC<GameModalsProps> = ({
   hud,
+  uiScale,
+  keybinds,
+  onChangeUiScale,
+  onResetUiScale,
+  onChangeKeybinds,
+  onResetKeybinds,
+  onOpenMobileLayoutEditor,
+  onResetMobileLayout,
+  onKeybindCaptureChange,
   onOpenAchievements,
   onOpenSoundSettings,
   onOpenCoop,
@@ -46,6 +72,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const en = lang === 'en';
   const isTouch = hud.activeControlMode === 'touch';
   const qualityMode = hud.settings.graphicsQuality ?? 'high';
+  const [pauseTab, setPauseTab] = useState<SettingsSubTab>('general');
 
   if (hud.mode === 'paused') {
     return (
@@ -54,7 +81,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="pause-title"
-          className="ps1-title-panel font-pixel max-h-[94vh] w-full max-w-lg overflow-y-auto p-6 sm:p-7"
+          className="ps1-title-panel font-pixel max-h-[94vh] w-full max-w-[min(96vw,34rem)] overflow-y-auto p-5 sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2
@@ -65,161 +92,192 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </h2>
           </div>
 
+          <SettingsTabBar
+            language={lang}
+            activeTab={pauseTab}
+            onSelectTab={setPauseTab}
+          />
+
           <div className="ps1-title-divider mt-4 flex flex-col gap-3 border-y-2 py-4">
-            <button
-              type="button"
-              onClick={() => onChangeLanguage(en ? 'pt-BR' : 'en')}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>&gt; {en ? 'Language' : 'Idioma'}</span>
-              <span className="text-[#ffd966]">
-                [{en ? 'English' : 'Português (BR)'}]
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onCycleInputMode}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>&gt; {en ? 'Controls' : 'Controles'}</span>
-              <span>
-                [
-                {hud.settings.inputModePreference === 'auto'
-                  ? `Auto (${hud.activeControlMode === 'touch' ? 'Touch' : 'PC'})`
-                  : INPUT_MODE_LABELS[hud.settings.inputModePreference]}
-                ]
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleHeadBob}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>
-                {hud.settings.headBobEnabled ? '> ' : ''}
-                {en ? 'Head Bobbing' : 'Balanço da Câmera'}
-                {isTouch ? '' : ' ([B])'}
-              </span>
-              <span>
-                {hud.settings.headBobEnabled
-                  ? en
-                    ? '[On]'
-                    : '[Ligado]'
-                  : en
-                  ? '[Off]'
-                  : '[Desligado]'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSoundSettings}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span className="inline-flex items-center gap-2">
-                <PixelSpeakerIcon size={18} muted={hud.settings.muted} />
-                <span>{en ? 'Sound & Audio Settings' : 'Configurar Som e Áudio'}</span>
-              </span>
-              <span className={hud.settings.muted ? 'text-[#ff9c9c]' : 'text-[#ffd966]'}>
-                [
-                {hud.settings.muted
-                  ? en
-                    ? 'Muted'
-                    : 'Mudo'
-                  : `${Math.round(hud.settings.masterVolume * 100)}%`}
-                ]
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onTogglePs1Jitter}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>
-                {hud.settings.ps1JitterEnabled ? '> ' : ''}
-                {en ? 'PS1 Vertex Jitter' : 'Tremor de Vértices PS1'}
-              </span>
-              <span>
-                {hud.settings.ps1JitterEnabled
-                  ? en
-                    ? '[On]'
-                    : '[Ligado]'
-                  : en
-                  ? '[Off]'
-                  : '[Desligado]'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleBottomHudHints}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>
-                {hud.settings.bottomHudHintsEnabled ? '> ' : ''}
-                {en ? 'Button Prompts' : 'Dicas de Botões'}
-              </span>
-              <span
-                className={
-                  hud.settings.bottomHudHintsEnabled ? 'text-[#ffd966]' : 'text-white/80'
-                }
-              >
-                {hud.settings.bottomHudHintsEnabled
-                  ? en
-                    ? '[On]'
-                    : '[Ativadas]'
-                  : en
-                  ? '[Off]'
-                  : '[Desativadas]'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onCycleGraphicsQuality}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span>&gt; {en ? 'Performance' : 'Desempenho'}</span>
-              <span className={qualityMode === 'low' ? 'text-[#9effb5]' : 'text-[#ffd966]'}>
-                [{getGraphicsQualityLabel(qualityMode, lang)}]
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAchievements}
-              className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-[#ffd966] [text-shadow:2px_2px_0px_#000000]"
-            >
-              <span className="inline-flex items-center gap-2">
-                <PixelTrophyIcon
-                  size={18}
-                  gold={hud.achievements.unlockedIds.length > 0}
-                />
-                <span>{en ? 'Achievements' : 'Conquistas'}</span>
-              </span>
-              <span>
-                [{hud.achievements.unlockedIds.length}/{BADGE_DEFINITIONS.length}]
-              </span>
-            </button>
-            {onOpenCoop && (
-              <button
-                type="button"
-                data-coop-open="true"
-                onClick={onOpenCoop}
-                className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <PixelCoopIcon size={18} connected={Boolean(hud.coop?.peerConnected)} />
-                  <span>{en ? 'Online Co-op' : 'Co-op Online'}</span>
-                </span>
-                <span className={hud.coop?.peerConnected ? 'text-[#5cf2df]' : 'text-white/80'}>
-                  [
-                  {hud.coop?.peerConnected
-                    ? '2/2'
-                    : hud.coop?.phase === 'hosting'
-                    ? hud.coop.roomCode
-                    : en
-                    ? 'Off'
-                    : 'Off'}
-                  ]
-                </span>
-              </button>
+            {pauseTab === 'interface' ? (
+              <UiScalePanel
+                language={lang}
+                uiScale={uiScale}
+                onChangeUiScale={onChangeUiScale}
+                onResetUiScale={onResetUiScale}
+              />
+            ) : pauseTab === 'keybinds' ? (
+              <KeybindsPanel
+                language={lang}
+                keybinds={keybinds}
+                onChangeKeybinds={onChangeKeybinds}
+                onResetKeybinds={onResetKeybinds}
+                onCaptureActiveChange={onKeybindCaptureChange}
+              />
+            ) : pauseTab === 'mobile' ? (
+              <MobileControlsSettingsPanel
+                language={lang}
+                onOpenLayoutEditor={onOpenMobileLayoutEditor}
+                onResetMobileLayout={onResetMobileLayout}
+              />
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onChangeLanguage(en ? 'pt-BR' : 'en')}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>&gt; {en ? 'Language' : 'Idioma'}</span>
+                  <span className="text-[#ffd966]">
+                    [{en ? 'English' : 'Português (BR)'}]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCycleInputMode}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>&gt; {en ? 'Controls' : 'Controles'}</span>
+                  <span>
+                    [
+                    {hud.settings.inputModePreference === 'auto'
+                      ? `Auto (${hud.activeControlMode === 'touch' ? 'Touch' : 'PC'})`
+                      : INPUT_MODE_LABELS[hud.settings.inputModePreference]}
+                    ]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleHeadBob}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>
+                    {hud.settings.headBobEnabled ? '> ' : ''}
+                    {en ? 'Head Bobbing' : 'Balanço da Câmera'}
+                    {isTouch ? '' : ' ([B])'}
+                  </span>
+                  <span>
+                    {hud.settings.headBobEnabled
+                      ? en
+                        ? '[On]'
+                        : '[Ligado]'
+                      : en
+                      ? '[Off]'
+                      : '[Desligado]'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSoundSettings}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <PixelSpeakerIcon size={18} muted={hud.settings.muted} />
+                    <span>{en ? 'Sound & Audio Settings' : 'Configurar Som e Áudio'}</span>
+                  </span>
+                  <span className={hud.settings.muted ? 'text-[#ff9c9c]' : 'text-[#ffd966]'}>
+                    [
+                    {hud.settings.muted
+                      ? en
+                        ? 'Muted'
+                        : 'Mudo'
+                      : `${Math.round(hud.settings.masterVolume * 100)}%`}
+                    ]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onTogglePs1Jitter}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>
+                    {hud.settings.ps1JitterEnabled ? '> ' : ''}
+                    {en ? 'PS1 Vertex Jitter' : 'Tremor de Vértices PS1'}
+                  </span>
+                  <span>
+                    {hud.settings.ps1JitterEnabled
+                      ? en
+                        ? '[On]'
+                        : '[Ligado]'
+                      : en
+                      ? '[Off]'
+                      : '[Desligado]'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleBottomHudHints}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>
+                    {hud.settings.bottomHudHintsEnabled ? '> ' : ''}
+                    {en ? 'Button Prompts' : 'Dicas de Botões'}
+                  </span>
+                  <span
+                    className={
+                      hud.settings.bottomHudHintsEnabled ? 'text-[#ffd966]' : 'text-white/80'
+                    }
+                  >
+                    {hud.settings.bottomHudHintsEnabled
+                      ? en
+                        ? '[On]'
+                        : '[Ativadas]'
+                      : en
+                      ? '[Off]'
+                      : '[Desativadas]'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCycleGraphicsQuality}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span>&gt; {en ? 'Performance' : 'Desempenho'}</span>
+                  <span className={qualityMode === 'low' ? 'text-[#9effb5]' : 'text-[#ffd966]'}>
+                    [{getGraphicsQualityLabel(qualityMode, lang)}]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAchievements}
+                  className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-[#ffd966] [text-shadow:2px_2px_0px_#000000]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <PixelTrophyIcon
+                      size={18}
+                      gold={hud.achievements.unlockedIds.length > 0}
+                    />
+                    <span>{en ? 'Achievements' : 'Conquistas'}</span>
+                  </span>
+                  <span>
+                    [{hud.achievements.unlockedIds.length}/{BADGE_DEFINITIONS.length}]
+                  </span>
+                </button>
+                {onOpenCoop && (
+                  <button
+                    type="button"
+                    data-coop-open="true"
+                    onClick={onOpenCoop}
+                    className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <PixelCoopIcon size={18} connected={Boolean(hud.coop?.peerConnected)} />
+                      <span>{en ? 'Online Co-op' : 'Co-op Online'}</span>
+                    </span>
+                    <span className={hud.coop?.peerConnected ? 'text-[#5cf2df]' : 'text-white/80'}>
+                      [
+                      {hud.coop?.peerConnected
+                        ? '2/2'
+                        : hud.coop?.phase === 'hosting'
+                        ? hud.coop.roomCode
+                        : en
+                        ? 'Off'
+                        : 'Off'}
+                      ]
+                    </span>
+                  </button>
+                )}
+              </>
             )}
           </div>
 

@@ -20,6 +20,7 @@ import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TitleSettingsModal } from './components/TitleSettingsModal';
 import { TouchControls } from './components/TouchControls';
+import { TouchLayoutEditor } from './components/TouchLayoutEditor';
 import { TownCrystalsOverlay } from './components/TownCrystalsOverlay';
 import { TownDialogueModal } from './components/TownDialogueModal';
 import {
@@ -62,7 +63,20 @@ import {
   detectInitialControlMode,
   loadStoredBottomHudHints,
 } from './game/inputMode';
+import {
+  loadKeybinds,
+  resetKeybinds,
+  saveKeybinds,
+  type KeybindMap,
+} from './game/keybinds';
+import {
+  loadMobileLayout,
+  resetMobileLayout,
+  saveMobileLayout,
+  type MobileLayoutMap,
+} from './game/mobileLayout';
 import { loadStoredGraphicsQuality } from './game/ps1Config';
+import { loadUiScale, resetUiScale, saveUiScale } from './game/uiScale';
 import { RECIPE_BOOK_TOTAL_SPREADS } from './game/recipeBook';
 import {
   ACCOUNT_CACHE_KEY_PREFIX,
@@ -313,6 +327,11 @@ export default function App() {
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
   const [coopModalOpen, setCoopModalOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmDialogAction | null>(null);
+  const [uiScale, setUiScale] = useState<number>(() => loadUiScale());
+  const [keybinds, setKeybinds] = useState<KeybindMap>(() => loadKeybinds());
+  const [mobileLayout, setMobileLayout] = useState<MobileLayoutMap>(() => loadMobileLayout());
+  const [mobileLayoutEditorOpen, setMobileLayoutEditorOpen] = useState(false);
+  const [keybindCaptureActive, setKeybindCaptureActive] = useState(false);
   const [savedProgress, setSavedProgress] = useState<SerializableGameProgress | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
@@ -382,6 +401,8 @@ export default function App() {
         titleSettingsOpen ||
         soundSettingsOpen ||
         coopModalOpen ||
+        mobileLayoutEditorOpen ||
+        keybindCaptureActive ||
         confirmAction !== null
     );
   }, [
@@ -390,8 +411,18 @@ export default function App() {
     titleSettingsOpen,
     soundSettingsOpen,
     coopModalOpen,
+    mobileLayoutEditorOpen,
+    keybindCaptureActive,
     confirmAction,
   ]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-scale', String(uiScale));
+  }, [uiScale]);
+
+  useEffect(() => {
+    engineRef.current?.setKeybinds(keybinds);
+  }, [keybinds]);
 
   useEffect(() => {
     const lang = hud.settings.language;
@@ -658,6 +689,46 @@ export default function App() {
     setConfirmAction(null);
   }, []);
 
+  const handleChangeUiScale = useCallback((nextScale: number) => {
+    const clamped = saveUiScale(nextScale);
+    setUiScale(clamped);
+  }, []);
+
+  const handleResetUiScale = useCallback(() => {
+    const def = resetUiScale();
+    setUiScale(def);
+  }, []);
+
+  const handleChangeKeybinds = useCallback((next: KeybindMap) => {
+    saveKeybinds(next);
+    setKeybinds(next);
+    engineRef.current?.setKeybinds(next);
+  }, []);
+
+  const handleResetKeybinds = useCallback(() => {
+    const defaults = resetKeybinds();
+    setKeybinds(defaults);
+    engineRef.current?.setKeybinds(defaults);
+  }, []);
+
+  const handleChangeMobileLayout = useCallback((next: MobileLayoutMap) => {
+    saveMobileLayout(next);
+    setMobileLayout(next);
+  }, []);
+
+  const handleResetMobileLayout = useCallback(() => {
+    const defaults = resetMobileLayout();
+    setMobileLayout(defaults);
+  }, []);
+
+  const handleOpenMobileLayoutEditor = useCallback(() => {
+    setMobileLayoutEditorOpen(true);
+  }, []);
+
+  const handleCloseMobileLayoutEditor = useCallback(() => {
+    setMobileLayoutEditorOpen(false);
+  }, []);
+
   const handleCloseOverlay = useCallback(() => {
     engineRef.current?.closeOverlay();
   }, []);
@@ -734,6 +805,7 @@ export default function App() {
           <>
             <GameHud
               hud={hud}
+              keybinds={keybinds}
               onOpenAchievements={handleOpenAchievements}
               onTogglePause={() => engineRef.current?.togglePause()}
               onToggleMute={() => engineRef.current?.toggleMute()}
@@ -782,11 +854,16 @@ export default function App() {
             />
             <TouchControls
               hud={hud}
+              layout={mobileLayout}
+              hiddenForEditor={mobileLayoutEditorOpen}
               onMoveChange={(strafe, forward, sprint) =>
                 engineRef.current?.setTouchMovement(strafe, forward, sprint)
               }
               onPrimaryAction={() => engineRef.current?.triggerTouchPrimaryAction()}
               onSecondaryAction={() => engineRef.current?.triggerTouchSecondaryAction()}
+              onMountDismount={() => engineRef.current?.triggerMountDismount()}
+              onToggleCamera={() => engineRef.current?.toggleCameraPerspective()}
+              onToggleBackpack={() => engineRef.current?.toggleBackpack3D()}
               onJumpChange={(held) => engineRef.current?.setTouchJumpHeld(held)}
               onDescendChange={(held) => engineRef.current?.setTouchDescendHeld(held)}
               onToggleCrouch={() => engineRef.current?.toggleCrouch()}
@@ -964,6 +1041,15 @@ export default function App() {
         {(hud.mode === 'paused' || hud.mode === 'gameover') && (
           <GameModals
             hud={hud}
+            uiScale={uiScale}
+            keybinds={keybinds}
+            onChangeUiScale={handleChangeUiScale}
+            onResetUiScale={handleResetUiScale}
+            onChangeKeybinds={handleChangeKeybinds}
+            onResetKeybinds={handleResetKeybinds}
+            onOpenMobileLayoutEditor={handleOpenMobileLayoutEditor}
+            onResetMobileLayout={handleResetMobileLayout}
+            onKeybindCaptureChange={setKeybindCaptureActive}
             onOpenAchievements={handleOpenAchievements}
             onOpenSoundSettings={handleOpenSoundSettings}
             onOpenCoop={handleOpenCoopModal}
@@ -982,7 +1068,7 @@ export default function App() {
 
         <TitleSettingsModal
           open={hud.mode === 'title' && titleSettingsOpen}
-          disabledEscape={achievementsModalOpen || soundSettingsOpen}
+          disabledEscape={achievementsModalOpen || soundSettingsOpen || mobileLayoutEditorOpen}
           language={hud.settings.language}
           inputModePreference={hud.settings.inputModePreference}
           activeControlMode={hud.activeControlMode}
@@ -990,6 +1076,8 @@ export default function App() {
           graphicsQuality={hud.settings.graphicsQuality ?? 'high'}
           muted={hud.settings.muted}
           masterVolume={hud.settings.masterVolume}
+          uiScale={uiScale}
+          keybinds={keybinds}
           unlockedAchievementCount={hud.achievements.unlockedIds.length}
           totalAchievementCount={BADGE_DEFINITIONS.length}
           onChangeLanguage={(lang) => engineRef.current?.setLanguage(lang)}
@@ -998,9 +1086,25 @@ export default function App() {
             engineRef.current?.setBottomHudHintsEnabled(enabled)
           }
           onChangeGraphicsQuality={(mode) => engineRef.current?.setGraphicsQuality(mode)}
+          onChangeUiScale={handleChangeUiScale}
+          onResetUiScale={handleResetUiScale}
+          onChangeKeybinds={handleChangeKeybinds}
+          onResetKeybinds={handleResetKeybinds}
+          onOpenMobileLayoutEditor={handleOpenMobileLayoutEditor}
+          onResetMobileLayout={handleResetMobileLayout}
+          onKeybindCaptureChange={setKeybindCaptureActive}
           onOpenSoundSettings={handleOpenSoundSettings}
           onOpenAchievements={handleOpenAchievements}
           onClose={handleCloseTitleSettings}
+        />
+
+        <TouchLayoutEditor
+          open={mobileLayoutEditorOpen}
+          language={hud.settings.language}
+          layout={mobileLayout}
+          onChangeLayout={handleChangeMobileLayout}
+          onResetLayout={handleResetMobileLayout}
+          onClose={handleCloseMobileLayoutEditor}
         />
 
         <SoundSettingsModal

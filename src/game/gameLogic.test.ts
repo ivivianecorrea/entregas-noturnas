@@ -12982,7 +12982,8 @@ test('looking directly at the dragonfly shows stacked [E] MONTAR / [F] AFAGAR pr
     'utf8'
   );
   assert.ok(engineSrc.includes('getDragonflyInteractionPrompt(this.dragonflyCare, lang, touchMode)'));
-  assert.ok(engineSrc.includes("if (code === 'KeyE') this.triggerPrimaryAction();"));
+  assert.ok(engineSrc.includes("const isInteractKey = matchesKeybind(code, this.keybinds, 'interact');"));
+  assert.ok(engineSrc.includes("if (isInteractKey) this.triggerPrimaryAction();"));
   assert.ok(engineSrc.includes("if (code === 'KeyF') this.triggerSecondaryEmptyAction();"));
   assert.ok(
     engineSrc.indexOf("if (!this.body.isMounted && this.activeInteractable?.kind === 'dragonfly') {") <
@@ -17364,7 +17365,7 @@ test('1st-person avatar visibility, upward hat reveal, 3D held item hand socket,
     // 4. Engine & Viewmodel integration checks
     const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
     const vmSrc = fs.readFileSync(fileURLToPath(new URL('./viewmodel.ts', import.meta.url)), 'utf8');
-    assert.ok(engineSrc.includes("if (code === 'F5'"));
+    assert.ok(engineSrc.includes("matchesKeybind(code, this.keybinds, 'toggleCamera')"));
     assert.ok(engineSrc.includes('toggleCameraPerspectiveMode(this.cameraMode)'));
     assert.ok(engineSrc.includes('stepThirdPersonZoom(this.thirdPersonTargetDist, e.deltaY)'));
     assert.ok(engineSrc.includes('computeThirdPersonCameraPose('));
@@ -17934,6 +17935,93 @@ test('co-op economy sync, chat/ping/give sanitizers, radio signal/dead zones, an
   assert.ok(worldSrc.includes('syncCoopRadioDeskProp'), 'worldBuilder exposes syncCoopRadioDeskProp');
 });
 
+test('keybinds, mobile layout, and uiScale modules support defaults, conflict resolution, clamping, and dynamic HUD labels', async () => {
+  const {
+    applyKeybindChange,
+    DEFAULT_KEYBINDS,
+    findKeybindConflict,
+    formatKeybindLabel,
+    getDefaultKeybinds,
+    rewritePromptKeyHint,
+    sanitizeKeybinds,
+  } = await import('./keybinds');
+  const {
+    clampMobilePlacement,
+    getDefaultMobileLayout,
+    MOBILE_CONTROL_BASE_PX,
+    MOBILE_OPACITY_MAX,
+    MOBILE_OPACITY_MIN,
+    MOBILE_SCALE_MAX,
+    MOBILE_SCALE_MIN,
+    sanitizeMobileLayout,
+  } = await import('./mobileLayout');
+  const {
+    clampUiScale,
+    formatUiScalePercent,
+    UI_SCALE_DEFAULT,
+    UI_SCALE_MAX,
+    UI_SCALE_MIN,
+  } = await import('./uiScale');
 
+  // Keybind defaults & compatible shared pair (interact + mountDismount on KeyE)
+  const kb = getDefaultKeybinds();
+  assert.equal(kb.removeCoat, 'KeyV');
+  assert.equal(kb.toggleCamera, 'F5');
+  assert.equal(kb.toggleBackpack, 'Digit1');
+  assert.equal(findKeybindConflict(kb, 'interact', 'KeyE'), null);
+  assert.equal(findKeybindConflict(kb, 'mountDismount', 'KeyE'), null);
 
+  // Conflict detection & replace/swap
+  const blocked = applyKeybindChange(kb, 'removeCoat', 'KeyW', false);
+  assert.equal(blocked.changed, false);
+  assert.equal(blocked.conflictAction, 'moveForward');
 
+  const replaced = applyKeybindChange(kb, 'removeCoat', 'KeyW', true);
+  assert.equal(replaced.changed, true);
+  assert.equal(replaced.keybinds.removeCoat, 'KeyW');
+  assert.equal(replaced.keybinds.moveForward, 'KeyV');
+
+  // Sanitization rejects invalid codes like Escape / Tab / empty
+  const sanitizedKb = sanitizeKeybinds({
+    removeCoat: 'Escape',
+    toggleCamera: 'F6',
+    jump: 'Tab',
+  });
+  assert.equal(sanitizedKb.removeCoat, DEFAULT_KEYBINDS.removeCoat);
+  assert.equal(sanitizedKb.jump, DEFAULT_KEYBINDS.jump);
+  assert.equal(sanitizedKb.toggleCamera, 'F6');
+
+  // Dynamic HUD key label rewriting
+  assert.equal(formatKeybindLabel('Space', 'pt-BR'), 'ESPAÇO');
+  assert.equal(formatKeybindLabel('Space', 'en'), 'SPACE');
+  assert.equal(
+    rewritePromptKeyHint('[V] Tirar', { ...kb, removeCoat: 'KeyL' }, 'pt-BR'),
+    '[L] Tirar'
+  );
+  assert.equal(
+    rewritePromptKeyHint('[E] MONTAR\n[F] AFAGAR', { ...kb, mountDismount: 'KeyO' }, 'pt-BR'),
+    '[O] MONTAR\n[F] AFAGAR'
+  );
+
+  // Mobile layout generous joystick & clamping
+  const ml = getDefaultMobileLayout();
+  assert.ok(MOBILE_CONTROL_BASE_PX.joystick.w >= 132);
+  const clamped = clampMobilePlacement(
+    { xPct: -20, yPct: 150, scale: 9, opacity: 0.01 },
+    ml.joystick
+  );
+  assert.equal(clamped.xPct, 6);
+  assert.equal(clamped.yPct, 92);
+  assert.equal(clamped.scale, MOBILE_SCALE_MAX);
+  assert.equal(clamped.opacity, MOBILE_OPACITY_MIN);
+  const sanMl = sanitizeMobileLayout({ camera: { scale: 0.1, opacity: 3 } });
+  assert.equal(sanMl.camera.scale, MOBILE_SCALE_MIN);
+  assert.equal(sanMl.camera.opacity, MOBILE_OPACITY_MAX);
+
+  // UI Scale clamping & formatting
+  assert.equal(clampUiScale(0.2), UI_SCALE_MIN);
+  assert.equal(clampUiScale(2.5), UI_SCALE_MAX);
+  assert.equal(clampUiScale(NaN), UI_SCALE_DEFAULT);
+  assert.equal(clampUiScale(1.12), 1.1);
+  assert.equal(formatUiScalePercent(1.25), '125%');
+});

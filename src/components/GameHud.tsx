@@ -12,6 +12,12 @@ import {
   getTownName,
 } from '../game/i18n';
 import { adaptControlPromptText } from '../game/inputMode';
+import {
+  DEFAULT_KEYBINDS,
+  formatKeyTag,
+  type KeybindMap,
+  rewritePromptKeyHint,
+} from '../game/keybinds';
 import { getMaxActiveParcels } from '../game/townCatalog';
 import {
   computeUrgentRemainingHours,
@@ -31,6 +37,7 @@ import { RecipeBookOverlay } from './RecipeBookOverlay';
 
 interface GameHudProps {
   hud: HudSnapshot;
+  keybinds?: KeybindMap;
   onOpenAchievements: () => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
@@ -430,6 +437,7 @@ const PixelSeasonIcon: React.FC<{ season: SeasonId }> = React.memo(({ season }) 
 
 const GameHudInner: React.FC<GameHudProps> = ({
   hud,
+  keybinds = DEFAULT_KEYBINDS,
   onOpenAchievements,
   onTogglePause,
   onToggleOverlay,
@@ -1296,7 +1304,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                     }}
                     className="ps1-hud-btn pointer-events-auto ml-2 inline cursor-pointer whitespace-nowrap !p-0 align-baseline text-sm font-bold leading-snug text-white"
                   >
-                    {en ? '[V] Remove' : '[V] Tirar'}
+                    {`${formatKeyTag(keybinds.removeCoat, lang)} ${en ? 'Remove' : 'Tirar'}`}
                   </button>
                 )}
               </span>
@@ -1321,7 +1329,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                     }}
                     className="ps1-hud-btn pointer-events-auto ml-2 inline cursor-pointer whitespace-nowrap !p-0 align-baseline text-sm font-bold leading-snug text-white"
                   >
-                    {en ? '[V] Remove' : '[V] Tirar'}
+                    {`${formatKeyTag(keybinds.removeCoat, lang)} ${en ? 'Remove' : 'Tirar'}`}
                   </button>
                 )}
               </span>
@@ -1504,23 +1512,19 @@ const GameHudInner: React.FC<GameHudProps> = ({
       <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex flex-col items-center gap-1.5 px-4 text-center sm:top-6">
         {hud.isMounted && !hud.isBeingDragged && !isTouch && (
           <div className="ps1-hud-text text-base font-bold leading-snug">
-            {en
-              ? '[E] DISMOUNT · [SPACE] ASCEND · [CTRL] DESCEND'
-              : '[E] DESMONTAR · [ESPAÇO] SUBIR · [CTRL] DESCER'}
+            {`${formatKeyTag(keybinds.mountDismount, lang)} ${en ? 'DISMOUNT' : 'DESMONTAR'} · ${formatKeyTag(keybinds.jump, lang)} ${en ? 'ASCEND' : 'SUBIR'} · [CTRL] ${en ? 'DESCEND' : 'DESCER'}`}
           </div>
         )}
         {hud.isMounted && !hud.isBeingDragged && !hud.dragonflyCanSprint && (
           <div className="ps1-hud-text text-xs font-bold uppercase tracking-wider text-[#ffd166] sm:text-sm">
             {en
-              ? 'THIRSTY · [SHIFT] FAST FLIGHT DISABLED — GIVE WATER FROM WELL'
-              : 'COM SEDE · VOO RÁPIDO [SHIFT] DESATIVADO — DÊ ÁGUA DO POÇO'}
+              ? `THIRSTY · ${formatKeyTag(keybinds.sprint, lang)} FAST FLIGHT DISABLED — GIVE WATER FROM WELL`
+              : `COM SEDE · VOO RÁPIDO ${formatKeyTag(keybinds.sprint, lang)} DESATIVADO — DÊ ÁGUA DO POÇO`}
           </div>
         )}
         {!hud.isMounted && hud.waterZone === 'deep' && !hud.isBeingDragged && !isTouch && (
           <div className="ps1-hud-text text-base font-bold leading-snug text-[#a6ecff]">
-            {en
-              ? '[SPACE] SWIM UP · [CTRL] DIVE'
-              : '[ESPAÇO] SUBIR À SUPERFÍCIE · [CTRL] MERGULHAR'}
+            {`${formatKeyTag(keybinds.jump, lang)} ${en ? 'SWIM UP' : 'SUBIR À SUPERFÍCIE'} · [CTRL] ${en ? 'DIVE' : 'MERGULHAR'}`}
           </div>
         )}
         {hud.recentBadgeUnlock && (
@@ -1615,7 +1619,11 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 .split('\n')
                 .map((line, idx) => (
                   <div key={idx} className="font-bold leading-snug">
-                    {adaptControlPromptText(line, hud.activeControlMode, lang)}
+                    {rewritePromptKeyHint(
+                      adaptControlPromptText(line, hud.activeControlMode, lang),
+                      keybinds,
+                      lang
+                    )}
                   </div>
                 ))}
             </div>
@@ -1831,7 +1839,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 } ${isTouch ? 'py-1' : ''}`}
               >
                 {hud.backpackOpen ? '> ' : ''}
-                {keyTag('[1]')}
+                {keyTag(formatKeyTag(keybinds.toggleBackpack, lang))}
                 {en ? 'Backpack' : 'Mochila'} ({totalLoosePotions})
               </button>
               <button
