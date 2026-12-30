@@ -216,7 +216,24 @@ import {
   buildProtagonistModel,
   PROTAGONIST_EYE_HEIGHT,
   type ProtagonistHeldItemState,
+  type ProtagonistModel,
 } from './protagonistBuilder';
+import {
+  CoopSessionManager,
+  createEmptyCoopStatus,
+  lerpRemotePlayerState,
+  type CoopPlayerStatePacket,
+} from './coopP2P';
+import {
+  createDefaultPlayerAppearance,
+  isValidBodyColorId,
+  isValidHatColorId,
+  loadStoredPlayerAppearance,
+  saveStoredPlayerAppearance,
+  type BodyColorId,
+  type HatColorId,
+  type PlayerAppearance,
+} from './playerAppearance';
 import {
   type CameraPerspectiveMode,
   computeThirdPersonCameraPose,
@@ -360,6 +377,7 @@ import type {
   SeasonId,
   ShelfSlotItem,
   ShopId,
+  CoopStatusSnapshot,
   TownCrystalScreenBounds,
   TownId,
   TownReputationMap,
@@ -788,6 +806,14 @@ export class VesperaEngine {
   private cabinFloorCamLift = 0;
   private cameraMode: CameraPerspectiveMode = 'first_person';
   private thirdPersonTargetDist = THIRD_PERSON_DEFAULT_DIST;
+  private coopStatus: CoopStatusSnapshot = createEmptyCoopStatus();
+  private coopManager: CoopSessionManager | null = null;
+  private remoteProtagonist: ProtagonistModel | null = null;
+  private remoteTargetState: CoopPlayerStatePacket | null = null;
+  private remoteCurrentState: CoopPlayerStatePacket | null = null;
+  private remoteHeldItemState: ProtagonistHeldItemState = { kind: 'none' };
+  private playerAppearance: PlayerAppearance = loadStoredPlayerAppearance();
+  private remoteAppearance: PlayerAppearance = createDefaultPlayerAppearance();
   private thirdPersonCurrentDist = THIRD_PERSON_DEFAULT_DIST;
   private thirdPersonClippedDist = THIRD_PERSON_DEFAULT_DIST;
   private readonly thirdPersonCamOut: ThirdPersonCameraPoseResult = {
@@ -1323,6 +1349,7 @@ export class VesperaEngine {
     this.scene.add(this.playerLanternLight);
 
     this.scene.add(this.world.root);
+    this.protagonist.applyAppearance(this.playerAppearance);
     this.protagonist.group.visible = false;
     this.scene.add(this.protagonist.group);
     this.scene.add(this.backpackRig.root);
@@ -4743,6 +4770,232 @@ export class VesperaEngine {
     }
   }
 
+  private ensureCoopManager(): CoopSessionManager {
+    if (this.coopManager) return this.coopManager;
+    this.coopManager = new CoopSessionManager({
+      onStatusChange: (status) => {
+        this.coopStatus = status;
+        this.emitHud(true);
+      },
+      onPeerConnected: () => {
+        // Send current colors immediately so a player joining later inherits them right away.
+        this.coopManager?.sendAppearance(this.playerAppearance);
+        this.showToast(
+          this.t(
+            'Jogador 2 entrou na sala!',
+            'Player 2 joined the room!'
+          )
+        );
+        this.emitHud(true);
+      },
+      onRemoteState: (packet) => {
+        this.handleRemoteCoopPacket(packet);
+      },
+      onRemoteAppearance: (appearance) => {
+        this.remoteAppearance = appearance;
+        this.remoteProtagonist?.applyAppearance(appearance);
+      },
+      onPeerDisconnected: () => {
+        this.removeRemoteProtagonistFromScene();
+        this.showToast(
+          this.t(
+            'O outro jogador saiu da sala.',
+            'The other player left the room.'
+          )
+        );
+        this.emitHud(true);
+      },
+      formatError: (code) => {
+        switch (code) {
+          case 'cdn_failed':
+            return this.t(
+              'Falha ao carregar serviço P2P.',
+              'Failed to load P2P service.'
+            );
+          case 'room_not_found':
+            return this.t(
+              'Sala não encontrada. Confira o código.',
+              'Room not found. Check the code.'
+            );
+          case 'id_taken':
+            return this.t(
+              'Código ocupado. Tente criar outra sala.',
+              'Code in use. Try creating another room.'
+            );
+          case 'invalid_code':
+            return this.t(
+              'Digite um código válido (mín. 4 caracteres).',
+              'Enter a valid code (min. 4 chars).'
+            );
+          default:
+            return this.t(
+              'Erro de conexão P2P.',
+              'P2P connection error.'
+            );
+        }
+      },
+    });
+    return this.coopManager;
+  }
+
+  public createCoopRoom(): void {
+    void this.ensureCoopManager().createRoom();
+  }
+
+  public joinCoopRoom(code: string): void {
+    void this.ensureCoopManager().joinRoom(code);
+  }
+
+  public leaveCoopRoom(): void {
+    this.coopManager?.leaveRoom();
+  }
+
+  public setPlayerHatColor(hatColor: HatColorId): void {
+    if (!isValidHatColorId(hatColor) || this.playerAppearance.hatColor === hatColor) return;
+    this.playerAppearance = { ...this.playerAppearance, hatColor };
+    saveStoredPlayerAppearance(this.playerAppearance);
+    this.protagonist.applyAppearance(this.playerAppearance);
+    this.coopManager?.sendAppearance(this.playerAppearance);
+    this.audio.playInteract();
+    this.emitHud(true);
+  }
+
+  public setPlayerBodyColor(bodyColor: BodyColorId): void {
+    if (!isValidBodyColorId(bodyColor) || this.playerAppearance.bodyColor === bodyColor) return;
+    this.playerAppearance = { ...this.playerAppearance, bodyColor };
+    saveStoredPlayerAppearance(this.playerAppearance);
+    this.protagonist.applyAppearance(this.playerAppearance);
+    this.coopManager?.sendAppearance(this.playerAppearance);
+    this.audio.playInteract();
+    this.emitHud(true);
+  }
+
+  private handleRemoteCoopPacket(packet: CoopPlayerStatePacket): void {
+    this.remoteTargetState = packet;
+    if (!this.remoteCurrentState) {
+      this.remoteCurrentState = { ...packet };
+    }
+    if (packet.hatColor && packet.bodyColor) {
+      this.remoteAppearance = {
+        hatColor: packet.hatColor,
+        bodyColor: packet.bodyColor,
+      };
+    }
+    if (!this.remoteProtagonist) {
+      this.remoteProtagonist = buildProtagonistModel(this.materials, 'coop_peer');
+      this.remoteProtagonist.group.name = 'coop_remote_protagonist';
+      this.remoteProtagonist.setFirstPersonVisibility(false);
+      this.remoteProtagonist.setFirstPersonViewOffsets(false);
+    }
+    this.remoteProtagonist.applyAppearance(this.remoteAppearance);
+    if (!this.remoteProtagonist.group.parent) {
+      this.remoteProtagonist.group.position.set(packet.x, packet.y, packet.z);
+      this.remoteProtagonist.group.rotation.set(0, packet.yaw, 0);
+      this.remoteProtagonist.group.visible = true;
+      this.scene.add(this.remoteProtagonist.group);
+    }
+  }
+
+  private removeRemoteProtagonistFromScene(): void {
+    this.remoteTargetState = null;
+    this.remoteCurrentState = null;
+    this.remoteAppearance = createDefaultPlayerAppearance();
+    if (this.remoteProtagonist) {
+      this.remoteProtagonist.applyAppearance(this.remoteAppearance);
+      this.remoteProtagonist.group.visible = false;
+      if (this.remoteProtagonist.group.parent) {
+        this.scene.remove(this.remoteProtagonist.group);
+      }
+    }
+  }
+
+  private stepCoopSync(dt: number): void {
+    const mgr = this.coopManager;
+    if (!mgr) return;
+
+    if (this.mode === 'playing' && mgr.canSendNow(dt)) {
+      const heldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
+      const avatarY = this.body.isMounted
+        ? this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+        : this.body.y + this.cabinFloorCamLift;
+      const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
+      const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
+      const isSprint = !isCrouch && horizSpeed > WALK_SPEED * 1.18;
+
+      mgr.sendState({
+        v: 1,
+        x: this.body.x,
+        y: avatarY,
+        z: this.body.z,
+        yaw: this.body.yaw,
+        headPitch: this.body.pitch,
+        raincoat: this.wearingRaincoat,
+        mushroomCoat: this.wearingMushroomCoat,
+        heldItem: heldState.kind,
+        potionId: heldState.potionId ?? null,
+        ingredientId: heldState.ingredientId ?? null,
+        bucketWater: Boolean(heldState.waterBucketHasWater),
+        canWater: heldState.wateringCanWater ?? 0,
+        walkDist: this.body.walkDistance,
+        speed: horizSpeed,
+        sprint: isSprint,
+        crouch: isCrouch,
+        crouchAmt: this.body.isMounted ? 0 : this.crouchProgress,
+        grounded: this.body.grounded || this.body.isMounted,
+        vy: this.body.isMounted ? 0 : this.body.vy,
+        mounted: this.body.isMounted,
+      });
+    }
+
+    if (
+      !this.remoteProtagonist ||
+      !this.remoteTargetState ||
+      !this.remoteCurrentState ||
+      !mgr.isConnected()
+    ) {
+      return;
+    }
+
+    const turnDelta = lerpRemotePlayerState(this.remoteCurrentState, this.remoteTargetState, dt);
+    const rs = this.remoteCurrentState;
+
+    const dx = rs.x - this.body.x;
+    const dz = rs.z - this.body.z;
+    const visibleDist = Math.max(95, this.fog.far + 18);
+    if (dx * dx + dz * dz > visibleDist * visibleDist) {
+      this.remoteProtagonist.group.visible = false;
+      return;
+    }
+
+    this.remoteProtagonist.group.visible = true;
+    this.remoteProtagonist.group.position.set(rs.x, rs.y, rs.z);
+    this.remoteProtagonist.group.rotation.set(0, rs.yaw, 0);
+    this.remoteProtagonist.syncEquipment(rs.raincoat, rs.mushroomCoat);
+
+    this.remoteHeldItemState.kind = rs.heldItem;
+    this.remoteHeldItemState.potionId = rs.potionId;
+    this.remoteHeldItemState.ingredientId = rs.ingredientId;
+    this.remoteHeldItemState.waterBucketHasWater = rs.bucketWater;
+    this.remoteHeldItemState.wateringCanWater = rs.canWater;
+    this.remoteProtagonist.syncHeldItem(this.remoteHeldItemState);
+
+    this.remoteProtagonist.updatePose({
+      elapsed: this.elapsed,
+      walkDistance: rs.walkDist,
+      horizontalSpeed: rs.speed,
+      sprinting: rs.sprint,
+      crouching: rs.crouch,
+      crouchAmount: rs.mounted ? 0 : rs.crouchAmt,
+      wearingCoat: rs.raincoat || rs.mushroomCoat,
+      turnDeltaYaw: turnDelta * 1.5,
+      grounded: rs.grounded || rs.mounted,
+      verticalVelocity: rs.mounted ? 0 : rs.vy,
+      mounted: rs.mounted,
+      heldItem: rs.heldItem,
+    });
+    this.remoteProtagonist.headGroup.rotation.x += rs.headPitch * 0.45;
+  }
+
   public setProgressPersistHandler(
     cb: ((progress: SerializableGameProgress, immediate?: boolean) => void) | null
   ) {
@@ -7807,6 +8060,7 @@ export class VesperaEngine {
     if (activeSimulation) {
       this.updateAtmosphere(dt);
     }
+    this.stepCoopSync(dt);
     this.renderMirrorReflectionPass();
     this.prepareProtagonistForMainPass();
     this.syncPs1LightUniforms();
@@ -16129,6 +16383,8 @@ export class VesperaEngine {
       roadGiantWarning: this.roadGiantState.showWarning,
       roadGiantBlackout: this.roadGiantState.blackoutScreen,
       narrativeCutscene: buildBlackCutsceneHudView(this.blackCutscene),
+      coop: { ...this.coopStatus },
+      appearance: { ...this.playerAppearance },
     });
   }
 
@@ -16180,6 +16436,10 @@ export class VesperaEngine {
     this.ps1RenderTarget.dispose();
     this.ps1PostPass.dispose();
     this.protagonist.dispose();
+    this.coopManager?.dispose();
+    this.coopManager = null;
+    this.remoteProtagonist?.dispose();
+    this.remoteProtagonist = null;
     this.world.dispose();
     this.backpackRig.dispose();
     this.viewmodel.dispose();

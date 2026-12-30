@@ -5,6 +5,29 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { animateNightMonsterVisual, buildNightMonsters, type NightMonsterVisual } from './monsterBuilder';
 import {
+  COOP_PEER_ID_PREFIX,
+  COOP_ROOM_CODE_LENGTH,
+  COOP_SEND_INTERVAL_SEC,
+  generateCoopRoomCode,
+  lerpAngleRad,
+  lerpRemotePlayerState,
+  normalizeCoopRoomCode,
+  PEERJS_CDN_URL,
+  roomCodeToPeerId,
+  sanitizeRemoteAppearancePacket,
+  sanitizeRemotePlayerPacket,
+  type CoopPlayerStatePacket,
+} from './coopP2P';
+import {
+  BODY_COLOR_PRESETS,
+  DEFAULT_BODY_COLOR_ID,
+  DEFAULT_HAT_COLOR_ID,
+  HAT_COLOR_PRESETS,
+  isValidBodyColorId,
+  isValidHatColorId,
+  sanitizePlayerAppearance,
+} from './playerAppearance';
+import {
   buildProtagonistModel,
   evaluateProtagonistPose,
   evalWizardHatCenterline,
@@ -17343,3 +17366,222 @@ test('1st-person avatar visibility, upward hat reveal, 3D held item hand socket,
     model.dispose();
   }
 });
+
+test('P2P Co-op helpers validate packets, generate short room codes, interpolate smoothly, and use distinct peer gem colors', () => {
+  // 1. Short unambiguous room code generation & normalization
+  const code = generateCoopRoomCode(() => 0.42);
+  assert.equal(code.length, COOP_ROOM_CODE_LENGTH);
+  assert.match(code, /^[A-HJ-NP-Z2-9]+$/);
+  assert.equal(normalizeCoopRoomCode('  a7-k9 p2!! '), 'A7K9P2');
+  assert.equal(normalizeCoopRoomCode('1234567890abcd'), '12345678');
+  assert.equal(roomCodeToPeerId('ab-12cd'), `${COOP_PEER_ID_PREFIX}AB12CD`);
+  assert.ok(COOP_SEND_INTERVAL_SEC >= 1 / 20 && COOP_SEND_INTERVAL_SEC <= 1 / 15);
+  assert.ok(PEERJS_CDN_URL.startsWith('https://') && PEERJS_CDN_URL.includes('peerjs'));
+
+  // 2. Packet sanitization rejects malformed payloads and clamps/whitelists fields
+  assert.equal(sanitizeRemotePlayerPacket(null), null);
+  assert.equal(sanitizeRemotePlayerPacket({ v: 2, x: 0, y: 0, z: 0, yaw: 0 }), null);
+  assert.equal(sanitizeRemotePlayerPacket({ v: 1, x: Number.NaN, y: 0, z: 0, yaw: 0 }), null);
+
+  const sanitized = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 99999,
+    y: -999,
+    z: 12.5,
+    yaw: Math.PI,
+    headPitch: 4.5,
+    raincoat: true,
+    mushroomCoat: false,
+    heldItem: 'invalid_exploit_item',
+    potionId: 'fake_potion',
+    ingredientId: 'flor_orvalho',
+    bucketWater: true,
+    canWater: 250,
+    walkDist: 10,
+    speed: -5,
+    sprint: true,
+    crouch: false,
+    crouchAmt: 3,
+    grounded: true,
+    vy: 200,
+    mounted: true,
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.x, 4096);
+  assert.equal(sanitized.y, -256);
+  assert.equal(sanitized.z, 12.5);
+  assert.equal(sanitized.headPitch, 1.55);
+  assert.equal(sanitized.heldItem, 'none');
+  assert.equal(sanitized.potionId, null);
+  assert.equal(sanitized.ingredientId, 'flor_orvalho');
+  assert.equal(sanitized.canWater, 100);
+  assert.equal(sanitized.speed, 0);
+  assert.equal(sanitized.crouchAmt, 1);
+  assert.equal(sanitized.vy, 80);
+  assert.equal(sanitized.raincoat, true);
+  assert.equal(sanitized.mounted, true);
+
+  // 3. Smooth interpolation with shortest-angle wrap and teleport snap
+  assert.ok(Math.abs(lerpAngleRad(Math.PI - 0.1, -Math.PI + 0.1, 0.5)) > 3.0);
+  const current: CoopPlayerStatePacket = {
+    v: 1,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: Math.PI - 0.1,
+    headPitch: 0,
+    raincoat: false,
+    mushroomCoat: false,
+    heldItem: 'none',
+    potionId: null,
+    ingredientId: null,
+    bucketWater: false,
+    canWater: 0,
+    walkDist: 0,
+    speed: 0,
+    sprint: false,
+    crouch: false,
+    crouchAmt: 0,
+    grounded: true,
+    vy: 0,
+    mounted: false,
+  };
+  const target: CoopPlayerStatePacket = {
+    ...current,
+    x: 4,
+    z: -2,
+    yaw: -Math.PI + 0.1,
+    headPitch: 0.4,
+    raincoat: true,
+    heldItem: 'parcel_box',
+  };
+  const turnDelta = lerpRemotePlayerState(current, target, 0.05);
+  assert.ok(current.x > 0 && current.x < 4);
+  assert.ok(current.z < 0 && current.z > -2);
+  assert.ok(turnDelta > 0 && turnDelta < 0.3, 'Yaw interpolates across shortest path');
+  assert.equal(current.raincoat, true);
+  assert.equal(current.heldItem, 'parcel_box');
+
+  const farTarget: CoopPlayerStatePacket = { ...target, x: 100, z: 100 };
+  lerpRemotePlayerState(current, farTarget, 0.016);
+  assert.equal(current.x, 100);
+  assert.equal(current.z, 100);
+
+  // 4. Player 2 subtle color distinction on hat gem
+  const p1Gem = computeHatGemGlowProfile({ nightFactor: 0.8, fogFactor: 0, inDenseMist: false, elapsed: 1 }, 'default');
+  const p2Gem = computeHatGemGlowProfile({ nightFactor: 0.8, fogFactor: 0, inDenseMist: false, elapsed: 1 }, 'coop_peer');
+  assert.notEqual(p1Gem.gemColorHex, p2Gem.gemColorHex);
+  assert.notEqual(p1Gem.emissiveHex, p2Gem.emissiveHex);
+
+  // 5. Integration invariants (no custom backend, lazy peer spawn, clean disconnect, discrete UI)
+  const coopSrc = fs.readFileSync(fileURLToPath(new URL('./coopP2P.ts', import.meta.url)), 'utf8');
+  const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
+  const titleSrc = fs.readFileSync(fileURLToPath(new URL('../components/TitleScreen.tsx', import.meta.url)), 'utf8');
+  const modalsSrc = fs.readFileSync(fileURLToPath(new URL('../components/GameModals.tsx', import.meta.url)), 'utf8');
+  const coopModalSrc = fs.readFileSync(fileURLToPath(new URL('../components/CoopModal.tsx', import.meta.url)), 'utf8');
+  assert.ok(!coopSrc.includes('fetch('), 'Co-op uses P2P WebRTC via PeerJS CDN with no custom backend fetch');
+  assert.ok(engineSrc.includes("buildProtagonistModel(this.materials, 'coop_peer')"));
+  assert.ok(engineSrc.includes('this.removeRemoteProtagonistFromScene()'));
+  assert.ok(engineSrc.includes('this.coopManager?.dispose()'));
+  assert.ok(titleSrc.includes('CO-OP ONLINE'));
+  assert.ok(modalsSrc.includes('Co-op Online'));
+  assert.ok(coopModalSrc.includes('Criar Sala') && coopModalSrc.includes('Entrar na Sala'));
+});
+
+test('Multiplayer mirror customization palettes, in-place 3D color reuse, PeerJS appearance sync, and UI gating work cleanly', () => {
+  // 1. Palettes & sanitization
+  assert.equal(HAT_COLOR_PRESETS.length, 8);
+  assert.equal(BODY_COLOR_PRESETS.length, 8);
+  assert.equal(new Set(HAT_COLOR_PRESETS.map((p) => p.id)).size, 8);
+  assert.equal(new Set(BODY_COLOR_PRESETS.map((p) => p.id)).size, 8);
+  assert.equal(isValidHatColorId('mist_blue'), true);
+  assert.equal(isValidHatColorId('invalid'), false);
+  assert.equal(isValidBodyColorId('pine'), true);
+  assert.equal(isValidBodyColorId('invalid'), false);
+
+  assert.equal(sanitizePlayerAppearance(null), null);
+  assert.equal(sanitizePlayerAppearance({ hatColor: 'bad', bodyColor: 'bad' }), null);
+  assert.deepEqual(sanitizePlayerAppearance({ hatColor: 'amber', bodyColor: 'midnight' }), {
+    hatColor: 'amber',
+    bodyColor: 'midnight',
+  });
+  assert.deepEqual(sanitizePlayerAppearance({ hatColor: 'wine', bodyColor: 'bad' }), {
+    hatColor: 'wine',
+    bodyColor: DEFAULT_BODY_COLOR_ID,
+  });
+
+  // 2. PeerJS appearance packet sanitizer & state packet optional whitelist
+  assert.equal(sanitizeRemoteAppearancePacket({ v: 1, type: 'other', hatColor: 'amber', bodyColor: 'pine' }), null);
+  assert.equal(sanitizeRemoteAppearancePacket({ v: 1, type: 'appearance', hatColor: 'bad', bodyColor: 'pine' }), null);
+  assert.deepEqual(
+    sanitizeRemoteAppearancePacket({ v: 1, type: 'appearance', hatColor: 'moss_green', bodyColor: 'espresso' }),
+    { hatColor: 'moss_green', bodyColor: 'espresso' }
+  );
+  const pktWithValidColors = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 1,
+    y: 2,
+    z: 3,
+    yaw: 0,
+    hatColor: 'purple',
+    bodyColor: 'slate',
+  });
+  assert.equal(pktWithValidColors?.hatColor, 'purple');
+  assert.equal(pktWithValidColors?.bodyColor, 'slate');
+  const pktWithBadColors = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 1,
+    y: 2,
+    z: 3,
+    yaw: 0,
+    hatColor: 'hack',
+    bodyColor: 'hack',
+  });
+  assert.equal(pktWithBadColors?.hatColor, undefined);
+  assert.equal(pktWithBadColors?.bodyColor, undefined);
+
+  // 3. In-place material/geometry/buffer reuse on real ProtagonistModel
+  const model = buildProtagonistModel(undefined, 'coop_peer');
+  try {
+    const torsoMesh = model.group.getObjectByName('protagonist_torso_mesh') as unknown as {
+      geometry: { attributes: { color: { array: Float32Array } } };
+      material: unknown;
+    };
+    const origGeoRef = torsoMesh.geometry;
+    const origMatRef = torsoMesh.material;
+    const origColors = new Float32Array(torsoMesh.geometry.attributes.color.array);
+
+    model.applyAppearance({ hatColor: 'mist_blue', bodyColor: 'pine' });
+    assert.deepEqual(model.getAppearance(), { hatColor: 'mist_blue', bodyColor: 'pine' });
+    assert.equal(torsoMesh.geometry, origGeoRef, 'Reuses geometry instance on color change');
+    assert.equal(torsoMesh.material, origMatRef, 'Reuses material instance on color change');
+
+    const pineColors = torsoMesh.geometry.attributes.color.array;
+    let maxDiff = 0;
+    for (let i = 0; i < origColors.length; i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(pineColors[i] - origColors[i]));
+    }
+    assert.ok(maxDiff > 0.01, 'Body vertex colors visually change for pine preset');
+
+    model.applyAppearance({ hatColor: DEFAULT_HAT_COLOR_ID, bodyColor: DEFAULT_BODY_COLOR_ID });
+    const restored = torsoMesh.geometry.attributes.color.array;
+    let restoreDiff = 0;
+    for (let i = 0; i < origColors.length; i++) {
+      restoreDiff = Math.max(restoreDiff, Math.abs(restored[i] - origColors[i]));
+    }
+    assert.ok(restoreDiff < 1e-6, 'Restoring plum restores exact original vertex colors');
+  } finally {
+    model.dispose();
+  }
+
+  // 4. Multiplayer-only mirror panel & sync wiring invariants
+  const engineSrc = fs.readFileSync(fileURLToPath(new URL('./engine.ts', import.meta.url)), 'utf8');
+  const appSrc = fs.readFileSync(fileURLToPath(new URL('../App.tsx', import.meta.url)), 'utf8');
+  const panelSrc = fs.readFileSync(fileURLToPath(new URL('../components/MirrorAppearancePanel.tsx', import.meta.url)), 'utf8');
+  assert.ok(engineSrc.includes('this.coopManager?.sendAppearance(this.playerAppearance)'));
+  assert.ok(engineSrc.includes('onRemoteAppearance:'));
+  assert.ok(engineSrc.includes('setPlayerHatColor(') && engineSrc.includes('setPlayerBodyColor('));
+  assert.ok(appSrc.includes('MirrorAppearancePanel') && appSrc.includes("hud.coop?.phase === 'connected'"));
+  assert.ok(!panelSrc.includes('style={'), 'MirrorAppearancePanel uses Tailwind classes without inline styles');
+});
+

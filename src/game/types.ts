@@ -616,4 +616,26 @@ export interface HudSnapshot {
   };
   roadGiantWarning: boolean;
   roadGiantBlackout: boolean;
+  coop?: CoopStatusSnapshot;
+  appearance?: {
+    hatColor: import('./playerAppearance').HatColorId;
+    bodyColor: import('./playerAppearance').BodyColorId;
+  };
 }
+
+export type CoopConnectionPhase =
+  | 'idle'
+  | 'loading'
+  | 'hosting'
+  | 'connecting'
+  | 'connected'
+  | 'error';
+
+export interface CoopStatusSnapshot {
+  phase: CoopConnectionPhase;
+  role: 'none' | 'host' | 'guest';
+  roomCode: string;
+  peerConnected: boolean;
+  errorText: string | null;
+}
+

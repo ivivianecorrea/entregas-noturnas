@@ -6,12 +6,14 @@ import { getGraphicsQualityLabel } from '../game/ps1Config';
 import { getDeliveredTodayCount } from '../game/tutorialSystem';
 import type { HudSnapshot } from '../game/types';
 import { PixelTrophyIcon } from './PixelBadgeIcon';
+import { PixelCoopIcon } from './CoopModal';
 import { PixelSpeakerIcon } from './SoundSettingsModal';
 
 interface GameModalsProps {
   hud: HudSnapshot;
   onOpenAchievements: () => void;
   onOpenSoundSettings: () => void;
+  onOpenCoop?: () => void;
   onResume: () => void;
   onRestartDay: () => void;
   onNextDay: () => void;
@@ -28,6 +30,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   hud,
   onOpenAchievements,
   onOpenSoundSettings,
+  onOpenCoop,
   onResume,
   onRestartDay,
   onNextDay,
@@ -194,6 +197,30 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 [{hud.achievements.unlockedIds.length}/{BADGE_DEFINITIONS.length}]
               </span>
             </button>
+            {onOpenCoop && (
+              <button
+                type="button"
+                data-coop-open="true"
+                onClick={onOpenCoop}
+                className="ps1-title-btn flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-base font-bold text-white [text-shadow:2px_2px_0px_#000000]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <PixelCoopIcon size={18} connected={Boolean(hud.coop?.peerConnected)} />
+                  <span>{en ? 'Online Co-op' : 'Co-op Online'}</span>
+                </span>
+                <span className={hud.coop?.peerConnected ? 'text-[#5cf2df]' : 'text-white/80'}>
+                  [
+                  {hud.coop?.peerConnected
+                    ? '2/2'
+                    : hud.coop?.phase === 'hosting'
+                    ? hud.coop.roomCode
+                    : en
+                    ? 'Off'
+                    : 'Off'}
+                  ]
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="mt-5 flex flex-col gap-3">

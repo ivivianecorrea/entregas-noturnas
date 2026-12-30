@@ -6,9 +6,11 @@ import {
   ConfirmActionModal,
   type ConfirmDialogAction,
 } from './components/ConfirmActionModal';
+import { CoopModal } from './components/CoopModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
+import { MirrorAppearancePanel } from './components/MirrorAppearancePanel';
 import { NarrativeCutsceneOverlay } from './components/NarrativeCutsceneOverlay';
 import { OrderStampCutscene } from './components/OrderStampCutscene';
 import { PhotoGalleryModal } from './components/PhotoGalleryModal';
@@ -308,6 +310,7 @@ export default function App() {
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
   const [soundSettingsOpen, setSoundSettingsOpen] = useState(false);
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
+  const [coopModalOpen, setCoopModalOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmDialogAction | null>(null);
   const [savedProgress, setSavedProgress] = useState<SerializableGameProgress | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
@@ -377,6 +380,7 @@ export default function App() {
         achievementsModalOpen ||
         titleSettingsOpen ||
         soundSettingsOpen ||
+        coopModalOpen ||
         confirmAction !== null
     );
   }, [
@@ -384,6 +388,7 @@ export default function App() {
     achievementsModalOpen,
     titleSettingsOpen,
     soundSettingsOpen,
+    coopModalOpen,
     confirmAction,
   ]);
 
@@ -640,6 +645,14 @@ export default function App() {
     setAchievementsModalOpen(false);
   }, []);
 
+  const handleOpenCoopModal = useCallback(() => {
+    setCoopModalOpen(true);
+  }, []);
+
+  const handleCloseCoopModal = useCallback(() => {
+    setCoopModalOpen(false);
+  }, []);
+
   const handleCancelConfirm = useCallback(() => {
     setConfirmAction(null);
   }, []);
@@ -711,6 +724,8 @@ export default function App() {
             onOpenSettings={handleOpenTitleSettings}
             onOpenAuth={handleOpenAuthModal}
             onLogout={handleLogout}
+            coopConnected={Boolean(hud.coop?.peerConnected)}
+            onOpenCoop={handleOpenCoopModal}
           />
         )}
 
@@ -830,10 +845,22 @@ export default function App() {
         )}
 
         {hud.mode === 'playing' && hud.mirrorFocusActive && (
-          <div
-            data-mirror-inspect-bar="true"
-            className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4 select-none"
-          >
+          <>
+            {(hud.coop?.phase === 'hosting' ||
+              hud.coop?.phase === 'connecting' ||
+              hud.coop?.phase === 'connected') && (
+              <MirrorAppearancePanel
+                language={hud.settings.language}
+                hatColor={hud.appearance?.hatColor}
+                bodyColor={hud.appearance?.bodyColor}
+                onSelectHatColor={(hatColor) => engineRef.current?.setPlayerHatColor(hatColor)}
+                onSelectBodyColor={(bodyColor) => engineRef.current?.setPlayerBodyColor(bodyColor)}
+              />
+            )}
+            <div
+              data-mirror-inspect-bar="true"
+              className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4 select-none"
+            >
             {hud.activeControlMode === 'touch' ? (
               <div className="pointer-events-auto font-pixel flex items-center gap-2 border-2 border-white bg-black/80 px-2.5 py-1.5 text-xs font-bold text-white shadow-[2px_2px_0px_#000000]">
                 <button
@@ -891,6 +918,7 @@ export default function App() {
               </div>
             )}
           </div>
+          </>
         )}
 
         {hud.mode === 'playing' && (
@@ -929,6 +957,7 @@ export default function App() {
             hud={hud}
             onOpenAchievements={handleOpenAchievements}
             onOpenSoundSettings={handleOpenSoundSettings}
+            onOpenCoop={handleOpenCoopModal}
             onResume={() => engineRef.current?.resumeGame()}
             onRestartDay={() => setConfirmAction('restart_day')}
             onNextDay={() => engineRef.current?.startNextDay()}
@@ -1005,6 +1034,16 @@ export default function App() {
           onClose={handleCloseAuthModal}
           onAuthenticated={handleAuthenticated}
           onPlayAsGuest={handleCloseAuthModal}
+        />
+
+        <CoopModal
+          open={coopModalOpen}
+          language={hud.settings.language}
+          status={hud.coop}
+          onCreateRoom={() => engineRef.current?.createCoopRoom()}
+          onJoinRoom={(code) => engineRef.current?.joinCoopRoom(code)}
+          onLeaveRoom={() => engineRef.current?.leaveCoopRoom()}
+          onClose={handleCloseCoopModal}
         />
 
         <ConfirmActionModal

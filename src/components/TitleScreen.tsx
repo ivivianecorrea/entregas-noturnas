@@ -22,6 +22,8 @@ interface TitleScreenProps {
   onOpenSettings: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
+  coopConnected?: boolean;
+  onOpenCoop?: () => void;
 }
 
 const PixelProfileIcon: React.FC<{ size?: number; connected?: boolean }> = ({
@@ -96,6 +98,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenSettings,
   onOpenAuth,
   onLogout,
+  coopConnected = false,
+  onOpenCoop,
 }) => {
   const en = language === 'en';
   const activeProfile = getDifficultyCopy(
@@ -246,6 +250,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 className="ps1-title-btn cursor-pointer px-5 py-2.5 text-base font-bold tracking-wide sm:px-6 sm:py-3 sm:text-lg"
               >
                 &gt; {en ? 'Start Shift' : 'Iniciar Turno'}
+              </button>
+            )}
+            {onOpenCoop && (
+              <button
+                type="button"
+                data-coop-open="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenCoop();
+                }}
+                className={`ps1-title-btn cursor-pointer px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide sm:px-4 sm:py-3 sm:text-sm ${
+                  coopConnected ? 'text-[#5cf2df]' : 'text-white/90'
+                }`}
+              >
+                {coopConnected
+                  ? en
+                    ? 'CO-OP (2/2)'
+                    : 'CO-OP (2/2)'
+                  : 'CO-OP ONLINE'}
               </button>
             )}
           </div>

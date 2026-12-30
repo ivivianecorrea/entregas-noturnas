@@ -7,6 +7,7 @@ import {
   WIZARD_HAT_PEAK_Y,
   WIZARD_HAT_PENDANT_COUNT,
   type HatGemGlowParams,
+  type ProtagonistAccentVariant,
   type ProtagonistPendantKind,
   type ProtagonistPendantSlot,
 } from './protagonistHatBuilder';
@@ -16,8 +17,16 @@ import {
   type ProtagonistHeldItemState,
 } from './protagonistHeldItems';
 import { computeFirstPersonAvatarOffsets } from './cameraPerspective';
+import {
+  DEFAULT_BODY_COLOR_ID,
+  DEFAULT_HAT_COLOR_ID,
+  getBodyColorPreset,
+  type BodyColorId,
+  type HatColorId,
+  type PlayerAppearance,
+} from './playerAppearance';
 
-export type { ProtagonistPendantKind, ProtagonistPendantSlot };
+export type { ProtagonistAccentVariant, ProtagonistPendantKind, ProtagonistPendantSlot };
 export type { ProtagonistHeldItemKind, ProtagonistHeldItemState };
 export {
   evalWizardHatCenterline,
@@ -622,6 +631,8 @@ export interface ProtagonistModel {
   setFirstPersonViewOffsets: (active: boolean, pitchRad?: number) => void;
   updatePose: (input: ProtagonistPoseInput) => void;
   updateGemGlow: (params: HatGemGlowParams) => void;
+  applyAppearance: (appearance: PlayerAppearance) => void;
+  getAppearance: () => PlayerAppearance;
   dispose: () => void;
 }
 
@@ -1325,13 +1336,22 @@ function buildSculptedFootGeometry(): THREE.BufferGeometry {
  *
  * Facing convention: local -Z is forward (matches `rotation.y = body.yaw`).
  */
-export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
+export function buildProtagonistModel(
+  mats?: Ps1MaterialSet,
+  accentVariant: ProtagonistAccentVariant = 'default'
+): ProtagonistModel {
   const geometries: THREE.BufferGeometry[] = [];
+  const bodyColorGeos: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const textures: THREE.Texture[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
+    return g;
+  };
+  const trackBodyGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    bodyColorGeos.push(g);
     return g;
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
@@ -1649,7 +1669,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
 
   // Compact, plump, quad-faceted 8-sided dark plum torso (flat front panel, deep chin & pelvis AO)
   const torsoMesh = new THREE.Mesh(
-    trackGeo(buildSculptedTorsoOrCoatGeometry('torso')),
+    trackBodyGeo(buildSculptedTorsoOrCoatGeometry('torso')),
     bodyMat
   );
   torsoMesh.name = 'protagonist_torso_mesh';
@@ -1659,7 +1679,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   const neckRaw = new THREE.CylinderGeometry(0.088, 0.106, 0.068, 8);
   neckRaw.rotateY(Math.PI / 8);
   const neckMesh = new THREE.Mesh(
-    trackGeo(buildTriFacetedGeometry(neckRaw, true, 5, () => 0.18)),
+    trackBodyGeo(buildTriFacetedGeometry(neckRaw, true, 5, () => 0.18)),
     bodyMat
   );
   neckMesh.position.set(0, 0.595, 0);
@@ -1671,7 +1691,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   headGroup.position.set(0, PROTAGONIST_HEAD_BASE_Y, 0);
   torsoGroup.add(headGroup);
 
-  const headMesh = new THREE.Mesh(trackGeo(buildSculptedChibiHeadGeometry()), bodyMat);
+  const headMesh = new THREE.Mesh(trackBodyGeo(buildSculptedChibiHeadGeometry()), bodyMat);
   headMesh.name = 'protagonist_head_mesh';
   headMesh.position.set(0, PROTAGONIST_HEAD_CENTER_Y, -0.004);
   headGroup.add(headMesh);
@@ -1727,7 +1747,7 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   headGroup.add(eyeL, eyeR);
 
   // Preserve the updated wizard-mushroom hat seated snugly over the upper forehead (never covering eyes)
-  const { capGroup, pendants, updateGemGlow } = buildWizardMushroomHat({
+  const { capGroup, pendants, updateGemGlow, applyHatColor } = buildWizardMushroomHat({
     trackGeo,
     trackMat,
     makeSurfaceMat: (params, affineScale) => makeSurfaceMat(params, affineScale ?? 0.45),
@@ -1735,16 +1755,17 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
       createPixelTexture(w, h, draw, textures, wrapS, wrapT),
     hash2d,
     pendantCordMat,
+    accentVariant,
   });
   capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y, 0.01);
   headGroup.add(capGroup);
 
   // Short, sculpted, quad-faceted arms with articulated elbow pivots & tapered pointed mitten hands
-  const upperArmGeoL = trackGeo(buildSculptedUpperArmGeometry(-1));
-  const upperArmGeoR = trackGeo(buildSculptedUpperArmGeometry(1));
-  const forearmGeoL = trackGeo(buildSculptedForearmGeometry(-1));
-  const forearmGeoR = trackGeo(buildSculptedForearmGeometry(1));
-  const shoulderGeo = trackGeo(
+  const upperArmGeoL = trackBodyGeo(buildSculptedUpperArmGeometry(-1));
+  const upperArmGeoR = trackBodyGeo(buildSculptedUpperArmGeometry(1));
+  const forearmGeoL = trackBodyGeo(buildSculptedForearmGeometry(-1));
+  const forearmGeoR = trackBodyGeo(buildSculptedForearmGeometry(1));
+  const shoulderGeo = trackBodyGeo(
     buildTriFacetedGeometry(new THREE.IcosahedronGeometry(0.044, 0), true, 13, () => 0.72)
   );
 
@@ -1787,11 +1808,11 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
   forearmLPivot.add(heldItemRig.handSocket);
 
   // Short, sculpted chibi thighs, calves & defined flat-soled wedge feet (hip 0.345 -> sole 0.000)
-  const thighGeoL = trackGeo(buildSculptedThighGeometry(-1));
-  const thighGeoR = trackGeo(buildSculptedThighGeometry(1));
-  const shinGeoL = trackGeo(buildSculptedShinGeometry(-1));
-  const shinGeoR = trackGeo(buildSculptedShinGeometry(1));
-  const footGeo = trackGeo(buildSculptedFootGeometry());
+  const thighGeoL = trackBodyGeo(buildSculptedThighGeometry(-1));
+  const thighGeoR = trackBodyGeo(buildSculptedThighGeometry(1));
+  const shinGeoL = trackBodyGeo(buildSculptedShinGeometry(-1));
+  const shinGeoR = trackBodyGeo(buildSculptedShinGeometry(1));
+  const footGeo = trackBodyGeo(buildSculptedFootGeometry());
 
   const buildLeg = (
     side: -1 | 1
@@ -2471,6 +2492,104 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     }
   };
 
+  // 7. In-place body & hat color customization (reuses existing materials, textures, and color buffers)
+  let currentHatColor: HatColorId = DEFAULT_HAT_COLOR_ID;
+  let currentBodyColor: BodyColorId = DEFAULT_BODY_COLOR_ID;
+  let cachedOriginalBodyColors: Float32Array[] | null = null;
+
+  const tmpBaseTop = new THREE.Color();
+  const tmpBaseMid = new THREE.Color();
+  const tmpBaseLow = new THREE.Color();
+  const tmpTargetTop = new THREE.Color();
+  const tmpTargetUpper = new THREE.Color();
+  const tmpTargetMid = new THREE.Color();
+  const tmpTargetLow = new THREE.Color();
+  const tmpSample = new THREE.Color();
+
+  const applyBodyColor = (bodyColor: BodyColorId) => {
+    const preset = getBodyColorPreset(bodyColor);
+    if (preset.id === currentBodyColor) return;
+    currentBodyColor = preset.id;
+
+    // Lazily snapshot original baked plum vertex colors once so restoring 'plum' is exact.
+    if (!cachedOriginalBodyColors) {
+      cachedOriginalBodyColors = bodyColorGeos.map((g) => {
+        const attr = g.attributes.color as THREE.BufferAttribute | undefined;
+        return attr ? new Float32Array(attr.array as ArrayLike<number>) : new Float32Array(0);
+      });
+    }
+
+    if (preset.id === DEFAULT_BODY_COLOR_ID) {
+      for (let gi = 0; gi < bodyColorGeos.length; gi++) {
+        const attr = bodyColorGeos[gi].attributes.color as THREE.BufferAttribute | undefined;
+        const orig = cachedOriginalBodyColors[gi];
+        if (!attr || orig.length === 0) continue;
+        (attr.array as Float32Array).set(orig);
+        attr.needsUpdate = true;
+      }
+      bodyMat.color.setHex(0xffffff);
+      return;
+    }
+
+    tmpBaseTop.setHex(0x523b59);
+    tmpBaseMid.setHex(0x2e1f35);
+    tmpBaseLow.setHex(0x180f1e);
+    const baseMidLum = Math.max(1e-4, 0.2126 * tmpBaseMid.r + 0.7152 * tmpBaseMid.g + 0.0722 * tmpBaseMid.b);
+    const baseTopLum = Math.max(1e-4, 0.2126 * tmpBaseTop.r + 0.7152 * tmpBaseTop.g + 0.0722 * tmpBaseTop.b);
+    const baseLowLum = Math.max(1e-4, 0.2126 * tmpBaseLow.r + 0.7152 * tmpBaseLow.g + 0.0722 * tmpBaseLow.b);
+
+    tmpTargetTop.setHex(preset.topHex);
+    tmpTargetUpper.setHex(preset.upperHex);
+    tmpTargetMid.setHex(preset.midHex);
+    tmpTargetLow.setHex(preset.lowHex);
+
+    for (let gi = 0; gi < bodyColorGeos.length; gi++) {
+      const attr = bodyColorGeos[gi].attributes.color as THREE.BufferAttribute | undefined;
+      const orig = cachedOriginalBodyColors[gi];
+      if (!attr || orig.length === 0) continue;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < orig.length; i += 3) {
+        const r = orig[i];
+        const g = orig[i + 1];
+        const b = orig[i + 2];
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (lum >= baseMidLum) {
+          const t = Math.min(1, (lum - baseMidLum) / Math.max(1e-4, baseTopLum - baseMidLum));
+          if (t < 0.5) {
+            tmpSample.copy(tmpTargetMid).lerp(tmpTargetUpper, t * 2);
+          } else {
+            tmpSample.copy(tmpTargetUpper).lerp(tmpTargetTop, (t - 0.5) * 2);
+          }
+          const boost = lum > baseTopLum ? Math.min(1.25, lum / baseTopLum) : 1.0;
+          arr[i] = Math.min(1, tmpSample.r * boost);
+          arr[i + 1] = Math.min(1, tmpSample.g * boost);
+          arr[i + 2] = Math.min(1, tmpSample.b * boost);
+        } else {
+          const aoRatio = Math.max(0.1, lum / baseMidLum);
+          const mixLow = Math.min(1, (baseMidLum - lum) / Math.max(1e-4, baseMidLum - baseLowLum));
+          tmpSample.copy(tmpTargetMid).lerp(tmpTargetLow, mixLow);
+          const lowScale = Math.max(0.18, Math.min(1.0, aoRatio / Math.max(0.25, 1 - mixLow * 0.55)));
+          arr[i] = Math.min(1, tmpSample.r * lowScale);
+          arr[i + 1] = Math.min(1, tmpSample.g * lowScale);
+          arr[i + 2] = Math.min(1, tmpSample.b * lowScale);
+        }
+      }
+      attr.needsUpdate = true;
+    }
+    bodyMat.color.setHex(0xffffff);
+  };
+
+  const applyAppearance = (appearance: PlayerAppearance) => {
+    currentHatColor = appearance.hatColor;
+    applyHatColor(appearance.hatColor);
+    applyBodyColor(appearance.bodyColor);
+  };
+
+  const getAppearance = (): PlayerAppearance => ({
+    hatColor: currentHatColor,
+    bodyColor: currentBodyColor,
+  });
+
   return {
     group,
     bodyRoot,
@@ -2508,6 +2627,8 @@ export function buildProtagonistModel(mats?: Ps1MaterialSet): ProtagonistModel {
     setFirstPersonViewOffsets,
     updatePose,
     updateGemGlow,
+    applyAppearance,
+    getAppearance,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

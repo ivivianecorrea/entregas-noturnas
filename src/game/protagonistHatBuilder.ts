@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_HAT_COLOR_ID,
+  getHatColorPreset,
+  type HatColorId,
+  type HatColorPreset,
+} from './playerAppearance';
 
 export const WIZARD_HAT_CAP_RADIUS = 0.66;
 export const WIZARD_HAT_BASE_Y = 0.205;
@@ -21,6 +27,8 @@ export interface ProtagonistPendantSlot {
   swayScale: number;
 }
 
+export type ProtagonistAccentVariant = 'default' | 'coop_peer';
+
 export interface WizardHatBuildContext {
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T;
   trackMat: <T extends THREE.Material>(m: T) => T;
@@ -37,6 +45,7 @@ export interface WizardHatBuildContext {
   ) => THREE.CanvasTexture | null;
   hash2d: (x: number, y: number, seed: number) => number;
   pendantCordMat: THREE.MeshLambertMaterial;
+  accentVariant?: ProtagonistAccentVariant;
 }
 
 export interface HatGemGlowParams {
@@ -56,24 +65,46 @@ export interface HatGemGlowProfile {
   haloScale: number;
 }
 
-export function computeHatGemGlowProfile(params: HatGemGlowParams): HatGemGlowProfile {
+export function computeHatGemGlowProfile(
+  params: HatGemGlowParams,
+  accentVariant: ProtagonistAccentVariant = 'default'
+): HatGemGlowProfile {
   const night = Math.max(0, Math.min(1, params.nightFactor));
   const fog = Math.max(0, Math.min(1, params.fogFactor));
   const mistBoost = params.inDenseMist ? 1 : 0;
   const ambientTrigger = Math.max(night, fog * 0.95, mistBoost);
   const pulse = 0.5 + 0.5 * Math.sin(params.elapsed * (1.8 + ambientTrigger * 1.4));
 
-  // Constant gentle violet sheen during clear day -> crisp bright violet radiance in dense fog or at night
+  // Constant gentle sheen during clear day -> crisp bright radiance in dense fog or at night
   const emissiveIntensity = 0.72 + ambientTrigger * 1.75 + pulse * (0.1 + ambientTrigger * 0.28);
   const haloOpacity = 0.22 + ambientTrigger * 0.52 + pulse * (0.04 + ambientTrigger * 0.08);
   const haloScale = 0.145 + ambientTrigger * 0.135 + pulse * (0.012 + ambientTrigger * 0.022);
+  const isPeer = accentVariant === 'coop_peer';
 
   return {
     boost: ambientTrigger,
     emissiveIntensity: Number(emissiveIntensity.toFixed(3)),
-    gemColorHex: ambientTrigger > 0.35 ? 0xd058df : 0xb23aa3,
-    emissiveHex: ambientTrigger > 0.35 ? 0x9b22cc : 0x6b145c,
-    glintColorHex: ambientTrigger > 0.35 ? 0xffffff : 0xffe4fb,
+    gemColorHex: isPeer
+      ? ambientTrigger > 0.35
+        ? 0x5cf2df
+        : 0x2fbca8
+      : ambientTrigger > 0.35
+      ? 0xd058df
+      : 0xb23aa3,
+    emissiveHex: isPeer
+      ? ambientTrigger > 0.35
+        ? 0x1aa89a
+        : 0x106e64
+      : ambientTrigger > 0.35
+      ? 0x9b22cc
+      : 0x6b145c,
+    glintColorHex: isPeer
+      ? ambientTrigger > 0.35
+        ? 0xffffff
+        : 0xd8fff9
+      : ambientTrigger > 0.35
+      ? 0xffffff
+      : 0xffe4fb,
     haloOpacity: Number(haloOpacity.toFixed(3)),
     haloScale: Number(haloScale.toFixed(4)),
   };
@@ -86,7 +117,9 @@ export interface WizardHatBuildResult {
   ropeGroup: THREE.Group;
   gemMesh: THREE.Mesh;
   gemHaloSprite: THREE.Sprite;
+  capMat: THREE.MeshLambertMaterial;
   updateGemGlow: (params: HatGemGlowParams) => void;
+  applyHatColor: (hatColor: HatColorId) => void;
 }
 
 // Parametric profile rings [u, radius, y, centerX, centerZ]:
@@ -214,39 +247,46 @@ function orientAlongNormal(
  */
 export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBuildResult {
   const { trackGeo, trackMat, makeSurfaceMat, createPixelTexture, hash2d, pendantCordMat } = ctx;
+  const accentVariant: ProtagonistAccentVariant = ctx.accentVariant ?? 'default';
+  const isPeer = accentVariant === 'coop_peer';
 
   // 1. Procedural PS1 Pixel Textures
-  const capTex = createPixelTexture(96, 48, (c, w, h) => {
+  const paintCapTexture = (
+    c: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    preset: HatColorPreset
+  ) => {
     for (let y = 0; y < h; y++) {
-      // Canvas y = 0 -> UV v = 1 (pointed tip); y = h - 1 -> UV v = 0 (outer dark-maroon rim)
+      // Canvas y = 0 -> UV v = 1 (pointed tip); y = h - 1 -> UV v = 0 (outer dark rim)
       const vNorm = 1 - y / (h - 1);
       for (let x = 0; x < w; x++) {
         const theta = (x / w) * Math.PI * 2;
         const grain = hash2d(x, y, 42);
         const foldShade = Math.sin(theta * 3 + 0.6) * 0.5 + Math.cos(theta * 2 - 1.2) * 0.3;
         const ropeBandShadow = Math.abs(vNorm - BROOCH_U) < 0.055;
-        let col = '#a61c2a';
+        let col = preset.baseHex;
         if (vNorm < 0.06) {
-          col = '#4f0912';
+          col = preset.rimHex;
         } else if (ropeBandShadow && grain < 0.72) {
-          col = '#6e0f1a';
+          col = preset.bandShadowHex;
         } else if (vNorm > 0.76) {
-          col = grain > 0.58 ? '#e05561' : grain > 0.25 ? '#c92c3b' : '#b22230';
+          col = grain > 0.58 ? preset.tipHighHex : grain > 0.25 ? preset.midLightHex : preset.baseHex;
         } else if (vNorm > 0.45) {
           col =
             foldShade > 0.25 && grain > 0.45
-              ? '#c92c3b'
+              ? preset.midLightHex
               : foldShade < -0.25 || grain < 0.22
-              ? '#82121e'
-              : '#a61c2a';
+              ? preset.darkFoldHex
+              : preset.baseHex;
         } else {
-          // Brim painterly crimson with darker velvet fold pockets & subtle speckling
+          // Brim painterly tone with darker velvet fold pockets & subtle speckling
           if (foldShade < -0.3 || grain < 0.2) {
-            col = '#7c111d';
+            col = preset.darkFoldHex;
           } else if (foldShade > 0.32 && grain > 0.48) {
-            col = '#c92c3b';
+            col = preset.midLightHex;
           } else if (grain > 0.82) {
-            col = '#d64552';
+            col = preset.tipBrightHex;
           }
         }
         c.fillStyle = col;
@@ -254,7 +294,7 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
       }
     }
 
-    // Irregular organic pale-cream Amanita warts/spots painted on crown & brim
+    // Irregular organic pale-cream Amanita warts/spots painted on crown & brim (always kept cream)
     const spots: Array<[number, number, number, number]> = [
       [10, 38, 4.6, 2.8],
       [25, 34, 4.0, 2.4],
@@ -303,6 +343,11 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
         }
       }
     }
+  };
+
+  const defaultHatPreset = getHatColorPreset(DEFAULT_HAT_COLOR_ID);
+  const capTex = createPixelTexture(96, 48, (c, w, h) => {
+    paintCapTexture(c, w, h, defaultHatPreset);
   });
 
   // Pale cream/beige pleated underside radial gills (v = 0 inner dark socket -> v = 1 outer rim)
@@ -379,11 +424,16 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     THREE.ClampToEdgeWrapping
   );
 
-  // Tiny spotted crimson cap texture for hanging mini-mushrooms
-  const miniCapTex = createPixelTexture(16, 8, (c, w, h) => {
+  // Tiny spotted cap texture for hanging mini-mushrooms
+  const paintMiniCapTexture = (
+    c: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    preset: HatColorPreset
+  ) => {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        c.fillStyle = y >= 6 ? '#6b1019' : y <= 2 ? '#d94552' : '#b82534';
+        c.fillStyle = y >= 6 ? preset.bandShadowHex : y <= 2 ? preset.tipBrightHex : preset.baseHex;
         c.fillRect(x, y, 1, 1);
       }
     }
@@ -400,14 +450,17 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     for (const [dx, dy] of dots) {
       c.fillRect(dx, dy, 2, 1);
     }
+  };
+  const miniCapTex = createPixelTexture(16, 8, (c, w, h) => {
+    paintMiniCapTexture(c, w, h, defaultHatPreset);
   });
 
   // 2. Materials
   const capMat = makeSurfaceMat({
-    color: 0xffffff,
+    color: isPeer ? 0xd4ecee : 0xffffff,
     map: capTex,
-    emissive: 0x3b0b10,
-    emissiveIntensity: 0.36,
+    emissive: isPeer ? 0x103640 : 0x3b0b10,
+    emissiveIntensity: isPeer ? 0.42 : 0.36,
   });
   const gillMat = makeSurfaceMat({
     color: 0xffffff,
@@ -423,24 +476,24 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     emissiveIntensity: 0.32,
   });
   const bezelMat = makeSurfaceMat({
-    color: 0x5c3e46,
-    emissive: 0x201318,
+    color: isPeer ? 0x3f5e62 : 0x5c3e46,
+    emissive: isPeer ? 0x142628 : 0x201318,
     emissiveIntensity: 0.4,
   });
   const bezelStudMat = makeSurfaceMat({
-    color: 0x9c7b82,
-    emissive: 0x2e2124,
+    color: isPeer ? 0x7ea6aa : 0x9c7b82,
+    emissive: isPeer ? 0x1f3133 : 0x2e2124,
     emissiveIntensity: 0.38,
   });
-  const bezelBackMat = makeSurfaceMat({ color: 0x1c0d1b });
+  const bezelBackMat = makeSurfaceMat({ color: isPeer ? 0x0d1c1e : 0x1c0d1b });
   const gemMat = makeSurfaceMat({
-    color: 0xa83292,
-    emissive: 0x6b145c,
+    color: isPeer ? 0x2fbca8 : 0xa83292,
+    emissive: isPeer ? 0x106e64 : 0x6b145c,
     emissiveIntensity: 0.72,
   });
   const gemGlintMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffe4fb,
+      color: isPeer ? 0xd8fff9 : 0xffe4fb,
       toneMapped: false,
     })
   );
@@ -730,17 +783,24 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     const cx = w * 0.5;
     const cy = h * 0.5;
     const grad = c.createRadialGradient(cx, cy, 1, cx, cy, w * 0.5);
-    grad.addColorStop(0, 'rgba(255, 224, 255, 1.0)');
-    grad.addColorStop(0.28, 'rgba(216, 118, 255, 0.82)');
-    grad.addColorStop(0.62, 'rgba(146, 52, 214, 0.34)');
-    grad.addColorStop(1, 'rgba(110, 26, 170, 0.0)');
+    if (isPeer) {
+      grad.addColorStop(0, 'rgba(220, 255, 250, 1.0)');
+      grad.addColorStop(0.28, 'rgba(92, 242, 223, 0.82)');
+      grad.addColorStop(0.62, 'rgba(32, 180, 168, 0.34)');
+      grad.addColorStop(1, 'rgba(16, 110, 100, 0.0)');
+    } else {
+      grad.addColorStop(0, 'rgba(255, 224, 255, 1.0)');
+      grad.addColorStop(0.28, 'rgba(216, 118, 255, 0.82)');
+      grad.addColorStop(0.62, 'rgba(146, 52, 214, 0.34)');
+      grad.addColorStop(1, 'rgba(110, 26, 170, 0.0)');
+    }
     c.fillStyle = grad;
     c.fillRect(0, 0, w, h);
   });
   const gemHaloMat = trackMat(
     new THREE.SpriteMaterial({
       map: gemHaloTex ?? undefined,
-      color: 0xd57dff,
+      color: isPeer ? 0x58e8d8 : 0xd57dff,
       transparent: true,
       opacity: 0.24,
       blending: THREE.AdditiveBlending,
@@ -949,8 +1009,38 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     });
   }
 
+  let appliedHatColor: HatColorId = DEFAULT_HAT_COLOR_ID;
+  const applyHatColor = (hatColor: HatColorId) => {
+    const preset = getHatColorPreset(hatColor);
+    if (preset.id === appliedHatColor) return;
+    appliedHatColor = preset.id;
+
+    // Reuse existing CanvasTextures in-place so cream spots stay cream with zero texture/material leaks.
+    const capCanvas = capTex?.image as HTMLCanvasElement | undefined;
+    const capCtx = capCanvas?.getContext?.('2d');
+    if (capCtx && capCanvas && capTex) {
+      capCtx.imageSmoothingEnabled = false;
+      paintCapTexture(capCtx, capCanvas.width, capCanvas.height, preset);
+      capTex.needsUpdate = true;
+    }
+
+    const miniCanvas = miniCapTex?.image as HTMLCanvasElement | undefined;
+    const miniCtx = miniCanvas?.getContext?.('2d');
+    if (miniCtx && miniCanvas && miniCapTex) {
+      miniCtx.imageSmoothingEnabled = false;
+      paintMiniCapTexture(miniCtx, miniCanvas.width, miniCanvas.height, preset);
+      miniCapTex.needsUpdate = true;
+    }
+
+    const keepDefaultPeerTint = isPeer && preset.id === DEFAULT_HAT_COLOR_ID;
+    capMat.color.setHex(keepDefaultPeerTint ? 0xd4ecee : 0xffffff);
+    capMat.emissive.setHex(keepDefaultPeerTint ? 0x103640 : preset.emissiveHex);
+    capMat.emissiveIntensity = keepDefaultPeerTint ? 0.42 : preset.emissiveIntensity;
+    miniCapMat.emissive.setHex(keepDefaultPeerTint ? 0x103640 : preset.miniEmissiveHex);
+  };
+
   const updateGemGlow = (params: HatGemGlowParams) => {
-    const profile = computeHatGemGlowProfile(params);
+    const profile = computeHatGemGlowProfile(params, accentVariant);
     gemMat.emissiveIntensity = profile.emissiveIntensity;
     gemMat.color.setHex(profile.gemColorHex);
     gemMat.emissive.setHex(profile.emissiveHex);
@@ -966,6 +1056,8 @@ export function buildWizardMushroomHat(ctx: WizardHatBuildContext): WizardHatBui
     ropeGroup,
     gemMesh,
     gemHaloSprite,
+    capMat,
     updateGemGlow,
+    applyHatColor,
   };
 }
