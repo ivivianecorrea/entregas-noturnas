@@ -222,14 +222,23 @@ import {
   CoopSessionManager,
   createEmptyCoopStatus,
   lerpRemotePlayerState,
+  type CoopActionEventPacket,
   type CoopPlayerStatePacket,
+  type CoopWeatherKind,
+  type CoopWorldSyncPacket,
 } from './coopP2P';
 import {
   canPlayerUseMount,
   computeGiantFrogAnimPose,
+  COOP_BUNK_COLLIDERS,
+  GIANT_FROG_FIRST_PERSON_EYE_HEIGHT,
   GIANT_FROG_GROUND_REST_HEIGHT,
   GIANT_FROG_MOUNT_Y_OFFSET,
+  GIANT_FROG_RIDER_SEAT_Y_OFFSET,
+  GIANT_FROG_THIRD_PERSON_EXTRA_DIST,
+  GIANT_FROG_THIRD_PERSON_EXTRA_HEIGHT,
   isCoopWorldModeActive,
+  stepBunkLadderClimb,
   stepGiantFrogMovement,
   type CoopMountKind,
 } from './coopPropsBuilder';
@@ -488,8 +497,10 @@ import {
   createInactiveWakeCutsceneHud,
   createInitialWakeCutsceneState,
   evaluateWakeCutscenePose,
+  getWakeStandPos,
   stepWakeCutscene,
   WAKE_STAND_POS,
+  type WakeBunkSlot,
   type WakeCutsceneHudState,
   type WakeCutsceneState,
 } from './wakeCutscene';
@@ -917,6 +928,9 @@ export class VesperaEngine {
   private activeMountKind: CoopMountKind = 'none';
   private giantFrogParkBaseY = this.world.giantFrogRestPos.y;
   private frogPlushSqueezeCount = 0;
+  private coopBunkCollidersActive = false;
+  private coopWorldSyncTimer = 0;
+  private applyingRemoteWorldSync = false;
   private dragonflyCare: DragonflyCareState = createInitialDragonflyCareState();
   private wellCrankAnimKind: 'none' | 'lowering' | 'raising' = 'none';
   private wellCrankAnimTimer = 0;
@@ -1904,6 +1918,10 @@ export class VesperaEngine {
     this.startWakeCutscene();
     this.setMode('playing');
     this.notifyProgressChanged(true);
+    if (!this.applyingRemoteWorldSync && this.coopManager?.isConnected()) {
+      this.sendCoopWorldSync('advance_day');
+      this.coopManager.sendActionEvent('advance_day');
+    }
   }
 
   public restartCurrentDay(options?: { playWakeCutscene?: boolean; deathRespawn?: boolean }) {
@@ -2505,6 +2523,7 @@ export class VesperaEngine {
       this.world.giantFrogRestPos.z
     );
     this.world.setCoopWorldActive(isCoopWorldModeActive(this.coopStatus.phase));
+    this.syncCoopBunkColliders(isCoopWorldModeActive(this.coopStatus.phase));
     this.relocateCampfiresForNight();
     this.prevNightPeriodForCampfires = isNightPeriod(this.hourFloat);
     this.audio.resetDayAmbienceState();
@@ -4793,17 +4812,165 @@ export class VesperaEngine {
     }
   }
 
+  private getLocalWakeBunkSlot(): WakeBunkSlot {
+    if (isCoopWorldModeActive(this.coopStatus.phase) && this.coopStatus.role === 'guest') {
+      return 'upper';
+    }
+    return 'lower';
+  }
+
+  private syncCoopBunkColliders(active: boolean): void {
+    if (active === this.coopBunkCollidersActive) return;
+    this.coopBunkCollidersActive = active;
+    if (active) {
+      for (const col of COOP_BUNK_COLLIDERS) {
+        if (!this.colliders.includes(col)) {
+          this.colliders.push(col);
+        }
+      }
+    } else {
+      for (const col of COOP_BUNK_COLLIDERS) {
+        const idx = this.colliders.indexOf(col);
+        if (idx >= 0) this.colliders.splice(idx, 1);
+      }
+    }
+  }
+
+  private sendCoopWorldSync(
+    reason: 'periodic' | 'sleep_to_night' | 'advance_day' | 'join_sync'
+  ): void {
+    if (!this.coopManager?.isConnected()) return;
+    const weather: CoopWeatherKind = this.weatherState.kind;
+    this.coopManager.sendWorldSync({
+      day: this.day,
+      hourFloat: this.hourFloat,
+      weather,
+      rainIntensity: this.weatherState.rainIntensity,
+      snowIntensity: this.weatherState.snowIntensity ?? 0,
+      doorOpen: this.world.cabinDecor.isDoorOpen(),
+      lampOn: this.cabinLampOn,
+      reason,
+    });
+  }
+
+  private handleRemoteCoopWorldSync(packet: CoopWorldSyncPacket): void {
+    if (this.applyingRemoteWorldSync) return;
+    this.applyingRemoteWorldSync = true;
+    try {
+      const prevDay = this.day;
+      const wasNight = isNightPeriod(this.hourFloat);
+      const dayChanged = packet.day !== prevDay;
+      this.day = packet.day;
+      this.hourFloat = packet.hourFloat;
+      const nowNight = isNightPeriod(this.hourFloat);
+
+      this.weatherState.kind = packet.weather;
+      this.weatherState.rainIntensity = packet.rainIntensity;
+      if (typeof packet.snowIntensity === 'number') {
+        this.weatherState.snowIntensity = packet.snowIntensity;
+      }
+      if (typeof packet.doorOpen === 'boolean' && packet.doorOpen !== this.world.cabinDecor.isDoorOpen()) {
+        this.world.cabinDecor.setDoorOpenImmediate(packet.doorOpen);
+        syncCabinDoorCollider(this.cabinDoorCollider, packet.doorOpen ? 1 : 0);
+      }
+      if (typeof packet.lampOn === 'boolean') {
+        this.cabinLampOn = packet.lampOn;
+      }
+
+      if (dayChanged) {
+        syncTownRecipientsForDay(this.world.townResidents, this.day);
+      }
+      if (nowNight !== wasNight || packet.reason === 'sleep_to_night') {
+        this.relocateCampfiresForNight();
+        this.prevNightPeriodForCampfires = nowNight;
+        this.syncOrderBoardVisual();
+      }
+      if (packet.reason === 'advance_day' && dayChanged) {
+        this.placeBodyBesideBed();
+        this.startWakeCutscene();
+        this.setMode('playing');
+        this.showToast(
+          this.t(
+            `Dia ${this.day}: o outro jogador avançou o dia!`,
+            `Day ${this.day}: the other player started the next day!`
+          )
+        );
+      } else if (packet.reason === 'sleep_to_night' && !wasNight && nowNight) {
+        this.placeBodyBesideBed();
+        this.startWakeCutscene();
+        this.showToast(
+          this.t(
+            'Anoiteceu! O outro jogador descansou até a noite.',
+            'Night fell! The other player rested until dusk.'
+          )
+        );
+      }
+      this.emitHud(true);
+    } finally {
+      this.applyingRemoteWorldSync = false;
+    }
+  }
+
+  private handleRemoteCoopAction(packet: CoopActionEventPacket): void {
+    switch (packet.action) {
+      case 'squeeze_dragonfly_plush':
+        this.world.cabinDecor.triggerPlushSqueeze();
+        break;
+      case 'squeeze_frog_plush':
+        this.world.cabinDecor.triggerFrogPlushSqueeze();
+        break;
+      case 'pet_dragonfly':
+        this.dragonflyPetAnimTimer = 0.75;
+        this.world.triggerDragonflyPetVisual();
+        break;
+      case 'toggle_door': {
+        const nextOpen =
+          typeof packet.flag === 'boolean' ? packet.flag : !this.world.cabinDecor.isDoorOpen();
+        if (nextOpen !== this.world.cabinDecor.isDoorOpen()) {
+          this.world.cabinDecor.toggleDoor();
+          syncCabinDoorCollider(this.cabinDoorCollider, this.world.cabinDecor.getDoorOpenProgress());
+          this.audio.playCabinDoorToggle(nextOpen);
+        }
+        break;
+      }
+      case 'toggle_lamp':
+        if (typeof packet.flag === 'boolean' && packet.flag !== this.cabinLampOn) {
+          this.cabinLampOn = packet.flag;
+          this.world.cabinDecor.triggerLampPull();
+          this.audio.playLampCordPull(this.cabinLampOn);
+        }
+        break;
+      case 'toggle_curtain':
+        if (packet.targetId) {
+          const isOpen = this.world.cabinDecor.toggleWindowCurtain(packet.targetId);
+          if (isOpen !== null) this.audio.playCurtainSlide(isOpen);
+        }
+        break;
+      case 'cutscene_wake':
+        this.startWakeCutscene();
+        break;
+      default:
+        break;
+    }
+    this.emitHud();
+  }
+
   private ensureCoopManager(): CoopSessionManager {
     if (this.coopManager) return this.coopManager;
     this.coopManager = new CoopSessionManager({
       onStatusChange: (status) => {
         this.coopStatus = status;
-        this.world.setCoopWorldActive(isCoopWorldModeActive(status.phase));
+        const coopActive = isCoopWorldModeActive(status.phase);
+        this.world.setCoopWorldActive(coopActive);
+        this.syncCoopBunkColliders(coopActive);
         this.emitHud(true);
       },
       onPeerConnected: () => {
         // Send current colors immediately so a player joining later inherits them right away.
         this.coopManager?.sendAppearance(this.playerAppearance);
+        if (this.coopStatus.role === 'host') {
+          this.sendCoopWorldSync('join_sync');
+        }
         this.showToast(
           this.t(
             'Jogador 2 entrou na sala!',
@@ -4818,6 +4985,12 @@ export class VesperaEngine {
       onRemoteAppearance: (appearance) => {
         this.remoteAppearance = appearance;
         this.remoteProtagonist?.applyAppearance(appearance);
+      },
+      onRemoteWorldSync: (packet) => {
+        this.handleRemoteCoopWorldSync(packet);
+      },
+      onRemoteAction: (packet) => {
+        this.handleRemoteCoopAction(packet);
       },
       onPeerDisconnected: () => {
         this.removeRemoteProtagonistFromScene();
@@ -4937,10 +5110,20 @@ export class VesperaEngine {
     const mgr = this.coopManager;
     if (!mgr) return;
 
+    if (this.mode === 'playing' && mgr.isConnected() && this.coopStatus.role === 'host') {
+      this.coopWorldSyncTimer += dt;
+      if (this.coopWorldSyncTimer >= 2.2) {
+        this.coopWorldSyncTimer = 0;
+        this.sendCoopWorldSync('periodic');
+      }
+    }
+
     if (this.mode === 'playing' && mgr.canSendNow(dt)) {
       const heldState = this.getActiveProtagonistHeldItemState(this.protagonistHeldItemState);
       const avatarY = this.body.isMounted
-        ? this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+        ? this.activeMountKind === 'giant_frog'
+          ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET
+          : this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
         : this.body.y + this.cabinFloorCamLift;
       const horizSpeed = Math.hypot(this.body.vx, this.body.vz);
       const isCrouch = Boolean(this.body.isCrouching && !this.body.isMounted);
@@ -4986,6 +5169,9 @@ export class VesperaEngine {
         mountY: activeMountPos ? activeMountPos.y : undefined,
         mountZ: activeMountPos ? activeMountPos.z : undefined,
         mountYaw: activeMountPos ? activeMountYaw : undefined,
+        backpackOpen: this.backpackPhase !== 'closed',
+        mirrorOpen: this.mirrorFocusPhase !== 'idle',
+        sleeping: this.wakeCutscene.active && this.wakeCutscene.phase === 'sleeping',
       });
     }
 
@@ -5036,6 +5222,14 @@ export class VesperaEngine {
       heldItem: rs.heldItem,
     });
     this.remoteProtagonist.headGroup.rotation.x += rs.headPitch * 0.45;
+    if (rs.backpackOpen) {
+      this.remoteProtagonist.headGroup.rotation.x = Math.min(this.remoteProtagonist.headGroup.rotation.x, -0.35);
+    }
+    if (rs.sleeping) {
+      this.remoteProtagonist.group.rotation.x = -Math.PI * 0.42;
+    } else {
+      this.remoteProtagonist.group.rotation.x = 0;
+    }
 
     // Mirror remote player's active mount position/rotation/animation cleanly (if not locally ridden)
     const remoteMountKind = rs.mountKind ?? (rs.mounted ? 'dragonfly' : 'none');
@@ -8015,9 +8209,10 @@ export class VesperaEngine {
     const inCabin = dx <= 3.55 && Math.abs(dz) <= 3.55;
     const onPorch = !inCabin && dx <= 3.65 && dz > 3.55 && dz <= 5.25;
     if (!inCabin && !onPorch) return 0;
-    const deckTopY =
-      groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) +
-      (inCabin ? CABIN_MIRROR_LOCAL.y : 0.18);
+    const groundY = groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z);
+    // Do not double-lift while climbing the bunk ladder or standing on the upper bunk mattress
+    if (this.body.y > groundY + 0.55) return 0;
+    const deckTopY = groundY + (inCabin ? CABIN_MIRROR_LOCAL.y : 0.18);
     return Math.max(0, deckTopY - this.body.y);
   }
 
@@ -8769,15 +8964,21 @@ export class VesperaEngine {
   }
 
   private placeBodyBesideBed() {
+    const slot = this.getLocalWakeBunkSlot();
+    const standPos = getWakeStandPos(slot);
+    const targetY =
+      slot === 'upper' && typeof standPos.y === 'number'
+        ? standPos.y
+        : floorHeightAt(standPos.x, standPos.z);
     this.body = {
-      x: WAKE_STAND_POS.x,
-      y: floorHeightAt(WAKE_STAND_POS.x, WAKE_STAND_POS.z),
-      z: WAKE_STAND_POS.z,
+      x: standPos.x,
+      y: targetY,
+      z: standPos.z,
       vx: 0,
       vy: 0,
       vz: 0,
-      yaw: WAKE_STAND_POS.yaw,
-      pitch: WAKE_STAND_POS.pitch,
+      yaw: standPos.yaw,
+      pitch: standPos.pitch,
       grounded: true,
       coyoteTimer: 0.1,
       jumpBufferTimer: 0,
@@ -8811,7 +9012,7 @@ export class VesperaEngine {
       document.exitPointerLock?.();
     }
 
-    const initialPose = evaluateWakeCutscenePose(0);
+    const initialPose = evaluateWakeCutscenePose(0, this.getLocalWakeBunkSlot());
     this.camera.position.set(
       initialPose.cameraPos.x,
       initialPose.cameraPos.y,
@@ -9468,7 +9669,9 @@ export class VesperaEngine {
 
   private syncProtagonistMainPose(thirdPersonActive: boolean, trackTurnDelta = true) {
     const avatarY = this.body.isMounted
-      ? this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
+      ? this.activeMountKind === 'giant_frog'
+        ? this.body.y + GIANT_FROG_RIDER_SEAT_Y_OFFSET
+        : this.body.y + (PLAYER_MOUNT_EYE_HEIGHT - PROTAGONIST_EYE_HEIGHT)
       : this.body.y + this.cabinFloorCamLift;
     this.protagonist.group.position.set(this.body.x, avatarY, this.body.z);
     this.protagonist.group.rotation.set(0, this.body.yaw, 0);
@@ -9691,7 +9894,7 @@ export class VesperaEngine {
       return;
     }
 
-    const pose = evaluateWakeCutscenePose(this.wakeCutscene.elapsed);
+    const pose = evaluateWakeCutscenePose(this.wakeCutscene.elapsed, this.getLocalWakeBunkSlot());
     // [Remoção do Som ao Iniciar Jogo] Mantém o despertar silencioso (sem sininho ao abrir os olhos)
     if (pose.blinkCountCompleted >= 1 && this.wakeCutscene.blinkCueCount === 0) {
       this.wakeCutscene.blinkCueCount = 1;
@@ -11020,8 +11223,31 @@ export class VesperaEngine {
         (this.nearCampfireWarmth ? 1.35 : 1),
       maxStamina: this.maxStamina,
     };
+    const climbingBunkLadder =
+      this.coopBunkCollidersActive &&
+      !this.body.isMounted &&
+      stepBunkLadderClimb(
+        this.body,
+        {
+          forward,
+          strafe,
+          ascend,
+          crouching: wantsCrouch,
+          jumpHeld: this.keysHeld.has('Space') || this.touchJumpHeld,
+        },
+        dt
+      );
     const moveRes =
-      this.body.isMounted && this.activeMountKind === 'giant_frog'
+      climbingBunkLadder
+        ? {
+            stamina: this.stamina,
+            jumped: false,
+            landed: false,
+            hitCeiling: false,
+            waterZone: 'dry' as const,
+            submergedEye: false,
+          }
+        : this.body.isMounted && this.activeMountKind === 'giant_frog'
         ? (() => {
             const fRes = stepGiantFrogMovement(
               this.body,
@@ -11550,9 +11776,13 @@ export class VesperaEngine {
       PLAYER_CROUCH_EYE_HEIGHT,
       this.crouchProgress
     );
+    const mountEyeHeight =
+      this.activeMountKind === 'giant_frog'
+        ? GIANT_FROG_FIRST_PERSON_EYE_HEIGHT
+        : PLAYER_MOUNT_EYE_HEIGHT;
     const currentEyeY =
       this.body.y +
-      (this.body.isMounted ? PLAYER_MOUNT_EYE_HEIGHT : this.cabinFloorCamLift + onFootEyeHeight);
+      (this.body.isMounted ? mountEyeHeight : this.cabinFloorCamLift + onFootEyeHeight);
 
     const roadGiantOverlayBlocking =
       this.activeStation !== 'none' ||
@@ -11729,9 +11959,14 @@ export class VesperaEngine {
       this.camera.lookAt(this.roadGiantLookVec);
       this.camera.updateMatrixWorld();
     } else if (thirdPersonActive) {
+      const ridingFrog = this.body.isMounted && this.activeMountKind === 'giant_frog';
+      const effectiveTargetDist =
+        this.thirdPersonTargetDist + (ridingFrog ? GIANT_FROG_THIRD_PERSON_EXTRA_DIST : 0);
+      const tpPivotEyeY =
+        currentEyeY + (ridingFrog ? GIANT_FROG_THIRD_PERSON_EXTRA_HEIGHT : 0);
       this.thirdPersonCurrentDist = THREE.MathUtils.damp(
         this.thirdPersonCurrentDist,
-        this.thirdPersonTargetDist,
+        effectiveTargetDist,
         14,
         dt
       );
@@ -11740,7 +11975,7 @@ export class VesperaEngine {
           bodyX: this.body.x,
           bodyY: this.body.y,
           bodyZ: this.body.z,
-          pivotEyeY: currentEyeY,
+          pivotEyeY: tpPivotEyeY,
           yaw: camYaw,
           pitch: camPitch,
           desiredDist: this.thirdPersonCurrentDist,
@@ -11763,7 +11998,7 @@ export class VesperaEngine {
               bodyX: this.body.x,
               bodyY: this.body.y,
               bodyZ: this.body.z,
-              pivotEyeY: currentEyeY,
+              pivotEyeY: tpPivotEyeY,
               yaw: camYaw,
               pitch: camPitch,
               desiredDist: this.thirdPersonClippedDist,
@@ -14815,6 +15050,7 @@ export class VesperaEngine {
     this.cabinLampOn = !this.cabinLampOn;
     this.world.cabinDecor.triggerLampPull();
     this.audio.playLampCordPull(this.cabinLampOn);
+    this.coopManager?.sendActionEvent('toggle_lamp', undefined, this.cabinLampOn);
     this.emitHud();
   }
 
@@ -14822,6 +15058,7 @@ export class VesperaEngine {
     const isOpen = this.world.cabinDecor.toggleWindowCurtain(windowId);
     if (isOpen === null) return;
     this.audio.playCurtainSlide(isOpen);
+    this.coopManager?.sendActionEvent('toggle_curtain', windowId, isOpen);
     this.emitHud();
   }
 
@@ -14832,6 +15069,7 @@ export class VesperaEngine {
       this.world.cabinDecor.getDoorOpenProgress()
     );
     this.audio.playCabinDoorToggle(isOpen);
+    this.coopManager?.sendActionEvent('toggle_door', undefined, isOpen);
     if (
       isOpen &&
       canTriggerBreathRevelation({
@@ -14858,6 +15096,7 @@ export class VesperaEngine {
       : groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + 1.01;
     const pz = plushInfo ? plushInfo.z : CABIN_CENTER.z + 1.56;
     this.audio.playPlushSqueeze(count, px, py, pz);
+    this.coopManager?.sendActionEvent('squeeze_dragonfly_plush');
   }
 
   private petDragonfly() {
@@ -14865,6 +15104,7 @@ export class VesperaEngine {
     this.dragonflyPetAnimTimer = 0.75;
     this.dragonflyPetCount += 1;
     this.world.triggerDragonflyPetVisual();
+    this.coopManager?.sendActionEvent('pet_dragonfly');
     this.audio.playDragonflyPet(
       this.dragonflyPetCount,
       this.world.dragonflyGroup.position.x,
@@ -15393,6 +15633,7 @@ export class VesperaEngine {
           groundHeightAt(CABIN_CENTER.x, CABIN_CENTER.z) + 2.24,
           CABIN_CENTER.z + 1.62
         );
+        this.coopManager?.sendActionEvent('squeeze_frog_plush');
         break;
       }
       case 'town_crystals': {
@@ -16031,6 +16272,10 @@ export class VesperaEngine {
           this.syncOrderBoardVisual();
           this.health = Math.min(this.maxHealth, this.health + 25);
           this.audio.playDelivery();
+          if (this.coopManager?.isConnected()) {
+            this.sendCoopWorldSync('sleep_to_night');
+            this.coopManager.sendActionEvent('sleep_to_night');
+          }
         } else {
           const deliveredCount = this.getDeliveredTodayCountForCurrentDay();
           const bonus = deliveredCount * 100 + Math.round(this.lanternOil * 0.5);

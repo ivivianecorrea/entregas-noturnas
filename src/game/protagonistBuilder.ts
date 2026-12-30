@@ -2389,15 +2389,21 @@ export function buildProtagonistModel(
     heldItemRig.handSocket.visible = showHead;
   };
 
+  let firstPersonCapPitchOffsetX = 0;
+
   const setFirstPersonViewOffsets = (active: boolean, pitchRad = 0) => {
     if (!active) {
+      firstPersonCapPitchOffsetX = 0;
       bodyRoot.position.z = 0;
       capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y, 0.01);
+      capGroup.rotation.x = 0;
       return;
     }
     const offsets = computeFirstPersonAvatarOffsets(pitchRad);
+    firstPersonCapPitchOffsetX = offsets.capPitchOffsetX;
     bodyRoot.position.z = offsets.bodyBackOffsetZ;
     capGroup.position.set(0, PROTAGONIST_CAP_BASE_Y + offsets.capLiftY, offsets.capBackOffsetZ);
+    capGroup.rotation.x = firstPersonCapPitchOffsetX;
   };
 
   const updatePose = (input: ProtagonistPoseInput) => {
@@ -2429,7 +2435,7 @@ export function buildProtagonistModel(
 
     headGroup.position.y = PROTAGONIST_HEAD_BASE_Y * pose.torsoSquashY;
     headGroup.rotation.set(pose.headPitch, -pose.torsoYaw * 0.55, pose.headRoll);
-    capGroup.rotation.set(pose.hatPitch, 0, pose.hatRoll);
+    capGroup.rotation.set(pose.hatPitch + firstPersonCapPitchOffsetX, 0, pose.hatRoll);
 
     const armY = ARM_PIVOT_Y * pose.torsoSquashY;
     armLPivot.position.y = armY;

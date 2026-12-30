@@ -17291,9 +17291,12 @@ test('1st-person avatar visibility, upward hat reveal, 3D held item hand socket,
     const neutralOffsets = computeFirstPersonAvatarOffsets(0);
     const lookUpOffsets = computeFirstPersonAvatarOffsets(0.85);
     assert.ok(neutralOffsets.bodyBackOffsetZ > 0.1, 'Body shifts slightly back so looking down never clips torso');
-    assert.ok(neutralOffsets.capLiftY > lookUpOffsets.capLiftY + 0.12, 'Hat stays lifted clear at neutral pitch and descends into view when looking up');
+    assert.ok(lookUpOffsets.capLiftY >= neutralOffsets.capLiftY, 'Hat stays lifted above camera eye line when looking up');
+    assert.ok(lookUpOffsets.capBackOffsetZ > neutralOffsets.capBackOffsetZ, 'Hat shifts gently back when looking up so it never covers center viewport');
+    assert.ok(lookUpOffsets.capPitchOffsetX > 0.4, 'Hat brim tilts upward cleanly with positive look pitch');
     model.setFirstPersonViewOffsets(true, 0.85);
     assert.ok(Math.abs(model.capGroup.position.y - (PROTAGONIST_CAP_BASE_Y + lookUpOffsets.capLiftY)) < 1e-4);
+    assert.ok(Math.abs(model.capGroup.rotation.x - lookUpOffsets.capPitchOffsetX) < 1e-4);
 
     // 3. Hand-held 3D item rig supports every carried/equipped item + open bucket water surface + arm poses
     const itemKinds = [
@@ -17674,8 +17677,116 @@ test('Co-op exclusive props: Giant Frog mount, bunk bed, frog plushie, frog keyc
   assert.ok(decorSrc.includes('keychainPivot.add(frogCharm.charmCord, frogCharm.charmGroup)'));
   assert.ok(worldSrc.includes('giantFrog.group.visible = false'));
   assert.ok(worldSrc.includes('cabinDecor.setCoopBunkBedVisible(active)'));
-  assert.ok(engineSrc.includes('this.world.setCoopWorldActive(isCoopWorldModeActive(status.phase))'));
+  assert.ok(engineSrc.includes('this.world.setCoopWorldActive(coopActive)'));
+  assert.ok(engineSrc.includes('this.syncCoopBunkColliders(coopActive)'));
   assert.ok(engineSrc.includes("case 'giant_frog':") && engineSrc.includes("case 'frog_plush':"));
+});
+
+test('Co-op full sync (time/weather/actions/wake bunks), Giant Frog elevated camera, and climbable bunk ladder physics', async () => {
+  const {
+    COOP_BUNK_COLLIDERS,
+    GIANT_FROG_FIRST_PERSON_EYE_HEIGHT,
+    GIANT_FROG_THIRD_PERSON_EXTRA_DIST,
+    UPPER_BUNK_WALKABLE_TOP_Y,
+    stepBunkLadderClimb,
+  } = await import('./coopPropsBuilder');
+  const {
+    sanitizeRemoteActionEventPacket,
+    sanitizeRemoteWorldSyncPacket,
+    sanitizeRemotePlayerPacket,
+  } = await import('./coopP2P');
+  const { evaluateWakeCutscenePose, getWakeStandPos } = await import('./wakeCutscene');
+
+  // 1. World sync packet sanitization (day, hourFloat, weather, door, lamp)
+  const worldPkt = sanitizeRemoteWorldSyncPacket({
+    v: 1,
+    type: 'world_sync',
+    day: 4.9,
+    hourFloat: 26.5,
+    weather: 'heavy_snow',
+    rainIntensity: 1.5,
+    snowIntensity: 0.85,
+    doorOpen: true,
+    lampOn: false,
+    reason: 'advance_day',
+  });
+  assert.equal(worldPkt?.day, 4);
+  assert.equal(worldPkt?.hourFloat, 2.5);
+  assert.equal(worldPkt?.weather, 'heavy_snow');
+  assert.equal(worldPkt?.rainIntensity, 1);
+  assert.equal(worldPkt?.snowIntensity, 0.85);
+  assert.equal(worldPkt?.doorOpen, true);
+  assert.equal(worldPkt?.lampOn, false);
+  assert.equal(worldPkt?.reason, 'advance_day');
+  assert.equal(sanitizeRemoteWorldSyncPacket({ v: 1, type: 'world_sync', day: NaN, hourFloat: 12 }), null);
+
+  // 2. Action event packet sanitization
+  const actionPkt = sanitizeRemoteActionEventPacket({
+    v: 1,
+    type: 'action',
+    action: 'squeeze_frog_plush',
+  });
+  assert.equal(actionPkt?.action, 'squeeze_frog_plush');
+  assert.equal(
+    sanitizeRemoteActionEventPacket({ v: 1, type: 'action', action: 'invalid_exploit' }),
+    null
+  );
+
+  // 3. Player state flags (backpackOpen / mirrorOpen / sleeping)
+  const playerFlags = sanitizeRemotePlayerPacket({
+    v: 1,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    backpackOpen: true,
+    mirrorOpen: true,
+    sleeping: true,
+  });
+  assert.equal(playerFlags?.backpackOpen, true);
+  assert.equal(playerFlags?.mirrorOpen, true);
+  assert.equal(playerFlags?.sleeping, true);
+
+  // 4. Separate wake-up cutscene bunk beds (host = lower, guest = upper)
+  const lowerPose = evaluateWakeCutscenePose(0, 'lower');
+  const upperPose = evaluateWakeCutscenePose(0, 'upper');
+  assert.ok(upperPose.cameraPos.y > lowerPose.cameraPos.y + 1.0, 'Upper bunk wake camera starts on top bed');
+  const lowerStand = getWakeStandPos('lower');
+  const upperStand = getWakeStandPos('upper');
+  assert.ok((upperStand.y ?? 0) >= UPPER_BUNK_WALKABLE_TOP_Y - 0.01);
+  assert.ok(Math.hypot(upperStand.x - lowerStand.x, upperStand.z - lowerStand.z) > 0.8, 'Host and guest wake without overlapping');
+
+  // 5. Giant Frog elevated camera constants
+  assert.ok(GIANT_FROG_FIRST_PERSON_EYE_HEIGHT > 2.2, 'Giant Frog 1P camera clears head/eyes');
+  assert.ok(GIANT_FROG_THIRD_PERSON_EXTRA_DIST > 1.2, 'Giant Frog 3P camera pulls back comfortably');
+
+  // 6. Solid upper bunk floor collider & smooth vertical ladder climb
+  const upperFloorCol = COOP_BUNK_COLLIDERS.find((c) => c.walkableTopY === UPPER_BUNK_WALKABLE_TOP_Y);
+  assert.ok(upperFloorCol, 'Upper bunk has a solid walkableTopY collider');
+
+  const body = {
+    x: -1.5,
+    y: 0.2,
+    z: 1.55,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: Math.PI / 2, // facing -X straight into the ladder!
+    pitch: 0,
+    grounded: true,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDistance: 0,
+    isMounted: false,
+  };
+  let climbed = false;
+  for (let i = 0; i < 40; i++) {
+    climbed =
+      stepBunkLadderClimb(body, { forward: 1, strafe: 0, ascend: 0, crouching: false, jumpHeld: false }, 0.05) ||
+      climbed;
+  }
+  assert.ok(climbed, 'Pressing forward into ladder activates vertical climb');
+  assert.ok(body.y >= UPPER_BUNK_WALKABLE_TOP_Y - 0.05, 'Climbing ladder raises player smoothly onto upper bunk level');
 });
 
 

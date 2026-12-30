@@ -15,11 +15,117 @@ export type CoopMountKind = 'none' | 'dragonfly' | 'giant_frog';
 
 export const GIANT_FROG_GROUND_REST_HEIGHT = 0;
 export const GIANT_FROG_MOUNT_Y_OFFSET = 0.05;
+export const GIANT_FROG_RIDER_SEAT_Y_OFFSET = 0.62;
+export const GIANT_FROG_FIRST_PERSON_EYE_HEIGHT = 2.42;
+export const GIANT_FROG_THIRD_PERSON_EXTRA_DIST = 1.65;
+export const GIANT_FROG_THIRD_PERSON_EXTRA_HEIGHT = 0.72;
 export const GIANT_FROG_WALK_SPEED = 10.6;
 export const GIANT_FROG_SPRINT_SPEED = 15.2;
 export const GIANT_FROG_JUMP_VELOCITY = 11.4;
 export const GIANT_FROG_GRAVITY = 22.5;
 export const GIANT_FROG_COLLISION_RADIUS = 0.85;
+
+// Cabin-local coordinates for the co-op upper bunk bed solid floor & climbable ladder
+export const UPPER_BUNK_WALKABLE_TOP_Y = 2.02;
+export const BUNK_LADDER_CLIMB_SPEED_UP = 2.65;
+export const BUNK_LADDER_CLIMB_SPEED_DOWN = 2.35;
+
+export const COOP_BUNK_COLLIDERS: readonly AabbCollider[] = [
+  // Solid walkable upper bunk bed mattress surface (only collides above y=1.74 so lower bed stays clear)
+  {
+    minX: -3.04,
+    maxX: -1.78,
+    minZ: 1.24,
+    maxZ: 3.24,
+    minY: 1.74,
+    maxY: 1.98,
+    walkableTopY: UPPER_BUNK_WALKABLE_TOP_Y,
+  },
+  // Solid ladder rails blocking lateral pass-through from the floor up to the top rung
+  {
+    minX: -1.8,
+    maxX: -1.68,
+    minZ: 1.27,
+    maxZ: 1.83,
+    minY: 0.22,
+    maxY: 1.82,
+  },
+];
+
+export const BUNK_LADDER_CLIMB_ZONE = {
+  minX: -1.94,
+  maxX: -1.16,
+  minZ: 1.15,
+  maxZ: 1.96,
+  minY: 0.16,
+  maxY: UPPER_BUNK_WALKABLE_TOP_Y + 0.18,
+} as const;
+
+export function isPointInBunkLadderClimbZone(x: number, y: number, z: number): boolean {
+  return (
+    x >= BUNK_LADDER_CLIMB_ZONE.minX &&
+    x <= BUNK_LADDER_CLIMB_ZONE.maxX &&
+    z >= BUNK_LADDER_CLIMB_ZONE.minZ &&
+    z <= BUNK_LADDER_CLIMB_ZONE.maxZ &&
+    y >= BUNK_LADDER_CLIMB_ZONE.minY &&
+    y <= BUNK_LADDER_CLIMB_ZONE.maxY
+  );
+}
+
+/**
+ * Smooth vertical ladder climb helper for the co-op bunk bed.
+ * Holding forward toward the bed (or Space/ascend) climbs up onto the upper bunk mattress;
+ * holding away or crouching climbs safely back down to the cabin floor.
+ */
+export function stepBunkLadderClimb(
+  body: PlayerBodyState,
+  input: { forward: number; strafe: number; ascend: number; crouching: boolean; jumpHeld: boolean },
+  dt: number
+): boolean {
+  const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
+  if (body.isMounted || !isPointInBunkLadderClimbZone(body.x, body.y, body.z)) {
+    return false;
+  }
+
+  const sinYaw = Math.sin(body.yaw);
+  const cosYaw = Math.cos(body.yaw);
+  const wishX = -sinYaw * input.forward + cosYaw * input.strafe;
+  const movingTowardBed = wishX < -0.2;
+  const movingAwayFromBed = wishX > 0.28;
+  const wantsUp = movingTowardBed || input.ascend > 0.15 || input.jumpHeld;
+  const wantsDown = (input.crouching || input.ascend < -0.15 || (movingAwayFromBed && body.y > 0.42)) && !wantsUp;
+
+  const cabinFloorY = 0.2;
+  if (wantsUp && body.y < UPPER_BUNK_WALKABLE_TOP_Y + 0.04) {
+    // Only engage upward climb when pressing into the ladder face or explicitly holding Space
+    if (body.x > -1.78 || input.ascend > 0.15 || input.jumpHeld) {
+      body.y = Math.min(UPPER_BUNK_WALKABLE_TOP_Y + 0.04, body.y + BUNK_LADDER_CLIMB_SPEED_UP * clampedDt);
+      body.vy = 0;
+      body.grounded = false;
+      body.coyoteTimer = 0;
+      // Gently crest onto the upper bunk surface once at top height
+      if (body.y >= UPPER_BUNK_WALKABLE_TOP_Y - 0.02 && (movingTowardBed || body.x <= -1.62)) {
+        body.x = Math.min(body.x, -1.96);
+        body.y = UPPER_BUNK_WALKABLE_TOP_Y;
+        body.grounded = true;
+      }
+      return true;
+    }
+  }
+
+  if (wantsDown && body.y > cabinFloorY + 0.02) {
+    // Gently step out to the ladder side when descending from the upper bunk edge
+    if (body.x < -1.55) {
+      body.x = Math.max(body.x, -1.5);
+    }
+    body.y = Math.max(cabinFloorY, body.y - BUNK_LADDER_CLIMB_SPEED_DOWN * clampedDt);
+    body.vy = 0;
+    body.grounded = body.y <= cabinFloorY + 0.02;
+    return true;
+  }
+
+  return false;
+}
 
 /**
  * Co-op exclusive world props (bunk bed, frog plushie, giant frog mount)

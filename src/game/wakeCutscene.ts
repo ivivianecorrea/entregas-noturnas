@@ -34,6 +34,8 @@ export const WAKE_SLEEP_DURATION = 1.25;
 export const WAKE_BLINK_END = 2.95;
 export const WAKE_CUTSCENE_TOTAL_DURATION = 4.2;
 
+export type WakeBunkSlot = 'lower' | 'upper';
+
 export const WAKE_BED_PILLOW_POS = {
   x: -2.35,
   y: 0.9,
@@ -43,6 +45,15 @@ export const WAKE_BED_PILLOW_POS = {
   roll: -1.26,
 } as const;
 
+export const WAKE_UPPER_BED_PILLOW_POS = {
+  x: -2.35,
+  y: 2.24,
+  z: 2.9,
+  pitch: -0.08,
+  yaw: -1.34,
+  roll: -1.22,
+} as const;
+
 export const WAKE_STAND_POS = {
   x: -1.15,
   z: 2.13,
@@ -50,8 +61,27 @@ export const WAKE_STAND_POS = {
   pitch: -0.05,
 } as const;
 
+export const WAKE_UPPER_STAND_POS = {
+  x: -2.28,
+  y: 2.02,
+  z: 2.25,
+  yaw: -1.48,
+  pitch: -0.06,
+} as const;
+
+export function getWakeStandPos(slot: WakeBunkSlot = 'lower'): {
+  x: number;
+  y?: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+} {
+  return slot === 'upper' ? WAKE_UPPER_STAND_POS : WAKE_STAND_POS;
+}
+
 // Matches +0.20m raised cabin floorboards + PLAYER_EYE_HEIGHT (1.08m) for a seamless wake transition
 const STAND_EYE_HEIGHT = 1.28;
+const UPPER_STAND_EYE_HEIGHT = 3.1;
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -130,7 +160,10 @@ export function stepWakeCutscene(
  * 2. Blinks twice in first-person as light enters, then opens eyes completely while still sideways.
  * 3. Smoothly gets up from the bed (unrolling roll -> 0) to stand beside the bed.
  */
-export function evaluateWakeCutscenePose(elapsedRaw: number): WakeCutscenePose {
+export function evaluateWakeCutscenePose(
+  elapsedRaw: number,
+  bunkSlot: WakeBunkSlot = 'lower'
+): WakeCutscenePose {
   const t = Math.max(0, Math.min(WAKE_CUTSCENE_TOTAL_DURATION, elapsedRaw));
   const phase = getWakeCutscenePhase(t);
   const progress = clamp01(t / WAKE_CUTSCENE_TOTAL_DURATION);
@@ -180,21 +213,32 @@ export function evaluateWakeCutscenePose(elapsedRaw: number): WakeCutscenePose {
     );
   }
 
-  // First-person camera positions & side-lying -> upright Euler angles
+  // First-person camera positions & side-lying -> upright Euler angles (supports lower/upper bunk in co-op)
+  const isUpper = bunkSlot === 'upper';
+  const basePillow = isUpper ? WAKE_UPPER_BED_PILLOW_POS : WAKE_BED_PILLOW_POS;
+  const targetStand = isUpper ? WAKE_UPPER_STAND_POS : WAKE_STAND_POS;
   const pillowStartPos = {
-    x: WAKE_BED_PILLOW_POS.x,
-    y: WAKE_BED_PILLOW_POS.y,
-    z: WAKE_BED_PILLOW_POS.z,
+    x: basePillow.x,
+    y: basePillow.y,
+    z: basePillow.z,
   };
-  const pillowAwakePos = { x: -2.28, y: 0.91, z: 2.86 };
-  const sitEdgePos = { x: -1.62, y: 1.16, z: 2.44 };
-  const standEndPos = { x: WAKE_STAND_POS.x, y: STAND_EYE_HEIGHT, z: WAKE_STAND_POS.z };
+  const pillowAwakePos = isUpper
+    ? { x: -2.28, y: 2.26, z: 2.86 }
+    : { x: -2.28, y: 0.91, z: 2.86 };
+  const sitEdgePos = isUpper
+    ? { x: -2.24, y: 2.68, z: 2.52 }
+    : { x: -1.62, y: 1.16, z: 2.44 };
+  const standEndPos = {
+    x: targetStand.x,
+    y: isUpper ? UPPER_STAND_EYE_HEIGHT : STAND_EYE_HEIGHT,
+    z: targetStand.z,
+  };
 
   let cameraPos: { x: number; y: number; z: number } = { ...pillowStartPos };
   let cameraEuler: { pitch: number; yaw: number; roll: number } = {
-    pitch: WAKE_BED_PILLOW_POS.pitch,
-    yaw: WAKE_BED_PILLOW_POS.yaw,
-    roll: WAKE_BED_PILLOW_POS.roll,
+    pitch: basePillow.pitch,
+    yaw: basePillow.yaw,
+    roll: basePillow.roll,
   };
   let standProgress = 0;
 

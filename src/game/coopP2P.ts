@@ -97,8 +97,125 @@ export interface CoopPlayerStatePacket {
   mountY?: number;
   mountZ?: number;
   mountYaw?: number;
+  backpackOpen?: boolean;
+  mirrorOpen?: boolean;
+  sleeping?: boolean;
   hatColor?: HatColorId;
   bodyColor?: BodyColorId;
+}
+
+export type CoopWeatherKind =
+  | 'clear'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'light_snow'
+  | 'heavy_snow';
+
+export interface CoopWorldSyncPacket {
+  v: 1;
+  type: 'world_sync';
+  day: number;
+  hourFloat: number;
+  weather: CoopWeatherKind;
+  rainIntensity: number;
+  snowIntensity?: number;
+  doorOpen?: boolean;
+  lampOn?: boolean;
+  reason?: 'periodic' | 'sleep_to_night' | 'advance_day' | 'join_sync';
+}
+
+export type CoopActionKind =
+  | 'squeeze_dragonfly_plush'
+  | 'squeeze_frog_plush'
+  | 'pet_dragonfly'
+  | 'toggle_door'
+  | 'toggle_lamp'
+  | 'toggle_curtain'
+  | 'coat_equip'
+  | 'coat_hang'
+  | 'sleep_to_night'
+  | 'advance_day'
+  | 'cutscene_wake';
+
+export interface CoopActionEventPacket {
+  v: 1;
+  type: 'action';
+  action: CoopActionKind;
+  targetId?: string;
+  flag?: boolean;
+}
+
+const ALLOWED_WEATHER_KINDS = new Set<CoopWeatherKind>([
+  'clear',
+  'light_rain',
+  'heavy_rain',
+  'light_snow',
+  'heavy_snow',
+]);
+
+const ALLOWED_ACTION_KINDS = new Set<CoopActionKind>([
+  'squeeze_dragonfly_plush',
+  'squeeze_frog_plush',
+  'pet_dragonfly',
+  'toggle_door',
+  'toggle_lamp',
+  'toggle_curtain',
+  'coat_equip',
+  'coat_hang',
+  'sleep_to_night',
+  'advance_day',
+  'cutscene_wake',
+]);
+
+export function sanitizeRemoteWorldSyncPacket(raw: unknown): CoopWorldSyncPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'world_sync') return null;
+  if (typeof obj.day !== 'number' || !Number.isFinite(obj.day)) return null;
+  if (typeof obj.hourFloat !== 'number' || !Number.isFinite(obj.hourFloat)) return null;
+
+  const rawWeather = typeof obj.weather === 'string' ? (obj.weather as CoopWeatherKind) : 'clear';
+  const weather: CoopWeatherKind = ALLOWED_WEATHER_KINDS.has(rawWeather) ? rawWeather : 'clear';
+  const rawReason = obj.reason;
+  const reason: CoopWorldSyncPacket['reason'] =
+    rawReason === 'periodic' ||
+    rawReason === 'sleep_to_night' ||
+    rawReason === 'advance_day' ||
+    rawReason === 'join_sync'
+      ? rawReason
+      : 'periodic';
+
+  return {
+    v: 1,
+    type: 'world_sync',
+    day: Math.max(1, Math.min(9999, Math.floor(obj.day))),
+    hourFloat: ((obj.hourFloat % 24) + 24) % 24,
+    weather,
+    rainIntensity: clampFinite(obj.rainIntensity, 0, 1, 0),
+    snowIntensity:
+      typeof obj.snowIntensity === 'number'
+        ? clampFinite(obj.snowIntensity, 0, 1, 0)
+        : undefined,
+    doorOpen: typeof obj.doorOpen === 'boolean' ? obj.doorOpen : undefined,
+    lampOn: typeof obj.lampOn === 'boolean' ? obj.lampOn : undefined,
+    reason,
+  };
+}
+
+export function sanitizeRemoteActionEventPacket(raw: unknown): CoopActionEventPacket | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || obj.type !== 'action') return null;
+  const rawAction = typeof obj.action === 'string' ? (obj.action as CoopActionKind) : null;
+  if (!rawAction || !ALLOWED_ACTION_KINDS.has(rawAction)) return null;
+  return {
+    v: 1,
+    type: 'action',
+    action: rawAction,
+    targetId:
+      typeof obj.targetId === 'string' ? obj.targetId.slice(0, 64) : undefined,
+    flag: typeof obj.flag === 'boolean' ? obj.flag : undefined,
+  };
 }
 
 export interface CoopAppearancePacket {
@@ -193,6 +310,9 @@ export function compactCoopPacket(packet: CoopPlayerStatePacket): CoopPlayerStat
     mountY: typeof packet.mountY === 'number' ? round3(packet.mountY) : undefined,
     mountZ: typeof packet.mountZ === 'number' ? round3(packet.mountZ) : undefined,
     mountYaw: typeof packet.mountYaw === 'number' ? round3(packet.mountYaw) : undefined,
+    backpackOpen: Boolean(packet.backpackOpen),
+    mirrorOpen: Boolean(packet.mirrorOpen),
+    sleeping: Boolean(packet.sleeping),
   };
 }
 
@@ -268,6 +388,9 @@ export function sanitizeRemotePlayerPacket(raw: unknown): CoopPlayerStatePacket 
       typeof obj.mountYaw === 'number' && Number.isFinite(obj.mountYaw)
         ? clampFinite(obj.mountYaw, -1000, 1000, 0)
         : undefined,
+    backpackOpen: obj.backpackOpen === true,
+    mirrorOpen: obj.mirrorOpen === true,
+    sleeping: obj.sleeping === true,
     hatColor: isValidHatColorId(obj.hatColor) ? obj.hatColor : undefined,
     bodyColor: isValidBodyColorId(obj.bodyColor) ? obj.bodyColor : undefined,
   };
@@ -326,6 +449,9 @@ export function lerpRemotePlayerState(
   current.crouch = target.crouch;
   current.grounded = target.grounded;
   current.mounted = target.mounted;
+  current.backpackOpen = Boolean(target.backpackOpen);
+  current.mirrorOpen = Boolean(target.mirrorOpen);
+  current.sleeping = Boolean(target.sleeping);
   current.mountKind = target.mountKind ?? (target.mounted ? 'dragonfly' : 'none');
   const mountAlpha = 1 - Math.exp(-Math.max(1, rate) * safeDt);
   if (typeof target.mountX === 'number' && typeof target.mountY === 'number' && typeof target.mountZ === 'number') {
@@ -441,6 +567,8 @@ export interface CoopSessionCallbacks {
   onStatusChange: (status: CoopStatusSnapshot) => void;
   onRemoteState: (packet: CoopPlayerStatePacket) => void;
   onRemoteAppearance?: (appearance: PlayerAppearance) => void;
+  onRemoteWorldSync?: (packet: CoopWorldSyncPacket) => void;
+  onRemoteAction?: (packet: CoopActionEventPacket) => void;
   onPeerConnected: () => void;
   onPeerDisconnected: (reason: 'left' | 'error') => void;
   formatError: (code: 'cdn_failed' | 'room_not_found' | 'id_taken' | 'network' | 'invalid_code') => string;
@@ -489,6 +617,46 @@ export class CoopSessionManager {
       type: 'appearance',
       hatColor: appearance.hatColor,
       bodyColor: appearance.bodyColor,
+    };
+    try {
+      this.conn.send(payload);
+    } catch {
+      // Ignore transient WebRTC send errors.
+    }
+  }
+
+  public sendWorldSync(packet: Omit<CoopWorldSyncPacket, 'v' | 'type'>): void {
+    if (!this.conn || !this.conn.open) return;
+    const payload: CoopWorldSyncPacket = {
+      v: 1,
+      type: 'world_sync',
+      day: Math.max(1, Math.floor(packet.day)),
+      hourFloat: ((packet.hourFloat % 24) + 24) % 24,
+      weather: packet.weather,
+      rainIntensity: Math.max(0, Math.min(1, packet.rainIntensity)),
+      doorOpen: packet.doorOpen,
+      lampOn: packet.lampOn,
+      reason: packet.reason ?? 'periodic',
+    };
+    try {
+      this.conn.send(payload);
+    } catch {
+      // Ignore transient WebRTC send errors.
+    }
+  }
+
+  public sendActionEvent(
+    action: CoopActionKind,
+    targetId?: string,
+    flag?: boolean
+  ): void {
+    if (!this.conn || !this.conn.open) return;
+    const payload: CoopActionEventPacket = {
+      v: 1,
+      type: 'action',
+      action,
+      targetId,
+      flag,
     };
     try {
       this.conn.send(payload);
@@ -589,6 +757,16 @@ export class CoopSessionManager {
 
     conn.on('data', (raw: unknown) => {
       if (this.disposed || this.sessionSeq !== seq || this.conn !== conn) return;
+      const worldSync = sanitizeRemoteWorldSyncPacket(raw);
+      if (worldSync) {
+        this.callbacks.onRemoteWorldSync?.(worldSync);
+        return;
+      }
+      const actionEv = sanitizeRemoteActionEventPacket(raw);
+      if (actionEv) {
+        this.callbacks.onRemoteAction?.(actionEv);
+        return;
+      }
       const appearance = sanitizeRemoteAppearancePacket(raw);
       if (appearance) {
         this.callbacks.onRemoteAppearance?.(appearance);

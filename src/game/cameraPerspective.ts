@@ -252,17 +252,22 @@ export function computeThirdPersonCameraPose(
  * Computes first-person local offsets on the protagonist body/hat so:
  * - looking down shows chest, arms, equipped coat, legs, and feet cleanly without clipping inside torso
  * - looking straight ahead keeps normal central/upper vision unobstructed
- * - looking up smoothly reveals the hat's brim, cream underside gills, and purple gem
+ * - looking up smoothly tilts the hat brim with the gaze and keeps it tucked near the top frame edge
+ *   without ever dropping down across the center of the camera viewport
  */
 export function computeFirstPersonAvatarOffsets(pitchRad: number): {
   bodyBackOffsetZ: number;
   capLiftY: number;
   capBackOffsetZ: number;
+  capPitchOffsetX: number;
 } {
-  const lookUpT = THREE.MathUtils.smoothstep(pitchRad, 0.14, 0.78);
+  const safePitch = Number.isFinite(pitchRad) ? pitchRad : 0;
+  const lookUpT = THREE.MathUtils.smoothstep(safePitch, 0.08, 0.92);
+  const clampedUpPitch = Math.max(0, Math.min(1.25, safePitch));
   return {
     bodyBackOffsetZ: 0.135,
-    capLiftY: THREE.MathUtils.lerp(0.185, 0.025, lookUpT),
-    capBackOffsetZ: THREE.MathUtils.lerp(0.065, 0.025, lookUpT),
+    capLiftY: THREE.MathUtils.lerp(0.205, 0.255, lookUpT),
+    capBackOffsetZ: THREE.MathUtils.lerp(0.08, 0.165, lookUpT),
+    capPitchOffsetX: clampedUpPitch * 0.78,
   };
 }
